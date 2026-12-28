@@ -424,7 +424,8 @@ def workspace_commands(root, command):
                  ("exec", "--no-workspaces", "false", "--iwr", "true")):
         out = subprocess.run([*command, *args, "--call", "node name.cjs"], cwd=root,
                              env=env, timeout=30, capture_output=True, check=True)
-        reports[args] = (out.stdout, out.stderr)
+        stderr = out.stderr.replace(b"npm notice run ", b"mod notice run ")
+        reports[args] = (out.stdout, stderr)
     return reports
 
 

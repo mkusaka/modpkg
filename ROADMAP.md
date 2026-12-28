@@ -885,7 +885,10 @@ The scope test exercises both forms of the scope name and verifies
 the token and client certificate on each request. Both the selected scope
 and its mapping must come from the user or CLI. The certificate pair must
 come from user configuration. Responses cannot enter the public cache.
-The offline audit snapshots use supplied relationship and repair data.
+[Arborist vulnerability objects](https://github.com/mkusaka/modpkg/actions/runs/52246247682/job/161566874247)
+passed the pinned test/vuln.js assertions and four snapshots. The same
+job passed terminal credential tests and exposed CLI option differences.
+The offline audit report snapshots use supplied relationship and repair data.
 Their upstream end-to-end cases remain open.
 
 [Full Linux comparison at 7bafccc4](https://github.com/mkusaka/modpkg/actions/runs/52243872153)
@@ -905,7 +908,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,624 of 4,730, leaving 106 unmapped.
+The reviewed literal count is 4,625 of 4,730, leaving 105 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test

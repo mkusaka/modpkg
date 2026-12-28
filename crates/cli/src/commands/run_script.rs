@@ -30,7 +30,7 @@ fn log_color(cfg: &modpkg_config::Config) -> bool {
 
 // npm/cli display.js sends run notices to stderr. Deduplication spans all
 // workspaces and lifecycle hooks in one command, including a nested restart.
-fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ {
+pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ {
     let level = cfg.get("loglevel");
     let color = log_color(cfg);
     let prefix = if color {

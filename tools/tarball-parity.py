@@ -126,8 +126,13 @@ def reject_install(root, command, route):
 
 def replay(mod, npm):
     mask = -1 if os.name == "nt" else 0o022
+    valid = archive(tarfile.USTAR_FORMAT, True)
+    corrupt = bytearray(valid)
+    corrupt[-8] ^= 1
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
-                          ("invalid-gzip", CORRUPT_GZIP)]:
+                          ("invalid-gzip", CORRUPT_GZIP),
+                          ("bad-gzip-crc", bytes(corrupt)),
+                          ("truncated-gzip", valid[:-4])]:
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True)
                      for name, command in [("npm", npm), ("mod", mod)]]

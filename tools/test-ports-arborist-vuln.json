@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/vuln.js", 22, "basic vulnerability object tests", "tests/vuln.rs::basic_vulnerability_object_tests"]
+]

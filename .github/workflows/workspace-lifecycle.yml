@@ -29,6 +29,8 @@ jobs:
           node-version: '24.24.0'
       - run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - run: cargo test --locked -p modpkg-cli --no-fail-fast --test workspace_bin_lifecycle --test ci_archives
+      - run: cargo test --locked -p modpkg-pacote --lib gzip_trailer_errors_are_distinct_from_tar_errors
+        if: ${{ !cancelled() }}
       - name: Compare invalid archives and complete USTAR, GNU and PAX installs
         if: ${{ !cancelled() }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

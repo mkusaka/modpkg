@@ -560,6 +560,12 @@ fn calls_use_the_selected_workspace_directories_in_order() {
         assert!(out.status.success(), "{args:?} {out:?}");
         let text = String::from_utf8(out.stdout).unwrap();
         assert_eq!(text.lines().collect::<Vec<_>>(), expected, "{args:?}");
+        let log = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            log.lines().collect::<Vec<_>>(),
+            ["mod notice run root@1.0.0 npx", "mod notice run node name.cjs"],
+            "{args:?}"
+        );
     };
     check(&["--ws", "true", "x"], &["a", "b"]);
     check(&["exec", "--workspaces", "false"], &["root"]);

@@ -10,9 +10,10 @@ impl Error {
     /// The manifest fetcher also extracts local and explicit remote archives.
     /// Keep gzip failures distinct from ordinary metadata fetch failures.
     pub fn archive_manifest(message: String) -> Self {
-        match message.strip_prefix("Z_DATA_ERROR: ") {
-            Some(detail) => Self::new("Z_DATA_ERROR", detail),
-            None => Self::new("EFETCH", message),
+        match message.split_once(": ") {
+            Some(("Z_DATA_ERROR", detail)) => Self::new("Z_DATA_ERROR", detail),
+            Some(("Z_BUF_ERROR", detail)) => Self::new("Z_BUF_ERROR", detail),
+            _ => Self::new("EFETCH", message),
         }
     }
 }

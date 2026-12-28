@@ -154,37 +154,41 @@ fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
     unpack(data, dest)
 }
 
-/// A gzip decoder error has zlib's Z_DATA_ERROR status. Decoding and tar
-/// parsing share an I/O stack, so tag failures at their source.
+/// Decoding and tar parsing share an I/O stack. Preserve the original
+/// decoder failure kind even when the tar reader wraps it.
 #[derive(Debug)]
-struct GzipDataError(io::Error);
+struct GzipError(io::Error, ErrorKind);
 
-impl std::fmt::Display for GzipDataError {
+impl std::fmt::Display for GzipError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.0, f)
     }
 }
 
-impl std::error::Error for GzipDataError {
+impl std::error::Error for GzipError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.0)
     }
 }
 
-pub fn is_gzip_data_error(error: &io::Error) -> bool {
-    error.get_ref().is_some_and(|e| e.is::<GzipDataError>())
+pub fn archive_error_code(error: &io::Error) -> &'static str {
+    let decoder = error.get_ref().and_then(|e| e.downcast_ref::<GzipError>());
+    match decoder.map(|e| e.1) {
+        Some(ErrorKind::UnexpectedEof) => "Z_BUF_ERROR",
+        Some(ErrorKind::InvalidData | ErrorKind::InvalidInput) => "Z_DATA_ERROR",
+        _ => "ETAR",
+    }
 }
 
 struct ArchiveDecoder<R> {
     gzip: GzDecoder<R>,
-    corrupt: bool,
+    failure: Option<ErrorKind>,
 }
 
 impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.gzip.read(buf).inspect_err(|error| {
-            let kind = error.kind();
-            self.corrupt = matches!(kind, ErrorKind::InvalidData | ErrorKind::InvalidInput);
+            self.failure = Some(error.kind());
         })
     }
 }
@@ -200,13 +204,14 @@ fn unpack(mut reader: impl io::BufRead, dest: &Path) -> io::Result<HashSet<PathB
     }
     let mut decoder = ArchiveDecoder {
         gzip: GzDecoder::new(reader),
-        corrupt: false,
+        failure: None,
     };
     // tar may wrap read errors in a header or entry error. Preserve that
     // context, but do not classify malformed tar headers as zlib failures.
-    match visit_archive(&mut decoder, dest, ArchiveMode::Extract) {
-        Err(e) if decoder.corrupt => Err(Error::new(e.kind(), GzipDataError(e))),
-        result => result,
+    let result = visit_archive(&mut decoder, dest, ArchiveMode::Extract);
+    match (result, decoder.failure) {
+        (Err(e), Some(kind)) => Err(Error::new(e.kind(), GzipError(e, kind))),
+        (result, _) => result,
     }
 }
 
@@ -306,6 +311,30 @@ fn visit_archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gzip_trailer_errors_are_distinct_from_tar_errors() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let compress = |bytes: &[u8]| {
+            let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+            gzip.write_all(bytes).unwrap();
+            gzip.finish().unwrap()
+        };
+        let classify = |bytes: &[u8]| {
+            let error = extract(bytes, dir.path()).unwrap_err();
+            archive_error_code(&error)
+        };
+        let mut data = compress(&[0; 1024]);
+        extract(&data, dir.path()).unwrap();
+        let size = data.len();
+        assert_eq!(classify(&data[..size - 4]), "Z_BUF_ERROR");
+        data[size - 8] ^= 1;
+        assert_eq!(classify(&data), "Z_DATA_ERROR");
+        assert_eq!(classify(&compress(&[1; 1024])), "ETAR");
+    }
+
     #[test]
     fn paths() {
         assert_eq!(

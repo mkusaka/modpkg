@@ -124,6 +124,19 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
     let env = super::script_env::script_env(&cfg, prefix, "exec");
+    let mut notice = super::run_script::run_notices(&cfg);
+    // libnpmexec reads the package at localPrefix even when runPath is a
+    // workspace. Display deduplicates identical notices unless verbose.
+    let title = call.map(|_| {
+        modpkg_package_json::PackageJson::load(prefix)
+            .and_then(|mut pkg| {
+                pkg.normalize()?;
+                Ok(pkg.content)
+            })
+            .ok()
+            .and_then(|pkg| pkg["_id"].as_str().map(|id| format!("{id} npx")))
+            .unwrap_or_else(|| "npx".into())
+    });
     let mut fetched = None;
     for (workspace, path) in selection.targets {
         let location = if workspace.is_some() { &path } else { &cwd };
@@ -181,6 +194,10 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 "npx canceled due to missing packages and no YES option: {}",
                 wanted.join(", ")
             ));
+        }
+        if let (Some(title), Some(script)) = (&title, call) {
+            notice(title);
+            notice(script.trim());
         }
         let code = if missing {
             let implicit = packages.is_empty();

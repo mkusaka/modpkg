@@ -240,11 +240,7 @@ pub(super) fn registry_download(
     modpkg_pacote::remote::registry_download(cfg, cfg.registry_for(name), url, sri)
 }
 pub(super) fn archive_error(error: std::io::Error) -> Error {
-    let code = if modpkg_pacote::is_gzip_data_error(&error) {
-        "Z_DATA_ERROR"
-    } else {
-        "ETAR"
-    };
+    let code = modpkg_pacote::archive_error_code(&error);
     Error::new(code, error.to_string())
 }
 
