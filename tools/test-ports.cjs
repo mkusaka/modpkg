@@ -17,7 +17,8 @@ function declarations (source) {
     allowReturnOutsideFunction: true,
   })
   const records = []
-  function visit (node, parent, loop) {
+  const outside = []
+  function visit (node, parent, loop, inFunction) {
     if (!node || !node.type) return
     if (node.type === 'CallExpression') {
       const callee = node.callee
@@ -32,13 +33,20 @@ function declarations (source) {
       // Keep possible assertions owned by the closest enclosing registration.
       // The parent may become a suite only after visiting a later sibling.
       // Unknown TAP methods are candidates for review, never mapped tests.
-      if (parent && callee.type === 'MemberExpression' && selector &&
+      if (callee.type === 'MemberExpression' && selector &&
           !harness.has(selector) && !registrations.has(selector)) {
-        (parent.calls ??= []).push({
+        const call = {
           line: node.loc.start.line,
           column: node.loc.start.column + 1,
           method: selector,
-        })
+        }
+        if (parent) {
+          (parent.calls ??= []).push(call)
+        } else {
+          // A helper can be called by many tests, or by none. Record its
+          // location separately from calls made in the module body.
+          outside.push({ ...call, scope: inFunction ? 'helper' : 'module', repeated: loop })
+        }
       }
       // A fixture callback can also be named test. Passing TAP as its
       // first argument invokes that callback inside an existing registration.
@@ -63,22 +71,26 @@ function declarations (source) {
     }
     const repeated = loop || /^(For|While|DoWhile)/.test(node.type) ||
       (node.type === 'CallExpression' && ['map', 'forEach'].includes(node.callee.property?.name))
+    const nested = inFunction || ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']
+      .includes(node.type)
     for (const child of Object.values(node)) {
-      if (Array.isArray(child)) child.forEach(value => visit(value, parent, repeated))
-      else if (child?.type) visit(child, parent, repeated)
+      if (Array.isArray(child)) child.forEach(value => visit(value, parent, repeated, nested))
+      else if (child?.type) visit(child, parent, repeated, nested)
     }
   }
-  visit(tree, null, false)
+  visit(tree, null, false, false)
   for (const record of records) {
     if (!record.suite) delete record.calls
   }
-  return records
+  return { records, outside }
 }
 
 const files = JSON.parse(fs.readFileSync(0, 'utf8'))
 for (const file of files) {
   try {
-    file.records = declarations(file.source)
+    const { records, outside } = declarations(file.source)
+    file.records = records
+    if (outside.length) file.outside_calls = outside
   } catch (error) {
     throw new Error(file.file + ': ' + error.message)
   }

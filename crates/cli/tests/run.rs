@@ -201,6 +201,7 @@ fn prefix_changes_project_without_consuming_child_options_or_init_cwd() {
         vec!["run", "test", "--prefix=project", "-s", "--"],
         vec!["--prefix=project", "exec", "--", "show"],
         vec!["exec", "--prefix", "project", "--", "show"],
+        vec!["x", "--prefix=project", "--", "show"],
         vec!["x", "--prefix=project", "show"],
     ] {
         let forwarded = [
@@ -220,7 +221,13 @@ fn prefix_changes_project_without_consuming_child_options_or_init_cwd() {
             .unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
         let observed: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(observed[3], json!(forwarded));
+        // npm exec consumes --json until the option terminator, even
+        // when the command name precedes the flag.
+        let mut expected_args = forwarded.to_vec();
+        if !args.contains(&"--") {
+            expected_args.retain(|arg| *arg != "--json");
+        }
+        assert_eq!(observed[3], json!(expected_args), "{args:?}");
         for (i, expected) in [dir.as_path(), temp.path(), dir.as_path()]
             .iter()
             .enumerate()

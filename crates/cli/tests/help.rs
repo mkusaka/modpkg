@@ -29,7 +29,9 @@ fn single_topic_and_alias() {
         invoke(&["run", "--help"], true),
         invoke(&["run", "--usage"], true)
     );
-    assert!(invoke(&["help", "exec"], true).contains("No automatic package downloads"));
+    let exec = invoke(&["help", "exec"], true);
+    assert!(exec.contains("Use -- before the command to pass flags through"));
+    assert!(exec.contains("With --yes, missing registry packages are installed in the exec cache"));
     assert_eq!(
         invoke(&["help", "unknown"], true).trim(),
         "No matches in help for: unknown"

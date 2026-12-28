@@ -24,6 +24,8 @@ output.add_argument("--suite-details", action="store_true",
                     help="List suite-owned TAP calls for review, excluding child registrations")
 parser.add_argument("--check-roadmap", action="store_true",
                     help="Check the reviewed counts in ROADMAP.md against the pinned sources")
+output.add_argument("--module-details", action="store_true",
+                    help="List candidate TAP calls outside registrations in files that also register tests")
 args = parser.parse_args()
 
 
@@ -477,7 +479,15 @@ if args.check_roadmap:
                 f"[Suite mappings](tools/suite-ports.json) link {call_mapped:,} calls to Rust tests.")
     if expected not in " ".join((root / "ROADMAP.md").read_text().split()):
         raise ValueError(f"Update ROADMAP.md from the current suite inventory: {expected}")
-if args.suite_details:
+# A top-level assertion in a file with tests is neither a registration
+# nor a parent-suite call. Do not inflate the mapped leaf or suite totals.
+mixed_files = [file for file in files if file["records"] and file.get("outside_calls")]
+outside = Counter(call["scope"] for file in mixed_files for call in file["outside_calls"])
+if args.module_details:
+    for file in mixed_files:
+        print(json.dumps({"crate": file["crate"], "file": file["file"],
+                          "revision": file["revision"], "calls": file["outside_calls"]}))
+elif args.suite_details:
     for suite in suite_calls:
         print(json.dumps(suite))
 elif args.pending or args.pending_details:
@@ -498,6 +508,8 @@ elif args.pending or args.pending_details:
 elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
                           upstream_inactive=upstream_inactive,
+                          outside_registrations=dict(files=len(mixed_files), module=outside["module"],
+                                                     helper=outside["helper"]),
                           suite_review=dict(suites=len(suite_calls), calls=call_total,
                                             mapped=call_mapped, unmapped=call_total - call_mapped),
                           dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases,
@@ -506,6 +518,8 @@ else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Suite call review: {len(suite_calls)} suites with "
           f"{call_total} candidate calls, {call_mapped} with mappings")
+    print(f"Outside registrations in {len(mixed_files)} mixed files: "
+          f"{outside['module']} module and {outside['helper']} helper call sites")
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
           f"({progress['known_missing']} known cases outstanding in partial sites)")
