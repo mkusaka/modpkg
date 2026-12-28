@@ -248,7 +248,7 @@ fn forbidden_registry_labels_terminal_advice_without_echoing_remote_text() {
             "403 Forbidden",
             json!({"error":"private registry message"}),
         );
-        let mut args = vec!["view", "sample", "--json", "--no-update-notifier"];
+        let mut args = vec!["view", "sample", "--json"];
         if silent {
             args.push("--silent");
         }
@@ -273,6 +273,7 @@ fn forbidden_registry_labels_terminal_advice_without_echoing_remote_text() {
                 .arg(oracle)
                 .args(&args)
                 .current_dir(dir)
+                .env("CI", "true")
                 .env("HOME", dir)
                 .env("USERPROFILE", dir)
                 .env("npm_config_cache", dir.join("cache"))

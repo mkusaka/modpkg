@@ -2025,7 +2025,13 @@ The Nextest matrix separately checks the Rust regressions for nine
 [known behavior differences](tools/port-differences.json). They cover
 seven token cases, HTTP credentials and the Emacs viewer argument. No passing divergence test contributes to the literal count.
 
-The reviewed literal count is 4,721 of 4,730, leaving 9 unmapped.
+The [npm-normalize-package-bin tests](crates/npm-normalize-package-bin/tests/upstream.rs)
+cover 22 registrations in v6.0.0. Each Rust case checks the cleaned
+manifest and repeated normalization. The Node comparison restores RegExp
+and function inputs that JSON cannot represent, using the normalizer
+resolved from the pinned npm-pick-manifest package.
+
+The reviewed literal count is 4,743 of 4,752, leaving 9 unmapped.
 305 dynamic sites have 3,255 reviewed cases tracked separately.
 Of 310 dynamic sites, 5 are unreviewed and 0 are partial with 0 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 0 test inputs
