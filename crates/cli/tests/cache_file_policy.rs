@@ -69,7 +69,19 @@ fn root_permission_still_requires_a_valid_archive() {
     let out = add(root, "root", &["file:local.tgz"]);
     assert!(!out.status.success(), "{out:?}");
     let error = String::from_utf8_lossy(&out.stderr);
-    assert!(error.contains("ETAR"), "{out:?}");
+    // npm 12.2.3 reports the tar parser's public diagnostic, not ETAR.
+    assert!(
+        error
+            .lines()
+            .any(|line| line == "mod error code TAR_BAD_ARCHIVE"),
+        "{out:?}"
+    );
+    assert!(
+        error
+            .lines()
+            .any(|line| line == "mod error TAR_BAD_ARCHIVE: Unrecognized archive format"),
+        "{out:?}"
+    );
     let store = root.join("cache/_cacache");
     assert!(!store.join("index-v5").exists());
     assert!(!store.join("content-v2").exists());
