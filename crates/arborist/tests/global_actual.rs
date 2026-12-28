@@ -30,6 +30,12 @@ fn global_space_with_links() {
         tree.root().unwrap().package,
         json!({"dependencies":{"foo":file,"bar":"*"}})
     );
+    let edge = &tree.root().unwrap().edges_out["foo"];
+    assert_eq!(tree.edge_error(edge), None);
+    let mut other = edge.clone();
+    other.spec = format!("file:{}", root.join("unrelated/target").display());
+    other.raw_spec.clone_from(&other.spec);
+    assert_eq!(tree.edge_error(&other), Some("INVALID"));
 }
 
 #[test]

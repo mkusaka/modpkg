@@ -69,5 +69,7 @@ fn global_link_explains_the_real_target_instead_of_a_registry_range() {
     assert!(out.status.success(), "{out:?}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let expected = format!("file:{}", target.canonicalize().unwrap().display());
-    assert_eq!(report[0]["dependents"][0]["spec"], expected);
+    let edge = &report[0]["dependents"][0];
+    assert_eq!(edge["spec"], expected);
+    assert!(edge.get("error").is_none(), "{report}");
 }

@@ -499,6 +499,7 @@ impl Arborist {
             }
         }
         if global.is_some() {
+            inventory.global_root = Some(std::sync::Arc::new(root.to_path_buf()));
             let mut deps = serde_json::Map::new();
             for (location, node) in inventory.iter() {
                 if location != format!("node_modules/{}", node.name) {

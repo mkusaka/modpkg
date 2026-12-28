@@ -66,6 +66,8 @@ pub struct Inventory {
     pub(crate) nodes: IndexMap<String, Node>,
     indexes: HashMap<&'static str, Values>,
     owner: OnceLock<Arc<PathBuf>>,
+    /// Physical base for synthetic global link specs, independent of graph identity.
+    pub(crate) global_root: Option<Arc<PathBuf>>,
 }
 
 impl Inventory {
@@ -253,6 +255,7 @@ impl Inventory {
     pub(crate) fn empty_sibling(&self) -> Self {
         Self {
             owner: self.owner.clone(),
+            global_root: self.global_root.clone(),
             ..Self::default()
         }
     }

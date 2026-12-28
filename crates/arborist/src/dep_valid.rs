@@ -346,6 +346,17 @@ impl Tree {
             if install_links && !edge.workspace() && !self.is_workspace(target) {
                 return target.target.is_none();
             }
+            // loadActual synthesizes absolute file: edges for global links.
+            // Compare the physical target without authorizing a new directory.
+            if let (true, Some(base), Some(real), Some(spec)) = (
+                edge.from.is_empty(),
+                &self.inventory.global_root,
+                &target.target,
+                edge.spec.strip_prefix("file:"),
+            ) {
+                return target.location.strip_prefix("node_modules/") == Some(edge.name.as_str())
+                    && base.join(real) == Path::new(spec);
+            }
             if self.root().is_some_and(|root| {
                 root.directories.as_ref().is_some_and(|dirs| {
                     dirs.matches(edge, source, target)

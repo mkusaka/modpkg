@@ -2,8 +2,9 @@
 
 Run these from the repository root with Python 3.12+, Node 24, Ohm first on
 `PATH` and the npm 12.2.3 oracle from the README.
-The commands use trusted local binaries and a temporary loopback registry.
-They leave the release build, allocator and CI unchanged.
+The local commands use trusted binaries and temporary loopback registries.
+Hosted project preparation also fetches the pinned repositories and npm
+packages. No experiment changes the published release or default allocator.
 
 ```sh
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
@@ -52,13 +53,34 @@ training and evaluation. This downloads the pinned Git revisions and
 checks both input hashes before an npm ci with scripts disabled seeds
 the dedicated caches. Each timed real-project replay runs offline.
 For pre-existing caches, pass `--projects /path/to/inputs` instead.
-Under this directory supply the two
-reviewed files and a dedicated pre-seeded `cache/_cacache` for each
+Supply the two reviewed files and a dedicated pre-seeded `cache/_cacache` for each
 project, in `typicode/lowdb/` and `actions/checkout/` respectively.
 The pinned project harness checks the input digests, npm tree and locks
 with scripts disabled and offline mode enabled. Only lowdb trains the
 compiler. The comparison replays checkout against npm separately for
 each binary, so those medians are not interleaved binary pairs.
+
+## PERF-016 release startup
+
+Run `python3 tools/bench-startup.py target/release/mod` with an unpackaged
+release binary. Each sample starts a separate process with fresh home and
+project directories. The timer includes process startup and capturing the
+two output streams. It excludes fixture preparation. Two unmeasured
+launches precede 31 samples per command. Use `--compare /path/to/other/mod`
+for alternating same-version builds. Every stdout and stderr must match
+the corresponding reference launch byte for byte.
+
+[Linux x86-64 job 161548294932](https://github.com/mkusaka/modpkg/actions/runs/52240395334/job/161548294932)
+on a188659f measured a 23,913,128-byte binary. Median and 95th percentile
+wall times follow. These numbers describe a shared CI runner with warm
+filesystem pages. They do not measure a cold system boot.
+
+| Command | Median ms | p95 ms |
+| --- | ---: | ---: |
+| `--version` | 1.116 | 1.169 |
+| `--help` | 1.130 | 1.182 |
+| `help install` | 1.393 | 1.595 |
+| `install --offline --ignore-scripts --json` | 1.864 | 2.043 |
 
 ## PERF-017 allocator
 
@@ -66,6 +88,22 @@ The allocator command needs a glibc executable and system jemalloc in one
 of the Linux x86_64 or aarch64 locations reported by `doctor`. It checks
 loader mappings before starting. Both runs use the same dynamic loader.
 Only the candidate uses its per-executable `--preload` option.
+
+[Release job 161549334596](https://github.com/mkusaka/modpkg/actions/runs/52240725542/job/161549334596)
+on 0276600b compared the same Linux x86-64 binary with system malloc and
+jemalloc using five trials per condition. Each entry gives the median
+wall time and the median of individual peak RSS samples. All installations
+matched npm 12.2.3, including the hidden lock. The release measurements
+also favor keeping the default allocator.
+
+| Packages | Cache | System ms | jemalloc ms | System KiB | jemalloc KiB |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 12 | Cold | 11.74 | 13.71 | 15,260 | 20,264 |
+| 12 | Offline | 5.94 | 7.57 | 13,728 | 16,948 |
+| 48 | Cold | 32.02 | 34.82 | 16,520 | 21,288 |
+| 48 | Offline | 12.66 | 14.17 | 14,048 | 17,224 |
+
+### Earlier development profile
 
 A shared x86_64 Linux runner used Ohm 1.100.0-dev (LLVM 23.1.5) in the
 unoptimized dev profile. The source was based on `fcedda2` with the
@@ -86,10 +124,45 @@ files per archive and no simulated delay follow.
 | Warm | jemalloc | 169.3 | 20,332 | 0 |
 
 The warm timing difference was small and peak memory increased for both
-workloads. Keep the default. Recheck with release builds, more repetitions,
-multiple project sizes and controlled host load before deciding.
+workloads. Keep the default. The release results above cover two project sizes.
+A production switch would need controlled host load and more repetitions.
 
 ## PERF-018 profile-guided optimization
+
+[Release job 161549334596](https://github.com/mkusaka/modpkg/actions/runs/52240725542/job/161549334596)
+on 0276600b used Rust 1.100.1 and LLVM 23.1.5. Two raw profiles from
+the loopback training workload covered the target crates. The resulting
+binary measured 23,091,896 bytes against 23,823,216 bytes for the
+unmodified release. Five trials on the independent two-registry fixture
+gave the following medians. The binary sizes and median peak RSS values
+fell, but the startup results were mixed. The median `--version` time
+moved from 1.267 to 1.269 ms and the empty offline install from 2.090
+to 2.046 ms.
+
+| Cache | Base ms | PGO ms | Base KiB | PGO KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 47.13 | 44.04 | 16,704 | 12,548 |
+| Offline | 28.04 | 26.15 | 14,600 | 12,572 |
+
+[Separate training and evaluation job 161554008285](https://github.com/mkusaka/modpkg/actions/runs/52242196611/job/161554008285)
+on 4ca33bdd added the 819-entry pinned lowdb project to the unscoped
+training set. The held-out checkout tree matched npm in all 16,734
+entries for both binaries, including the hidden lock. The release
+binary shrank from 23,916,008 to 22,974,952 bytes.
+
+| Evaluation workload | Base ms | PGO ms | Base KiB | PGO KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Scoped fixture, cold | 31.08 | 29.98 | 16,636 | 12,576 |
+| Scoped fixture, offline | 17.44 | 16.84 | 14,352 | 12,512 |
+| actions/checkout, offline | 413.62 | 392.04 | 30,432 | 26,232 |
+
+Each value is the median of five samples. On checkout the npm control
+medians were 1,748.89 and 1,750.68 ms. Each native binary alternated with
+npm in its own block. The native builds did not alternate with each
+other on that project. These results justify further trials on other
+projects and architectures before enabling PGO by default.
+
+### Earlier development profile
 
 Instrument the CLI crate alone for a quick runtime check. Dependencies
 remain unchanged. Use a fresh directory for every training run.
@@ -118,9 +191,8 @@ python3 tools/optimization-bench.py compare "$work/base" "$oracle" "$work/pgo" \
 ```
 
 This comparison changes the payloads and tree size within the same
-synthetic family. A release decision needs separate real training and
-evaluation projects, equivalent release settings and full dependency
-instrumentation. A CLI-only dev build measured 40,724,792 bytes against
+synthetic family. The later release job above used distinct real inputs
+and instrumented target dependencies. A CLI-only dev build measured 40,724,792 bytes against
 40,751,752 for the control. Nine runs passed the parity checks, with
 median cold/warm wall times of 1,800/3,270 ms against 2,743/2,346 ms
 on a busy shared machine. The opposing changes preclude a speed claim.
@@ -134,7 +206,7 @@ It fails if the tools, ELF sections, cold or offline profiles, merged
 data or rewritten binary are missing. No executable is published.
 
 ```sh
-python3 tools/release-bolt.py /usr/lib/llvm-18 "$oracle"
+python3 tools/release-bolt.py /usr/lib/llvm-20 "$oracle"
 ```
 
 The two release builds share dependencies. Only the second CLI link
@@ -143,6 +215,23 @@ against the regular binary and npm before instrumentation. The driver
 trains on 16 unscoped package names and then compares the rewritten
 binary with the unmodified release using the held-out 48-package scoped
 fixture and the fresh-process startup benchmark.
+
+[Linux x86-64 job 161554762793](https://github.com/mkusaka/modpkg/actions/runs/52242432138/job/161554762793)
+on 4df337d2 used Ubuntu BOLT 20.1.2. The stock release measured
+23,933,296 bytes. Keeping relocations grew the input to 41,912,424
+bytes. Two profiles merged to 5,114,694 bytes and produced a
+31,238,896-byte executable. The optimizer warned that it could not
+patch some assembly functions and left them unoptimized.
+
+Five trials of the independent 48-name fixture matched npm. Cold and
+offline medians moved from 34.64 and 17.72 ms to 34.83 and 17.12 ms.
+Median peak RSS fell from 16,804 and 14,404 KiB to 14,444 and 12,112 KiB.
+Across 31 paired launches the median version time moved from 0.927 to
+0.877 ms and empty offline install from 1.540 to 1.479 ms. The mixed
+install results, 30.5% larger binary and architecture-specific tooling
+favor keeping the unmodified release.
+
+### Earlier development profile
 
 Prepare and validate an ELF input on Linux using a linker that supports
 retained relocation records.
@@ -178,8 +267,8 @@ On x86_64 Linux, BOLT 19.1.7 produced two training files. The rewritten
 binary measured 48,983,664 bytes. Three parity runs passed, with median
 cold/warm wall times of 131/148 ms against 213/85 ms. This was a separate
 workload from PGO. BOLT reported relocation warnings and skipped some
-assembly functions. Release validation, real workloads and portability
-remain open. Keep the rewritten executable out of release artifacts.
+assembly functions. The Linux release experiment above extends this result.
+Real BOLT workloads and portability remain open. Keep the rewritten executable out of release artifacts.
 
 ## PERF-020 HTTP/3 negotiation
 
@@ -229,9 +318,17 @@ on dda345b completed ten measured pairs with Node 24.24.0, curl 8.14.1
 and Caddy 2.6.2. The 38,646-byte response matched for every transfer.
 Median total time was 4.29 ms for HTTP/2 and 5.43 ms for HTTP/3. There
 was no benefit on this loopback workload to justify changing the default.
-The registry client
-uses ureq and has no HTTP/3 transport. This experiment cannot establish
+The registry client uses ureq and has no HTTP/3 transport. This experiment cannot establish
 install speed, pooled-connection performance or native fallback behavior.
+
+[Job 161550652222](https://github.com/mkusaka/modpkg/actions/runs/52241138229/job/161550652222)
+verified 40 measured responses with curl 8.14.1 and Caddy 2.6.2.
+Ten alternating pairs measured median transfer times of 3.91 ms for
+HTTP/2 and 4.95 ms for HTTP/3. On the separate TCP-only listener the
+medians were 4.27 ms for direct HTTP/2 and 53.79 ms after a confirmed
+UDP probe followed by HTTP/2 fallback. Timing includes the wait for
+the unresponsive UDP endpoint. These curl results provide no reason to
+change the native registry transport.
 
 ## PERF-021 platform I/O
 
