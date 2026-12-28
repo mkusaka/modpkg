@@ -34,6 +34,20 @@ jobs:
         run: python3 tools/bench-startup.py target/release/mod
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
+      - name: Count metadata lookups for eight private files copied to eight aliases
+        run: |
+          set -euo pipefail
+          test_name=extracted::tests::cached_alias_modes_follow_extraction_and_isolate_mutations
+          command=(cargo test --release --locked -p modpkg-pacote --lib "$test_name" -- --exact)
+          if command -v strace >/dev/null && strace -qq -c -e trace=%file -o /dev/null -- true; then
+            log="$RUNNER_TEMP/alias-metadata.log"
+            strace -qq -f -y -s 1024 -e trace=fstat,statx,newfstatat,stat,lstat -o "$log" -- "${command[@]}"
+            awk '/\/alias-mode-[0-9]/ && !/\/alias-check-target-/ { n++ }
+              END { if (!n) exit 1; print "private_alias_metadata_calls=" n }' "$log"
+          else
+            "${command[@]}"
+            echo "Metadata trace unavailable on this runner"
+          fi
       - name: Measure extraction, verified reads and alias installs on disposable ext4 and XFS images
         shell: bash
         run: |

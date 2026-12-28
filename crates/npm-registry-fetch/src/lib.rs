@@ -485,8 +485,8 @@ fn check_remote_headers(
 
 fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
     if !remote
-        && raw.ends_with("/-/whoami")
-        && let Some(pair) = client_identity::scoped(&checked_url(raw)?, c)
+        && (raw.ends_with("/-/whoami") || c.get("scope").is_some())
+        && let Some(pair) = client_identity::scoped_get(&checked_url(raw)?, c)
     {
         let options = GetOptions::default();
         let extra = ExtraHeaders::Identity(pair);

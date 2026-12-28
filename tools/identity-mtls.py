@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
         context.verify_mode = ssl.CERT_OPTIONAL
     fixture = sys.argv[1] in ("force-basic", "force-token", "always-auth", "scope-auth")
     if fixture:
-        server.mutual = sys.argv[1] == "force-basic"
+        server.mutual = sys.argv[1] in ("force-basic", "scope-auth")
         server.expected = "Basic dXNlcjpwYXNz" if server.mutual else "Bearer cafebad"
         if sys.argv[1] == "always-auth":
             server.expected = "Bearer deadbeef"
@@ -239,6 +239,11 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
             f"registry=https:{scope}\n{scope}:_authToken=c0ffee\n"
             f"{scope}:certfile={root}/other.pem\n{scope}:keyfile={root}/other.key\n"
             f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=5000\n")
+        if sys.argv[1] == "scope-auth":
+            (root / "user.npmrc").write_text(
+                f"{scope}:_authToken=c0ffee\n{scope}:certfile={root}/client.pem\n"
+                f"{scope}:keyfile={root}/client.key\ncafile={root}/ca.pem\n"
+                "fetch-retries=0\nfetch-timeout=5000\n")
         if sys.argv[1] == "always-auth":
             (root / "user.npmrc").write_text(
                 "registry=https://registry.example/here/\nalways-auth=true\n"

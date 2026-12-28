@@ -880,8 +880,9 @@ registry selection is equivalent.
 The forceAuth tests use a loopback HTTPS fixture with a temporary CA and
 check the actual request headers, TLS peer and unchanged config after GET.
 The scope test exercises both forms of the scope name and verifies
-the token on each request. Ordinary metadata GETs still do not carry user
-client certificates. Keep auth.js:406 open for that difference.
+the token and client certificate on each request. Both the selected scope
+and its mapping must come from the user or CLI. The certificate pair must
+come from user configuration. Responses cannot enter the public cache.
 The offline audit snapshots use supplied relationship and repair data.
 Their upstream end-to-end cases remain open.
 
@@ -893,7 +894,7 @@ The [ecc99e5 Linux suite](https://github.com/mkusaka/modpkg/actions/runs/5224113
 passed all nine publish and stage TLS cases and both forceAuth cases.
 Two CLI argument tests failed in that run. Later changes require a rerun.
 
-The reviewed literal count is 4,617 of 4,730, leaving 113 unmapped.
+The reviewed literal count is 4,618 of 4,730, leaving 112 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1211,3 +1212,14 @@ on 4df337d compared the 23,933,296-byte ordinary release executable with
 a 31,238,896-byte optimized binary. Across five scoped 48-name runs,
 cold / warm medians changed from 34.638 / 17.717 ms to 34.832 / 17.122 ms.
 The size increase and mixed timings do not justify a default change.
+
+### Dual-run project checks
+
+[3e844ba on Linux](https://github.com/mkusaka/modpkg/actions/runs/52242975628)
+matched all 50,999 installed entries and both locks per project. Each
+installation passed 128 checkout tests and 27 lowdb tests. Checkout
+also matched 133 project entries after its build, including 20 changes.
+Homebridge passed lint, build and synthetic registration on both installs
+with 12 matching dist files. Husky was disabled. Homebridge install
+scripts were disabled. These three inputs do not establish lifecycle
+parity for the entire corpus.

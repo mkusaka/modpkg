@@ -15,18 +15,41 @@ pub(super) struct Pair<'a> {
 }
 
 pub(super) fn scoped<'a>(url: &Url, cfg: &'a Config) -> Option<Pair<'a>> {
-    if url.scheme() != "https" || !url.path().ends_with("/-/whoami") {
+    if url.scheme() != "https" {
         return None;
     }
-    let registry = cfg.get("registry")?;
-    if super::endpoint(registry, "-/whoami").ok()?.as_str() != url.as_str() {
+    if url.path().ends_with("/-/whoami")
+        && let Some(registry) = cfg.get("registry")
+        && super::endpoint(registry, "-/whoami").ok().as_ref() == Some(url)
+    {
+        return pair(cfg, registry);
+    }
+    None
+}
+
+pub(super) fn scoped_get<'a>(url: &Url, cfg: &'a Config) -> Option<Pair<'a>> {
+    if url.scheme() != "https" || url.path().ends_with("/-/whoami") {
+        return scoped(url, cfg);
+    }
+    // Only a scope and mapping selected by the caller or user can opt in
+    // to mutual TLS. A package name or project npmrc alone cannot do so.
+    let trusted = |key: &str| {
+        matches!(cfg.source(key), Some(Source::User | Source::Cli)) && !cfg.interpolated(key)
+    };
+    let scope = cfg.get("scope")?.trim_start_matches('@');
+    if scope.is_empty() || !trusted("scope") {
+        return None;
+    }
+    let key = format!("@{scope}:registry");
+    let registry = cfg.get(&key)?;
+    if !trusted(&key) || !super::in_registry(registry, url.as_str()) {
         return None;
     }
     pair(cfg, registry)
 }
 
 // Publication is an explicit operation. Never select a client certificate
-// for ordinary package lookups, archives, redirects or implicit registries.
+// through a package name, archive URL, redirect or implicit registry.
 pub(super) fn publication<'a>(url: &Url, cfg: &'a Config, stage: bool) -> Option<Pair<'a>> {
     if cfg.source("registry") != Some(Source::Cli)
         || cfg.interpolated("registry")
@@ -107,6 +130,38 @@ impl Pair<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_trusted_scope_mappings_can_select_a_get_identity() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user.npmrc");
+        let project = tmp.path().join(".npmrc");
+        let base = "https://registry.example/team/";
+        let scope = "//registry.example/team/";
+        let dir = tmp.path().to_string_lossy().replace('\\', "/");
+        let pair = format!("{scope}:certfile={dir}/cert\n{scope}:keyfile={dir}/key\n");
+        let mapping = format!("scope=@test\n@test:registry={base}\n");
+        let load = |settings: &str, local: &str| {
+            fs::write(&user, settings).unwrap();
+            fs::write(&project, local).unwrap();
+            let cli = [("userconfig".into(), user.display().to_string())];
+            Config::load_from(tmp.path(), &Default::default(), &cli.into(), None).unwrap()
+        };
+        let url = crate::endpoint(base, "hello").unwrap();
+        let cfg = load(&format!("{pair}{mapping}"), "");
+        assert!(scoped_get(&url, &cfg).is_some());
+        assert!(scoped(&url, &cfg).is_none());
+        for other in [
+            "https://registry.example/teammate/hello",
+            "https://elsewhere.example/team/hello",
+            "http://registry.example/team/hello",
+            "https://registry.example/team/hello?name=pkg",
+        ] {
+            assert!(scoped_get(&Url::parse(other).unwrap(), &cfg).is_none());
+        }
+        assert!(scoped_get(&url, &load(&pair, &mapping)).is_none());
+        assert!(scoped_get(&url, &load(&mapping, &pair)).is_none());
+    }
 
     // npm-registry-fetch/test/auth.js:465
     #[test]

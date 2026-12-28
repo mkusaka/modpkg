@@ -93,7 +93,9 @@ fn scope_with_or_without_at_uses_same_token() {
         let uri =
             modpkg_npm_registry_fetch::request_url("/hello", Some("pkg"), &config, &[]).unwrap();
         assert_eq!(uri.as_str(), format!("{url}hello"));
-        let response = modpkg_npm_registry_fetch::get_with_config(uri.as_str(), &config).unwrap();
+        let (response, cacheable) =
+            modpkg_npm_registry_fetch::get_with_cacheability(uri.as_str(), &config).unwrap();
+        assert!(!cacheable);
         assert_eq!(response, br#""success""#);
     }
     assert!(fixture.wait().unwrap().success());

@@ -235,6 +235,71 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(unix)]
+    #[test]
+    fn cached_alias_modes_follow_extraction_and_isolate_mutations() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let mut tar = tar::Builder::new(Vec::new());
+        for i in 0..8 {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4);
+            header.set_mode(if i % 2 == 0 { 0o644 } else { 0o755 });
+            header.set_cksum();
+            let name = format!("package/alias-mode-{i}");
+            tar.append_data(&mut header, name, &b"data"[..]).unwrap();
+        }
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        link.set_mode(0o777);
+        tar.append_link(&mut link, "package/link", "alias-mode-0")
+            .unwrap();
+        let raw = tar.into_inner().unwrap();
+        let mut gzip = flate2::read::GzEncoder::new(&raw[..], flate2::Compression::fast());
+        let mut archive = Vec::new();
+        io::copy(&mut gzip, &mut archive).unwrap();
+        let pin = modpkg_ssri::from_data(&archive, "sha512").unwrap();
+        let hint = pin.to_string();
+        let cache = ExtractionCache::default();
+
+        // Keep the reference and all mutable copies under a distinct parent
+        // so a syscall trace can count private source metadata separately.
+        let root = tempfile::Builder::new()
+            .prefix("alias-check-target-")
+            .tempdir()
+            .unwrap();
+        let dir = || tempfile::tempdir_in(root.path()).unwrap();
+        let reference = dir();
+        crate::extract(&archive, reference.path()).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        for _ in 0..8 {
+            let dest = dir();
+            cache.extract(&hint, &archive, dest.path()).unwrap();
+            assert!(dest.path().join("link").symlink_metadata().is_err());
+            for i in 0..8 {
+                let name = format!("alias-mode-{i}");
+                let file = dest.path().join(&name);
+                assert_eq!(mode(&file), mode(&reference.path().join(name)));
+                assert_eq!(fs::read(&file).unwrap(), b"data");
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+                fs::write(&file, b"edited").unwrap();
+            }
+        }
+
+        let collision = dir();
+        let original = reference.path().join("alias-mode-0");
+        for i in 0..8 {
+            let path = collision.path().join(format!("alias-mode-{i}"));
+            symlink(&original, path).unwrap();
+        }
+        let result = cache.extract(&hint, &archive, collision.path());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(original).unwrap(), b"data");
+        let slots = cache.entries.lock().unwrap();
+        assert!(slots[&hint].get().unwrap().is_some());
+    }
+
     #[test]
     fn measure_verified_alias_reuse() {
         use modpkg_cacache::{VerifiedContent, read_verified, remove_content};
