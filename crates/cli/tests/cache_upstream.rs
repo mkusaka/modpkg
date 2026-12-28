@@ -137,7 +137,7 @@ fn completion() {
         );
     }
 }
-fn add(count: usize) {
+fn add(specs: &[&str]) {
     use std::{
         io::{BufRead, BufReader, Write},
         net::{TcpListener, TcpStream},
@@ -145,7 +145,7 @@ fn add(count: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let cache = root.join("cache/_cacache");
-    let packages = &["test-package", "test-package-two"][..count];
+    let packages = &["test-package", "test-package-two"][..specs.len()];
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = server.local_addr().unwrap();
     let registry = format!("http://{addr}/");
@@ -194,7 +194,7 @@ fn add(count: usize) {
         .env("npm_config_offline", "false")
         .env("NO_PROXY", "*")
         .args(["cache", "add", "--registry", &registry, "--fetch-retries=0"])
-        .args(packages)
+        .args(specs)
         .output()
         .unwrap();
     drop(TcpStream::connect(addr).unwrap());
@@ -207,6 +207,23 @@ fn add(count: usize) {
             bytes
         );
     }
+    for spec in specs {
+        if let Some((alias, _)) = spec.split_once("@npm:") {
+            assert!(
+                entry_index::find(&cache, &format!("{HTTP_KEY}{registry}{alias}"))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+    // The server has stopped. Both the manifest and tarball must be reusable.
+    let out = command(root)
+        .args(["cache", "add", "--registry", &registry, "--fetch-retries=0"])
+        .args(specs)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty());
     let out = command(root)
         .args(["cache", "rm", &format!("{HTTP_KEY}{registry}test-package")])
         .output()
@@ -240,12 +257,20 @@ fn cache_60_cache_add_no_arg() {
 
 #[test]
 fn cache_72_cache_add_single_pkg() {
-    add(1);
+    add(&["test-package"]);
 }
 
 #[test]
 fn cache_100_cache_add_multiple_pkgs() {
-    add(2);
+    add(&["test-package", "test-package-two"]);
+}
+
+#[test]
+fn cache_add_aliases_use_target_keys_and_replay_offline() {
+    add(&[
+        "local@npm:test-package@^1",
+        "other@npm:test-package-two@latest",
+    ]);
 }
 
 #[test]

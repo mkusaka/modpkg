@@ -18,7 +18,7 @@ const oracle = (...args) => run(process.execPath, npm, ...args)
 const write = (file, content) => writeFileSync(join(cwd, file), content)
 // Include directories, launchers and the hidden lock. Keep symlink text
 // instead of following it and report the first mismatched path explicitly.
-function installed (root) {
+function treeEntries (root, start) {
   const entries = new Map()
   function visit (path) {
     const full = join(root, path)
@@ -35,7 +35,12 @@ function installed (root) {
       entries.set(path, ['file', mode, stat.size, hash])
     }
   }
-  visit('node_modules')
+  visit(start)
+  return entries
+}
+
+function installed (root) {
+  const entries = treeEntries(root, 'node_modules')
   assert(entries.has(join('node_modules', '.package-lock.json')))
   return entries
 }
@@ -45,7 +50,9 @@ function compareInstalled (stage, actual, expected) {
     assert.deepEqual(actual.get(path), metadata, stage + ': ' + path)
   }
   for (const path of actual.keys()) assert(expected.has(path), stage + ': unexpected ' + path)
-  console.log(stage + ': matched ' + expected.size + ' installed entries including hidden lock')
+  const details = expected.has(join('node_modules', '.package-lock.json'))
+    ? ' installed entries including hidden lock' : ' extracted entries'
+  console.log(stage + ': matched ' + expected.size + details)
 }
 
 const snapshot = () => ['package.json', 'package-lock.json'].map(file => readFileSync(join(cwd, file)))
@@ -201,7 +208,65 @@ async function publicPackumentReplay () {
   }
 }
 
-publicPackumentReplay().catch(error => {
+async function localTarballCache () {
+  const fromNpm = require('node:module').createRequire(npm)
+  const cacache = fromNpm('cacache')
+  const tar = fromNpm('tar')
+  const file = 'abbrev-1.1.1.tgz'
+  const archive = readFileSync(join(__dirname, '../crates/pacote/tests/fixtures', file))
+  const integrity = 'sha512-' + createHash('sha512').update(archive).digest('base64')
+  const key = 'pacote:tarball:file:' + file
+  const dir = mkdtempSync(join(tmpdir(), 'modpkg-local-cache-'))
+  const readback = async native => {
+    const home = join(dir, native ? 'mod' : 'npm')
+    const cwd = join(home, 'app')
+    const cache = join(home, 'cache')
+    const output = join(home, 'unpacked')
+    mkdirSync(cwd, { recursive: true })
+    mkdirSync(output)
+    const env = {
+      PATH: process.env.PATH, HOME: home, USERPROFILE: home,
+      npm_config_cache: cache, npm_config_offline: 'true', npm_config_ignore_scripts: 'true',
+      npm_config_userconfig: join(home, 'user.npmrc'), npm_config_globalconfig: join(home, 'global.npmrc'),
+      npm_config_update_notifier: 'false',
+    }
+    const cli = (useMod, ...args) => execFileSync(useMod ? mod : process.execPath,
+      useMod ? ['cache', ...args] : [npm, 'cache', ...args],
+      { cwd, env, encoding: 'utf8', timeout: 30000 })
+    const source = join(cwd, file)
+    writeFileSync(source, archive)
+    cli(native, 'add', './' + file)
+    rmSync(source)
+
+    // Both CLIs must enumerate the entire cache without access to the input.
+    const listing = cli(false, 'ls')
+    assert.equal(listing, key + '\n')
+    assert.equal(cli(true, 'ls'), listing)
+    const store = join(cache, '_cacache')
+    const entry = await cacache.get(store, key)
+    assert.equal(entry.integrity, integrity)
+    assert.equal(entry.size, archive.length)
+    assert.deepEqual(entry.data, archive)
+    assert.deepEqual(await cacache.get.byDigest(store, integrity), archive)
+    await new Promise((resolve, reject) => {
+      const unpack = tar.x({ cwd: output, strip: 1 })
+      unpack.once('error', reject)
+      unpack.once('close', resolve)
+      unpack.end(entry.data)
+    })
+    assert.equal(JSON.parse(readFileSync(join(output, 'package.json'), 'utf8')).version, '1.1.1')
+    assert(existsSync(join(output, 'abbrev.js')))
+    return treeEntries(output, '.')
+  }
+  try {
+    const reference = await readback(false)
+    compareInstalled('Offline local tarball cache', await readback(true), reference)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+localTarballCache().then(publicPackumentReplay).catch(error => {
   console.error(error)
   process.exitCode = 1
 })

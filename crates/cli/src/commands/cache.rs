@@ -272,11 +272,38 @@ fn list(cfg: &Config, specs: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+fn add_archive(cfg: &Config, spec: &modpkg_npm_package_arg::PackageSpec) -> Result<(), String> {
+    modpkg_pacote::fetcher::Fetcher::get_with_policy(spec, cfg, Some(true))?;
+    let saved = spec.save_spec.as_deref().ok_or("EINVALIDFILE")?;
+    let cache = cfg.cache();
+    // FileFetcher validates the archive and writes the content-v2 object.
+    // Only publish its npm index-v5 key after that succeeds.
+    let file =
+        modpkg_pacote::file::FileFetcher::open(Path::new("."), &spec.raw_spec, &cache, false)?;
+    entry_index::insert(
+        &cache,
+        &format!("pacote:tarball:{saved}"),
+        Some(&file.integrity().to_string()),
+        entry_index::EntryOptions {
+            size: Some(file.tarball().len() as u64),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn add(cfg: &Config, specs: &[String]) -> Result<(), String> {
     for raw in specs {
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+        // Like pacote, use the alias target for registry selection and cache keys.
+        let arg = arg.sub_spec.as_deref().unwrap_or(&arg);
+        if arg.kind == Kind::File {
+            add_archive(cfg, arg)?;
+            continue;
+        }
         if !matches!(arg.kind, Kind::Version | Kind::Range | Kind::Tag) {
-            return Err("ENOTSUP: cache add requires a registry package".into());
+            return Err("ENOTSUP: cache add requires a registry package or local tarball".into());
         }
         let name = arg.name.as_deref().ok_or("missing package name")?;
         let escaped = arg.escaped_name.as_deref().ok_or("invalid package name")?;
