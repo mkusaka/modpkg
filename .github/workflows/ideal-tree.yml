@@ -6,6 +6,7 @@ on:
       - '.github/workflows/ideal-tree.yml'
       - 'tools/ideal-tap-fixtures.cjs'
       - 'crates/arborist/examples/ideal_tap_full.rs'
+      - 'crates/arborist/examples/inventory-alloc.rs'
       - 'crates/arborist/src/**'
       - 'crates/arborist/tests/ideal_tap.rs'
       - 'crates/arborist/tests/fixtures/ideal-nyc.json'
@@ -37,6 +38,8 @@ jobs:
           node tools/ideal-tap-fixtures.cjs "$reference" --project-nyc > "$RUNNER_TEMP/ideal-nyc.json"
           cmp crates/arborist/tests/fixtures/ideal-nyc.json "$RUNNER_TEMP/ideal-nyc.json"
           node tools/ideal-tap-fixtures.cjs "$reference" --full-nyc > "$RUNNER_TEMP/ideal-nyc-full.json"
+      - name: Count allocations for Arborist indexes and virtual lock loading
+        run: cargo run --locked -p modpkg-arborist --example inventory-alloc
       - name: Compare the complete 371-node collision snapshot
         run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-tap-full.json"
       - name: Run the mapped Rust test with both projected and full fixtures
