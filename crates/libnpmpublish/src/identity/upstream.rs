@@ -93,7 +93,12 @@ fn config(root: &Path, explicit: bool) -> Config {
     Config::load_from(root, &Default::default(), &cli, None).unwrap()
 }
 
-fn infer(source: &impl PublishSource, config: &Config, name: &str, has_file: bool) -> (Config, bool) {
+fn infer(
+    source: &impl PublishSource,
+    config: &Config,
+    name: &str,
+    has_file: bool,
+) -> (Config, bool) {
     let publisher = source.publisher(REGISTRY, name, config).unwrap();
     let (active, inferred) = exchange_options(
         REGISTRY,
@@ -204,12 +209,15 @@ fn assert_attachment(active: &Config, mut archive: Archive, bundle: &Value) {
         None,
         |url, payload, stage| {
             assert!(!stage);
-            let auth = modpkg_npm_registry_fetch::get_auth(url.as_str(), active).unwrap().unwrap();
+            let auth = modpkg_npm_registry_fetch::get_auth(url.as_str(), active)
+                .unwrap()
+                .unwrap();
             assert!(auth == format!("Bearer {}", active.get(KEY).unwrap()).as_str());
             posted = Some(serde_json::from_slice::<Value>(payload).unwrap());
             Ok(b"{}".to_vec())
         },
-    ).unwrap();
+    )
+    .unwrap();
     let doc = posted.unwrap();
     let data = doc["_attachments"]["@npmcli/test-package-1.0.0.sigstore"]["data"]
         .as_str()

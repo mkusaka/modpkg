@@ -37,23 +37,13 @@ fn snapshot(tree: &Tree, from: &str, name: &str, label: &str) {
         assert!(node.edges_in.contains(&(edge.from.clone(), edge.name.clone())));
         endpoint(tree, node)
     });
-    let actual = json!({
-        "dev":edge.dev(),
-        "error":error,
-        "from":endpoint(tree, source),
-        "invalid":error==Some("INVALID"),
-        "missing":edge.missing(),
-        "name":edge.name,
-        "optional":edge.optional(),
-        "peer":edge.peer(),
-        "peerConflicted":printed["peerConflicted"]==true,
-        "peerLocal":error==Some("PEER LOCAL"),
-        "spec":edge.spec,
-        "to":target,
-        "type":edge.kind.as_str(),
-        "valid":tree.edge_valid(edge),
-        "workspace":edge.workspace()
-    });
+    let mut actual = tree.edge_state(edge, printed["peerConflicted"] == true);
+    assert_eq!(actual["valid"], tree.edge_valid(edge));
+    assert_eq!(actual["missing"], edge.missing());
+    assert_eq!(actual["from"], from);
+    assert_eq!(actual["to"], json!(edge.to));
+    actual["from"] = endpoint(tree, source);
+    actual["to"] = json!(target);
     let expected: Value = serde_json::from_str(include_str!("fixtures/edge-getters.json")).unwrap();
     assert_eq!(actual, expected[label], "{label}");
 }
@@ -147,4 +137,30 @@ fn unrelated_override_does_not_change_range() {
     let target = tree.inventory.get("node_modules/c").unwrap();
     assert!(target.has_overrides());
     assert!(tree.satisfied_by(edge, target));
+}
+
+// edge.js:573,615. Reindexing the replacement must drop the old reverse
+// reference. Retaining a snapshot of the old request cannot revive it.
+#[test]
+fn superseded_requests_are_detached() {
+    let snapshots: Value = serde_json::from_str(include_str!("fixtures/edge-getters.json")).unwrap();
+    for (owner, name, old, replacement, label) in [
+        (A, "b", json!({"peerDependencies":{"b":"1.2.3"}}), json!({"dependencies":{"b":"*"}}), "clobbered edge"),
+        ("", "aa", json!({"dependencies":{"aa":""}}), json!({"devDependencies":{"aa":"*"}}), "clobbered and detached"),
+    ] {
+        let mut packages = json!({"":{"name":"top"},(B):{"version":"1.2.3"}});
+        packages[owner] = old;
+        let mut tree = graph(packages);
+        let request = tree.inventory.get(owner).unwrap().edges_out[name].clone();
+        assert_eq!(tree.edge_state(&request, false)["from"], owner);
+        tree.inventory.add(Node::new(owner, replacement).unwrap());
+        tree.reload_edges().unwrap();
+        assert_eq!(tree.edge_state(&request, false), snapshots[label]);
+        let live = &tree.inventory.get(owner).unwrap().edges_out[name];
+        assert_eq!(tree.edge_state(live, false)["from"], owner);
+        assert_eq!(live.spec, "*");
+        if name == "b" {
+            assert_eq!(tree.inventory.get(B).unwrap().edges_in.len(), 1);
+        }
+    }
 }

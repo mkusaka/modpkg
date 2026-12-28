@@ -1065,3 +1065,6 @@ pub(super) fn warn_peer_overrides(tree: &modpkg_arborist::Tree) {
 #[cfg(test)]
 #[path = "ci/registry_resolved.rs"]
 mod registry_tests;
+
+#[cfg(all(test, any(unix, windows)))]
+mod process_contract;

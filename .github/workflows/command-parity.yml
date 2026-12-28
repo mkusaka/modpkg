@@ -79,7 +79,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Check rollback and retained package identity on partial installs
-        run: cargo test --locked -p modpkg-arborist --lib 'reify::partial'
+        run: cargo test --locked -p modpkg-arborist --lib 'reify::partial' 'reify::scheduler'
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
@@ -107,7 +107,7 @@ jobs:
         run: cargo test --locked -p modpkg-npm-registry-fetch 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
+        run: cargo test --locked -p modpkg-cli --bin mod -- commands::ci::process_contract commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
       - name: Check exec argument preparation
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture

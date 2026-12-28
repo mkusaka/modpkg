@@ -1,6 +1,6 @@
 //! Module assertions spanning Arborist, pacote and the CLI display.
 use modpkg_arborist::{Arborist, Node};
-use modpkg_cli::display::inspect;
+use modpkg_cli::display::{inspect, inspect_named};
 use modpkg_config::Config;
 use modpkg_pacote::registry::PackumentCache;
 use serde_json::json;
@@ -76,5 +76,16 @@ fn inspect_printable_edge() {
     ] {
         let value = edge.printable(&root, Some(""), None, conflict);
         assert_eq!(inspect(Some(&value)), expected);
+        let inspected = inspect_named("ArboristEdge", &value);
+        let normalized = inspected
+            .trim_start_matches("ArboristEdge ")
+            .replace("\n  ", "\n")
+            .replace("\n}", " }");
+        let snapshot = if conflict {
+            "{\nname: 'b',\nspec: '1.2.3',\ntype: 'prod',\nfrom: '',\nto: '/node_modules/b',\npeerConflicted: true }"
+        } else {
+            "{\nname: 'b',\nspec: '1.2.3',\ntype: 'prod',\nfrom: '',\nto: '/node_modules/b' }"
+        };
+        assert_eq!(normalized, snapshot);
     }
 }

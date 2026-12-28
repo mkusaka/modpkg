@@ -433,6 +433,40 @@
         "rust": [
           "tests/edge_getters.rs::moving_refreshes_resolution_and_explanation"
         ]
+      },
+      {
+        "calls": [
+          [
+            751,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            758,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "cli:tests/arborist_module.rs::inspect_printable_edge"
+        ]
+      },
+      {
+        "calls": [
+          [
+            573,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            615,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/edge_getters.rs::superseded_requests_are_detached"
+        ]
       }
     ]
   },
@@ -585,6 +619,25 @@
         ],
         "rust": [
           "tests/detached_node.rs::name_from_path_or_realpath"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/signal-handling.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            4,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "cli:src/commands/ci/process_contract.rs::uses_real_process_by_default"
         ]
       }
     ]

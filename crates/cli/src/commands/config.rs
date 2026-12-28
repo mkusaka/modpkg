@@ -97,8 +97,9 @@ fn read_flag(
     };
     let mut key = flag;
     let mut negated = false;
-    while let Some(rest) = key.strip_prefix("no-") {
-        key = rest;
+    // nopt is case-insensitive only for the negation prefixes.
+    while key.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("no-")) {
+        key = &key[3..];
         negated = !negated;
     }
     if matches!(
@@ -130,6 +131,18 @@ fn read_flag(
             _ => false,
         };
         if mixed {
+            // Browser is [null, Boolean, String]. nopt consumes a string
+            // operand, then the first matching validator coerces it.
+            let value = if key == "browser" {
+                match value.trim() {
+                    "null" => "null",
+                    "" | "false" => "false",
+                    s if s.parse::<f64>() == Ok(0.0) => "false",
+                    _ => "true",
+                }
+            } else {
+                value
+            };
             cli.insert(key.into(), value.into());
             if inline.is_none() {
                 iter.next();
@@ -651,6 +664,44 @@ mod option_tests {
     use super::*;
 
     #[test]
+    fn config_abbreviations_follow_nopt() {
+        use std::collections::BTreeSet;
+
+        let aliases: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
+                .unwrap();
+        let expected: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/config-abbreviations.json"))
+                .unwrap();
+        let names = aliases["shorthands"].as_object().unwrap();
+        let mut prefixes = BTreeSet::new();
+        let options = Config::definition_names().map(str::to_owned);
+        for name in options.chain(names.keys().cloned()) {
+            for len in 1..=name.len() {
+                prefixes.insert(name[..len].to_owned());
+            }
+        }
+        // Each entry lists the prefix lengths for which nopt unambiguously
+        // recommends a full name. Exact aliases and grouped flags take priority.
+        let mut errors = BTreeMap::new();
+        for (name, lengths) in expected.as_object().unwrap() {
+            for len in lengths.as_array().unwrap() {
+                let short = &name[..len.as_u64().unwrap() as usize];
+                let message = format!(
+                    "EUNKNOWNCONFIG: Invalid abbreviated flag \"--{short}\". Did you mean \"--{name}\"?"
+                );
+                assert!(errors.insert(short, message).is_none());
+            }
+        }
+        for prefix in prefixes {
+            let mut arg = format!("--{prefix}");
+            let error = modpkg_config::normalize_cli_flag(&mut arg).err();
+            assert_eq!(error, errors.remove(prefix.as_str()), "{prefix}");
+        }
+        assert!(errors.is_empty());
+    }
+
+    #[test]
     fn config_read_flags_follow_nopt() {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
@@ -663,22 +714,24 @@ mod option_tests {
         assert_eq!(serde_json::json!(actual), fixture["booleans"]);
         for name in names {
             let key = name.as_str().unwrap();
-            for (arg, operand, expected) in [
-                (format!("--{key}"), None, true),
-                (format!("--no-{key}"), None, false),
-                (format!("--{key}"), Some("false"), false),
-                (format!("--no-{key}"), Some("false"), true),
-                (format!("--{key}=true"), None, true),
-                (format!("--no-{key}=true"), None, false),
-                (format!("--no-no-{key}"), None, true),
-            ] {
-                let mut cli = BTreeMap::new();
-                let mut args: Vec<_> = operand.into_iter().map(String::from).collect();
-                args.push("-g".into());
-                let mut it = args.iter().peekable();
-                assert!(read_flag(&arg, &mut it, &mut cli).unwrap(), "{arg}");
-                assert_eq!(cli[key], expected.to_string(), "{arg}");
-                assert_eq!(it.next().unwrap(), "-g");
+            for prefix in ["", "no-", "No-", "no-no-", "NO-no-NO-"] {
+                let flag = format!("--{prefix}{key}");
+                let positive = matches!(prefix, "" | "no-no-");
+                for (arg, operand, expected) in [
+                    (flag.clone(), None, positive),
+                    (flag.clone(), Some("true"), positive),
+                    (flag.clone(), Some("false"), !positive),
+                    (format!("{flag}=true"), None, positive),
+                    (format!("{flag}=false"), None, !positive),
+                ] {
+                    let mut cli = BTreeMap::new();
+                    let mut args: Vec<_> = operand.into_iter().map(String::from).collect();
+                    args.push("-g".into());
+                    let mut it = args.iter().peekable();
+                    assert!(read_flag(&arg, &mut it, &mut cli).unwrap(), "{arg}");
+                    assert_eq!(cli[key], expected.to_string(), "{arg}");
+                    assert_eq!(it.next().unwrap(), "-g");
+                }
             }
         }
         for (alias, expansion) in fixture["shorthands"].as_object().unwrap() {

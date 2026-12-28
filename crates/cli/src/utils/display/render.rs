@@ -9,6 +9,22 @@ pub fn inspect(value: Option<&Value>) -> String {
     }
 }
 
+/// Inspect an object with a constructor name, wrapping long property lists
+/// at Node's default break length. The class name contributes to the width.
+pub fn inspect_named(name: &str, value: &Value) -> String {
+    let compact = format!("{name} {}", nested(value, 0));
+    let Some(fields) = value.as_object() else {
+        return compact;
+    };
+    if fields.is_empty() || compact.encode_utf16().count() <= 80 {
+        return compact;
+    }
+    let lines = fields.iter()
+        .map(|(key, v)| format!("  {key}: {}", nested(v, 1)))
+        .collect::<Vec<_>>();
+    format!("{name} {{\n{}\n}}", lines.join(",\n"))
+}
+
 fn nested(value: &Value, depth: usize) -> String {
     match value {
         Value::Array(items) if items.is_empty() => "[]".into(),

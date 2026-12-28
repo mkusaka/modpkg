@@ -2,7 +2,7 @@
 #[path = "display/render.rs"]
 mod render;
 use crate::error_message::terminal;
-pub use render::inspect;
+pub use render::{inspect, inspect_named};
 use serde_json::Value;
 use std::{
     collections::HashSet,

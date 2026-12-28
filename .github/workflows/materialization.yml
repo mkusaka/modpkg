@@ -7,6 +7,8 @@ on:
       - '.github/workflows/materialization.yml'
       - 'tools/bench.py'
       - 'tools/bench-incremental.py'
+      - 'crates/arborist/src/arborist/reify/partial.rs'
+      - 'crates/arborist/src/arborist/reify/scheduler.rs'
       - 'tools/bench-buffering.py'
       - 'tools/bench-startup.py'
       - 'tools/measure-command.py'

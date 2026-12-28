@@ -482,15 +482,19 @@ fn query_uses_leading_options_without_dispatching_their_values() {
 #[test]
 fn query_mixed_booleans_follow_nopt_lookahead() {
     let tmp = tempfile::tempdir().unwrap();
-    for (key, flag, value) in [
-        ("browser", "--browser", "firefox"),
-        ("browser", "--no-browser", "run"),
-        ("browser", "--no-browser", "--which=2"),
-        ("color", "--no-color", "always"),
-        ("expect-results", "--expect-results", "null"),
-        ("yes", "--no-yes", "null"),
+    for (key, flag, value, expected) in [
+        ("browser", "--browser", "firefox", "true"),
+        ("browser", "--no-browser", "run", "true"),
+        ("browser", "--no-browser", "--which=2", "true"),
+        ("browser", "--browser", "0", "false"),
+        ("browser", "--no-browser", "null", "null"),
+        ("color", "--no-color", "always", "always"),
+        ("expect-results", "--expect-results", "null", "null"),
+        ("yes", "--no-yes", "null", "null"),
+        ("engine-strict", "--No-engine-strict", "true", "false"),
+        ("install-links", "--NO-no-NO-install-links", "false", "true"),
     ] {
         let result = ok(tmp.path(), &["get", key, flag, value]);
-        assert_eq!(result.trim(), value, "{flag} {value}");
+        assert_eq!(result.trim(), expected, "{flag} {value}");
     }
 }

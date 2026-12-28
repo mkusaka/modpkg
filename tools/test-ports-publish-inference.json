@@ -1,0 +1,30 @@
+[
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    1570,
+    "default registry success github",
+    "libnpmpublish:src/identity/upstream.rs::github_exchange_infers_signing"
+  ],
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    1592,
+    "default registry success gitlab",
+    "libnpmpublish:src/identity/upstream.rs::gitlab_exchange_infers_signing"
+  ],
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    1631,
+    "setting provenance true in config should enable provenance",
+    "libnpmpublish:src/identity/upstream.rs::explicit_signing_skips_inference"
+  ],
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    1824,
+    "automatic provenance does not leak between workspace publishes",
+    "libnpmpublish:src/identity/upstream.rs::workspace_inference_does_not_leak_to_file_member"
+  ]
+]

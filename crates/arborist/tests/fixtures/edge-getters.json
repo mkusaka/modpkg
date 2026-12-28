@@ -297,5 +297,39 @@
       "edgesOut": [],
       "edgesIn": 1
     }
+  },
+  "clobbered and detached": {
+    "dev": false,
+    "error": "DETACHED",
+    "from": null,
+    "invalid": false,
+    "missing": false,
+    "name": "aa",
+    "optional": false,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "",
+    "to": null,
+    "type": "prod",
+    "valid": false,
+    "workspace": false
+  },
+  "clobbered edge": {
+    "dev": false,
+    "error": "DETACHED",
+    "from": null,
+    "invalid": false,
+    "missing": false,
+    "name": "b",
+    "optional": false,
+    "peer": true,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "1.2.3",
+    "to": null,
+    "type": "peer",
+    "valid": false,
+    "workspace": false
   }
 }

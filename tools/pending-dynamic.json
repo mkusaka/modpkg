@@ -52,18 +52,6 @@
     ]
   },
   {
-    "crate": "cli",
-    "file": "test/lib/commands/publish.js",
-    "line": 1699,
-    "name": "`${name} provenance-file takes precedence over OIDC auto-provenance`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "CLI config provenance-file takes precedence over OIDC auto-provenance",
-      "publishConfig provenance-file takes precedence over OIDC auto-provenance"
-    ]
-  },
-  {
     "crate": "package-json",
     "file": "test/prepare.js",
     "line": 631,

@@ -894,23 +894,43 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        let combinations = 0
         for (const key of booleans) {
-          for (const [args, value] of [
-            [['--' + key], true], [['--no-' + key], false],
-            [['--' + key, 'false'], false], [['--no-' + key, 'false'], true],
-            [['--' + key + '=true'], true], [['--no-' + key + '=true'], false],
-            [['--no-no-' + key], true],
-          ]) {
-            const parsed = nopt(types, shorthands, args, 0)
-            assert.equal(parsed[key], value, key + ': ' + JSON.stringify(args))
-            assert.deepEqual(parsed.argv.remain, [])
+          for (const prefix of ['', 'no-', 'No-', 'no-no-', 'NO-no-NO-']) {
+            const flag = '--' + prefix + key
+            const positive = prefix === '' || prefix === 'no-no-'
+            for (const [args, value] of [
+              [[flag], positive], [[flag, 'true'], positive], [[flag, 'false'], !positive],
+              [[flag + '=true'], positive], [[flag + '=false'], !positive],
+            ]) {
+              const parsed = nopt(types, shorthands, args, 0)
+              assert.equal(parsed[key], value, key + ': ' + JSON.stringify(args))
+              assert.deepEqual(parsed.argv.remain, [])
+              combinations++
+            }
           }
         }
-        console.log(JSON.stringify({booleans, shorthands}))
+        const prefixes = new Set()
+        for (const key of [...Object.keys(types), ...Object.keys(shorthands)]) {
+          for (let i = 1; i <= key.length; i++) prefixes.add(key.slice(0, i))
+        }
+        const abbreviations = {}
+        nopt.abbrevHandler = (short, long) => {
+          assert(long.startsWith(short))
+          ;(abbreviations[long] ??= []).push(short.length)
+        }
+        for (const prefix of [...prefixes].sort()) {
+          nopt(types, shorthands, ['--' + prefix], 0)
+        }
+        console.log(JSON.stringify({booleans, shorthands, abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
                                                 text=True, timeout=20))
+    expected["abbreviations"] = json.loads(fixture.with_name("config-abbreviations.json").read_text())
+    count = actual.pop("count")
+    combinations = actual.pop("combinations")
     assert actual == expected, (actual, expected)
+    print(f"Matched {count} option prefixes against npm's nopt abbreviation handler", flush=True)
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_update_notifier="false", npm_config_registry="http://127.0.0.1:1/")
     for key in ("engine-strict", "strict-peer-deps", "legacy-peer-deps", "install-links",
@@ -937,19 +957,25 @@ def config_switches(root):
             assert proc.returncode == 0, proc
             results.append((proc.stdout, proc.stderr))
         assert results[0] == results[1], (args, results)
-    for key, flag, value in (("browser", "--browser", "firefox"),
-                             ("browser", "--no-browser", "run"),
-                             ("browser", "--no-browser", "--which=2"),
-                             ("color", "--no-color", "always"),
-                             ("expect-results", "--expect-results", "null"),
-                             ("yes", "--no-yes", "null")):
+    for key, flag, value, expected_value in (
+        ("browser", "--browser", "firefox", "true"),
+        ("browser", "--no-browser", "run", "true"),
+        ("browser", "--no-browser", "--which=2", "true"),
+        ("browser", "--browser", "0", "false"),
+        ("browser", "--no-browser", "null", "null"),
+        ("color", "--no-color", "always", "always"),
+        ("expect-results", "--expect-results", "null", "null"),
+        ("yes", "--no-yes", "null", "null"),
+        ("engine-strict", "--No-engine-strict", "true", "false"),
+        ("install-links", "--NO-no-NO-install-links", "false", "true"),
+    ):
         args = ["config", "get", key, flag, value]
         for command in (oracle, [binary]):
             proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                   text=True, capture_output=True)
-            assert (proc.returncode, proc.stdout, proc.stderr) == (0, value + "\n", ""), proc
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, expected_value + "\n", ""), proc
     print(f"Matched {len(actual['shorthands'])} shorthands and "
-          f"{len(actual['booleans']) * 7} nopt boolean combinations", flush=True)
+          f"{combinations} nopt boolean combinations", flush=True)
 
 
 def command_aliases(root):

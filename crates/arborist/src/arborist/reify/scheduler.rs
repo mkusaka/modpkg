@@ -42,6 +42,8 @@ pub(super) struct Scheduler {
 }
 
 impl Scheduler {
+    const JOBS_PER_WORKER: usize = 8;
+
     pub(super) fn new(limit: usize) -> Self {
         let ceiling = limit.clamp(1, 16);
         Self {
@@ -54,8 +56,15 @@ impl Scheduler {
         if self.ceiling == 1 {
             1
         } else {
-            self.ceiling * 8
+            self.ceiling * Self::JOBS_PER_WORKER
         }
+    }
+
+    /// Verification holds a private snapshot per worker. Respect the
+    /// extraction ceiling and limit the resident snapshots to four.
+    #[cfg(target_os = "linux")]
+    pub(super) fn verification(batch_size: usize) -> Self {
+        Self::new((batch_size / Self::JOBS_PER_WORKER).min(4))
     }
 
     fn observe(
@@ -166,6 +175,17 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn verification_never_exceeds_the_extraction_or_snapshot_budget() {
+        for limit in 1..=16 {
+            let batch_size = Scheduler::new(limit).batch_size();
+            let verifier = Scheduler::verification(batch_size);
+            assert_eq!(verifier.workers, limit.min(4));
+            assert_eq!(verifier.ceiling, limit.min(4));
+        }
+    }
 
     fn stage(root: &Path, name: &str) -> PathBuf {
         let path = root.join(name);

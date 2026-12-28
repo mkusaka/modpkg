@@ -997,11 +997,26 @@ Both attachment tests passed in default and sigstore-tuf builds. These use
 an in-memory signing fixture and recording transport. They do not test
 live credential exchange or a public upload.
 
-The reviewed literal count is 4,716 of 4,730, leaving 14 unmapped.
-304 dynamic sites have 3,253 reviewed cases tracked separately.
-Of 310 dynamic sites, 6 are unreviewed and 0 are partial with 0 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 2 test
-inputs at one active site, in addition to explicit skips.
+[OIDC policy checks at ecbee7bc](https://github.com/mkusaka/modpkg/actions/runs/52260214941/job/161611962870)
+passed the six identity tests using synthetic issuers, a recording
+transport and a separate package per workspace decision. The file cases
+check the exchanged credential and exact supplied bundle on the serialized
+upload. The executable still requires an explicit trust policy and HTTPS
+destination for signing. The job subsequently failed Clippy on the
+Arborist verifier callback type.
+
+[Incremental writes on f96dae53](https://github.com/mkusaka/modpkg/actions/runs/52259812082/job/161610623500)
+preserved all 48 stable files on both ext4 and XFS in the one-dev-package
+benchmark. Omit / restore block outputs fell from 3,280 / 3,416 to
+16 / 152. npm recorded 40 / 176. The reuse path is limited to verified
+flat Linux installs without lifecycle scripts.
+
+The reviewed literal count is 4,720 of 4,730, leaving 10 unmapped.
+305 dynamic sites have 3,255 reviewed cases tracked separately.
+Of 310 dynamic sites, 5 are unreviewed and 0 are partial with 0 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) now lists
+only explicit skips. This describes the detected registrations, not a
+proof that all dynamically generated tests were discovered.
 [The f8652b6 Arborist job](https://github.com/mkusaka/modpkg/actions/runs/52239440044/job/161545303432)
 passed the five release-window cases and seven scheduler tests. The
 workspace report tests use synthetic inputs. The public-repository

@@ -1,6 +1,6 @@
 //! Single dev-dependency transitions in a flat registry tree. Every retained
 //! payload must match a private SRI-verified snapshot before skipping extraction.
-use super::{Arborist, Error, Flags, IndexSet, Node, Tree, VerifiedContent, check_supported, io_error, read_manifest, valid_part};
+use super::{Arborist, Error, Flags, IndexSet, Node, Tree, check_supported, io_error, read_manifest, valid_part};
 use indexmap::IndexMap;
 use rustix::fs::{Mode, OFlags, RenameFlags, open, renameat_with};
 use serde_json::Value;
@@ -14,6 +14,19 @@ struct Stamp(u64, u64, i64, i64);
 fn stamp(path: &Path) -> Option<Stamp> {
     let meta = path.symlink_metadata().ok()?;
     Some(Stamp(meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+}
+
+fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>) -> Option<()> {
+    let mut content = verify(node)?;
+    let pin = modpkg_ssri::Integrity::parse(node.package["integrity"].as_str()?).ok()?;
+    content.check_pin(&pin).ok()?;
+    if !modpkg_pacote::extracted::matches_install(content, path).ok()? {
+        return None;
+    }
+    let pkg = read_manifest(path).ok()?;
+    check_supported(&pkg).ok()?;
+    (plain(&pkg) && pkg["name"] == node.name && pkg["version"] == node.package["version"])
+        .then_some(())
 }
 
 fn plain(pkg: &Value) -> bool {
@@ -60,7 +73,8 @@ impl Plan {
         tree: &Tree,
         flags: &IndexMap<&str, Flags>,
         inert: &IndexSet<String>,
-        verify: &dyn Fn(&Node) -> Option<VerifiedContent>,
+        verify: &super::VerifyContent<'_>,
+        batch_size: usize,
     ) -> Option<Self> {
         let root = &tree.root()?.package;
         if arb.frozen_locations.is_some() || arb.patch_policy.is_some() || arb.global_install
@@ -121,7 +135,7 @@ impl Plan {
         if old != tree.hidden_lockfile_for(flags, &previous).ok()? {
             return None;
         }
-        for (node, path) in retained {
+        for (_, path) in &retained {
             // Decline nested packages, unmanaged directories and linked files.
             for item in path.read_dir().ok()? {
                 let file = item.ok()?.path();
@@ -130,15 +144,17 @@ impl Plan {
                 }
                 stamps.insert(file.clone(), stamp(&file)?);
             }
-            let mut content = verify(node)?;
-            let pin = modpkg_ssri::Integrity::parse(node.package["integrity"].as_str()?).ok()?;
-            content.check_pin(&pin).ok()?;
-            if !modpkg_pacote::extracted::matches_install(content, &path).ok()? {
-                return None;
-            }
-            let pkg = read_manifest(&path).ok()?;
-            check_supported(&pkg).ok()?;
-            if !plain(&pkg) || pkg["name"] != node.name || pkg["version"] != node.package["version"] {
+        }
+        // Keep matching read-only and drain every worker before publication
+        // or the ordinary staging path. An unverifiable file requires a
+        // fresh extraction, just like an unavailable registry snapshot.
+        let mut scheduler = super::scheduler::Scheduler::verification(batch_size);
+        for batch in retained.chunks(batch_size) {
+            let checked = scheduler.run(batch, &|node, path| {
+                verified_payload(node, path, verify)
+                    .ok_or_else(|| Error::new("ESTALE", &node.location))
+            });
+            if checked.iter().any(Result::is_err) {
                 return None;
             }
         }

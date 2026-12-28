@@ -200,6 +200,37 @@ impl Edge {
 }
 
 impl crate::Tree {
+    /// Inspect a request captured before a graph edit. Match the declaration
+    /// by owner, name, kind and raw spec, but resolve its target and overrides
+    /// from the live inventory. Replaced requests lose both endpoints.
+    pub fn edge_state(&self, request: &Edge, peer_conflicted: bool) -> serde_json::Value {
+        let current = self.inventory.get(&request.from)
+            .and_then(|owner| owner.edges_out.get(&request.name))
+            .filter(|edge| edge.kind == request.kind && edge.raw_spec == request.raw_spec);
+        let edge = current.unwrap_or(request);
+        let error = match current {
+            Some(edge) => self.edge_error(edge),
+            None => Some("DETACHED"),
+        };
+        serde_json::json!({
+            "dev":edge.dev(),
+            "error":error,
+            "from":current.map(|e| &e.from),
+            "invalid":error == Some("INVALID"),
+            "missing":error == Some("MISSING"),
+            "name":edge.name,
+            "optional":edge.optional(),
+            "peer":edge.peer(),
+            "peerConflicted":peer_conflicted,
+            "peerLocal":error == Some("PEER LOCAL"),
+            "spec":edge.spec,
+            "to":current.and_then(|e| e.to.as_ref()),
+            "type":edge.kind.as_str(),
+            "valid":error.is_none(),
+            "workspace":edge.workspace()
+        })
+    }
+
     pub fn edge_error(&self, edge: &Edge) -> Option<&'static str> {
         let Some(source) = self.inventory.get(&edge.from) else {
             return Some("DETACHED");

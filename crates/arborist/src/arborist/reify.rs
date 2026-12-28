@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+type VerifyContent<'a> = dyn Fn(&Node) -> Option<VerifiedContent> + Sync + 'a;
+
 fn io_error(error: io::Error) -> Error {
     Error::new("EIO", error.to_string())
 }
@@ -1031,7 +1033,7 @@ impl Arborist {
         options: ReifyOptions,
         limit: usize,
         extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
-        verified: impl Fn(&Node) -> Option<VerifiedContent>,
+        verified: impl Fn(&Node) -> Option<VerifiedContent> + Sync,
         mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
         let mode = if ideal.is_some() {
@@ -1158,7 +1160,7 @@ impl Arborist {
         options: ReifyOptions,
         mode: InstallMode,
         limit: usize,
-        _verified: Option<&dyn Fn(&Node) -> Option<VerifiedContent>>,
+        _verified: Option<&VerifyContent<'_>>,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
         use crate::signal_handling::ReifyStep;
@@ -1368,7 +1370,7 @@ impl Arborist {
                     && workspaces.is_empty()
                     && !creating_manifest()
             })
-            .and_then(|verify| partial::Plan::prepare(self, &tree, &flags, &inert, verify));
+            .and_then(|verify| partial::Plan::prepare(self, &tree, &flags, &inert, verify, limit));
         let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
         let unpack = crate::timing::start("reify:unpack");

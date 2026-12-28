@@ -10260,5 +10260,28 @@
         "rust": "tests/npm_shim.rs::bundled_npx"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/publish.js",
+    "line": 1699,
+    "expression": "`${name} provenance-file takes precedence over OIDC auto-provenance`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "CLI config provenance-file takes precedence over OIDC auto-provenance",
+        "rust": "libnpmpublish:src/identity/upstream.rs::cli_file_precedes_inference",
+        "also": [
+          "libnpmpublish:src/identity/upstream.rs::manifest_cannot_read_provenance_outside_the_package"
+        ]
+      },
+      {
+        "name": "publishConfig provenance-file takes precedence over OIDC auto-provenance",
+        "rust": "libnpmpublish:src/identity/upstream.rs::manifest_file_precedes_inference",
+        "also": [
+          "libnpmpublish:src/identity/upstream.rs::manifest_cannot_read_provenance_outside_the_package"
+        ]
+      }
+    ]
   }
 ]
