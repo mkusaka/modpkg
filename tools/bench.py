@@ -2,11 +2,13 @@
 import argparse
 import contextlib
 import base64
+import gzip
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import platform
 import runpy
 import shutil
 import ssl
@@ -25,7 +27,9 @@ snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snap
 
 def archive(name):
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+    # A wall-clock gzip timestamp would change integrity across benchmark runs.
+    with (gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0, compresslevel=9) as compressed,
+          tarfile.open(fileobj=compressed, mode="w") as tar):
         for filename, data in [
             ("package.json", json.dumps({"name": name, "version": "1.0.0"}).encode()),
             ("index.js", b"module.exports = 42\n"),
@@ -243,7 +247,11 @@ targets = {fixture(i): fixture(i % unique) for i in range(args.count)}
 routes = {f"/{fixture(i)}.tgz": i % args.origins for i in range(unique)}
 deps = {name: "1.0.0" if name == target else f"npm:{target}@1.0.0"
         for name, target in targets.items()}
-payload = {f"/{name}.tgz": archive(name) for name in set(targets.values())}
+payload = {f"/{name}.tgz": archive(name) for name in sorted(set(targets.values()))}
+# Exclude ephemeral registry ports from the archive corpus identifier.
+corpus = hashlib.sha256()
+for body in payload.values():
+    corpus.update(hashlib.sha256(body).digest())
 expected = {}
 with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
     tls = loopback_tls(Path(tmp)) if args.tls else None
@@ -321,7 +329,9 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 raise RuntimeError(f"{label} more than {bound} concurrent requests: {peaks}")
         if native and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
-        print(json.dumps(dict(platform=sys.platform, cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
+        print(json.dumps(dict(platform=sys.platform, machine=platform.machine(),
+                              logical_cpus=os.cpu_count(), python=platform.python_version(),
+                              archive_corpus_sha256=corpus.hexdigest(), cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               tls=args.tls, origins=args.origins, requests_per_origin=gets,
                               connections_per_origin=sockets,
                               archive_bytes=sum(map(len, payload.values())),

@@ -74,7 +74,12 @@ fn pages(root: &Path) -> Vec<Page> {
             let Ok(filename) = file.file_name().into_string() else {
                 continue;
             };
-            let stem = filename.strip_suffix(".gz").unwrap_or(&filename);
+            // npm/cli 7acc3775 lib/commands/help.js accepts a suffix after
+            // the section. Limit installed manuals to known compression formats.
+            let stem = match filename.rsplit_once('.') {
+                Some((stem, "gz" | "bz2" | "xz" | "zst" | "lzma" | "Z")) => stem,
+                _ => filename.as_str(),
+            };
             let Some((title, number)) = stem.rsplit_once('.') else {
                 continue;
             };
@@ -93,13 +98,21 @@ fn pages(root: &Path) -> Vec<Page> {
             });
         }
     }
-    result.sort_by(|a, b| (a.section, &a.name).cmp(&(b.section, &b.name)));
+    result.sort_by(|a, b| {
+        let order = (a.section, &a.name).cmp(&(b.section, &b.name));
+        order.then_with(|| a.path.cmp(&b.path))
+    });
     result
 }
 
 fn topics(pages: &[Page]) -> Vec<String> {
     let mut topics = vec!["help".to_owned()];
     for page in pages {
+        // Completion uses *.[0-9] even though lookup accepts compressed pages.
+        let ext = page.path.extension().and_then(|ext| ext.to_str());
+        if !ext.is_some_and(|s| matches!(s.as_bytes(), [b'0'..=b'9'])) {
+            continue;
+        }
         if !topics.iter().any(|s| s == page.topic()) {
             topics.push(page.topic().to_owned());
         }
@@ -419,6 +432,32 @@ mod tests {
                 .path
                 .ends_with("npm-install.1")
         );
+    }
+    // Extend npm/cli 7acc3775 test/lib/commands/help.js section and
+    // completion fixtures to cover compressed files and duplicate formats.
+    #[test]
+    fn compressed_manual_lookup_and_completion() {
+        let d = fixture(&[
+            (1, "npm-install.1.xz"),
+            (5, "install.5"),
+            (5, "package-json.5.bz2"),
+            (7, "config.7.gz"),
+            (7, "config.7"),
+            (7, "disputes.7.zst"),
+        ]);
+        let list = pages(d.path());
+        let page = find(&list, None, "install").unwrap();
+        assert!(page.path.ends_with("npm-install.1.xz"));
+        let html = page.html(d.path()).unwrap();
+        assert!(html.ends_with("commands/npm-install.html"));
+        for (topic, file) in [
+            ("package.json", "package-json.5.bz2"),
+            ("config", "config.7"),
+            ("disputes", "disputes.7.zst"),
+        ] {
+            assert!(find(&list, None, topic).unwrap().path.ends_with(file));
+        }
+        assert_eq!(topics(&list), ["help", "install", "config"]);
     }
     #[test]
     fn strange_extensions() {

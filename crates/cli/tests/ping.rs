@@ -7,6 +7,10 @@ use std::{
 };
 
 fn ping(body: &str, json_mode: bool) {
+    ping_with_args(body, json_mode, &[]);
+}
+
+fn ping_with_args(body: &str, json_mode: bool, args: &[&str]) {
     let tmp = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let reg = format!("http://{}/", listener.local_addr().unwrap());
@@ -34,7 +38,9 @@ fn ping(body: &str, json_mode: bool) {
     cmd.current_dir(tmp.path())
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
-        .args(["ping", "--registry", &reg, "--fetch-retries=0"]);
+        .arg("ping")
+        .args(args)
+        .args(["--registry", &reg, "--fetch-retries=0"]);
     if json_mode {
         cmd.arg("--json");
     }
@@ -90,6 +96,13 @@ fn valid_json() {
 #[test]
 fn invalid_json() {
     ping("{not: real\"json]", true);
+}
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a lib/commands/ping.js
+// Extend the valid JSON fixture to cover positional arguments before options.
+#[test]
+fn ignores_operands_and_still_uses_the_configured_registry() {
+    ping_with_args("{}", true, &["ignored"]);
 }
 
 #[test]

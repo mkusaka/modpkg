@@ -4,10 +4,8 @@ use serde_json::{Value, json};
 use std::time::Instant;
 pub fn ping(args: &[String], json: bool) -> Result<(), String> {
     let args = super::workspaces::unscoped_args(args)?;
-    let (cfg, rest) = super::config::parse_options(&args)?;
-    if !rest.is_empty() {
-        return Err("EUSAGE: mod ping".into());
-    }
+    // npm's Ping.exec() reads options but ignores positional arguments.
+    let (cfg, _) = super::config::parse_options(&args)?;
     let reg = cfg.get("registry").ok_or("Invalid registry")?;
     let url = endpoint(reg, "-/ping")?;
     let notices = !matches!(cfg.get("loglevel"), Some("silent" | "error" | "warn"));
