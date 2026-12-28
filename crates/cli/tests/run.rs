@@ -1659,7 +1659,10 @@ console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, 
     );
     let log = String::from_utf8_lossy(&out.stderr);
     assert!(log.contains("mod notice run demo@1.0.0 stop"), "{log}");
-    assert!(log.contains("mod notice run demo@1.0.0 postrestart"), "{log}");
+    assert!(
+        log.contains("mod notice run demo@1.0.0 postrestart"),
+        "{log}"
+    );
     assert!(!log.contains("mod notice run demo@1.0.0 start"), "{log}");
 
     // The child parser cannot undo a hook restriction from the project.

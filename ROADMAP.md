@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Nested restarts on a5e4a29d](https://github.com/mkusaka/modpkg/actions/runs/52392263881/job/162059521846)
+matched npm 12.2.3 on hook order, start-only suppression and forwarding
+arguments after a nested separator. This comparison checks the executable
+used by npm inside the hooks. It does not cover arbitrary nested options.
+
+The Linux Git-dependent corpus shard starts Socket.IO early when using
+multiple workers. All 66 comparisons and 798,322 entries matched in
+[the scheduled run](https://github.com/mkusaka/modpkg/actions/runs/52389394470/job/162055939330)
+and [the earlier run](https://github.com/mkusaka/modpkg/actions/runs/52386628466/job/162042459220).
+The interval from the first ci comparison through the last production
+summary fell from about 459 to 278 seconds. These are individual hosted
+runs with variable network and runner load. Serial order is unchanged.
+
 [Arborist on 04e54572](https://github.com/mkusaka/modpkg/actions/runs/52390592815/job/162053825686)
 passed 105 tests. The added suites cover optional workspace providers,
 the omitted intermediate in a dependency cycle, repeated external
