@@ -414,6 +414,10 @@ pub fn ls(
         .map_or(exit.json, |value| value == "true");
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
+    exit.listing = Some((
+        if force_long { "ll" } else { "ls" },
+        config.color_for_tty(std::io::stderr().is_terminal()),
+    ));
     selection.warn_inspection_config(&config);
     options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;

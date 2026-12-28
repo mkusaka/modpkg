@@ -163,14 +163,14 @@ fn install_tree(
             }
             let (source, bytes) = Arborist::resolve_global_archive(Path::new("."), &arg.raw_spec)
                 .map_err(|e| {
-                    // Arborist wraps this local tar error in EFETCH. Keep the
-                    // same CLI diagnostic as preflight and direct extraction.
-                    if e.code == "EFETCH" && e.message == "ETAR: unrecognized archive" {
-                        e.message
-                    } else {
-                        e.to_string()
-                    }
-                })?;
+                // Arborist wraps this local tar error in EFETCH. Keep the
+                // same CLI diagnostic as preflight and direct extraction.
+                if e.code == "EFETCH" && e.message == "ETAR: unrecognized archive" {
+                    e.message
+                } else {
+                    e.to_string()
+                }
+            })?;
             versionless = source.version.is_none();
             (source.name, "file:source.tgz".to_string(), Some(bytes))
         }
@@ -362,28 +362,26 @@ fn install_tree(
             && ideal.inventory.get(&top).is_some_and(|node| {
                 node.package["man"].is_null() && retained::script_free(&node.package, None)
             });
+        let missing_modules = plain_parent
+            && target
+                .join("node_modules")
+                .symlink_metadata()
+                .is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
         let addition_count = match &refresh {
             Refresh::Named(repairs) if plain_parent => {
-                retained::script_free_additions(&prefix, &actual, &ideal, repairs)
+                retained::script_free_additions(&prefix, &actual, &ideal, repairs, true)
             }
             // With no installed siblings, update-all and a named update
             // have identical missing production requests. A dangling link
             // or an untracked directory must not qualify as absent.
-            Refresh::All
-                if plain_parent
-                    && !options.ignore_scripts
-                    && target
-                        .join("node_modules")
-                        .symlink_metadata()
-                        .is_err_and(|err| err.kind() == io::ErrorKind::NotFound) =>
-            {
+            Refresh::All if missing_modules && !options.ignore_scripts => {
                 actual.inventory.get(&top).and_then(|owner| {
                     let requests = owner
                         .edges_out
                         .keys()
                         .map(|key| (top.clone(), key.clone()))
                         .collect();
-                    retained::script_free_additions(&prefix, &actual, &ideal, &requests)
+                    retained::script_free_additions(&prefix, &actual, &ideal, &requests, true)
                 })
             }
             _ => None,
@@ -397,6 +395,7 @@ fn install_tree(
         // not an empty modules directory. Reuse validated siblings only
         // for a named repair with a missing production request.
         if let Refresh::Named(repairs) = &refresh
+            && !missing_modules
             && (options.ignore_scripts || plain_addition)
             && name != "npm"
             && repairs.iter().any(|(from, key)| {
@@ -685,7 +684,10 @@ fn install_tree(
         if let Some(expected) = addition_count
             && refresh_parent
             && (replacements.len() != expected
-                || (expected > 1 && placement.len() != expected)
+                || (placement.len() != expected
+                    && (expected > 1
+                        || (preserve.is_some()
+                            && replacements.iter().any(|leaf| leaf.name.contains('/')))))
                 || replacements.iter().any(|leaf| leaf.previous.is_some()))
         {
             return Ok((name, false));

@@ -1747,3 +1747,146 @@ fn inspection_invalid_install_strategy_falls_back_to_project_after_repetitions()
         assert_eq!(data.len(), count, "{args:?}");
     }
 }
+
+#[test]
+fn listing_errors_label_each_problem_and_root_parse_detail() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for (manifest, code, count) in [
+        (
+            r#"{"name":"app","version":"1.0.0","dependencies":{"first":"1","second":"2"}}"#,
+            "ELSPROBLEMS",
+            3,
+        ),
+        ("{", "EJSONPARSE", 4),
+    ] {
+        fs::write(root.join("package.json"), manifest).unwrap();
+        for color in [false, true] {
+            let args = [
+                "list",
+                "--json",
+                if color {
+                    "--color=always"
+                } else {
+                    "--no-color"
+                },
+            ];
+            let (stdout, actual) = listing_error(&root, &args);
+            let json: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+            assert_eq!(json["error"]["code"], code);
+            assert_eq!(actual.lines().count(), count);
+            assert_eq!(actual.contains('\x1b'), color);
+            assert_eq!(
+                actual.matches("JSON.parse").count(),
+                if code == "EJSONPARSE" { 3 } else { 0 }
+            );
+        }
+    }
+}
+
+fn listing_error(root: &Path, args: &[&str]) -> (Vec<u8>, String) {
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        args,
+        1,
+        false,
+    );
+    let actual = String::from_utf8(output.stderr).unwrap();
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let reference = invoke(npm, root, args, 1, false);
+        assert_eq!(
+            output.stdout,
+            String::from_utf8(reference.stdout)
+                .unwrap()
+                .replace("npm i --package-lock-only", "mod i --package-lock-only")
+                .as_bytes()
+        );
+        // The paths in npm's final log-file notice are run-specific.
+        let mut expected = String::from_utf8(reference.stderr)
+            .unwrap()
+            .replace("npm error ", "mod error ")
+            .replace("\x1b[1mnpm\x1b[22m", "\x1b[1mmod\x1b[22m")
+            .replace("npm i --package-lock-only", "mod i --package-lock-only");
+        if let Some(last) = expected.trim_end().lines().next_back()
+            && last.contains("A complete log of this run can be found in:")
+        {
+            expected.truncate(expected.trim_end().len() - last.len());
+        }
+        assert_eq!(actual, expected);
+    }
+
+    (output.stdout, actual)
+}
+
+#[test]
+fn missing_lock_and_invalid_operand_diagnostics_follow_listing_aliases() {
+    let tmp = dependency_project();
+    for (alias, title) in [("list", "ls"), ("la", "ll")] {
+        let (stdout, stderr) = listing_error(
+            tmp.path(),
+            &[alias, "--json", "--package-lock-only", "--color=always"],
+        );
+        let json: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        assert_eq!(json["error"]["code"], "ENOLOCK");
+        assert_eq!(
+            stderr.matches(&format!("\x1b[94m{title}\x1b[39m")).count(),
+            3
+        );
+    }
+    let (stdout, stderr) = listing_error(tmp.path(), &["ls", "--color=always", "--", "--all=dev"]);
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("\x1b[94mcode\x1b[39m EINVALIDTAGNAME"));
+}
+
+#[test]
+fn query_orders_numeric_dependencies_per_manifest_group_in_actual_and_virtual_trees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = json!({"name":"app","version":"1.0.0",
+        "dependencies":{"z":"1","11":"1","2":"1","4294967295":"1","012":"1","4294967294":"1","0":"1","a":"1"},
+        "devDependencies":{"dev":"1","1":"1"}
+    });
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let mut packages = json!({"":app});
+    for group in ["dependencies", "devDependencies"] {
+        for name in app[group].as_object().unwrap().keys() {
+            let location = format!("node_modules/{name}");
+            let child = root.join(&location);
+            fs::create_dir_all(&child).unwrap();
+            fs::write(
+                child.join("package.json"),
+                json!({"name":name,"version":"1.0.0"}).to_string(),
+            )
+            .unwrap();
+            packages[&location] = json!({"version":"1.0.0"});
+            if group == "devDependencies" {
+                packages[&location]["dev"] = json!(true);
+            }
+        }
+    }
+    let lock = json!({"name":"app","version":"1.0.0","lockfileVersion":3,"packages":packages});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let expected = [
+        "0",
+        "2",
+        "11",
+        "4294967294",
+        "z",
+        "4294967295",
+        "012",
+        "a",
+        "1",
+        "dev",
+    ]
+    .map(|name| format!("node_modules/{name}"));
+    for args in [
+        &["query", ":root"][..],
+        &["query", ":root", "--package-lock-only"][..],
+    ] {
+        let result: serde_json::Value = serde_json::from_slice(&checked(&root, args, 0)).unwrap();
+        assert_eq!(result[0]["to"], json!(expected));
+    }
+}

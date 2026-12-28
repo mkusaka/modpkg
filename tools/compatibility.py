@@ -2706,6 +2706,8 @@ def config_usage_errors(root):
                  ["diff"], ["diff", "--diff=1.0.0", "--diff=2.0.0"],
                  ["diff", "--diff=a", "--diff=b", "--diff=c"],
                  ["help-search"], ["help-search", "--long", "false"],
+                 ["--long", "false", "help-search"], ["--color", "false", "help-search"],
+                 ["--json", "true", "help-search"],
                  ["help-search", "--offline", "false"], ["help-search", "--sbom-format=spdx"],
                  ["explore"], ["explore", "."]):
         for flags in (["--silent", "--json"], ["--json"], []):
@@ -2740,6 +2742,14 @@ def config_unknown_reads(root):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false")
     for args in (
+        ["config", "get", "loglevel", "--silent=false"],
+        ["config", "get", "loglevel", "--quiet=true"],
+        ["config", "get", "loglevel", "-q=tag"],
+        ["config", "get", "loglevel", "-s=tag"],
+        ["config", "get", "loglevel", "--silent", "--no-silent"],
+        ["config", "get", "silent", "--no-silent"],
+        ["config", "get", "quiet", "--no-quiet=false"],
+        ["get", "loglevel", "--no-silent", "--silent", "--json"],
         ["config", "get", "tag", "--unknown-cli-demo=nonpublic-value"],
         ["config", "get", "unknown-cli-demo", "--unknown-cli-demo=public"],
         ["config", "--unknown-cli-demo=one", "get", "unknown-cli-demo", "--unknown-cli-demo=two"],
@@ -3410,10 +3420,17 @@ def prefix_paths(root, command):
     for name in ("root", "prefix"):
         for args in (("-L", "global", name), (name, "-L=global"), ("-g", "true", name, "--silent"),
                      ("--local", "false", name), ("-g", "false", name), ("-g", name, "--local"),
-                     ("--ws", "false", name), (name, "-g=false")):
+                     ("--ws", "false", name), (name, "-g=false"),
+                     ("--dry-run", "false", name), (name, "--no-dry-run"),
+                     ("--long", "false", name), ("--no-progress", name),
+                     (name, "-p", "--no-update-notifier"), (name, "--unicode=false", "-l")):
             result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
                                     capture_output=True, check=True)
             paths[args] = result.stdout
+    for args in (("--dry-run", "false", "ls", "--json"), ("ls", "--dry-run=true", "--json")):
+        result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
+                                capture_output=True, check=True)
+        paths[args] = json.loads(result.stdout)
     (root / "lib").mkdir(exist_ok=True)
     for args in (("--global", "true", "list"), ("ls", "--global=true"), ("--local", "false", "ls"),
                  ("-L", "global", "ls", "--no-global"), ("--global", "false", "ls"),

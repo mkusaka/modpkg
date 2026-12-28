@@ -519,8 +519,11 @@ fn parse_with_loader(
             if action == Some("get")
                 && let Some((flag, value)) = a.split_once('=')
                 && !value.starts_with('-')
-                && modpkg_cli::npx::completion_boolean(flag)
-                && !modpkg_cli::npx::boolean_operand(flag, value)
+                && (matches!(
+                    modpkg_cli::npx::npm_shorthand(flag.trim_start_matches('-')),
+                    ["--loglevel", _]
+                ) || (modpkg_cli::npx::completion_boolean(flag)
+                    && !modpkg_cli::npx::boolean_operand(flag, value)))
             {
                 let mut empty = args[..0].iter().peekable();
                 if read_flag_ordered(flag, &mut empty, &mut cli, order)? {

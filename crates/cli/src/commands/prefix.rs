@@ -103,6 +103,8 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             "--no-global" | "--local" => Some(("global", false)),
             "-f" | "--force" => Some(("force", true)),
             "--no-force" => Some(("force", false)),
+            "-l" => Some(("long", true)),
+            "-p" => Some(("parseable", true)),
             "--strict-npmrc" => Some(("strict-npmrc", true)),
             "--no-strict-npmrc" => Some(("strict-npmrc", false)),
             "--color" => Some(("color", true)),
@@ -113,7 +115,14 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             "--no-json" => Some(("json", false)),
             "--workspaces" => Some(("workspaces", true)),
             "--no-workspaces" => Some(("workspaces", false)),
-            _ => None,
+            _ => key.strip_prefix("--").and_then(|name| {
+                let (name, negated) = modpkg_cli::npx::npm_negation(name);
+                matches!(
+                    name,
+                    "long" | "parseable" | "unicode" | "progress" | "update-notifier"
+                )
+                .then_some((name, !negated))
+            }),
         };
         if let Some((name, positive)) = switch {
             let color = key == "--color";

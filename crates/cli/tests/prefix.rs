@@ -69,6 +69,14 @@ fn linked_member_and_prefix_override() {
             }
         };
         assert_path(&one, &[cmd], &[], &expected(&root, false));
+        for args in [
+            &["--long", "false", cmd][..],
+            &["--no-progress", cmd],
+            &[cmd, "-p", "--no-update-notifier"],
+            &[cmd, "--unicode=false", "-l"],
+        ] {
+            assert_path(&one, args, &[], &expected(&root, false));
+        }
         assert_path(&one, &[cmd, "--prefix", "./"], &[], &expected(&one, false));
         assert_path(
             &one,

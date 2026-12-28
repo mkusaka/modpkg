@@ -369,3 +369,14 @@ fn help_consumes_options_once_before_falling_back_to_search() {
         invoke(&["help-search", "--", "--offline"], true)
     );
 }
+
+#[test]
+fn leading_help_flags_preserve_the_search_topic() {
+    let expected = invoke(&["help-search", "offline"], true);
+    for flag in ["--long", "--color", "--json", "--offline"] {
+        assert_eq!(
+            invoke(&[flag, "false", "help-search", "offline"], true),
+            expected
+        );
+    }
+}

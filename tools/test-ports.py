@@ -587,6 +587,17 @@ def write_records(records, stream):
         print(json.dumps(record), file=stream)
 
 
+if args.check_roadmap:
+    # Totals alone cannot distinguish a legitimate new difference from a
+    # missing selector. Every pending site must retain review evidence tied
+    # to the exact upstream revision, line and registration kind.
+    for record in pending_records():
+        if not record.get("difference"):
+            raise ValueError(f"Unreviewed registration: {record['crate']} {record['file']}:{record.get('line')}")
+    if call_mapped != call_total or any(outside_mapped[k] != v for k, v in outside.items()):
+        raise ValueError("Unmapped suite, module or helper assertion")
+
+
 if args.reports_dir:
     args.reports_dir.mkdir(parents=True, exist_ok=True)
     for name, records in [("pending", pending_records()), ("module", module_records()), ("suite", suite_calls)]:

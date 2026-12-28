@@ -34,6 +34,21 @@ def results(log):
     return tests
 
 
+def local_shards(logs):
+    """Combine disjoint local runs only after validating every individual run."""
+    combined = defaultdict(set)
+    seen = set()
+    for log in logs:
+        for key, entries in results(log).items():
+            if seen.intersection(entries):
+                raise ValueError("Overlapping Nextest shards")
+            combined[key].update(entries)
+            seen.update(entries)
+    if not seen:
+        raise ValueError("No Nextest shards")
+    return combined
+
+
 def status(tests, crate, selector):
     path, name = selector.split("::", maxsplit=1)
     if path.startswith("../"):
@@ -75,7 +90,7 @@ def report(tests, label, groups):
     missing = set()
     for crate, targets, count in groups:
         total += count
-        observed = True
+        observed = bool(targets)
         for target in targets:
             outcome = status(tests, crate, target)
             if outcome != "passed":
@@ -230,7 +245,13 @@ def main(path, docs=False, output=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "--verify-matrix":
+    if sys.argv[1] == "--local-shards":
+        # Diagnostic only. Local runs must never supply a platform job output.
+        tests = local_shards(Path(path).read_text(encoding="utf-8", errors="replace")
+                             for path in sys.argv[2:])
+        for label, rows in ledgers().items():
+            report(tests, label, rows)
+    elif sys.argv[1] == "--verify-matrix":
         verify_matrix(test_groups(ledgers()), json.loads(os.environ["PORT_RESULTS"]))
     else:
         destination = Path(os.environ["GITHUB_OUTPUT"]) if "--job-output" in sys.argv else None

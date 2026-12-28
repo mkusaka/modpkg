@@ -27,6 +27,12 @@ the summary and all three detail reports from one parse of the pinned
 sources. The files `pending.jsonl`, `module.jsonl` and `suite.jsonl`
 have the same records and ordering as the individual detail commands.
 
+The roadmap check requires a pinned explanation and related Rust regression
+for every outstanding registration, including explicit skips. It rejects
+unmapped parent, module and helper calls even if the summary counts have
+been updated. The diagnostic commands still list new gaps before review.
+Recording a difference gives no parity credit.
+
 ## Reading the counts
 
 Each test declaration is a **source site**. The parser recognizes bare
@@ -117,3 +123,21 @@ a named function inside a Rustdoc `compile_fail` example. The inventory
 checks the function and enclosing fence. The workspace doctest job checks
 the expected compilation failure. Use this for compile-time API boundaries
 that cannot be observed by a runtime test.
+
+## Diagnosing a local run split across binaries
+
+When disk limits require separate Nextest runs, use disjoint binary
+selections from the same checkout on one platform. Save each complete log
+with both output streams and the default per-test status lines. For example,
+after collecting the logs run
+
+```sh
+python3 tools/port-results.py --local-shards libraries.log cli.log arborist-*.log
+```
+
+Each log must have a single successful summary and a complete pass sequence.
+Repeated binary and test name pairs across logs are errors. A filtered test
+contributes only if another shard actually ran it. Missing targets remain
+visible in the report. This command cannot verify revision identity, so
+start a fresh set after changing sources or toolchains. It never supplies
+a platform output for the CI matrix. Check doctests separately.

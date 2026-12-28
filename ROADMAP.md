@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+Local Linux checks covered numeric dependency ordering, linked nodes,
+scoped global updates and listing diagnostics. The development builds
+passed 15 Node and reify-link tests and 14 focused CLI checks. Stable
+workspace Clippy passed with warnings denied after integration.
+The inventory check now rejects unreviewed literal registrations. Removing
+the review for help.js line 156 in a temporary copy reproduced the failure.
+All ten result-parser tests passed, including the local shard mode.
+A complete pinned replay on this revision is still pending.
+
 The [Linux comparison on fb0f1f28](https://github.com/mkusaka/modpkg/actions/runs/52380620074)
 matched 261 installations across 87 projects and 2,880,906 entries,
 including all public locks. There were 256 identical hidden locks and

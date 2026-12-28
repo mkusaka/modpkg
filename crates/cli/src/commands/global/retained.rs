@@ -215,6 +215,16 @@ pub(super) fn script_free_parent(pkg: &Value, path: &Path) -> bool {
         && script_free(pkg, Some(path))
 }
 
+// A scope is part of one package name. It can be added only when
+// the enclosing scope directory is absent (see check_missing).
+fn direct_slot(name: &str, allow_scope: bool) -> bool {
+    !name.contains('/')
+        || (allow_scope
+            && name.starts_with('@')
+            && modpkg_validate_npm_package_name::validate(name).valid_for_new_packages
+            && super::super::link::check(name).is_ok())
+}
+
 /// A named repair with scripts enabled can refresh the parent and add
 /// missing plain branches if every existing sibling stays in its slot.
 /// Return the number of distinct additions, not the number of requests.
@@ -223,6 +233,7 @@ pub(super) fn script_free_additions(
     actual: &Tree,
     ideal: &Tree,
     repairs: &BTreeSet<(String, String)>,
+    allow_scopes: bool,
 ) -> Option<usize> {
     if repairs.is_empty() {
         return None;
@@ -230,7 +241,7 @@ pub(super) fn script_free_additions(
     for (from, key) in repairs {
         let request = actual.inventory.get(from)?.edges_out.get(key)?;
         let added = ideal.inventory.get(&format!("{prefix}{key}"))?;
-        if key.contains('/')
+        if !direct_slot(key, allow_scopes)
             || actual.inventory.get(&added.location).is_some()
             || actual.edge_error(request) != Some("MISSING")
             || !registry_request(ideal, added, from, key)
@@ -244,14 +255,15 @@ pub(super) fn script_free_additions(
         let Some(name) = location.strip_prefix(prefix) else {
             continue;
         };
-        if name.contains('/') || !names.insert(name.to_ascii_lowercase()) {
+        if !direct_slot(name, allow_scopes) || !names.insert(name.to_ascii_lowercase()) {
             return None;
         }
         if let Some(old) = actual.inventory.get(location) {
             // A newer offer need not displace a satisfying sibling in a
             // named repair. The retention plan separately checks the
             // installed version against every request before moving it.
-            if !node.package["bin"].is_null()
+            if name.contains('/')
+                || !node.package["bin"].is_null()
                 || !ordinary_manifest(&old.package)
                 || (old.version != node.version
                     && (!same_incoming(old, node)
@@ -379,7 +391,7 @@ pub(super) fn partial_script_free(
             }
         }
     }
-    let count = script_free_additions(&prefix, actual, ideal, &repairs)?;
+    let count = script_free_additions(&prefix, actual, ideal, &repairs, false)?;
     let (installed, order) = plan(parent, &prefix, actual, ideal)?;
     if count == 0 || order.len() != count || !script_free_files(parent, &installed).ok()? {
         return None;
@@ -795,8 +807,8 @@ struct Owner(String);
 impl Ord for Owner {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.0
-            .contains('/')
-            .cmp(&other.0.contains('/'))
+            .contains("/node_modules/")
+            .cmp(&other.0.contains("/node_modules/"))
             .then_with(|| modpkg_arborist::printable::compare_english(&self.0, &other.0))
             .then_with(|| self.0.cmp(&other.0))
     }
@@ -813,7 +825,15 @@ pub(super) type Placement = BTreeMap<String, usize>;
 // A missing node_modules directory has no retained owners to queue.
 // Order the parent's requests first, then visit newly placed owners.
 pub(super) fn fresh_placement(prefix: &str, actual: &Tree, ideal: &Tree) -> Option<Placement> {
-    placement(prefix, actual, ideal, &Leaves::new(), BTreeSet::new(), 0)
+    placement(
+        prefix,
+        actual,
+        ideal,
+        &Leaves::new(),
+        BTreeSet::new(),
+        0,
+        true,
+    )
 }
 
 fn hoisted_order(prefix: &str, actual: &Tree, ideal: &Tree, leaves: &Leaves) -> Option<Placement> {
@@ -841,7 +861,8 @@ fn hoisted_order(prefix: &str, actual: &Tree, ideal: &Tree, leaves: &Leaves) -> 
     // A missing transitive branch must validate completely. A plan
     // already supported for direct repairs can use the existing physical
     // traversal if the tree has nested placements.
-    placement(prefix, actual, ideal, leaves, pending, 0).or_else(|| (!grouped).then(Placement::new))
+    placement(prefix, actual, ideal, leaves, pending, 0, true)
+        .or_else(|| (!grouped).then(Placement::new))
 }
 
 fn placement(
@@ -851,6 +872,7 @@ fn placement(
     leaves: &Leaves,
     mut pending: BTreeSet<Owner>,
     mut nested_count: usize,
+    allow_scopes: bool,
 ) -> Option<Placement> {
     let mut order = Placement::new();
     // The current parent is one physical level shallower than the
@@ -906,7 +928,7 @@ fn placement(
                 continue;
             }
             let child = ideal.inventory.get(&path)?;
-            if key.contains('/')
+            if !direct_slot(key, allow_scopes)
                 || actual.inventory.get(&path).is_some()
                 || child
                     .edges_in
@@ -1400,7 +1422,7 @@ pub(super) fn plan_conflict(
     if pending.is_empty() && missing == 0 {
         return Some((leaves, Placement::new()));
     }
-    let order = placement(&prefix, actual, ideal, &leaves, pending, count)?;
+    let order = placement(&prefix, actual, ideal, &leaves, pending, count, false)?;
     check_missing(&modules, &leaves, &order)?;
     Some((leaves, order))
 }
@@ -1485,11 +1507,15 @@ fn check_missing(modules: &Path, leaves: &Leaves, order: &Placement) -> Option<(
             }
             continue;
         }
-        // Publication rechecks membership before moving anything.
-        if name.contains('/')
+        // Never inspect a child through an existing scope. Publication
+        // rechecks the entire directory before moving any sibling.
+        let slot = name
+            .split_once('/')
+            .map_or(name.as_str(), |(scope, _)| scope);
+        if !direct_slot(name, order.contains_key(name))
             || super::super::link::check(name).is_err()
             || !modules
-                .join(name)
+                .join(slot)
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
@@ -1730,6 +1756,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn scoped_slots_require_an_absent_scope_and_a_single_valid_name() {
+        assert!(direct_slot("@scope/tool", true));
+        assert!(!direct_slot("@scope/tool", false));
+        for name in [
+            "@scope/../tool",
+            "@scope/tool/node_modules/child",
+            "@scope/.bin",
+            "@scope/node_modules",
+            "tool/child",
+        ] {
+            assert!(!direct_slot(name, true), "{name}");
+        }
+    }
+
+    #[test]
     fn script_free_registry_refresh_rejects_implicit_and_declared_hooks() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path();
@@ -1899,6 +1940,24 @@ mod tests {
             let mut pkg = json!({"name":"util","version":"1.0.0"});
             pkg[field] = json!("file:../util");
             assert!(!ordinary_manifest(&pkg), "{field}");
+        }
+    }
+
+    #[test]
+    fn scoped_additions_never_use_an_untracked_or_linked_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let modules = tmp.path();
+        let leaves = Leaves::new();
+        let order = Placement::from([("@scope/tool".into(), 0)]);
+        assert!(check_missing(modules, &leaves, &order).is_some());
+        let scope = modules.join("@scope");
+        fs::create_dir(&scope).unwrap();
+        assert!(check_missing(modules, &leaves, &order).is_none());
+        #[cfg(unix)]
+        {
+            fs::remove_dir(&scope).unwrap();
+            std::os::unix::fs::symlink("missing", &scope).unwrap();
+            assert!(check_missing(modules, &leaves, &order).is_none());
         }
     }
 

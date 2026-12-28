@@ -4192,6 +4192,87 @@ fn update_all_restores_a_missing_hoist_with_scripts_disabled() {
     );
 }
 
+#[test]
+fn named_update_restores_a_fresh_scoped_leaf_with_scripts_enabled() {
+    grouped_update_with_options(
+        &[],
+        &[("outer", &["@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn update_all_restores_a_fresh_scoped_leaf_with_scripts_enabled() {
+    run_grouped_update(
+        &[],
+        &[("outer", &["@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn named_update_restores_two_missing_children_of_the_same_scope() {
+    grouped_update_with_options(
+        &[],
+        &[("outer", &["@scope/keep", "@scope/tool"])],
+        &["@scope/tool", "@scope/keep"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_orders_a_fresh_scoped_owner_and_its_hoisted_child() {
+    grouped_update_with_options(
+        &[],
+        &[("outer", &["@scope/tool"]), ("@scope/tool", &["keep"])],
+        &["keep", "@scope/tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_adds_a_new_scope_beside_an_edited_sibling() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("outer", &["keep", "@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_adds_a_new_scope_for_an_edited_owners_request() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("keep", &["@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_adds_a_new_scope_for_a_shared_request_once() {
+    grouped_update_with_options(
+        &["keep"],
+        &[
+            ("outer", &["keep", "@scope/tool"]),
+            ("keep", &["@scope/tool"]),
+        ],
+        &["@scope/tool"],
+        &[],
+        true,
+    );
+}
+
 fn run_grouped_update(
     installed: &[&str],
     edges: &[(&str, &[&str])],
@@ -4211,7 +4292,7 @@ fn run_grouped_update(
         if conflict && path == "util" {
             return json!({"name":"util","version":"2.0.0"});
         }
-        let name = path.rsplit('/').next().unwrap();
+        let name = path.rsplit("/node_modules/").next().unwrap();
         let mut pkg = json!({"name":name,"version":"1.0.0"});
         let children = edges
             .iter()
@@ -4260,7 +4341,7 @@ fn run_grouped_update(
         let entries: Vec<_> = additions
             .iter()
             .map(|path| {
-                let name = path.rsplit('/').next().unwrap();
+                let name = path.rsplit("/node_modules/").next().unwrap();
                 let target = nested.join(path.split('/').collect::<PathBuf>());
                 json!({"name":name,"version":"1.0.0","path":target})
             })

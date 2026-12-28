@@ -40,13 +40,25 @@ class PortResults(unittest.TestCase):
             self.assertEqual(module["status"](tests, "cli", selector), "passed")
         self.assertEqual(module["status"](tests, "cli", "src/main.rs::fields"), "ambiguous")
 
+    def test_local_shards_require_disjoint_complete_runs(self):
+        combine = module["local_shards"]
+        extra = LOG.replace("modpkg-cli", "modpkg-config").replace("modpkg-arborist", "modpkg-pack")
+        tests = combine([LOG, extra])
+        self.assertEqual(sum(map(len, tests.values())), 8)
+        self.assertEqual(module["status"](tests, "cli", "src/commands/view.rs::fields"), "passed")
+        for invalid in ([], [LOG, LOG], [extra, LOG.replace("4 passed", "3 passed")],
+                        [LOG, extra.replace("modpkg-config", "modpkg-cli")]):
+            with self.assertRaises(ValueError):
+                combine(invalid)
+
     def test_partial_group_does_not_count(self):
         groups = [
+            ("cli", [], 1),
             ("cli", ["src/commands/view.rs::fields"], 2),
             ("cli", ["src/commands/view.rs::fields", "tests/missing.rs::other"], 3),
         ]
         with redirect_stdout(StringIO()):
-            self.assertEqual(module["report"](self.tests, "calls", groups), (2, 5))
+            self.assertEqual(module["report"](self.tests, "calls", groups), (2, 6))
 
     def test_matrices_require_secondary_tests_and_exclude_pending_cases(self):
         target = "src/commands/view.rs::fields"

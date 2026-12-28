@@ -599,10 +599,14 @@ pub fn checks_cli_options(command: &str) -> bool {
 }
 
 pub(crate) fn unknown_option(arg: &str) -> Option<&str> {
-    let key = arg.strip_prefix("--")?.split('=').next()?;
-    let key = key.trim_start_matches("no-");
+    let flag = arg.strip_prefix("--")?.split('=').next()?;
+    let key = flag.trim_start_matches("no-");
+    // nopt expands exact loglevel aliases before stripping no-. A
+    // negated alias instead sets an unknown boolean of the same name.
+    if key != flag && matches!(modpkg_cli::npx::npm_shorthand(key), ["--loglevel", _]) {
+        return Some(key);
+    }
     if key.is_empty()
-        || matches!(key, "silent" | "quiet")
         || modpkg_config::valid_option(key)
         || !modpkg_cli::npx::npm_shorthand(key).is_empty()
     {
@@ -778,7 +782,14 @@ fn install_preference(flag: &str, local_config: bool) -> bool {
 
 // npm accepts these shared preferences even when the command has no
 // fetch, script or install report to configure. Leave operands untouched.
-fn consume_install_preferences(args: &mut Vec<String>, local_config: bool) {
+fn consume_install_preferences(args: &mut Vec<String>, command: &str) {
+    let irrelevant = |flag: &str| {
+        if matches!(flag, "--dry-run" | "--no-dry-run") {
+            // pkg may edit package.json. Never discard a write guard there.
+            return command != "pkg";
+        }
+        command != "query" && install_preference(flag, matches!(command, "prefix" | "root" | "pkg"))
+    };
     let mut literal = false;
     let mut operand = false;
     let mut boolean = false;
@@ -792,9 +803,9 @@ fn consume_install_preferences(args: &mut Vec<String>, local_config: bool) {
         }
         operand = takes_value(arg) || matches!(arg.as_str(), "--prefix" | "-C");
         if let Some((flag, value)) = arg.split_once('=') {
-            return !install_preference(flag, local_config) || !matches!(value, "true" | "false");
+            return !irrelevant(flag) || !matches!(value, "true" | "false");
         }
-        boolean = install_preference(arg, local_config);
+        boolean = irrelevant(arg);
         !boolean
     });
 }
@@ -1124,7 +1135,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut last_unbound = None;
     let mut leading_color = None;
     let mut selectors_only = true;
-    let mut long_only = true;
     let mut json_only = true;
     let mut registry_only = true;
     while i < args.len() {
@@ -1173,7 +1183,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             continue;
         }
         let a = &mut args[i];
-        if project_boolean(a) || inspection_boolean(a) {
+        if project_boolean(a)
+            || inspection_boolean(a)
+            || matches!(a.as_str(), "-l" | "--progress" | "--no-progress")
+        {
             let nullable = nullable_install_boolean(a);
             i += 1;
             if args
@@ -1182,7 +1195,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
-                long_only &= matches!(flag, "--long" | "--no-long");
                 registry_only &= registry_flag(flag);
                 json_only &= matches!(flag, "--json" | "--no-json");
                 let selector = flag
@@ -1190,7 +1202,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     .or_else(|| flag.strip_prefix("--"));
                 selectors_only &= inspection_boolean(flag)
                     || install_preference(flag, false)
-                    || matches!(selector, Some("production" | "optional" | "dev"));
+                    || matches!(
+                        selector,
+                        Some("production" | "optional" | "dev" | "dry-run")
+                    );
                 i += 1;
             }
             continue;
@@ -1541,7 +1556,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && !inspect
         && !matches!(
             family,
-            Some("search" | "view" | "ping" | "pkg" | "root" | "prefix")
+            Some("search" | "view" | "ping" | "pkg" | "root" | "prefix" | "help" | "help-search")
         )
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
     {
@@ -1565,7 +1580,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = (selectors_only && inspect)
         || (registry_only && matches!(family, Some("ping" | "outdated")));
-    let help = long_only && family == Some("help");
+    let help = matches!(family, Some("help" | "help-search"));
     let config = matches!(family, Some("config" | "get")) || (json_only && family == Some("set"));
     if !usage
         && !help
@@ -1778,9 +1793,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         }
         if matches!(
             command.as_str(),
-            "root" | "prefix" | "pkg" | "ls" | "ll" | "explain"
+            "root" | "prefix" | "pkg" | "ls" | "ll" | "explain" | "query"
         ) {
-            consume_install_preferences(args, local_config);
+            consume_install_preferences(args, &command);
         }
         if matches!(command.as_str(), "view" | "ping" | "search") {
             // These commands resolve --location from layered configuration.
@@ -2798,4 +2813,28 @@ fn registry_fetch_numbers_before_commands_keep_non_reads_and_invalid_values_out(
     ] {
         assert_eq!(parse(&args), args);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dry_run_is_inert_for_read_commands_and_preserved_for_writes_and_literals() {
+    for command in ["prefix", "root", "ls", "ll", "explain", "query"] {
+        let mut args = [
+            "--dry-run",
+            "false",
+            command,
+            "--no-dry-run",
+            "--",
+            "--dry-run=true",
+        ]
+        .map(String::from)
+        .to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(args, [command, "--", "--dry-run=true"]);
+    }
+    let mut edit = ["pkg", "set", "name=edited", "--dry-run"]
+        .map(String::from)
+        .to_vec();
+    normalize(&mut edit).unwrap();
+    assert!(edit.iter().any(|s| s.starts_with("--dry-run")));
 }

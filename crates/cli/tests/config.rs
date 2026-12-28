@@ -1865,3 +1865,25 @@ fn timing_uses_the_same_explicit_boolean_for_dispatch_and_config() {
         assert_eq!(timed, expected);
     }
 }
+
+#[test]
+fn loglevel_aliases_expand_before_nopt_negation_and_value_lookahead() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (flag, expected) in [
+        ("--silent=false", "loglevel=silent\nfalse=undefined\n"),
+        ("--quiet=true", "loglevel=warn\ntrue=undefined\n"),
+        ("-s=tag", "loglevel=silent\ntag=latest\n"),
+        ("-q=tag", "loglevel=warn\ntag=latest\n"),
+    ] {
+        assert_eq!(ok(tmp.path(), &["get", "loglevel", flag]), expected);
+    }
+    assert_eq!(ok(tmp.path(), &["get", "silent", "--no-silent"]), "false\n");
+    assert_eq!(
+        ok(tmp.path(), &["get", "quiet", "--no-quiet=false"]),
+        "true\n"
+    );
+    assert_eq!(
+        ok(tmp.path(), &["get", "loglevel", "--silent", "--no-silent"]),
+        "silent\n"
+    );
+}

@@ -154,3 +154,47 @@ fn override_changes_peer_spec_without_reordering_the_group() {
     tree.reload_edges().unwrap();
     check_override(&tree);
 }
+
+#[test]
+fn object_entries_orders_indices_before_partitioning_peers_and_overriding_edges() {
+    use EdgeType::*;
+    let package = json!({
+        "name":"app", "peerDependencies": {"alpha":"1","11":"1","5":"1","2":"1","3":"1","1":"1"},
+        "peerDependenciesMeta":{"5":{"optional":true},"3":{"optional":true}},
+        "dependencies": {"beta":"2","4294967295":"2","012":"2","4294967294":"2","0":"2","2":"2"},
+        "optionalDependencies":{"z":"3","8":"3","7":"3"},
+        "devDependencies":{"dev":"4","6":"4","4":"4"}
+    });
+    let node = Node::new("", package).unwrap();
+    assert_eq!(
+        node.package["dependencies"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap(),
+        "beta"
+    );
+    assert_eq!(
+        declarations(&node),
+        [
+            ("1", Peer, "1"),
+            ("11", Peer, "1"),
+            ("alpha", Peer, "1"),
+            ("3", PeerOptional, "1"),
+            ("5", PeerOptional, "1"),
+            ("0", Prod, "2"),
+            ("2", Prod, "2"),
+            ("4294967294", Prod, "2"),
+            ("beta", Prod, "2"),
+            ("4294967295", Prod, "2"),
+            ("012", Prod, "2"),
+            ("7", Optional, "3"),
+            ("8", Optional, "3"),
+            ("z", Optional, "3"),
+            ("4", Dev, "4"),
+            ("6", Dev, "4"),
+            ("dev", Dev, "4")
+        ]
+    );
+}

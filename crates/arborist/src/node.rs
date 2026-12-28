@@ -213,7 +213,17 @@ impl Node {
             let Some(deps) = self.package[field].as_object() else {
                 continue;
             };
-            for (name, spec) in deps {
+            // Object.entries sorts canonical array indices before ordinary
+            // properties within each declaration group. Keep the borrowed
+            // iterator for already ordered input and leave the manifest intact.
+            let order = |key: &str| modpkg_run_script::array_index(key).unwrap_or(u32::MAX);
+            let mut entries = deps.iter();
+            let mut sorted = Vec::new();
+            if deps.len() > 1 && !deps.keys().map(|key| order(key)).is_sorted() {
+                sorted.extend(entries.by_ref());
+                sorted.sort_by_key(|(key, _)| order(key));
+            }
+            for (name, spec) in sorted.into_iter().chain(entries) {
                 if matches!(kind, Peer | PeerOptional) {
                     let optional = peer_meta
                         .and_then(|meta| meta.get(name))

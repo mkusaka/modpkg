@@ -64,12 +64,41 @@ pub(crate) fn report_shellout_exit(code: i32) {
     println!("{report:#}");
 }
 
+fn report_listing(command: &str, color: bool, text: &str) -> bool {
+    let prefix = |title| modpkg_cli::display::log_prefix("mod", "error", title, color);
+    let Some((code, body)) = text.split_once(": ") else {
+        if text == "Cannot read properties of undefined (reading 'description')" {
+            eprintln!("{} {text}", prefix(""));
+            return true;
+        }
+        return false;
+    };
+    let (title, summary, detail) = match code {
+        "ENOLOCK" => {
+            let (summary, detail) = error_message::describe(text);
+            (command, summary, detail)
+        }
+        "EJSONPARSE" if body == "Failed to parse root package.json" => {
+            ("JSON.parse", body, error_message::describe(text).1)
+        }
+        "ELSPROBLEMS" | "EINVALIDTAGNAME" | "EINVALIDPACKAGENAME" => ("", body, String::new()),
+        _ => return false,
+    };
+    eprintln!("{} {code}", prefix("code"));
+    let label = prefix(title);
+    for line in summary.lines().chain(detail.lines()) {
+        eprintln!("{label} {line}");
+    }
+    true
+}
+
 #[derive(Default)]
 pub struct ExitHandler {
     pub json: bool,
     pub silent: bool,
     pub versions: bool,
     pub written: bool,
+    pub listing: Option<(&'static str, bool)>,
     diagnostics: diagnostics::Diagnostics,
     pub timers: modpkg_cli::timers::Timers,
     pub update_check: Option<Receiver<Option<Notification>>>,
@@ -269,6 +298,13 @@ impl ExitHandler {
         }
         if !self.silent {
             let text = error_message::terminal(message);
+            // The listing may have written a complete JSON tree already.
+            // Format its diagnostic separately using stderr's color policy.
+            if let Some((command, color)) = self.listing
+                && report_listing(command, color, &text)
+            {
+                return;
+            }
             if let Some((syscall, path, summary)) = error_message::missing_file(&text) {
                 let (_, detail) = error_message::describe(&text);
                 eprintln!("mod error code ENOENT");
