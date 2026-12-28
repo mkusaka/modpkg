@@ -124,12 +124,11 @@ fn run_with(
         fields
     };
     let pkg = match fields {
-        [] if change.is_none() && cfg.get("global") != Some("true") => {
-            PackageJson::load(root)?.content["name"]
-                .as_str()
-                .ok_or(usage)?
-                .to_owned()
-        }
+        [] if change.is_none() && cfg.get("global") != Some("true") => PackageJson::load(root)?
+            .content["name"]
+            .as_str()
+            .ok_or(usage)?
+            .to_owned(),
         [name] if change != Some(false) => name.clone(),
         [name, _] if change.is_some() => name.clone(),
         _ => return Err(usage.into()),

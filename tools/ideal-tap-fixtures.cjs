@@ -1,8 +1,8 @@
-// Partial projections of npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js
+// Fixture projections of npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js
 // :204 and :725 (ISC). Use checkout 7acc37758c66bd6c7fb04d80e21b61c2e886a71a.
 // node tools/ideal-tap-fixtures.cjs /path/to/npm-cli > crates/arborist/tests/fixtures/ideal-tap.json
-// Include shared, multilevel and locked branches. Skip transitive branches
-// with unprojected hoisting competitors, plus tap's bundled ink descendants.
+// Add --full-collision or --full-flow to replay the complete TAP snapshots.
+// Default output keeps a subset of branches for routine offline Rust tests.
 // Do not derive registry candidates from expected placements or vice versa.
 'use strict'
 const fs = require('node:fs')
@@ -28,7 +28,7 @@ function expected (label) {
 // The CI replay resolves requests from the whole mock registry. Build the
 // file index without inspecting the expected graph, even for scoped names.
 // Keep only paths here so Rust can read packuments on demand.
-if (process.argv[3] === '--full-collision') {
+if (['--full-collision', '--full-flow'].includes(process.argv[3])) {
   const registry = Object.create(null)
   const index = dir => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -45,7 +45,13 @@ if (process.argv[3] === '--full-collision') {
     }
   }
   index(path.join(base, 'test/fixtures/registry-mocks/content'))
-  const result = {
+  const result = process.argv[3] === '--full-flow' ? {
+    registry,
+    root: json('tap-and-flow/package.json'),
+    lock: json('tap-and-flow/package-lock.json'),
+    all: expected('update tap and flow > update everything'),
+    ink: expected('update tap and flow > update ink'),
+  } : {
     registry,
     root: json('tap-react15-collision/package.json'),
     snapshot: expected('tap vs react15 > build ideal tree with tap collision'),

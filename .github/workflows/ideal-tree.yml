@@ -30,5 +30,12 @@ jobs:
           node tools/ideal-tap-fixtures.cjs "$reference" > "$RUNNER_TEMP/projection.json"
           cmp crates/arborist/tests/fixtures/ideal-tap.json "$RUNNER_TEMP/projection.json"
           node tools/ideal-tap-fixtures.cjs "$reference" --full-collision > "$RUNNER_TEMP/ideal-tap-full.json"
+          node tools/ideal-tap-fixtures.cjs "$reference" --full-flow > "$RUNNER_TEMP/ideal-flow-full.json"
       - name: Compare the complete 371-node collision snapshot
         run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-tap-full.json"
+      - name: Compare all 349 nodes after updating the entire graph
+        if: ${{ !cancelled() }}
+        run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-flow-full.json" all
+      - name: Compare all 472 nodes after updating only ink
+        if: ${{ !cancelled() }}
+        run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-flow-full.json" ink

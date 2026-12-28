@@ -587,7 +587,10 @@ For PERF-002 and PERF-014, cached content above 4 MiB is eligible for
 Linux FICLONE into a private temporary file. Verification reads the snapshot,
 including exact size and digest. On unsupported filesystems the same
 temporary file receives a streamed copy with integrity verification.
-The cached snapshot path is separate from extracted-file materialization.
+[The verified snapshot probe on f968506](https://github.com/mkusaka/modpkg/actions/runs/52233880503/job/161527660120)
+included integrity verification of 4,198,400 bytes. Seven streamed reads on
+ext4 had a 9,578,183 ns median. Seven XFS clones had a 7,920,241 ns median.
+Both rejected changed bytes on a fresh read while retaining the original snapshot.
 
 For PERF-014, verified downloads above 4 MiB spill to a private temporary
 file. Callers requesting a byte vector still materialize it. Two Linux
@@ -728,6 +731,11 @@ updated test checks both root and nested ordering against npm's Arborist.
 [Linux on 93c2cc1](https://github.com/mkusaka/modpkg/actions/runs/52232714591/job/161523975126)
 passed 4,157 workspace tests, the separate root and nested order comparison
 and 59 CLI tests rerun with the npm oracle.
+
+[The full Linux replay on 4b9f813](https://github.com/mkusaka/modpkg/actions/runs/52233998390/job/161528029850)
+resolved the tap and React 15 collision from the pinned local registry
+and matched the complete 371-node printable tree. This separate comparison
+is not counted as a passing Nextest selector.
 
 ## Upstream inventory
 

@@ -26,8 +26,10 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                     .filter(|v| !v.is_empty())
                     .ok_or("EUSAGE: missing value")?,
             ),
-            "no-bin-links" if value.is_none() => ("bin-links", "false"),
-            "offline"
+            "no-bin-links" if matches!(value, None | Some("true")) => ("bin-links", "false"),
+            "no-bin-links" if value == Some("false") => ("bin-links", "true"),
+            "bin-links"
+            | "offline"
             | "force"
             | "ignore-scripts"
             | "foreground-scripts"
@@ -60,7 +62,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
     Ok((cfg, root))
 }
 
-pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
+pub fn rebuild(args: &[String]) -> Result<(), String> {
     let global = args
         .iter()
         .any(|arg| matches!(arg.as_str(), "-g" | "--global" | "--location=global"));
@@ -98,6 +100,7 @@ pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
             if matches!(
                 arg.as_str(),
                 "--node-gyp"
+                    | "--loglevel"
                     | "--script-shell"
                     | "--omit"
                     | "--include"
@@ -166,43 +169,36 @@ pub fn rebuild(args: &[String], json: bool) -> Result<(), String> {
         arb.rebuild_filtered(options, selected)
     }
     .map_err(|e| e.to_string())?;
-    if json {
-        println!(
-            "{}",
-            serde_json::json!({"scripts":report.scripts_run,"linked":report.linked,"unreviewed":report.unreviewed})
-        )
-    } else {
-        if !report.unreviewed.is_empty() {
-            let count = report.unreviewed.len();
-            let noun = if count == 1 { "package" } else { "packages" };
-            let advice = if global {
-                let names = report
-                    .unreviewed
-                    .iter()
-                    .filter_map(|loc| loc.rsplit("node_modules/").next())
-                    .filter(|name| {
-                        modpkg_validate_npm_package_name::validate(name).valid_for_new_packages
-                            && name
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || b"@/-_.".contains(&c))
-                    })
-                    .collect::<std::collections::BTreeSet<_>>();
-                if names.is_empty() {
-                    "Review global allow-scripts settings.".into()
-                } else {
-                    format!(
-                        "Run `mod config set allow-scripts={}` to allow their scripts.",
-                        names.into_iter().collect::<Vec<_>>().join(",")
-                    )
-                }
+    if !report.unreviewed.is_empty() {
+        let count = report.unreviewed.len();
+        let noun = if count == 1 { "package" } else { "packages" };
+        let advice = if global {
+            let names = report
+                .unreviewed
+                .iter()
+                .filter_map(|loc| loc.rsplit("node_modules/").next())
+                .filter(|name| {
+                    modpkg_validate_npm_package_name::validate(name).valid_for_new_packages
+                        && name
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"@/-_.".contains(&c))
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            if names.is_empty() {
+                "Review global allow-scripts settings.".into()
             } else {
-                "Run `mod install-scripts ls` to review.".into()
-            };
-            eprintln!(
-                "mod warn rebuild {count} {noun} had install scripts blocked because they are not covered by allowScripts. {advice}"
-            );
-        }
-        println!("rebuilt dependencies successfully");
+                format!(
+                    "Run `mod config set allow-scripts={}` to allow their scripts.",
+                    names.into_iter().collect::<Vec<_>>().join(",")
+                )
+            }
+        } else {
+            "Run `mod install-scripts ls` to review.".into()
+        };
+        eprintln!(
+            "mod warn rebuild {count} {noun} had install scripts blocked because they are not covered by allowScripts. {advice}"
+        );
     }
+    println!("rebuilt dependencies successfully");
     Ok(())
 }

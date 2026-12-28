@@ -15,17 +15,22 @@ fn ignore_scripts() {
         r#"{"name":"a","version":"1.0.0","scripts":{"install":"echo ran > marker"}}"#,
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .args(["rebuild", "--ignore-scripts", "--json"])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert!(!child.join("marker").exists());
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["scripts"],
-        serde_json::json!([])
-    );
+    for args in [
+        &["rebuild", "--ignore-scripts", "--json"][..],
+        &["--ignore-scripts", "true", "rb", "--bin-links", "false"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!child.join("marker").exists());
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            "rebuilt dependencies successfully"
+        );
+    }
 }
 
 // npm/cli test/lib/commands/rebuild.js, using real bin links.

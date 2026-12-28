@@ -383,6 +383,7 @@ fn project_boolean(flag: &str) -> bool {
                     | "strict-npmrc"
                     | "rebuild-bundle"
                     | "strict-allow-scripts"
+                    | "dangerously-allow-all-scripts"
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
                     | "omit-lockfile-registry-resolved"
@@ -628,7 +629,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     };
     if let Some(index) = leading_install
         && !installation(family)
-        && !matches!(family, Some("ls" | "ll" | "explain" | "query"))
+        && !matches!(
+            family,
+            Some("ls" | "ll" | "explain" | "query" | "dedupe" | "find-dupes" | "prune")
+        )
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -652,7 +656,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let install = installation(family);
     let pkg = family == Some("pkg");
-    let package = matches!(family, Some("pack" | "view" | "cache"));
+    let package = matches!(
+        family,
+        Some("pack" | "view" | "cache" | "dedupe" | "find-dupes" | "prune" | "rebuild")
+    );
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = selectors_only && inspect;
@@ -716,6 +723,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 | "audit"
                 | "exec"
                 | "pack"
+                | "prune"
+                | "rebuild"
+                | "dedupe"
+                | "find-dupes"
         ) {
             while i < end {
                 expand_prefix(&mut args[i..end]);

@@ -1,7 +1,8 @@
-//! Full npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js:204.
-//! Generate the input with tools/ideal-tap-fixtures.cjs --full-collision.
+//! Full npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js:204,725.
+//! Generate input with tools/ideal-tap-fixtures.cjs --full-collision or
+//! --full-flow. For flow, pass all or ink after the fixture filename.
 //! The expected tree is used only after resolution. All fetches are local.
-use modpkg_arborist::{Arborist, Edge, Error};
+use modpkg_arborist::{Arborist, Edge, Error, Shrinkwrap};
 use modpkg_npm_pick_manifest::{pick_manifest, Options};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -48,10 +49,10 @@ fn records(mut node: Value, entries: &mut BTreeMap<String, Value>) {
     assert!(entries.insert(location, node).is_none());
 }
 
-fn compare(actual: Value, expected: &Value) {
+fn compare(label: &str, nodes: usize, actual: Value, expected: &Value) {
     let mut oracle = BTreeMap::new();
     records(expected.clone(), &mut oracle);
-    assert_eq!(oracle.len(), 371, "incomplete tap-react15-collision oracle");
+    assert_eq!(oracle.len(), nodes, "incomplete {label} oracle");
     if actual != *expected {
         let mut found = BTreeMap::new();
         records(actual, &mut found);
@@ -77,28 +78,45 @@ fn compare(actual: Value, expected: &Value) {
         for key in found.keys().filter(|key| !oracle.contains_key(*key)) {
             eprintln!("unexpected {key}");
         }
-        panic!(
-            "tap-react15-collision differs: {} actual nodes",
-            found.len()
-        );
+        panic!("{label} differs: {} actual nodes", found.len());
     }
-    println!("tap-react15-collision: all {} nodes match", oracle.len());
+    println!("{label}: all {nodes} nodes match");
 }
 
 fn main() {
-    let input = env::args_os().nth(1).expect("missing collision fixture");
+    let input = env::args_os().nth(1).expect("missing ideal tree fixture");
     let mut fixture = read(Path::new(&input));
+    let mode = env::args().nth(2);
+    let (name, snapshot, nodes, updates) = match mode.as_deref() {
+        None => ("tap-react15-collision", "snapshot", 371, Vec::new()),
+        Some("all") => ("tap-and-flow", "all", 349, Vec::new()),
+        Some("ink") => ("tap-and-flow", "ink", 472, vec!["ink".to_owned()]),
+        _ => panic!("unknown update mode"),
+    };
     let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("tap-react15-collision");
+    let project = temp.path().join(name);
     fs::create_dir(&project).unwrap();
     let root = fixture["root"].take();
     fs::write(project.join("package.json"), root.to_string()).unwrap();
+    if mode.is_some() {
+        assert_eq!(fixture["lock"]["lockfileVersion"], 1);
+        let path = project.join("package-lock.json");
+        fs::write(path, fixture["lock"].to_string()).unwrap();
+    }
+    // npm starts update-all at the root. A named update retains the v1
+    // graph, including bundled children, and inflates missing metadata.
+    let prior = (!updates.is_empty()).then(|| {
+        let lock = Shrinkwrap::from_json(fixture["lock"].take()).unwrap();
+        Arborist::load_from_shrinkwrap(lock, Some(root.clone())).unwrap()
+    });
     let mut cache = HashMap::new();
     let tree = Arborist::new(&project)
-        .preview_ideal_tree(root, None, &[], |edge| {
+        .with_named_update(!updates.is_empty())
+        .preview_ideal_tree(root, prior.as_ref(), &updates, |edge| {
             fetch(&fixture["registry"], &mut cache, edge)
         })
         .unwrap();
-    let base = Path::new("{CWD}/test/fixtures/tap-react15-collision");
-    compare(tree.printable(base), &fixture["snapshot"]);
+    let base = Path::new("{CWD}/test/fixtures").join(name);
+    let label = format!("{name} {snapshot}");
+    compare(&label, nodes, tree.printable(&base), &fixture[snapshot]);
 }

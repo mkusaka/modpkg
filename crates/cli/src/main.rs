@@ -200,6 +200,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if matches!(cmd.as_str(), "get" | "set") {
             return commands::config::config(&args);
         }
+        if cmd == "prune" {
+            return commands::prune::prune(tail, exit.json);
+        }
+        if matches!(cmd.as_str(), "dedupe" | "ddp" | "find-dupes") {
+            return commands::dedupe::dedupe(tail, exit.json, cmd == "find-dupes");
+        }
         if cmd == "pkg" {
             return commands::pkg::execute(tail, exit.json);
         }
@@ -249,7 +255,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
     }
-    let json = if matches!(args[0].as_str(), "pack" | "view" | "cache") {
+    let json = if matches!(args[0].as_str(), "pack" | "view" | "cache" | "rebuild") {
         args.retain(|arg| {
             !matches!(
                 arg.as_str(),
@@ -302,12 +308,8 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if a == "link" => commands::link::link(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "sbom") => commands::sbom::sbom(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "rebuild" | "rb") => {
-            commands::rebuild::rebuild(rest, json)?
+            commands::rebuild::rebuild(rest)?
         }
-        [a, rest @ ..] if matches!(a.as_str(), "dedupe" | "ddp" | "find-dupes") => {
-            commands::dedupe::dedupe(rest, json, a == "find-dupes")?
-        }
-        [a, rest @ ..] if matches!(a.as_str(), "prune") => commands::prune::prune(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "version") => {
             commands::version::version(rest, json, exit.silent)?

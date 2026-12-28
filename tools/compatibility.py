@@ -628,6 +628,35 @@ def filtered_update(base, command, registry):
     return results
 
 
+def offline_rebuild(home, command, registry):
+    """Exercise a local bin and an explicitly approved marker script without registry access."""
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_update_notifier="false", npm_config_offline="true", npm_config_registry=registry)
+    outputs = []
+    for ignore, links in (("true", "false"), ("true", "true"), ("false", "false")):
+        root = home / f"{ignore}-{links}"
+        child = root / "node_modules/demo"
+        child.mkdir(parents=True)
+        manifest = {"name": "host", "version": "1.0.0", "dependencies": {"demo": "1.0.0"},
+                    "allowScripts": {"demo": True}}
+        pkg = {"name": "demo", "version": "1.0.0", "bin": {"demo": "bin.js"},
+               "scripts": {"install": "echo ran > marker"}}
+        locked = {"version": "1.0.0", "hasInstallScript": True, "bin": pkg["bin"],
+                  "resolved": registry + "demo/-/demo-1.0.0.tgz"}
+        lock = {"lockfileVersion": 3, "packages": {"": manifest, "node_modules/demo": locked}}
+        (root / "package.json").write_text(json.dumps(manifest))
+        (root / "package-lock.json").write_text(json.dumps(lock))
+        (child / "package.json").write_text(json.dumps(pkg))
+        (child / "bin.js").write_text("#!/usr/bin/env node\n")
+        args = ["--ignore-scripts", ignore, "rb", "--bin-links", links, "--json", "demo"]
+        out = subprocess.run(command + args, cwd=root, env=env, timeout=30, capture_output=True)
+        assert out.returncode == 0, out
+        assert (child / "marker").exists() == (ignore == "false"), out
+        assert (root / "node_modules/.bin/demo").exists() == (links == "true"), out
+        outputs.append(out.stdout)
+    return outputs
+
+
 def workspace_dedupe(home, command, registry):
     """Compare the ideal public lock against the filtered on-disk and hidden trees."""
     root = home / "app"
@@ -670,14 +699,15 @@ def workspace_dedupe(home, command, registry):
     snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
     before = snapshot(root)
     results = {}
-    for action in ("find-dupes", "dedupe"):
-        report = json.loads(run(action, "-w", "a", "--json"))
+    for action in ("find-dupes", "ddp", "dedupe"):
+        opts = ["--offline", "--dry-run", "true", "--json", "true"] if action == "ddp" else ["--json"]
+        report = json.loads(run(action, "-w", "a", *opts))
         assert report["removed"] == len(report["remove"]) == 1, report
         removal = report["remove"][0]
         removal["path"] = Path(removal["path"]).relative_to(root.resolve()).as_posix()
         assert removal == {"name": "demo", "version": "1.0.0", "path": selected}, report
         after = snapshot(root)
-        if action == "find-dupes":
+        if action != "dedupe":
             assert after == before, "preview modified the installation or a lock"
         else:
             assert not os.path.lexists(root / selected)
@@ -731,6 +761,9 @@ def workspace_prune(home, command, registry, state):
         (loc / "package.json").write_bytes(raw)
         orphans[name] = loc, raw
 
+    run("--dry-run", "true", "prune", "-w", "a", "--json", "true")
+    for loc, raw in orphans.values():
+        assert (loc / "package.json").read_bytes() == raw, loc
     run("prune", "-w", "a")
     for name, (loc, raw) in orphans.items():
         if name == "a":
@@ -977,6 +1010,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
+    expected = offline_rebuild(Path(d) / "npm-rebuild", oracle, registry)
+    found = offline_rebuild(Path(d) / "mod-rebuild", [binary], registry)
+    assert found == expected, (found, expected)
+    print("Matched offline rebuild bin links, approved scripts and stdout")
     expected = workspace_dedupe(Path(d) / "npm-workspace-dedupe", oracle, registry)
     found = workspace_dedupe(Path(d) / "mod-workspace-dedupe", [binary], registry)
     for action, reference in expected.items():
