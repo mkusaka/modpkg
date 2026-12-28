@@ -48,5 +48,8 @@ fn direct_advisory_replacement_installs_the_older_compatible_candidate() {
     assert!(installed.edge_valid(current));
     let selected = current.to.as_deref().unwrap();
     assert_eq!(selected, "node_modules/a");
-    assert_eq!(installed.inventory.get(selected).unwrap().version(), "1.1.0");
+    assert_eq!(
+        installed.inventory.get(selected).unwrap().version(),
+        "1.1.0"
+    );
 }
