@@ -46,13 +46,17 @@ impl Tree {
         let flags = self.calc_dep_flags(Flags::default());
         let mut extras = Vec::new();
         for (location, node) in self.inventory.iter() {
-            if flags[location].extraneous
-                && node.in_node_modules().is_some_and(|p| selected.contains(p))
-            {
-                extras.push(location);
+            if !flags[location].extraneous {
+                continue;
+            }
+            if let Some(position) = node.in_node_modules().and_then(|p| selected.get_index_of(p)) {
+                extras.push((position, location));
             }
         }
-        selected.extend(extras);
+        // workspaceDependencySet appends direct extras after traversal, in
+        // the order each parent was first visited. Keep sibling order stable.
+        extras.sort_by_key(|&(position, _)| position);
+        selected.extend(extras.into_iter().map(|(_, location)| location));
         selected
     }
 

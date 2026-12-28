@@ -681,8 +681,11 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         };
         let key = key.trim();
         let value = value.trim();
-        if !delete && !valid_option(key) {
-            return Err("not a valid npm option".into());
+        if !delete {
+            if !valid_option(key) {
+                return Err("not a valid npm option".into());
+            }
+            deprecated::check_set(key)?;
         }
         if !value.is_empty()
             && !key.starts_with("//")

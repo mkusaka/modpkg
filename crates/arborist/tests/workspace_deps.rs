@@ -96,3 +96,51 @@ fn exclude_set_keeps_shared_metadeps() {
         ],
     );
 }
+
+#[test]
+fn append_direct_extras_in_workspace_traversal_order() {
+    let tree = graph(json!({
+        "":{"name":"project","workspaces":["pkgs/*"]},
+        "pkgs/a":{"name":"a"},
+        "pkgs/b":{"name":"b"},
+        "pkgs/a/node_modules/extra":{"version":"1.0.0"},
+        "pkgs/b/node_modules/z":{"version":"1.0.0"},
+        "pkgs/b/node_modules/m":{"version":"1.0.0"},
+        "pkgs/b/node_modules/m/node_modules/unselected":{"version":"1.0.0"}
+    }));
+    let actual: Vec<_> = tree
+        .workspace_dependency_set(&["b", "a", "b"], false, |_, msg| panic!("{msg}"))
+        .into_iter().collect();
+    assert_eq!(actual, [
+        "pkgs/b", "pkgs/a", "pkgs/b/node_modules/z",
+        "pkgs/b/node_modules/m", "pkgs/a/node_modules/extra"
+    ]);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(r#"
+                const Arborist = require('node:module').createRequire(process.argv[1])('@npmcli/arborist')
+                const { Node } = Arborist
+                const { resolve } = require('node:path')
+                const root = new Node({path: process.cwd(), pkg: {name: 'project'}})
+                root.workspaces = new Map(['a', 'b'].map(name => [name, resolve('pkgs', name)]))
+                const extra = (parent, name) => new Node({parent, name, extraneous: true})
+                for (const [name, path] of root.workspaces) {
+                  const member = new Node({root, path, pkg: {name}})
+                  if (name === 'a') {
+                    extra(member, 'extra')
+                  } else {
+                    extra(member, 'z')
+                    extra(extra(member, 'm'), 'unselected')
+                  }
+                }
+                const result = new Arborist().workspaceDependencySet(root, ['b', 'a', 'b'], false)
+                console.log(JSON.stringify(Array.from(result, n => n.location)))
+            "#)
+            .arg(oracle)
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json!(actual), expected);
+    }
+}

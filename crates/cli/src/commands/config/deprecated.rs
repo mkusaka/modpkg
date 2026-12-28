@@ -6,6 +6,17 @@ use std::{collections::BTreeMap, sync::LazyLock};
 static MESSAGES: LazyLock<BTreeMap<String, String>> =
     LazyLock::new(|| serde_json::from_str(include_str!("deprecated.json")).unwrap());
 
+// config set uses the raw Definition.deprecated string, including its
+// whitespace. Only regular config-load warnings normalize the description.
+pub(super) fn check_set(key: &str) -> Result<(), String> {
+    if let Some(message) = MESSAGES.get(key) {
+        return Err(format!(
+            "The `{key}` option is deprecated, and cannot be set in this way{message}"
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn report(cfg: &Config) {
     if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         return;
@@ -22,6 +33,7 @@ pub(super) fn report(cfg: &Config) {
             if cfg.get_all_at(source, key).is_empty() {
                 continue;
             }
+            let message = message.trim().replacen("\n      ", "\n", 1);
             let mut lines = message.lines();
             eprintln!("mod warn config {key} {}", lines.next().unwrap_or_default());
             for line in lines {

@@ -711,3 +711,30 @@ fn read_scope_and_force_from_the_active_layer() {
         "scope=user\nforce=true\n"
     );
 }
+
+#[test]
+fn deprecated_sets_reject_empty_values_and_leave_the_file_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rc = tmp.path().join(".npmrc");
+    fs::write(&rc, "tag=original\n").unwrap();
+    let messages: Value =
+        serde_json::from_str(include_str!("../src/commands/config/deprecated.json")).unwrap();
+    for (key, message) in messages.as_object().unwrap() {
+        let empty = format!("{key}=");
+        let args = ["--json", "--silent", "set", "tag=changed", &empty];
+        let result = invoke(tmp.path(), &args);
+        assert_eq!(result.status.code(), Some(1), "{key}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        let json: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let raw = message.as_str().unwrap().trim_end();
+        assert_eq!(
+            json["error"]["summary"],
+            format!("The `{key}` option is deprecated, and cannot be set in this way{raw}")
+        );
+        assert_eq!(fs::read_to_string(&rc).unwrap(), "tag=original\n");
+    }
+    // The separate delete action remains available for removing obsolete keys.
+    fs::write(&rc, "tag=original\nproduction=true\n").unwrap();
+    ok(tmp.path(), &["delete", "production"]);
+    assert_eq!(fs::read_to_string(&rc).unwrap(), "tag=original\n");
+}

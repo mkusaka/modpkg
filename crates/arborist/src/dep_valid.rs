@@ -401,7 +401,23 @@ impl Tree {
             return false;
         };
         let accept = edge.accept(source);
-        let satisfies = |spec: &str| target.check_dependency(Some(spec), accept).unwrap_or(false);
+        let satisfies = |spec: &str| {
+            // npm resolves directory requests from the requesting package.
+            // The candidate can belong to a virtual placement group, so it
+            // need not occupy the edge's currently installed location.
+            if source.is_top() && target.target.is_some() {
+                let base = if edge.override_key.is_some() && spec == edge.spec {
+                    ""
+                } else {
+                    &source.location
+                };
+                if let Some(directory) = crate::arborist::local::directory_request(base, spec) {
+                    return target.directory_valid(&directory, false, false)
+                        || accept.is_some_and(|other| target.dep_valid(other));
+                }
+            }
+            target.check_dependency(Some(spec), accept).unwrap_or(false)
+        };
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);
         };

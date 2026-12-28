@@ -893,7 +893,7 @@ def config_switches(root):
         const nopt = req('nopt')
         const deprecated = Object.fromEntries(Object.entries(definitions)
           .filter(([, d]) => d.deprecated)
-          .map(([k, d]) => [k, d.deprecated.trim().replace(/\\n +/, '\\n')]))
+          .map(([k, d]) => [k, d.deprecated]))
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
@@ -989,8 +989,9 @@ def config_switches(root):
         ["node", "-e", script, oracle[1], json.dumps(expected["special"])], text=True, timeout=20))
     expected["abbreviations"] = json.loads(fixture.with_name("config-abbreviations.json").read_text())
     descriptions = fixture.parents[2] / "src/commands/config/deprecated.json"
-    messages = json.loads(descriptions.read_text())
-    assert actual.pop("deprecated") == messages
+    raw_messages = json.loads(descriptions.read_text())
+    assert actual.pop("deprecated") == raw_messages
+    messages = {k: v.strip().replace("\n      ", "\n", 1) for k, v in raw_messages.items()}
     count = actual.pop("count")
     combinations = actual.pop("combinations")
     assert actual == expected, (actual, expected)
@@ -1014,6 +1015,25 @@ def config_switches(root):
             assert outputs[0] == (expected + "\n", ""), (args, expected, outputs)
         pairs += 1
         return outputs[0][0]
+
+    # Config.set checks deprecated keys before the empty-value deletion path.
+    # Config.save must never persist a previous assignment on failure.
+    rc = root / "isolated-config"
+    original = b"tag=original\n"
+    rc.write_bytes(original)
+    for key, message in raw_messages.items():
+        args = ["--userconfig", str(rc), "--silent", "--json", "config", "set",
+                "tag=changed", key + "="]
+        expected_error = {"summary": f"The `{key}` option is deprecated, and cannot be set in this way{message.rstrip()}",
+                          "detail": ""}
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                  capture_output=True, text=True)
+            assert proc.returncode == 1 and not proc.stderr, proc
+            assert json.loads(proc.stdout) == {"error": expected_error}, proc
+            assert rc.read_bytes() == original, (key, command)
+        pairs += 1
+    rc.unlink()
 
     # npm logs the key once and prefixes every line, including blank lines.
     samples = {
@@ -1267,6 +1287,10 @@ def config_load_options(root):
             (["config", "get", "scope"], "@user", True),
             (["--scope", "cli", "c", "get", "scope", "--no-force"], "@cli", False),
             (["config", "get", "scope", "--scope=@kept", "-f"], "@kept", True),
+            (["--scope", "run", "--tag", "install", "--force", "false",
+              "c", "get", "scope"], "@run", False),
+            (["--userconfig", str(home / ".npmrc"), "--silent", "--json",
+              "config", "list"], "@user", False),
             (["config", "get", "scope", "--force", "false"], "@user", False),
             (["config", "ls", "--json", "--scope=cli", "--silent"], "@cli", False),
         ):

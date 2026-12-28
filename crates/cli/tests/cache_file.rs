@@ -51,3 +51,33 @@ fn invalid_or_external_archives_do_not_create_index_entries() {
     let cache = project.join("cache/_cacache");
     assert!(entry_index::ls(&cache).unwrap().is_empty());
 }
+
+#[test]
+fn directory_requires_a_tree_before_reading_the_manifest_or_running_prepare() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("local");
+    fs::create_dir(&dir).unwrap();
+    for spec in ["./missing", "file:local", "sample@file:./local"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_cache", root.join("cache"))
+            .args(["cache", "add", spec, "--offline", "--allow-directory=root"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let message = "DirFetcher requires either a tree or an Arborist constructor to pack";
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+        assert!(output.stdout.is_empty());
+        assert!(!dir.join("ran").exists());
+        fs::write(
+            dir.join("package.json"),
+            r#"{"name":"local","version":"1.0.0","scripts":{"prepare":"echo ran > ran"}}"#,
+        )
+        .unwrap();
+    }
+    let cache = root.join("cache/_cacache");
+    assert!(entry_index::ls(&cache).unwrap().is_empty());
+}

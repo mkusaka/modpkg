@@ -58,6 +58,18 @@ def check(server, home, mod, npm):
                    npm_config_registry=registry, npm_config_cache=str(cache),
                    npm_config_update_notifier="false", npm_config_fetch_retries="0",
                    npm_config_ignore_scripts="true", npm_config_audit="false", npm_config_fund="false")
+        local = root / "local"
+        local.mkdir()
+        (local / "package.json").write_text(json.dumps({
+            "name": "local", "version": "1.0.0", "scripts": {"prepare": "echo ran > ran"}}))
+        for spec in ("./missing", "file:local", "sample@file:./local"):
+            result = subprocess.run([*command, "cache", "add", spec, "--offline",
+                                     "--allow-directory=root", "--ignore-scripts=false",
+                                     "--logs-max=0"], cwd=root, env=env, timeout=30,
+                                    capture_output=True, text=True)
+            assert result.returncode == 1 and not result.stdout, (source, spec, result)
+            assert "DirFetcher requires either a tree or an Arborist constructor to pack" in result.stderr, result
+            assert not (local / "ran").exists()
         before = server.hits
         subprocess.run([*command, "cache", "add", "--allow-remote=root", url], cwd=root,
                        env=env, check=True, timeout=30)

@@ -115,9 +115,8 @@ fn virtual_tree() {
     assert!(tree.inventory.get("node_modules/pkg-1999").is_some());
 }
 
-fn workspace_flags() {
+fn workspace_flags(leaves: usize, isolated: bool) {
     const MEMBERS: usize = 64;
-    const LEAVES: usize = 2_000;
     let manifest = json!({"name":"project","version":"1.0.0","workspaces":["packages/*"]});
     let mut packages = json!({"":manifest});
     for i in 0..MEMBERS {
@@ -126,7 +125,7 @@ fn workspace_flags() {
         packages[&location] = json!({"name":name,"version":"1.0.0","dependencies":{}});
         packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":location});
     }
-    for i in 0..LEAVES {
+    for i in 0..leaves {
         let name = format!("pkg-{i}");
         let parent = format!("packages/unit-{}", i % MEMBERS);
         packages[&parent]["dependencies"][&name] = json!("1.0.0");
@@ -134,9 +133,11 @@ fn workspace_flags() {
             "version":"1.0.0","license":"MIT","engines":{"node":">=18"}
         });
     }
-    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
-    let nodes = 1 + LEAVES + MEMBERS * 2;
-    let names = 1 + LEAVES + MEMBERS;
+    let mut data = json!({"lockfileVersion":3});
+    data["packages"] = packages;
+    let lock = Shrinkwrap::from_json(data).unwrap();
+    let nodes = 1 + leaves + MEMBERS * 2;
+    let names = 1 + leaves + MEMBERS;
     let check = |label, flag_label, lock, manifest, members| {
         let tree = measure(label, nodes, names, || {
             Arborist::load_from_shrinkwrap(lock, Some(manifest)).unwrap()
@@ -147,7 +148,32 @@ fn workspace_flags() {
             tree.flags_suspect(true).unwrap()
         });
         assert_eq!(suspect, members != MEMBERS);
+        for i in 0..MEMBERS {
+            let name = format!("unit-{i}");
+            let installed = format!("node_modules/{name}");
+            let path = format!("packages/{name}");
+            let link = tree.inventory.get(&installed).unwrap();
+            assert_eq!(link.target.as_ref(), Some(&path));
+            let edge = tree.root().unwrap().edges_out.get(&name);
+            if i < members {
+                assert_eq!(edge.unwrap().to.as_ref(), Some(&installed));
+            } else {
+                assert!(edge.is_none());
+            }
+        }
+        for i in 0..leaves {
+            let parent = format!("packages/unit-{}", i % MEMBERS);
+            let node = tree.inventory.get(&parent).unwrap();
+            let dep = format!("pkg-{i}");
+            let path = format!("node_modules/{dep}");
+            assert_eq!(node.edges_out[&dep].to.as_ref(), Some(&path));
+        }
     };
+    // One load, one flag check and no sibling lock copies in the RSS mode.
+    if isolated {
+        check("workspace_large", "flags_large", lock, manifest, MEMBERS);
+        return;
+    }
     check(
         "workspace_match",
         "flags_match",
@@ -371,11 +397,15 @@ fn reload_hoisted_edges() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--workspace-rss") {
+        workspace_flags(10_000, true);
+        return;
+    }
     secondary_indexes(10_000);
     secondary_indexes(1_000);
     virtual_tree();
     project_tables();
-    workspace_flags();
+    workspace_flags(2_000, false);
     lockfile(2);
     lockfile(3);
     actual_tree();

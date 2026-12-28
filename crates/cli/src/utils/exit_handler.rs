@@ -124,8 +124,11 @@ impl ExitHandler {
         }
     }
     pub fn report(&self, message: &str) {
+        let deprecated = message.contains(" option is deprecated, and cannot be set in this way");
         if self.json && !self.written {
             let (summary, detail) = error_message::describe(message);
+            // npm's jsonError trims the outer whitespace of the joined summary.
+            let summary = if deprecated { summary.trim() } else { summary };
             let code = message
                 .split_once(": ")
                 .map(|(code, _)| code)
@@ -141,9 +144,9 @@ impl ExitHandler {
         }
         if !self.silent {
             let text = error_message::terminal(message);
-            if message.starts_with("Missing script: ") {
-                // npm logs each line of the suggestion, including the empty
-                // separator. JSON retains one multiline summary.
+            if deprecated || message.starts_with("Missing script: ") {
+                // npm prefixes each line, including empty separators.
+                // JSON retains one multiline summary.
                 for line in text.split('\n') {
                     if line.is_empty() {
                         eprintln!("mod error");

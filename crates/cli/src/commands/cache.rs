@@ -298,6 +298,14 @@ fn add(cfg: &Config, specs: &[String]) -> Result<(), String> {
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
         // Like pacote, use the alias target for registry selection and cache keys.
         let arg = arg.sub_spec.as_deref().unwrap_or(&arg);
+        if arg.kind == Kind::Directory {
+            modpkg_pacote::fetcher::Fetcher::get_with_policy(arg, cfg, Some(true))?;
+            // npm cache add passes neither a tree nor Arborist to pacote.
+            // The stream fails before reading a manifest or running prepare.
+            let _ = modpkg_pacote::dir::Options::default()
+                .require_packlist()
+                .map_err(|e| e.to_string())?;
+        }
         if arg.kind == Kind::Remote {
             modpkg_pacote::remote::cache_add(cfg, arg)?;
             continue;

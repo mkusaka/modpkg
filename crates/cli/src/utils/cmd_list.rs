@@ -780,6 +780,28 @@ pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
     enabled
 }
 
+// Look through consecutive typed options before routing a config command.
+// Stop at the first positional, even when "get" occurs in a child's argv.
+fn config_after_flags(args: &[String]) -> bool {
+    use modpkg_cli::npx::{boolean_operand, completion_takes_value, string_flag};
+
+    let mut iter = args.iter().peekable();
+    while let Some(flag) = iter.next() {
+        if !flag.starts_with('-') || matches!(flag.as_str(), "--" | "-") {
+            return matches!(deref(flag), Some("config" | "get"));
+        }
+        if !flag.contains('=') {
+            let _ = iter.next_if(|value| {
+                *value != "--"
+                    && (boolean_operand(flag, value)
+                        || (completion_takes_value(flag)
+                            && (!string_flag(flag) || !value.starts_with('-') || *value == "-")))
+            });
+        }
+    }
+    false
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if matches!(args.as_slice(), [flag] if help_flag(flag))
         || matches!(args.as_slice(), [flag, value] if help_flag(flag) && value == "true")
@@ -802,6 +824,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_install = None;
     let mut leading_exec = None;
     let mut leading_read = None;
+    let mut config_ahead = None;
     let mut leading_yes = None;
     let mut leading_location = None;
     let mut leading_path = None;
@@ -833,10 +856,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                         || modpkg_cli::npx::npm_array(key)
                         || modpkg_cli::npx::npm_choices(key).is_some()
                 }))
-            && matches!(
-                args.get(i + 2).and_then(|name| deref(name)),
-                Some("config" | "get")
-            )
+            && *config_ahead.get_or_insert_with(|| config_after_flags(&args[i + 2..]))
         {
             i += 2;
             continue;
@@ -1823,6 +1843,27 @@ fn grouped_shorthands_respect_exact_names_operands_and_child_argv() {
         normalize(&mut invalid).unwrap_err(),
         "EUNKNOWNCONFIG: -ws is not a valid single-hyphen cli flag. Did you mean --ws?"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn config_routing_preserves_leading_option_pairs() {
+    let mut args = Vec::from(
+        [
+            "--scope", "run", "--tag", "install", "--force", "false", "c", "get", "scope",
+        ]
+        .map(String::from),
+    );
+    normalize(&mut args).unwrap();
+    assert_eq!(
+        args,
+        [
+            "config", "--scope", "run", "--tag", "install", "--force", "false", "get", "scope",
+        ]
+    );
+    for argv in [["--silent", "run", "get"], ["--silent", "--", "get"]] {
+        assert!(!config_after_flags(&argv.map(String::from)));
+    }
 }
 
 #[cfg(test)]

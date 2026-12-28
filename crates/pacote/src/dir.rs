@@ -26,6 +26,14 @@ pub struct Options<'a> {
     pub integrity: Option<&'a str>,
 }
 
+impl<'a> Options<'a> {
+    pub fn require_packlist(&self) -> io::Result<&'a Packlist<'a>> {
+        self.packlist.ok_or_else(|| {
+            Error::other("DirFetcher requires either a tree or an Arborist constructor to pack")
+        })
+    }
+}
+
 pub struct TarCreateOptions<'a> {
     pub cwd: &'a Path,
     pub prefix: &'static str,
@@ -113,9 +121,7 @@ impl<'a> DirFetcher<'a> {
     }
     pub fn tarball(&self) -> io::Result<Vec<u8>> {
         let opts = &self.options;
-        let list = opts.packlist.ok_or_else(|| {
-            Error::other("DirFetcher requires either a tree or an Arborist constructor to pack")
-        })?;
+        let list = opts.require_packlist()?;
         if !opts.ignore_scripts
             && self.package["scripts"]["prepare"]
                 .as_str()

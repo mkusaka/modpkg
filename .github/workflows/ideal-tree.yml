@@ -49,6 +49,12 @@ jobs:
           node tools/ideal-tap-fixtures.cjs "$reference" --full-nyc > "$RUNNER_TEMP/ideal-nyc-full.json"
       - name: Count allocations for Arborist indexes and virtual lock loading
         run: cargo run --locked -p modpkg-arborist --example inventory-alloc
+      - name: Measure peak RSS for 64 linked workspaces and 10000 dependencies
+        run: |
+          for trial in 1 2 3; do
+            /usr/bin/time -f "trial=$trial workspace_peak_kib=%M" \
+              target/debug/examples/inventory-alloc --workspace-rss
+          done
       - name: Compare the complete 371-node collision snapshot
         run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-tap-full.json"
       - name: Run the mapped Rust test with both projected and full fixtures

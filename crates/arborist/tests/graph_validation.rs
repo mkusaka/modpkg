@@ -514,3 +514,31 @@ fn override_checks_follow_bundle_owners_before_lock_metadata_is_written() {
         assert!(tree.satisfied_by(edge, &replacement), "{name}");
     }
 }
+
+#[test]
+fn link_placement_uses_the_requesting_directory() {
+    for (spec, expected, other) in [
+        ("./vendor", "packages/app/vendor", "vendor"),
+        ("file:vendor", "packages/app/vendor", "vendor"),
+        ("file:./vendor", "packages/app/vendor", "vendor"),
+        ("../shared", "packages/shared", "shared"),
+        ("file:../shared", "packages/shared", "shared"),
+    ] {
+        let tree = graph(json!({
+            "":{"workspaces":["packages/app"]},
+            "node_modules/app":{"link":true,"resolved":"packages/app"},
+            "packages/app":{"name":"app","dependencies":{"fixture":spec}},
+            "packages/app/node_modules/fixture":{"link":true,"resolved":expected},
+            (expected):{"name":"fixture","version":"1.0.0"}
+        }));
+        let edge = &tree.inventory.get("packages/app").unwrap().edges_out["fixture"];
+        let installed = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
+        assert!(tree.edge_valid(edge), "{spec}");
+        assert!(tree.satisfied_by(edge, installed), "{spec}");
+        let mut candidate = installed.clone();
+        candidate.target = Some(other.to_owned());
+        assert!(!tree.satisfied_by(edge, &candidate), "{spec}");
+        candidate.target = None;
+        assert!(!tree.satisfied_by(edge, &candidate), "{spec}");
+    }
+}
