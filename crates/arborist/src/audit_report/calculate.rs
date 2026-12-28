@@ -82,6 +82,25 @@ impl Record {
     }
 }
 
+// A bundled child is shipped inside the parent's archive. A safe
+// alternative on the registry cannot change that archive's contents.
+fn depends_on_vulnerable(manifest: &Value, dep: &str, spec: &str, vuln: &Vuln) -> bool {
+    let opts = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    let Ok(wanted) = Range::parse_with(spec, opts) else {
+        return true;
+    };
+    let bundled = manifest["bundleDependencies"]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|name| name == dep));
+    if bundled {
+        return Range::parse_with(vuln.range(), opts).is_ok_and(|r| wanted.intersects(&r));
+    }
+    vuln.test_spec(spec)
+}
+
 fn meta_range(parent: &Value, dependency: &str, vuln: &Vuln) -> String {
     let Some(releases) = parent["versions"].as_object() else {
         return String::new();
@@ -90,10 +109,10 @@ fn meta_range(parent: &Value, dependency: &str, vuln: &Vuln) -> String {
     let affected: Vec<_> = releases
         .iter()
         .filter_map(|(version, manifest)| {
-            ["optionalDependencies", "dependencies", "peerDependencies"]
+            ["dependencies", "optionalDependencies", "peerDependencies"]
                 .iter()
                 .find_map(|field| manifest[*field][dependency].as_str())
-                .filter(|spec| vuln.test_spec(spec))
+                .filter(|spec| depends_on_vulnerable(manifest, dependency, spec, vuln))
                 .map(|_| version.as_str())
         })
         .collect();
@@ -184,7 +203,9 @@ impl AuditReport<'_> {
                     .packages
                     .get(dep)
                     .is_some_and(|nodes| nodes.iter().any(|candidate| candidate.location == *from))
-                    || !vuln.test_spec(&edge.spec)
+                    || (!vuln.test_spec(&edge.spec)
+                        && node.package["inBundle"] != true
+                        && node.package["bundled"] != true)
                 {
                     continue;
                 }
@@ -194,14 +215,12 @@ impl AuditReport<'_> {
                 let range = meta_range(&packs[dep], key, &vuln);
                 // Old lockfiles may record the resolved version instead of
                 // the actual dependency range. Prefer published metadata.
-                if packs[dep]["versions"].is_object() {
+                if packs[dep]["versions"].get(parent.version()).is_some() {
                     let opts = Options {
                         loose: true,
                         include_prerelease: true,
                     };
-                    let Some(version) = parent.version.as_deref() else {
-                        continue;
-                    };
+                    let version = parent.version();
                     if range.is_empty()
                         || !Range::parse_with(&range, opts).is_ok_and(|r| {
                             SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v))

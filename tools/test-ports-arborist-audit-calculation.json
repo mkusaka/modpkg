@@ -1,4 +1,5 @@
 [
+  ["arborist", "test/arborist/audit.js", 52, "audit fix reifies out the bad deps", "tests/audit_deprecated.rs::audit_fix_reifies_out_the_bad_deps"],
   ["arborist", "test/arborist/audit.js", 30, "audit finds the bad deps", "tests/audit_deprecated.rs::audit_finds_the_bad_deps"],
   ["arborist", "test/audit-report.js", 363, "audit report with a lying v5 lockfile", "tests/audit_v5.rs::audit_report_with_a_lying_v5_lockfile"],
   ["arborist", "test/audit-report.js", 54, "vulnerable dep not from registry", "tests/audit_nonregistry.rs::direct_git_peer_snapshot"],

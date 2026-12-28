@@ -8,6 +8,10 @@ use modpkg_arborist::{
 };
 use serde_json::{json, Value};
 
+#[path = "support/audit_packument.rs"]
+mod audit_packument;
+use audit_packument::packument;
+
 fn calculate(before: Option<i64>) -> AuditSummary {
     let fixture: Value = serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
     let releases: Value = serde_json::from_str(include_str!("fixtures/audit-levels.json")).unwrap();
@@ -17,19 +21,7 @@ fn calculate(before: Option<i64>) -> AuditSummary {
     let report = AuditReport::new(&tree, &[]);
     let packument = |name: &str| {
         let history = releases["histories"].get(name).expect(name);
-        let mut versions = serde_json::Map::new();
-        for group in history["groups"].as_array().unwrap() {
-            for version in group["versions"].as_array().unwrap() {
-                let key = version.as_str().unwrap();
-                let manifest = json!({
-                    "name":name, "version":version, "dependencies":group["deps"]
-                });
-                assert!(versions.insert(key.to_owned(), manifest).is_none());
-            }
-        }
-        let mut pack = json!({
-            "name":name, "versions":versions, "dist-tags":{"latest":history["latest"]}
-        });
+        let mut pack = packument(name, history);
         if let Some(times) = fixture["time"].get(name) {
             pack["time"] = times.clone();
         }

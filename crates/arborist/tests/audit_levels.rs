@@ -5,23 +5,11 @@
 //! releases by their relevant dependency specs. No registry access is used.
 //! The expected file is the upstream JSON string snapshot, including key order.
 use modpkg_arborist::{audit_report::AuditReport, Arborist, Shrinkwrap};
-use serde_json::{json, Value};
+use serde_json::Value;
 
-fn packument(name: &str, history: &Value) -> Value {
-    let mut versions = serde_json::Map::new();
-    for group in history["groups"].as_array().unwrap() {
-        for version in group["versions"].as_array().unwrap() {
-            let key = version.as_str().unwrap();
-            let manifest = json!({
-                "name":name, "version":version, "dependencies":group["deps"]
-            });
-            assert!(versions.insert(key.to_owned(), manifest).is_none());
-        }
-    }
-    json!({
-        "name":name, "versions":versions, "dist-tags":{"latest":history["latest"]}
-    })
-}
+#[path = "support/audit_packument.rs"]
+mod audit_packument;
+use audit_packument::packument;
 
 #[test]
 fn all_severity_levels() {
