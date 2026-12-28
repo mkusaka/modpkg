@@ -700,11 +700,11 @@ Compare times within each platform. File counts vary across platforms.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,553 of 4,730, leaving 177 unmapped.
-291 dynamic sites have 3,107 reviewed cases tracked separately.
-Of 310 dynamic sites, 19 are unreviewed and 2 are partial with 8 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 55 test
-inputs across 16 active sites, including the eight in partial groups.
+literal count is 4,555 of 4,730, leaving 175 unmapped.
+291 dynamic sites have 3,114 reviewed cases tracked separately.
+Of 310 dynamic sites, 19 are unreviewed and one is partial with one known
+case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 48 test
+inputs across 15 active sites, including the one in a partial group.
 Five more sites are explicit skips. Two are ESM fixtures. Three are
 conditional Windows shim branches, including repeated skip labels and
 a runtime-dependent reason. They cannot all occur together. Neither
@@ -719,9 +719,9 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 187 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 191 calls to Rust tests.
 The profile setter checks the submitted full name for ordinary, JSON and
-parseable output using an isolated registry. This leaves 27 candidate calls.
+parseable output using an isolated registry. This leaves 23 candidate calls.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures
@@ -751,8 +751,8 @@ parameters and workspace metadata. JavaScript prototype and async-function
 reflection have no Rust equivalent. These checks do not establish that all
 documented options or completions run.
 The overlapping peer matrix currently covers 25 of 25 inputs. The selector matrix has
-158 local and 16 outdated inputs. Seven advisory inputs need a separate
-provider and remain pending. Strict patch rollback covers both
+158 local, 16 outdated and seven advisory inputs. Advisory selectors use
+an injected data source in Arborist and the bulk audit client in the CLI. Strict patch rollback covers both
 new and overwritten generated patches. Unregistered custom paths still
 fail with EEXIST.
 Registered patches are tested for byte-exact rollback, including non-UTF-8 data.

@@ -1,12 +1,14 @@
 //! Dispatch from pacote/lib/fetcher.js. Selection is pure. Callers apply
 //! source permissions in context before opening any local or remote source.
 mod source;
+mod stream;
 use modpkg_npm_package_arg::{Kind, PackageSpec};
 pub use source::{FetchSource, FetcherBase};
 use std::{
     borrow::Cow,
     path::{Path, PathBuf},
 };
+pub use stream::{TarballError, tarball_stream};
 
 pub enum Fetcher<'a> {
     Registry(&'a PackageSpec),

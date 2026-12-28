@@ -1,10 +1,11 @@
 //! Local dependency selectors from lib/query-selector-all.js.
+mod advisories;
 mod attribute;
 mod parser;
 use crate::{EdgeType, Error, Flags, Node, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
 use parser::{compound, split, steps, unquote};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
@@ -17,6 +18,7 @@ pub struct QueryItem<'a> {
     pub flags: Flags,
     pub missing: bool,
     pub overridden: bool,
+    pub advisories: Option<Value>,
     /// The CLI reports the physical target's inBundle flag.
     pub bundled: bool,
     // The selector itself tests the logical node, which may be a link.
@@ -48,7 +50,21 @@ impl Tree {
         &self,
         selector: &str,
         scope: &str,
+        outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
+    ) -> Result<Vec<QueryItem<'_>>, Error> {
+        self.query_with_providers(selector, scope, outdated, |_| {
+            Err(Error::new("EQUERYNOPSEUDO", ":vuln"))
+        })
+    }
+
+    /// Fetch bulk advisories only for the first nonempty :vuln selection.
+    /// Nested selectors share the response for this query.
+    pub fn query_with_providers(
+        &self,
+        selector: &str,
+        scope: &str,
         mut outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
+        mut fetch: impl FnMut(&Value) -> Result<Value, Error>,
     ) -> Result<Vec<QueryItem<'_>>, Error> {
         if selector.trim().is_empty() {
             return Ok(vec![]);
@@ -64,6 +80,7 @@ impl Tree {
                 flags: flags[loc],
                 missing: false,
                 bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
+                advisories: None,
                 logical_bundle: bundled.contains(loc),
                 overridden: self.overridden(node),
             });
@@ -100,6 +117,7 @@ impl Tree {
                         flags: Flags::default(),
                         missing: true,
                         bundled: false,
+                        advisories: None,
                         logical_bundle: false,
                         overridden: false,
                     });
@@ -155,12 +173,23 @@ impl Tree {
             root: index[""],
             workspace,
         };
-        let selected = q.select(selector, &all, scope, &mut outdated)?;
+        let mut advisories = advisories::Advisories {
+            fetch: &mut fetch,
+            cache: None,
+            context: Default::default(),
+        };
+        let selected = q.select(selector, &all, scope, &mut outdated, &mut advisories)?;
         let mut result: Vec<_> = q
             .items
             .into_iter()
             .enumerate()
-            .filter_map(|(i, item)| selected.contains(&i).then_some(item))
+            .filter_map(|(i, mut item)| {
+                if !selected.contains(&i) {
+                    return None;
+                }
+                item.advisories = advisories.context.remove(&i);
+                Some(item)
+            })
             .collect();
         result.sort_by(|a, b| a.node.location.cmp(&b.node.location));
         Ok(result)
@@ -203,6 +232,7 @@ impl Query<'_> {
         initial: &Set,
         scope: usize,
         outdated: &mut impl FnMut(&Node, &str) -> Result<bool, Error>,
+        advisories: &mut advisories::Advisories<'_>,
     ) -> Result<Set, Error> {
         let mut result = Set::new();
         for branch in split(selector)? {
@@ -217,13 +247,17 @@ impl Query<'_> {
                         .split_once('(')
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
                     if matches!(key, ":not" | ":is") {
-                        let inner = self.select(args, &current, scope, outdated)?;
+                        let inner = self.select(args, &current, scope, outdated, advisories)?;
                         if key == ":is" {
                             // A nested combinator can select nodes outside the input.
                             current = inner;
                         } else {
                             current.retain(|i| !inner.contains(i));
                         }
+                        continue;
+                    }
+                    if key == ":vuln" {
+                        advisories.filter(self, &mut current, args)?;
                         continue;
                     }
                     if key == ":path" {
@@ -270,7 +304,11 @@ impl Query<'_> {
                                 target.edges_in.len() > 1
                             }
                             ":overridden" => item.overridden,
-                            ":has" => !self.select(args, &Set::from([i]), i, outdated)?.is_empty(),
+                            ":has" => {
+                                let initial = Set::from([i]);
+                                let inner = self.select(args, &initial, i, outdated, advisories)?;
+                                !inner.is_empty()
+                            }
                             ":invalid" => n.edges_in.iter().any(|(from, name)| {
                                 !self
                                     .tree

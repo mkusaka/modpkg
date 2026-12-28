@@ -104,8 +104,9 @@ impl Flags {
             || self.staged
             || self.values.len() != 1
             || !self.contexts.is_empty()
-            || matches!(id, "." | "..")
-            || id.contains(['/', '\\', '%'])
+            || id.split('/').any(|part| matches!(part, "" | "." | ".."))
+            || id.contains(['\\', '%'])
+            || id.chars().any(char::is_control)
         {
             return Err("Invalid trust revocation options".into());
         }

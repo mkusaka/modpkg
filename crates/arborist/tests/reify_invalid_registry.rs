@@ -3,8 +3,9 @@
 //! remote_tarball.rs exercises actual downloads against loopback servers.
 //! npm may discard an unrecognized node and warn. Mod rejects an invalid
 //! required registry dependency before publishing an incomplete tree.
-use modpkg_arborist::{registry_resolved::registry_resolved, Arborist, Error};
+use modpkg_arborist::{registry_resolved::registry_resolved, Arborist, Error, Node};
 use modpkg_pacote::registry::from_packument;
+use modpkg_ssri::{from_data, Integrity};
 use serde_json::{json, Value};
 
 const REGISTRY: &str = "https://registry.github.com";
@@ -67,4 +68,79 @@ fn mixed_registry_metadata_fails_before_any_extraction() {
     let error = result.unwrap_err();
     assert!(error.to_string().contains("dist.tarball"), "{error}");
     assert!(!dir.path().join("node_modules").exists());
+}
+
+// Reify's upstream mock accepts a Git spec without ever invoking Git. Keep
+// the mixed packument fixture at the planning boundary. Only the independently
+// pinned HTTP entry below can be installed. Never synthesize a required
+// package for a malformed URL.
+fn plan(arb: &Arborist, name: &str, url: &str) -> Option<String> {
+    let doc = packument(name, url);
+    let mut pkg = doc["versions"]["1.1.1"].clone();
+    pkg["resolved"] = pkg["dist"]["tarball"].clone();
+    let node = Node::new(&format!("node_modules/{name}"), pkg).unwrap();
+    arb.extraction_spec(&node)
+}
+
+fn host_replacement(mode: &str, source: &str, expected: &str) {
+    use std::fs;
+    const ARCHIVE: &[u8] = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let options = json!({"registry": REGISTRY, "replaceRegistryHost": mode});
+    let arb = Arborist::from_options(root, &options).unwrap();
+    let url = format!("https://{source}/abbrev/-/abbrev-1.1.1.tgz");
+    let target = format!("abbrev@https://{expected}/abbrev/-/abbrev-1.1.1.tgz");
+    assert_eq!(plan(&arb, "abbrev", &url), Some(target.clone()));
+    assert_eq!(plan(&arb, "gitssh", GIT), Some(format!("gitssh@{GIT}")));
+    assert_eq!(plan(&arb, "notaurl", BAD), None);
+
+    let pin = from_data(ARCHIVE, "sha512").unwrap().to_string();
+    let pkg = json!({"name":"myproject","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}});
+    let lock = json!({"name":"myproject","version":"1.0.0","lockfileVersion":3,"packages":{
+        "":pkg,"node_modules/abbrev":{"version":"1.1.1","resolved":url,"integrity":pin}
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let mut requests = 0;
+    let tree = arb
+        .reify(|node, dest| {
+            requests += 1;
+            let spec = arb.extraction_spec(node).unwrap();
+            assert_eq!(spec, target);
+            let sri = node.package["integrity"].as_str().unwrap();
+            Integrity::parse(sri).unwrap().check_data(ARCHIVE).unwrap();
+            modpkg_pacote::extract(ARCHIVE, dest).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(requests, 1);
+    let node = tree.inventory.get("node_modules/abbrev").unwrap();
+    assert_eq!(node.package["resolved"], url);
+    assert!(root.join("node_modules/abbrev/package.json").is_file());
+}
+
+#[test]
+fn never_keeps_registry_source() {
+    host_replacement("never", "registry.npmjs.org", "registry.npmjs.org");
+}
+
+#[test]
+fn npmjs_rewrites_public_registry_source() {
+    host_replacement("npmjs", "registry.npmjs.org", "registry.github.com");
+}
+
+#[test]
+fn always_rewrites_other_registry_source() {
+    host_replacement("always", "registry.garbage.org", "registry.github.com");
+}
+
+#[test]
+fn only_missing_resolution_uses_the_package_version() {
+    let arb = Arborist::new(".");
+    let pkg = json!({"name":"abbrev","version":"1.1.1"});
+    let node = Node::new("node_modules/alias", pkg).unwrap();
+    assert_eq!(arb.extraction_spec(&node).as_deref(), Some("abbrev@1.1.1"));
+    assert_eq!(plan(&arb, "abbrev", BAD), None);
 }

@@ -53,23 +53,6 @@
     ]
   },
   {
-    "crate": "arborist",
-    "file": "test/query-selector-all.js",
-    "line": 396,
-    "name": "title",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      ":vuln",
-      ":vuln([severity=high])",
-      ":vuln:not(:vuln([cwe=123]))",
-      ":vuln([cwe])",
-      ":vuln([cwe=123])",
-      ":vuln([severity=critical])",
-      "#nomatch:vuln"
-    ]
-  },
-  {
     "crate": "cli",
     "file": "test/bin/npm-shim.js",
     "line": 41,

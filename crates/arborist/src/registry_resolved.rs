@@ -1,8 +1,27 @@
 //! npm/cli workspaces/arborist/lib/{registry-resolved,registry-package-name}.js.
-use crate::{Node, Tree};
+use crate::{Arborist, Node, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
 pub use modpkg_pacote::remote::registry_resolved;
 use std::{collections::BTreeSet, path::Path};
+
+impl Arborist {
+    /// Compute the pacote argument from reify's extractOrLink without changing
+    /// the lock entry. This is a plan, not authorization to download a source.
+    /// Callers must check the source type, origin and integrity before use.
+    pub fn extraction_spec(&self, node: &Node) -> Option<String> {
+        if node.location.is_empty() || node.target.is_some() {
+            return None;
+        }
+        if let Some(raw) = node.package.get("resolved") {
+            let mode = self.replace_registry_host();
+            let source = registry_resolved(raw.as_str()?, self.registry(), mode)?;
+            return Some(format!("{}@{source}", node.name));
+        }
+        let name = node.package["name"].as_str().filter(|s| !s.is_empty())?;
+        let version = node.version.as_deref().filter(|s| !s.is_empty())?;
+        Some(format!("{name}@{version}"))
+    }
+}
 
 impl Tree {
     /// Use trusted dependency names, never a tarball's self-reported package name.

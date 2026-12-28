@@ -8275,6 +8275,34 @@
       {
         "name": "#b *",
         "rust": "tests/query_matrix.rs::local_query_matrix"
+      },
+      {
+        "name": ":vuln",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
+      },
+      {
+        "name": ":vuln([severity=high])",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
+      },
+      {
+        "name": ":vuln:not(:vuln([cwe=123]))",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
+      },
+      {
+        "name": ":vuln([cwe])",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
+      },
+      {
+        "name": ":vuln([cwe=123])",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
+      },
+      {
+        "name": ":vuln([severity=critical])",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
+      },
+      {
+        "name": "#nomatch:vuln",
+        "rust": "tests/query_matrix.rs::advisory_query_matrix"
       }
     ],
     "expectedCases": 181

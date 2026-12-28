@@ -228,6 +228,8 @@ fn no_implicit_writes_or_secrets() {
             &base,
         ],
         vec!["trust", "revoke", "--id=..", "--registry", &base],
+        vec!["trust", "revoke", "--id=a/../b", "--registry", &base],
+        vec!["trust", "revoke", "--id=a%2Fb", "--registry", &base],
         vec!["trust", "revoke", "--id=demo"],
     ] {
         let out = command(root, &args).output().unwrap();
@@ -397,6 +399,31 @@ fn revoke_relationships() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("Attempting to revoke"));
+}
+
+#[test]
+fn revoke_with_special_characters_in_id() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        json!({"name": PKG, "version": "1.0.0"}).to_string(),
+    )
+    .unwrap();
+    for (id, encoded) in [
+        (
+            "test-id/with:special@chars",
+            "test-id%2Fwith%3Aspecial%40chars",
+        ),
+        ("é?a=b#c", "%C3%A9%3Fa%3Db%23c"),
+    ] {
+        let route = format!("DELETE /npm/-/package/@npmcli%2ftest-package/trust/{encoded}");
+        let args = ["trust", "revoke", PKG, "--id", id];
+        let (out, _) = capture(dir.path(), &args, &route, json!({}));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!("Revoked trusted configuration for package {PKG} with id {id}")
+        );
+    }
 }
 
 #[test]

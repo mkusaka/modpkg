@@ -190,9 +190,19 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             continue;
         }
         for result in tree
-            .query_with_outdated(selector, &scope, |node, kind| {
-                releases.matches(&tree, node, kind, &config)
-            })
+            .query_with_providers(
+                selector,
+                &scope,
+                |node, kind| releases.matches(&tree, node, kind, &config),
+                |payload| {
+                    if payload.as_object().is_none_or(|items| items.is_empty()) {
+                        return Ok(json!({}));
+                    }
+                    let body = payload.to_string();
+                    super::audit::request_bulk(&config, body.as_bytes())
+                        .map_err(|e| modpkg_arborist::Error::new("EAUDIT", e))
+                },
+            )
             .map_err(|e| e.to_string())?
         {
             let node = &result.node;
@@ -301,6 +311,8 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             item["overridden"] = json!(result.overridden);
             item["queryContext"] = if result.missing {
                 json!({"missing":true})
+            } else if let Some(advisories) = &result.advisories {
+                json!({"advisories": advisories})
             } else {
                 releases.context(node)
             };

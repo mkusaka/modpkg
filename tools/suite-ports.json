@@ -905,6 +905,31 @@
         "rust": [
           "tests/fetcher.rs::checksum_failure_details"
         ]
+      },
+      {
+        "calls": [
+          [217, 13, "match"],
+          [250, 13, "match"]
+        ],
+        "rust": [
+          "tests/stream.rs::refresh_corrupt_stream"
+        ]
+      },
+      {
+        "calls": [
+          [349, 13, "match"]
+        ],
+        "rust": [
+          "tests/stream.rs::retry_integrity_once"
+        ]
+      },
+      {
+        "calls": [
+          [375, 13, "match"]
+        ],
+        "rust": [
+          "tests/stream.rs::windows_cache_archive_and_integrity_errors"
+        ]
       }
     ]
   },

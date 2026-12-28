@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 
 impl Arborist {
     pub fn from_options(path: impl AsRef<Path>, options: &Value) -> Result<Self, Error> {
-        let strategy = if options["global"] == true {
+        let mut arb = if options["global"] == true {
             if options["workspaces"]
                 .as_array()
                 .is_some_and(|names| !names.is_empty())
@@ -15,14 +15,14 @@ impl Arborist {
                     "Cannot operate on workspaces in global mode",
                 ));
             }
-            InstallStrategy::Shallow
+            Self::new_global(path, &[])?
         } else {
-            options["installStrategy"]
+            let strategy = options["installStrategy"]
                 .as_str()
                 .unwrap_or("hoisted")
-                .parse()?
+                .parse()?;
+            Self::new(path).with_install_strategy(strategy)
         };
-        let mut arb = Self::new(path).with_install_strategy(strategy);
         if let Some(raw) = options["registry"].as_str().filter(|s| !s.is_empty()) {
             let invalid = || Error::new("EINVALIDREGISTRY", "Invalid registry URL");
             let normalized = format!("{}/", raw.trim_end_matches('/'));

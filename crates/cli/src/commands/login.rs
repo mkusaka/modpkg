@@ -6,6 +6,24 @@ use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 use url::Url;
 
+// npm-profile replaceDoneUrlOrigin. A mirror can return the canonical npm
+// polling URL even though the login session belongs to the mirror.
+fn poll_url(registry: &Url, done: Url) -> Url {
+    if done.host_str() != Some("registry.npmjs.org") {
+        return done;
+    }
+    let mut poll = registry.clone();
+    let prefix = registry.path().trim_end_matches('/');
+    let path = done.path();
+    if path == prefix || path.strip_prefix(prefix).is_some_and(|s| s.starts_with('/')) {
+        poll.set_path(path);
+    } else {
+        poll.set_path(&format!("{prefix}{path}"));
+    }
+    poll.set_query(done.query());
+    poll
+}
+
 fn login_web(
     cfg: &Config,
     mut request: impl FnMut(&Url, bool) -> Result<Response, String>,
@@ -35,7 +53,7 @@ fn login_web(
         Ok(url)
     };
     let challenge = link("loginUrl")?;
-    let done = link("doneUrl")?;
+    let done = poll_url(&registry, link("doneUrl")?);
     let official = registry.host_str() == Some("registry.npmjs.org")
         && matches!(challenge.host_str(), Some("www.npmjs.com" | "npmjs.com"))
         && challenge.port().is_none();
@@ -204,6 +222,69 @@ mod upstream {
             "//registry.npmjs.org/:_authToken=synthetic-placeholder"
         );
     }
+    #[test]
+    fn proxy_registry_keeps_canonical_poll_on_proxy() {
+        let d = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), d.path().display().to_string()),
+            ("PREFIX".into(), d.path().display().to_string()),
+        ]);
+        let proxy = "https://proxy.registry.example/";
+        let cli = BTreeMap::from([("registry".into(), proxy.into())]);
+        let cfg = Config::load_from(d.path(), &env, &cli, None).unwrap();
+        let id = "00000000-0000-0000-0000-000000000000";
+        let challenge = format!("{proxy}npm-cli-test/login/cli/{id}");
+        let start = serde_json::json!({
+            "loginUrl": challenge,
+            "doneUrl": "https://registry.npmjs.org/npm-cli-test/done"
+        });
+        let mut requests = vec![];
+        login_web(
+            &cfg,
+            |url, initial| {
+                requests.push((initial, url.to_string()));
+                if initial {
+                    Ok(Response::Complete(start.to_string().into_bytes()))
+                } else {
+                    let response = br#"{"token":"npm_proxy-token"}"#;
+                    Ok(Response::Complete(response.to_vec()))
+                }
+            },
+            |url| assert_eq!(url.as_str(), challenge),
+        )
+        .unwrap();
+        assert_eq!(
+            requests,
+            [
+                (true, format!("{proxy}-/v1/login")),
+                (false, format!("{proxy}npm-cli-test/done"))
+            ]
+        );
+        let key = "//proxy.registry.example/:_authToken";
+        let saved = fs::read_to_string(d.path().join(".npmrc")).unwrap();
+        assert_eq!(saved.trim(), format!("{key}=npm_proxy-token"));
+        let reloaded = Config::load_from(d.path(), &env, &cli, None).unwrap();
+        assert_eq!(reloaded.get(key), Some("npm_proxy-token"));
+        assert_eq!(reloaded.get("//registry.npmjs.org/:_authToken"), None);
+    }
+
+    #[test]
+    fn proxy_poll_preserves_query_and_applies_path_prefix_once() {
+        let registry = Url::parse("https://proxy.registry.example:8443/repo/").unwrap();
+        for (input, expected) in [
+            ("/done", "/repo/done"),
+            ("/repo/done", "/repo/done"),
+            ("/repo", "/repo"),
+            ("/repository/done", "/repo/repository/done"),
+        ] {
+            let raw = format!("https://registry.npmjs.org{input}?id=a%2Fb");
+            let url = poll_url(&registry, Url::parse(&raw).unwrap());
+            assert_eq!(url.origin(), registry.origin());
+            assert_eq!(url.path(), expected);
+            assert_eq!(url.query(), Some("id=a%2Fb"));
+        }
+    }
+
     #[test]
     fn unavailable() {
         let (d, cfg) = fixture();

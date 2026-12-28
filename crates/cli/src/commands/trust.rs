@@ -73,6 +73,22 @@ fn usage(action: &str) -> Result<&'static str, String> {
     }
 }
 
+// npm encodes the entire relationship ID with encodeURIComponent. URL
+// path segments alone leave reserved characters such as ':' and '@' intact.
+fn encode_id(id: &str) -> String {
+    use std::fmt::Write;
+
+    let mut encoded = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").unwrap();
+        }
+    }
+    encoded
+}
+
 pub fn trust(args: &[String], json: bool) -> Result<(), String> {
     let (flags, mut rest) = policy::Flags::parse(args)?;
     let mut help = None;
@@ -122,7 +138,7 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
         .escaped_name
         .filter(|_| spec.raw_spec == "*")
         .ok_or("Invalid package name")?;
-    let mut url = super::ping::endpoint(
+    let url = super::ping::endpoint(
         cfg.get("registry").ok_or("Invalid registry")?,
         &format!("-/package/{escaped}/trust"),
     )?;
@@ -143,9 +159,7 @@ pub fn trust(args: &[String], json: bool) -> Result<(), String> {
                 );
                 return Ok(());
             }
-            url.path_segments_mut()
-                .map_err(|_| "Invalid registry endpoint")?
-                .push(id);
+            let url = super::ping::endpoint(url.as_str(), &encode_id(id))?;
             super::stage::checked_write(&cfg, &url)?;
             modpkg_npm_registry_fetch::delete(url.as_str(), &cfg).map_err(|e| e.to_string())?;
             if !json {

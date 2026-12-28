@@ -27,7 +27,8 @@ mod tests {
     #[test]
     fn audit_does_not_do_globals() {
         let dir = tempfile::tempdir().unwrap();
-        let arb = Arborist::new_global(dir.path(), &[]).unwrap();
+        let options = serde_json::json!({"global": true});
+        let arb = Arborist::from_options(dir.path(), &options).unwrap();
         let expected = "`npm audit` does not support testing globals";
         for apply_fix in [false, true] {
             let error = arb.load_audit_tree(apply_fix).unwrap_err();
