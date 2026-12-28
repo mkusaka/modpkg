@@ -1,0 +1,55 @@
+name: Linux file materialization
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/materialization.yml'
+      - 'crates/pacote/src/extracted.rs'
+permissions:
+  contents: read
+jobs:
+  filesystems:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the release probe
+        run: cargo test --release --locked -p modpkg-pacote --lib --no-run
+      - name: Measure the same operation on disposable ext4 and XFS images
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v mkfs.xfs >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xfsprogs
+          fi
+          work=$(mktemp -d "$RUNNER_TEMP/materialization.XXXXXXXX")
+          mkdir "$work/mount"
+          cleanup() {
+            if mountpoint -q "$work/mount"; then
+              sudo umount "$work/mount"
+            fi
+          }
+          trap cleanup EXIT
+          for fs in ext4 xfs; do
+            image="$work/$fs.img"
+            truncate -s 512M "$image"
+            if [ "$fs" = xfs ]; then
+              mkfs.xfs -m reflink=1 "$image"
+              expected=reflink
+            else
+              mkfs.ext4 -q "$image"
+              expected=copy
+            fi
+            sudo mount -t "$fs" -o loop,nosuid,nodev,noexec "$image" "$work/mount"
+            sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "$work/mount/probe"
+            findmnt --target "$work/mount" -o TARGET,FSTYPE
+            TMPDIR="$work/mount/probe" MODPKG_EXPECT_MATERIALIZATION="$expected" \
+              cargo test --release --locked -p modpkg-pacote --lib \
+                measure_materialization_and_verify_isolation -- --nocapture
+            cleanup
+            rm "$image"
+          done

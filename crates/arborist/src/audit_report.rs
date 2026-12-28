@@ -1,7 +1,7 @@
 //! The bulk-advisory subset of @npmcli/arborist/lib/audit-report.js.
 //! The bulk endpoint reports package advisories, not remediation or metavulnerabilities.
 mod update;
-pub use update::RootFix;
+pub use update::{ReleaseWindow, RootFix};
 
 use crate::{Error, Flags, Node, Tree};
 use modpkg_node_semver::{Options, Range, SemVer};

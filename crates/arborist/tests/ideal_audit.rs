@@ -2,8 +2,8 @@
 //! The pinned deprecated-dep, mkdirp-pinned and mkdirp-unfixable fixtures
 //! share one v1 lock. Candidates are projections of the independent
 //! registry-mocks/content/{mkdirp,minimist}.min.json manifests.
-use modpkg_arborist::audit_report::{AuditReport, RootFix};
-use modpkg_arborist::{Arborist, Tree};
+use modpkg_arborist::audit_report::{AuditReport, ReleaseWindow, RootFix};
+use modpkg_arborist::{Arborist, Edge, Tree};
 use modpkg_node_semver::satisfies;
 use serde_json::{json, Value};
 use std::{cell::RefCell, fs};
@@ -17,6 +17,12 @@ fn record(heading: &str, message: &str) {
 }
 
 fn repair(spec: &str, force: bool, unavailable: bool) -> Tree {
+    let (tree, vulnerable) = repair_before(spec, force, unavailable, None);
+    assert_eq!(vulnerable, unavailable);
+    tree
+}
+
+fn repair_before(spec: &str, force: bool, unavailable: bool, before: Option<i64>) -> (Tree, bool) {
     let root = tempfile::tempdir().unwrap();
     let pkg = json!({"dependencies":{"mkdirp":spec}});
     let lock = include_str!("fixtures/ideal-audit-lock.json");
@@ -61,28 +67,42 @@ fn repair(spec: &str, force: bool, unavailable: bool) -> Tree {
         range: if unavailable { "*" } else { "<0.5.2" },
         eligible: &eligible,
     };
-    let next = arb
-        .build_audit_update(
-            &tree,
-            fix,
-            force,
-            |edge| {
-                let pkg = registry[&edge.name]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .find(|p| satisfies(p["version"].as_str().unwrap(), &edge.spec))
-                    .unwrap();
-                Ok(pkg.clone())
-            },
-            record,
-        )
-        .unwrap();
-    assert_eq!(report(&next), unavailable);
+    // Publication times from the pinned registry-mocks/content/mkdirp.json.
+    let mut pack = json!({"name":"mkdirp","versions":{}, "time":{
+        "0.5.2":"2020-03-17T16:27:28.746Z",
+        "0.5.3":"2020-03-17T16:28:33.897Z",
+        "0.5.4":"2020-03-23T17:53:03.257Z",
+        "0.5.5":"2020-04-03T17:12:26.436Z",
+        "1.0.4":"2020-04-03T17:03:08.825Z"
+    }});
+    for pkg in registry["mkdirp"].as_array().unwrap() {
+        pack["versions"][pkg["version"].as_str().unwrap()] = pkg.clone();
+    }
+    let fetch = |edge: &Edge| {
+        let pkg = registry[&edge.name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|p| satisfies(p["version"].as_str().unwrap(), &edge.spec))
+            .unwrap();
+        Ok(pkg.clone())
+    };
+    let next = match before {
+        Some(before) => {
+            let window = ReleaseWindow {
+                packument: &pack,
+                before,
+            };
+            arb.build_audit_update_with_window(&tree, fix, force, Some(window), fetch, record)
+        }
+        None => arb.build_audit_update(&tree, fix, force, fetch, record),
+    }
+    .unwrap();
+    let vulnerable = report(&next);
     assert_eq!(fs::read_to_string(path).unwrap(), lock);
     assert_eq!(fs::read_to_string(manifest).unwrap(), pkg.to_string());
-    next
+    (next, vulnerable)
 }
 
 fn check(tree: &Tree, spec: &str, parent: &str, child_spec: &str, child: &str) {
@@ -130,4 +150,40 @@ fn no_fix_available() {
     assert!(warnings[0].1.contains("created with an old version of npm"));
     assert_eq!(warnings[1].0, "audit");
     assert_eq!(warnings[1].1, "No fix available for mkdirp@*");
+}
+
+// build-ideal-tree.js:854. Only the affected mkdirp/minimist branch of
+// audit-nyc-mkdirp is needed for the blocked version and warning checks.
+#[test]
+fn audit_fix_warns_when_min_release_age_blocks_a_fix() {
+    let cutoff = modpkg_npm_pick_manifest::timestamp("2020-01-01").unwrap();
+    for force in [false, true] {
+        let spec = if force { "0.5.1" } else { "^0.5.1" };
+        let (tree, vulnerable) = repair_before(spec, force, false, Some(cutoff));
+        assert!(vulnerable);
+        check(&tree, spec, "0.5.1", "0.0.8", "0.0.8");
+        let warnings = WARNINGS.take();
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(warnings[0].0, "old lockfile");
+        assert_eq!(warnings[1].0, "audit");
+        assert_eq!(
+            warnings[1].1,
+            "A fix for mkdirp is available (mkdirp@0.5.5) but was published after the configured \
+             release-age cutoff (2020-01-01), so mkdirp was left at a vulnerable version.\n\
+             To install it, add \"mkdirp\" to min-release-age-exclude, or relax \
+             min-release-age or before."
+        );
+    }
+}
+
+#[test]
+fn audit_fix_includes_the_cutoff_and_falls_back_to_an_older_patch() {
+    let spec = "^0.5.1";
+    let published = modpkg_npm_pick_manifest::timestamp("2020-04-03T17:12:26.436Z").unwrap();
+    for (before, version) in [(published, "0.5.5"), (published - 1, "0.5.4")] {
+        let (tree, vulnerable) = repair_before(spec, false, false, Some(before));
+        assert!(!vulnerable);
+        check(&tree, spec, version, "^1.2.5", "1.2.5");
+        assert!(WARNINGS.take().iter().all(|(key, _)| key != "audit"));
+    }
 }

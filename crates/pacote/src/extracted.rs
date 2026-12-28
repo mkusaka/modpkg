@@ -99,16 +99,26 @@ impl ExtractionCache {
     }
 }
 
-fn materialize(input: &mut File, output: &mut File) -> io::Result<()> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Materialization {
+    #[cfg(all(
+        target_os = "linux",
+        not(any(target_arch = "sparc", target_arch = "sparc64"))
+    ))]
+    Reflink,
+    Copy,
+}
+
+fn materialize(input: &mut File, output: &mut File) -> io::Result<Materialization> {
     #[cfg(all(
         target_os = "linux",
         not(any(target_arch = "sparc", target_arch = "sparc64"))
     ))]
     if rustix::fs::ioctl_ficlone(&*output, &*input).is_ok() {
-        return Ok(());
+        return Ok(Materialization::Reflink);
     }
     io::copy(input, output)?;
-    Ok(())
+    Ok(Materialization::Copy)
 }
 
 /// Consume a verified snapshot without allocating the entire tarball. Keep
@@ -219,6 +229,53 @@ pub(super) fn compare_file<R: io::Read>(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn measure_materialization_and_verify_isolation() {
+        use std::{
+            io::{Seek, Write},
+            time::Instant,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let target = root.path().join("target");
+        let size = 4 * 1024 * 1024;
+        let original = vec![0x57; size];
+        let mut file = File::create(&source).unwrap();
+        file.write_all(&original).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        let mut hits = 0;
+        let mut elapsed = Vec::new();
+        for _ in 0..7 {
+            let mut input = File::open(&source).unwrap();
+            let mut output = File::create_new(&target).unwrap();
+            let start = Instant::now();
+            let how = materialize(&mut input, &mut output).unwrap();
+            elapsed.push(start.elapsed().as_nanos());
+            hits += usize::from(how != Materialization::Copy);
+            assert_eq!(fs::read(&target).unwrap(), original);
+            // io::copy advances the cursor, whereas FICLONE does not.
+            output.rewind().unwrap();
+            output.write_all(b"changed").unwrap();
+            drop(output);
+            assert_eq!(&fs::read(&target).unwrap()[..7], b"changed");
+            assert_eq!(fs::read(&source).unwrap(), original);
+            fs::remove_file(&target).unwrap();
+        }
+        elapsed.sort_unstable();
+        println!(
+            "materialization bytes={size} trials=7 reflinks={hits} median_ns={}",
+            elapsed[3]
+        );
+        match std::env::var("MODPKG_EXPECT_MATERIALIZATION").as_deref() {
+            Ok("reflink") => assert_eq!(hits, 7),
+            Ok("copy") => assert_eq!(hits, 0),
+            Ok(_) => panic!("unknown materialization expectation"),
+            Err(_) => {}
+        }
+    }
 
     #[test]
     fn verified_comparison_rejects_drift_without_repairing_it() {

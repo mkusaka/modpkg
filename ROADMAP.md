@@ -533,8 +533,10 @@ rejects distinct archives sharing an SRI hint. Eight slots retain at most
 4 MiB of compressed bytes, 32 MiB of file contents and 4,096 files each.
 Independent destination files use Linux FICLONE when available and ordinary
 copies otherwise. The tests check mutation isolation and mismatched bytes.
-Persistent reuse, direct measurement of reflink hits and release measurements
-on different filesystems remain open.
+The [Linux probe](.github/workflows/materialization.yml) counts successful
+clones and checks mutation isolation across seven 4 MiB trials on ext4 and
+XFS. Its timer excludes file creation, validation and writeback. Persistent
+reuse and end-to-end release measurements on both filesystems remain open.
 
 Run tools/bench.py with --count 16 --unique 2 --runs 5 --extra-files 64
 --file-bytes 8192 --resources and --baseline pointing to the pre-cache
@@ -723,7 +725,7 @@ updated test checks both root and nested ordering against npm's Arborist.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,579 of 4,730, leaving 151 unmapped.
+literal count is 4,580 of 4,730, leaving 150 unmapped.
 297 dynamic sites have 3,234 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 2 are partial with 2 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 21 test

@@ -2,15 +2,53 @@
 //! As with build_ideal_tree_at, this builds a graph without writing it to disk.
 use crate::{Arborist, Edge, Error, Tree};
 use modpkg_node_semver::{Range, SemVer};
+use modpkg_npm_pick_manifest::{pick_manifest, Options};
 use serde_json::Value;
 
 /// A direct dependency affected by an advisory or by its child dependency.
-/// The report producer supplies versions eligible under its advisory and
-/// release policies. No additional registry versions are inferred here.
+/// The report producer supplies advisory-safe versions. A release window
+/// may restrict this list further. No registry versions are inferred here.
 pub struct RootFix<'a> {
     pub name: &'a str,
     pub range: &'a str,
     pub eligible: &'a [&'a str],
+}
+
+/// The resolved release policy for this package, after applying exclusions.
+/// The advisory producer supplies all candidate fixes, including newer ones.
+pub struct ReleaseWindow<'a> {
+    pub packument: &'a Value,
+    /// Inclusive Unix millisecond timestamp.
+    pub before: i64,
+}
+
+impl ReleaseWindow<'_> {
+    fn blocked(&self, name: &str, version: &str) -> Result<bool, Error> {
+        let invalid = || Error::new("EAUDIT", "Invalid repair metadata");
+        let manifest = &self.packument["versions"][version];
+        if self.packument["name"] != name
+            || manifest["name"] != name
+            || manifest["version"] != version
+        {
+            return Err(invalid());
+        }
+        let options = Options {
+            before: Some(self.before),
+            ..Options::default()
+        };
+        match pick_manifest(self.packument, version, &options) {
+            Ok(_) => Ok(false),
+            Err(err) if err.code == "ETARGET" => {
+                // Only blame age if removing that constraint alone permits
+                // the exact fix. Malformed dates or registry policy can also
+                // make an otherwise valid semver candidate unavailable.
+                pick_manifest(self.packument, version, &Options::default())
+                    .map(|_| true)
+                    .map_err(|_| invalid())
+            }
+            Err(_) => Err(invalid()),
+        }
+    }
 }
 
 impl Arborist {
@@ -22,6 +60,20 @@ impl Arborist {
         lock: &Tree,
         fix: RootFix<'_>,
         force: bool,
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        warn: impl FnMut(&str, &str),
+    ) -> Result<Tree, Error> {
+        self.build_audit_update_with_window(lock, fix, force, None, fetch, warn)
+    }
+
+    /// Apply npm's inclusive publication cutoff before fetching an update.
+    /// Force relaxes a project pin but cannot override the release window.
+    pub fn build_audit_update_with_window(
+        &self,
+        lock: &Tree,
+        fix: RootFix<'_>,
+        force: bool,
+        window: Option<ReleaseWindow<'_>>,
         mut fetch: impl FnMut(&Edge) -> Result<Value, Error>,
         mut warn: impl FnMut(&str, &str),
     ) -> Result<Tree, Error> {
@@ -43,6 +95,7 @@ impl Arborist {
         let declared = Range::parse(&request.spec).map_err(|_| invalid())?;
         let compatible = Range::parse(&format!("^{current}")).map_err(|_| invalid())?;
         let mut best = None;
+        let mut blocked = None;
         for value in fix.eligible {
             let candidate = SemVer::parse(value).map_err(|_| invalid())?;
             let in_range = declared.test(&candidate);
@@ -51,6 +104,12 @@ impl Arborist {
                 || !(in_range || force && compatible.test(&candidate))
             {
                 continue;
+            }
+            if let Some(policy) = &window {
+                if policy.blocked(fix.name, value)? {
+                    blocked = blocked.max(Some((in_range, candidate, policy.before)));
+                    continue;
+                }
             }
             best = best.max(Some((in_range, candidate)));
         }
@@ -68,6 +127,16 @@ impl Arborist {
             }
             selected = Some(version);
             updates.push(fix.name.to_owned());
+        } else if let Some((_, version, before)) = blocked {
+            let cutoff = chrono::DateTime::from_timestamp_millis(before)
+                .ok_or_else(invalid)?
+                .date_naive()
+                .to_string();
+            notice = Some(super::release_age_warning(
+                fix.name,
+                &version.to_string(),
+                &cutoff,
+            ));
         } else if force && fix.eligible.is_empty() {
             let range = fix.range.escape_default();
             notice = Some(format!("No fix available for {}@{range}", fix.name));
@@ -97,5 +166,27 @@ impl Arborist {
             warn("audit", &message);
         }
         Ok(tree)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_release_data_is_not_an_age_warning() {
+        for (name, time) in [("other", "2025-02-01"), ("pkg", "invalid")] {
+            let packument = json!({
+                "name":"pkg",
+                "versions":{"1.0.1":{"name":name, "version":"1.0.1"}},
+                "time":{"1.0.1":time}
+            });
+            let window = ReleaseWindow {
+                packument: &packument,
+                before: 0,
+            };
+            assert_eq!(window.blocked("pkg", "1.0.1").unwrap_err().code, "EAUDIT");
+        }
     }
 }
