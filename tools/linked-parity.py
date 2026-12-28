@@ -252,13 +252,13 @@ def approved_hooks(base, commands):
     print("Matched initial and repeated source-approved sibling lifecycles")
 
 
-def external_no_bins(base, commands, *, dependencies=False, populated=False):
+def external_no_bins(base, commands, *, dependencies=False, installed_version=None):
     # Extend npm/cli isolated-mode.js with an external bin and disabled links.
     samples = []
     case = "external-deps" if dependencies else "no-bins"
-    if populated:
-        case += "-populated"
-    refresh = dependencies and not populated
+    if installed_version:
+        case += "-populated-" + installed_version
+    refresh = dependencies and not installed_version
     for index, command in enumerate(commands):
         home = base / case / str(index)
         root, sibling = home / "app", home / "member"
@@ -269,10 +269,19 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
             manifest.update(dependencies={"shared": VERSION, "other": "file:../other"},
                             devDependencies={"tool": VERSION}, optionalDependencies={"weak": VERSION},
                             peerDependencies={"peer-only": VERSION})
-        if populated:
-            saved = sibling / "node_modules/shared"
-            saved.mkdir(parents=True)
-            (saved / "package.json").write_text(json.dumps({"name": "shared", "version": "2.0.0"}))
+        if installed_version:
+            # Only disposable fixtures: npm can prune even a matching dependency
+            # and unrelated, locally edited packages outside the consumer.
+            seeds = [Path("node_modules") / name for name in ("shared", "unrelated")]
+            for seed in seeds:
+                package = sibling / seed
+                package.mkdir(parents=True)
+                data = {"name": seed.name, "version": installed_version}
+                (package / "package.json").write_text(json.dumps(data))
+                (package / "local-edit.txt").write_bytes(b"edited")
+            cache = sibling / "node_modules/.cache"
+            cache.mkdir()
+            (cache / "keep").write_bytes(b"owned")
         (root / "package.json").write_text(json.dumps({"name": "app", "version": VERSION}) + "\n")
         (sibling / "package.json").write_text(json.dumps(manifest) + "\n")
         (sibling / "cli.js").write_bytes(b"#!/usr/bin/env node\r\n")
@@ -281,7 +290,6 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
             return {p.relative_to(sibling): (p.lstat().st_mode, None if p.is_dir() else p.read_bytes())
                     for p in sibling.rglob("*")}
 
-        before = source()
         env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
                    npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
         history = []
@@ -294,24 +302,29 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
                     (root / "package-lock.json").rename(home / "previous-lock.json")
                 manifest["dependencies"]["shared"] = f"{attempt}.0.0"
                 (sibling / "package.json").write_text(json.dumps(manifest) + "\n")
-                before = source()
+            before = source()
             subprocess.run([*command, "install", "--install-strategy=linked", "--offline", "--no-bin-links",
                             "--ignore-scripts", "--no-fund", "--no-audit", "file:../member"],
                            env=env, cwd=root, check=True, timeout=60)
             link = root / "node_modules/member"
             if not link.is_symlink() or link.resolve(strict=True) != sibling:
                 raise AssertionError("Missing external member link")
-            if populated and index == 0:
-                # Record whether this npm pin prunes an external installation.
-                # mod must leave it intact, even when npm removes it.
-                after = source()
-                pruned = {k: v for k, v in before.items() if not k.is_relative_to("node_modules/shared")}
-                if after not in (before, pruned):
-                    raise AssertionError("Unexpected change outside the preinstalled package")
-                print(json.dumps({"external_source_changed_by_npm": before != after,
-                                  "shared_retained": saved.exists()}), flush=True)
-            elif before != source():
-                raise AssertionError("Modified external source")
+            after = source()
+            if installed_version and index == 0:
+                # Compare each attempt to its own baseline. A package lost on
+                # the first install is not a second change on a warm replay.
+                removed = [seed for seed in seeds if seed in before and seed not in after]
+                expected = {k: v for k, v in before.items()
+                            if not any(k.is_relative_to(seed) for seed in removed)}
+                if after != expected:
+                    raise AssertionError("Unexpected external edits beyond whole npm package removals")
+                print(json.dumps({"attempt": attempt + 1, "installed_version": installed_version,
+                                  "external_source_changed_by_npm": before != after,
+                                  "removed_by_npm": [seed.as_posix() for seed in removed],
+                                  "shared_retained": seeds[0] in after}), flush=True)
+            elif before != after:
+                changed = sorted(str(k) for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+                raise AssertionError(("Modified external source", index, attempt + 1, changed))
             if (root / "node_modules/.bin").exists():
                 raise AssertionError("Unexpected bin directory")
             if dependencies:
@@ -328,7 +341,7 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
     if samples[0] != samples[1]:
         raise AssertionError(("external --no-bin-links", samples))
     print(json.dumps({"external_consumer_trees_matched": len(samples[0]), "dependencies": dependencies,
-                      "preinstalled_sibling": populated}))
+                      "preinstalled_sibling": bool(installed_version), "installed_version": installed_version}))
 
 
 def optional_workspace_links(base, commands):
@@ -499,7 +512,8 @@ def main():
             approved_hooks(Path(tmp), commands)
             external_no_bins(Path(tmp), commands)
             external_no_bins(Path(tmp), commands, dependencies=True)
-            external_no_bins(Path(tmp), commands, dependencies=True, populated=True)
+            for installed in (VERSION, "2.0.0"):
+                external_no_bins(Path(tmp), commands, dependencies=True, installed_version=installed)
             workspace_cycle(Path(tmp), commands, server)
         finally:
             server.shutdown()

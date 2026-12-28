@@ -535,3 +535,57 @@ fn reinstall_external_declarations_requires_a_fresh_grant_and_refreshes_hidden_l
         }
     }
 }
+
+// The linked-parity.py populated sibling fixture records npm's external
+// removals separately. A consumer grant must not authorize that cleanup.
+#[test]
+fn incremental_link_preserves_the_siblings_installed_packages_and_local_edits() {
+    for version in ["1.0.0", "2.0.0"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        let sibling = tmp.path().join("member");
+        let request = "file:../member";
+        package(
+            &root,
+            &json!({"name":"app","version":"1.0.0","dependencies":{"member":request}}),
+        );
+        package(
+            &sibling,
+            &json!({"name":"member","version":"1.0.0","dependencies":{"shared":"1.0.0"}}),
+        );
+        let modules = sibling.join("node_modules");
+        let mut saved = Vec::new();
+        for name in ["shared", "unrelated"] {
+            let dir = modules.join(name);
+            package(&dir, &json!({"name":name,"version":version}));
+            fs::write(dir.join("local-edit.txt"), name).unwrap();
+            for file in ["package.json", "local-edit.txt"] {
+                let path = dir.join(file);
+                let bytes = fs::read(&path).unwrap();
+                saved.push((path, bytes));
+            }
+        }
+
+        let add = [request.to_owned()];
+        for _ in 0..2 {
+            let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+            arb.authorize_directory(request).unwrap();
+            let tree = arb
+                .build_ideal_tree_from_disk(&add, |_| panic!("unexpected fetch"))
+                .unwrap();
+            let lock = tree.lockfile_v3().unwrap();
+            arb.reify_incremental(tree, ReifyOptions::default(), |_, _| {
+                panic!("unexpected extraction")
+            })
+            .unwrap();
+            fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+            let link = root.join("node_modules/member");
+            assert!(link.is_symlink());
+            assert_eq!(link.canonicalize().unwrap(), sibling.canonicalize().unwrap());
+            for (path, contents) in &saved {
+                assert_eq!(&fs::read(path).unwrap(), contents);
+            }
+            assert_eq!(fs::read_dir(&modules).unwrap().count(), 2);
+        }
+    }
+}

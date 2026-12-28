@@ -262,12 +262,15 @@ fn teams_and_users() {
     .unwrap();
     assert_eq!(rows, serde_json::json!(["alice", "zoe"]));
 }
+// npm/cli 7acc3775 test/lib/commands/token.js:56,76,94. Check the
+// public fields after pagination and projection, including default list
+// dispatch. The three redaction differences remain outside parity counts.
 #[test]
 fn token_list_redacted_and_paginated() {
     let first = (
         "GET /-/npm/v1/tokens",
         "",
-        r#"{"objects":[{"key":"abcdef1234567890","token":"npm_hidden","cidr_whitelist":["192.0.2.0/24"],"name":"first","readonly":true,"created":"2025-01-02T00:00:00.000Z"}],"urls":{"next":"?page=2"}}"#,
+        r#"{"objects":[{"key":"abcdef1234567890","token":"npm_hidden","cidr_whitelist":["192.0.2.0/24"],"name":"first","readonly":true,"created":"2025-01-02T00:00:00.000Z","updated":"2025-01-03T00:00:00.000Z"}],"urls":{"next":"?page=2"}}"#,
     );
     let second = (
         "GET /-/npm/v1/tokens?page=2",
@@ -275,7 +278,8 @@ fn token_list_redacted_and_paginated() {
         r#"{"objects":[{"key":"abcdef2234567890","token":"npm_secret","name":"npm_secret","other":"unknown"}],"urls":{"next":null}}"#,
     );
     for args in [
-        &["token", "ls"][..],
+        &["token"][..],
+        &["token", "ls"],
         &["token", "list", "--json"],
         &["token", "--parseable"],
     ] {
@@ -284,23 +288,44 @@ fn token_list_redacted_and_paginated() {
         match *args.last().unwrap() {
             "--json" => {
                 let rows: serde_json::Value = serde_json::from_str(&out).unwrap();
-                assert_eq!(rows[0]["key"], "[redacted]");
-                assert_eq!(rows[0]["token"], "[redacted]");
-                assert_eq!(rows[0]["cidr_whitelist"][0], "[redacted]");
-                assert!(rows[1]["cidr_whitelist"].is_null());
+                assert_eq!(
+                    rows,
+                    serde_json::json!([
+                        {
+                            "key": "[redacted]", "token": "[redacted]",
+                            "id": "abcdef1", "name": "first", "readonly": true,
+                            "created": "2025-01-02T00:00:00.000Z",
+                            "updated": "2025-01-03T00:00:00.000Z",
+                            "cidr_whitelist": ["[redacted]"]
+                        },
+                        {
+                            "key": "[redacted]", "token": "[redacted]",
+                            "id": "abcdef2", "name": "[redacted]", "readonly": false,
+                            "created": "", "cidr_whitelist": null
+                        }
+                    ])
+                );
             }
             "--parseable" => {
-                let mut lines = out.lines();
                 assert_eq!(
-                    lines.next(),
-                    Some("key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist")
+                    out,
+                    concat!(
+                        "key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist\n",
+                        "[redacted]\t[redacted]\tabcdef1\tfirst\t",
+                        "2025-01-02T00:00:00.000Z\ttrue\t[redacted]\n",
+                        "[redacted]\t[redacted]\tabcdef2\t[redacted]\t\tfalse\t\n",
+                    )
                 );
-                assert!(lines.all(|line| line.split('\t').count() == 7));
             }
             _ => {
-                assert!(out.starts_with("Token [redacted]… with id abcdef1"));
-                assert!(out.contains("with IP whitelist: [redacted]\n\n"));
-                assert!(out.ends_with("\n\n"));
+                assert_eq!(
+                    out,
+                    concat!(
+                        "Token [redacted]… with id abcdef1 name first created 2025-01-02\n",
+                        "with IP whitelist: [redacted]\n\n",
+                        "Token [redacted]… with id abcdef2 name [redacted] created \n\n",
+                    )
+                );
             }
         }
         for sensitive in [

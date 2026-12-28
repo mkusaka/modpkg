@@ -1636,6 +1636,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query" | "outdated"));
     if let Some(index) = leading_color
+        && family != Some("exec")
         && !install
         && !read
         && !inspect

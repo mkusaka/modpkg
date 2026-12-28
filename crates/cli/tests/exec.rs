@@ -1022,3 +1022,27 @@ fn no_arguments_inherit_stdin_and_shell_status_without_a_tty() {
         );
     }
 }
+
+#[test]
+fn exec_accepts_forced_color_before_and_after_the_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let probe = tmp.path().join("probe.cjs");
+    fs::write(probe, "console.log(process.env.COLOR)").unwrap();
+    for (options, color) in [
+        (&["--color", "always", "exec"][..], "1"),
+        (&["exec", "--color=always"], "1"),
+        (&["exec", "--no-color"], "0"),
+        (&["exec", "--color", "false"], "0"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(options)
+            .args(["--silent", "--offline", "-c", "node probe.cjs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{options:?}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), color);
+    }
+}

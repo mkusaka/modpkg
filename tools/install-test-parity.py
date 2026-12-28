@@ -531,18 +531,18 @@ def exercise(root, command):
             const row = [process.env.npm_lifecycle_event, ...seen]
             fs.appendFileSync("events", JSON.stringify(row) + "\\n")
         """)
-        lock = case / "package-lock.json"
+        case_lock = case / "package-lock.json"
         before = json.dumps(dict(manifest, lockfileVersion=3, packages={
             "": dict(package, hasInstallScript=True), "local": dict(child, dev=True, hasInstallScript=True),
             "node_modules/local": {"resolved": "local", "link": True},
         })).encode()
-        lock.write_bytes(before)
+        case_lock.write_bytes(before)
         invoke(case, operation, "--package-lock-only", *flags)
         observed = events(case)
         dry = "--dry-run" in flags
         assert observed == [[name, dry, existing and (dry or name != "preinstall"), False]
                             for name in hooks if name != "test" or operation == "cit"], observed
-        assert lock.read_bytes() == before and not (local / "ran").exists()
+        assert case_lock.read_bytes() == before and not (local / "ran").exists()
         assert modules.exists() == existing
         if existing:
             assert sorted(p.name for p in modules.iterdir()) == ([".package-lock.json", "old"] if dry

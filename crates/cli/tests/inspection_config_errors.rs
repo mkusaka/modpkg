@@ -2780,3 +2780,45 @@ fn listing_disabled_workspaces_checks_missing_root_edges_before_omit_or_link() {
     assert_eq!(normal["name"], "app");
     assert!(normal.get("error").is_none());
 }
+
+// npm/cli 7acc3775 lib/utils/get-workspaces.js reports unmatched filters
+// on one continuation line. JSON keeps a single multiline summary.
+#[test]
+fn exec_reports_workspace_filters_before_running_the_command() {
+    let root = workspace();
+    fs::remove_file(root.path().join(".npmrc")).unwrap();
+    for (flags, selectors) in [
+        (&["--workspace"][..], "--workspace=true"),
+        (&["--workspace=bad"], "--workspace=bad"),
+        (&["-w", "a", "-w", "b"], "--workspace=a --workspace=b"),
+    ] {
+        let mut args = vec!["--json", "exec", "tool"];
+        args.extend_from_slice(flags);
+        let out = invoke(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            root.path(),
+            &args,
+            1,
+            false,
+        );
+        let summary = format!("No workspaces found:\n  {selectors}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report, json!({"error":{"summary":summary,"detail":""}}));
+        let stderr = String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n");
+        let expected = format!("mod error No workspaces found:\nmod error   {selectors}\n");
+        assert_eq!(stderr, expected);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            let reference = invoke(npm, root.path(), &args, 1, false);
+            assert_eq!(out.stdout, reference.stdout);
+            let text = String::from_utf8(reference.stderr).unwrap();
+            let diagnostics = text
+                .lines()
+                .filter(|line| !line.starts_with("npm error A complete log of this run"))
+                .map(|line| line.replacen("npm error ", "mod error ", 1))
+                .collect::<Vec<_>>();
+            assert_eq!(diagnostics.join("\n"), stderr.trim_end());
+        }
+    }
+}

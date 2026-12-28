@@ -235,7 +235,11 @@ fn installed_woman_receives_one_quoted_manual_filename() {
     fs::write(&page, "fixture").unwrap();
     fs::write(man.join("npm-uninstall.1"), "other").unwrap();
     let viewer = bin.join("emacsclient");
-    fs::write(&viewer, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    fs::write(
+        &viewer,
+        "#!/bin/sh\n[ \"$#\" -eq 2 ] || exit 3\nprintf '%s\\n' \"$@\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&viewer, fs::Permissions::from_mode(0o755)).unwrap();
     let out = Command::new(executable)
         .current_dir(&root)

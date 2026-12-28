@@ -32,9 +32,10 @@
     "kind": "test",
     "rust": [
       "src/commands/help/manual.rs::optional_prefix",
-      "src/commands/help/manual.rs::woman_path_is_one_quoted_argument"
+      "src/commands/help/manual.rs::woman_path_is_one_quoted_argument",
+      "tests/help.rs::installed_woman_receives_one_quoted_manual_filename"
     ],
-    "difference": "The Emacs expression quotes the filename as an escaped Lisp string. Upstream asserts a single-quoted argument."
+    "difference": "The installed viewer test checks emacsclient dispatch, two arguments and selection of npm-unpublish.1. The expression uses an escaped Lisp string where upstream asserts single quotes."
   },
   {
     "crate": "npm-registry-fetch",

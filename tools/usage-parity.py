@@ -1,4 +1,5 @@
 """Compare offline process diagnostics and usage pages against the pinned npm CLI."""
+from concurrent.futures import ThreadPoolExecutor
 import difflib
 import json
 import os
@@ -31,7 +32,7 @@ def check_exec_sessions(binary, oracle, root, env):
     bins.mkdir()
     (bins / "probe").symlink_to("../demo/probe")
 
-    def compare(args, expected, terminal=False, ci=False):
+    def compare(args, expected, terminal=False, ci=False, leading=()):
         results = []
         for command in (["node", oracle], [binary]):
             script = 'probe\necho "$npm_package_name $npm_command $npm_lifecycle_event $npm_lifecycle_script"\nexit 18\n'
@@ -43,7 +44,7 @@ def check_exec_sessions(binary, oracle, root, env):
                 if terminal:
                     os.write(master, b"exit 0\n")
                 result = subprocess.run(
-                    [*command, "exec", *args], cwd=project, env=dict(env, CI=str(ci).lower()),
+                    [*command, *leading, "exec", *args], cwd=project, env=dict(env, CI=str(ci).lower()),
                     text=True, capture_output=True, timeout=30, **options)
             finally:
                 if terminal:
@@ -62,10 +63,12 @@ def check_exec_sessions(binary, oracle, root, env):
         compare(args, 18)
     for args in ([], ["--workspace=child"], ["--workspace=child", "--color", "always"]):
         compare(args, 0, terminal=True)
+    for leading in (["--color", "always"], ["--no-color"]):
+        compare(["--workspace=child"], 0, terminal=True, leading=leading)
     compare([], 0, terminal=True, ci=True)
     for args in (["--yes", "missing-bin"], ["--no", "missing-bin"], ["@demo/missing"]):
         compare(["--silent", "--json", *args], 1)
-    print("Matched 11 exec shell and offline metadata cases")
+    print("Matched 13 exec shell and offline metadata cases")
 
 
 def check(binary, oracle, root):
@@ -751,9 +754,8 @@ def check(binary, oracle, root):
         manifest.write_bytes(original)
     print("Matched numeric, Unicode, threshold and lifecycle suggestions")
 
-    failed = []
-    names = [[name] for name in commands + aliases] + nested
-    for parts in names:
+    def compare_usage(parts):
+        errors = []
         forms = [[*parts, "--usage"], [*parts, "--help"]]
         if parts == ["pkg"]:
             forms.append(["-g", "pkg", "--help"])
@@ -772,12 +774,22 @@ def check(binary, oracle, root):
                 native = run([binary, *args])
                 if (npm.returncode or native.returncode or not expected
                         or native.stdout != expected or native.stderr != npm.stderr):
-                    failed.append(args)
-                    print(name, args, "exit", npm.returncode, native.returncode)
-                    for stream, left, right in (("stdout", expected, native.stdout),
-                                                ("stderr", npm.stderr, native.stderr)):
-                        print("".join(difflib.unified_diff(left.splitlines(True), right.splitlines(True),
-                                                           f"npm/{stream}", f"mod/{stream}", n=1)))
+                    errors.append((name, args, npm, expected, native))
+        return errors
+
+    # Only help and usage probes run concurrently, after all mutations.
+    # Keep flag variants sequential and report differences in command order.
+    failed = []
+    names = [[name] for name in commands + aliases] + nested
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for errors in pool.map(compare_usage, names):
+            for name, args, npm, expected, native in errors:
+                failed.append(args)
+                print(name, args, "exit", npm.returncode, native.returncode)
+                for stream, left, right in (("stdout", expected, native.stdout),
+                                            ("stderr", npm.stderr, native.stderr)):
+                    print("".join(difflib.unified_diff(left.splitlines(True), right.splitlines(True),
+                                                       f"npm/{stream}", f"mod/{stream}", n=1)))
     if failed:
         raise SystemExit(f"Usage differs for {len(failed)} invocations: {failed}")
     print(f"Matched complete npm --usage and --help for {len(commands)} commands, {len(aliases)} aliases and {len(nested)} subcommands")

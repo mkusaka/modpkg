@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace checks on 9802b809](https://github.com/mkusaka/modpkg/actions/runs/52396470076/job/162073804418)
+passed 210 Rust tests and matched 206 offline trees including public
+and hidden locks. [Command checks](https://github.com/mkusaka/modpkg/actions/runs/52396470050/job/162074894925)
+passed the local and named link suite, including retry after a local
+command collision with one or two missing registry requests. These
+results describe individual steps, not the entire command workflow.
+
 The Linux integration build before the offline metadata merge passed
 1,086 selected stable Nextest cases with no skips, 13 doctests, and
 workspace Clippy with warnings denied. This included the two updated
@@ -116,8 +123,12 @@ cancelled.
 A Linux Ohm check and build of 986f886 passed the linked installation
 comparison with npm 12.2.3. All nine strategy transitions, four optional
 workspace combinations and eight external consumer snapshots matched.
-The populated sibling cases still differ outside the consumer. npm
-removed a preinstalled sibling dependency on two runs and mod preserved it.
+The populated sibling cases differ outside the consumer. The earlier
+comparison used the initial snapshot for both runs, so the second
+observation did not establish a second removal. The revised probe compares
+each invocation against its own starting state. It checks matching and
+mismatched versions plus an unrelated locally edited package and requires
+mod to preserve the external tree.
 
 The next integration build passed 1,003 Linux stable Nextest cases with
 no skips, including all tests in the selected ci, run, global update,
@@ -132,8 +143,9 @@ Invalid diagnostics without making registry requests during offline use.
 An exec probe compared the working directory, local prefix and argument
 vector. Workspace options after the executable select targets up to the
 first separator, which keeps subsequent options in the child arguments.
-The native diagnostic for an unknown workspace still needs a repeated
-log prefix on the selector line.
+The unknown workspace diagnostic now repeats the log prefix on the
+selector line. The additional comparison checks single, missing and
+multiple operands and retains a single JSON summary.
 
 [Linux on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628466)
 matched 87 projects in each of three modes against npm 12.2.3. All
