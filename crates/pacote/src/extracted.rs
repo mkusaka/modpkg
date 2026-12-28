@@ -178,15 +178,8 @@ pub fn extract_verified(
             "invalid extraction directory",
         ));
     }
-    use io::{BufRead, BufReader};
     content.rewind()?;
-    let mut reader = BufReader::new(content);
-    let prefix = reader.fill_buf()?;
-    if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar") {
-        super::unpack(reader, dest)?;
-    } else {
-        super::unpack(flate2::bufread::GzDecoder::new(reader), dest)?;
-    }
+    super::unpack(io::BufReader::new(content), dest)?;
     Ok(())
 }
 

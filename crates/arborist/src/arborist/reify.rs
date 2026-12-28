@@ -1685,6 +1685,15 @@ impl Arborist {
                 Shrinkwrap::refresh_hidden_workspace(meta, &task.manifest);
             }
         }
+        // npm constructs the isolated proxy graph before pruning omitted
+        // nodes. Their identities can contribute to a surviving store key,
+        // but only installed packages and links enter the publication plan.
+        let linked_plan = if self.linked {
+            let base = self.path.canonicalize().map_err(io_error)?;
+            Some(tree.isolated_tree_at(&base, options.omit, &inert)?)
+        } else {
+            None
+        };
         for location in &inert {
             if !location.starts_with("node_modules/")
                 && workspace::split(location, &workspaces).is_none()
@@ -1729,9 +1738,7 @@ impl Arborist {
             self.finish_install(&tree, options)?;
             self.interrupted(ReifyStep::Build)
         };
-        if self.linked {
-            let base = self.path.canonicalize().map_err(io_error)?;
-            let plan = tree.isolated_tree_at(&base, options.omit, &inert)?;
+        if let Some(plan) = linked_plan {
             let layout = linked::Layout {
                 plan,
                 tree: &tree,

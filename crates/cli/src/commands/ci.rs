@@ -239,6 +239,15 @@ pub(super) fn registry_download(
 ) -> std::io::Result<(String, Vec<u8>)> {
     modpkg_pacote::remote::registry_download(cfg, cfg.registry_for(name), url, sri)
 }
+fn archive_error(error: std::io::Error) -> Error {
+    let code = if modpkg_pacote::is_gzip_data_error(&error) {
+        "Z_DATA_ERROR"
+    } else {
+        "ETAR"
+    };
+    Error::new(code, error.to_string())
+}
+
 pub(super) fn extract_node(
     cfg: &modpkg_config::Config,
     root: &serde_json::Value,
@@ -272,8 +281,8 @@ fn extract_with_cache(
     directories: &Arborist,
 ) -> Result<(), Error> {
     let unpack = |content, pin: &str| {
-        modpkg_pacote::extracted::extract_verified(content, pin, dest, cache)
-            .map_err(|e| Error::new("ETAR", e.to_string()))
+        let result = modpkg_pacote::extracted::extract_verified(content, pin, dest, cache);
+        result.map_err(archive_error)
     };
     // Derive the registry from a validated incoming edge. A missing URL
     // never authorizes replacing a digest already pinned in the lock.
@@ -356,7 +365,7 @@ fn extract_with_cache(
         }
         let data =
             pack_directory(Path::new(&source)).map_err(|e| Error::new("EPACK", e.to_string()))?;
-        return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
+        return modpkg_pacote::extract(&data, dest).map_err(archive_error);
     }
     if url.starts_with("git+") {
         if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
@@ -377,7 +386,7 @@ fn extract_with_cache(
         }
         let data = modpkg_pacote::git::tarball_with_pack(cfg, url, pack_directory)
             .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
-        return modpkg_pacote::extract(&data, dest).map_err(|e| Error::new("ETAR", e.to_string()));
+        return modpkg_pacote::extract(&data, dest).map_err(archive_error);
     }
     let sri = node.package["integrity"]
         .as_str()
@@ -403,8 +412,7 @@ fn extract_with_cache(
         }
         let bytes = modpkg_pacote::file::tarball(Path::new("."), url, sri)
             .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
-        return modpkg_pacote::file::extract(&bytes, dest)
-            .map_err(|e| Error::new("ETAR", e.to_string()));
+        return modpkg_pacote::file::extract(&bytes, dest).map_err(archive_error);
     } else {
         let registry = shared_registry(cfg, &node.registry_names)?;
         modpkg_pacote::remote::verified_registry(cfg, registry, url, sri)

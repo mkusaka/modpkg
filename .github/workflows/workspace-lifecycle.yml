@@ -1,17 +1,21 @@
-name: Workspace lifecycle parity
+name: Workspace lifecycle and archive parity
 on:
   push:
     branches: [main]
     paths:
       - '.github/workflows/workspace-lifecycle.yml'
       - 'tools/lifecycle-parity.py'
+      - 'tools/tarball-parity.py'
+      - 'crates/cli/tests/ci_archives.rs'
+      - 'crates/pacote/src/lib.rs'
+      - 'crates/pacote/src/extracted.rs'
       - 'crates/cli/tests/workspace_bin_lifecycle.rs'
       - 'crates/cli/tests/fixtures/workspace-bin.cjs'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  prepared-bin:
+  offline-install:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -24,7 +28,10 @@ jobs:
         with:
           node-version: '24.24.0'
       - run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
-      - run: cargo test --locked -p modpkg-cli --test workspace_bin_lifecycle
+      - run: cargo test --locked -p modpkg-cli --no-fail-fast --test workspace_bin_lifecycle --test ci_archives
+      - name: Compare invalid archives and complete USTAR, GNU and PAX installs
+        if: ${{ !cancelled() }}
+        run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare repeated workspace builds against npm
         if: ${{ !cancelled() }}
         run: |

@@ -1,0 +1,54 @@
+//! Negative cases from tools/tarball-parity.py, using only local archives.
+use serde_json::{Value, json};
+use std::{fs, process::Command};
+
+fn reject(data: &[u8], expected: &str, code: i32) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"sample":"file:sample.tgz"}});
+    let integrity = modpkg_ssri::from_data(data, "sha512").unwrap().to_string();
+    let lock = json!({
+        "name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":app,"node_modules/sample":{
+            "version":"1.0.0","resolved":"file:sample.tgz","integrity":integrity
+        }}
+    })
+    .to_string();
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    fs::write(root.join("sample.tgz"), data).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_cache", root.join("cache"))
+        .args([
+            "ci",
+            "--offline",
+            "--ignore-scripts",
+            "--no-fund",
+            "--no-audit",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(code), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], expected, "{report}");
+    assert!(!root.join("node_modules/sample").exists());
+    let public = fs::read_to_string(root.join("package-lock.json")).unwrap();
+    assert_eq!(public, lock);
+}
+
+#[test]
+fn unrecognized_tarball_is_a_generic_archive_failure() {
+    reject(&b"not a package archive".repeat(40), "ETAR", 1);
+}
+
+#[test]
+fn corrupt_gzip_exits_with_zlib_data_error() {
+    let mut payload = [0u8; 23];
+    payload[..3].copy_from_slice(&[0x1f, 0x8b, 8]);
+    let code = if cfg!(windows) { -3 } else { 253 };
+    reject(&payload, "Z_DATA_ERROR", code);
+}

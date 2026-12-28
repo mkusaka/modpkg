@@ -127,6 +127,7 @@ mod peer_entry_sets;
 mod place_dep;
 pub use can_place_dep::{CanPlaceDep, Placement};
 pub mod audit_report;
+pub mod vuln;
 mod deepest_nesting_target;
 pub mod override_set;
 mod patch;

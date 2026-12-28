@@ -151,15 +151,63 @@ fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
             "invalid extraction directory",
         ));
     }
-    // npm/pacote's weird-pkg.tgz fixture is an uncompressed POSIX tar.
-    if !data.starts_with(&[0x1f, 0x8b]) && data.get(257..262) == Some(b"ustar") {
-        return unpack(data, dest);
-    }
-    unpack(GzDecoder::new(data), dest)
+    unpack(data, dest)
 }
 
-fn unpack(reader: impl io::Read, dest: &Path) -> io::Result<HashSet<PathBuf>> {
-    visit_archive(reader, dest, ArchiveMode::Extract)
+/// A gzip decoder error has zlib's Z_DATA_ERROR status. Decoding and tar
+/// parsing share an I/O stack, so tag failures at their source.
+#[derive(Debug)]
+struct GzipDataError(io::Error);
+
+impl std::fmt::Display for GzipDataError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for GzipDataError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+pub fn is_gzip_data_error(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|e| e.is::<GzipDataError>())
+}
+
+struct ArchiveDecoder<R> {
+    gzip: GzDecoder<R>,
+    corrupt: bool,
+}
+
+impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.gzip.read(buf).inspect_err(|error| {
+            let kind = error.kind();
+            self.corrupt = matches!(kind, ErrorKind::InvalidData | ErrorKind::InvalidInput);
+        })
+    }
+}
+
+fn unpack(mut reader: impl io::BufRead, dest: &Path) -> io::Result<HashSet<PathBuf>> {
+    let prefix = reader.fill_buf()?;
+    if !prefix.starts_with(&[0x1f, 0x8b]) {
+        // npm/pacote's weird-pkg.tgz fixture is an uncompressed POSIX tar.
+        if prefix.get(257..262) == Some(b"ustar") {
+            return visit_archive(reader, dest, ArchiveMode::Extract);
+        }
+        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+    }
+    let mut decoder = ArchiveDecoder {
+        gzip: GzDecoder::new(reader),
+        corrupt: false,
+    };
+    // tar may wrap read errors in a header or entry error. Preserve that
+    // context, but do not classify malformed tar headers as zlib failures.
+    match visit_archive(&mut decoder, dest, ArchiveMode::Extract) {
+        Err(e) if decoder.corrupt => Err(Error::new(e.kind(), GzipDataError(e))),
+        result => result,
+    }
 }
 
 enum ArchiveMode {

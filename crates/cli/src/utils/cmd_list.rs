@@ -380,6 +380,38 @@ pub fn stage_action(args: &[String]) -> Option<&str> {
     None
 }
 
+fn unknown_option(arg: &str) -> Option<&str> {
+    let key = arg.strip_prefix("--")?.split('=').next()?;
+    let key = key.trim_start_matches("no-");
+    if key.is_empty()
+        || modpkg_config::valid_option(key)
+        || !modpkg_cli::npx::npm_shorthand(key).is_empty()
+    {
+        return None;
+    }
+    Some(key)
+}
+
+// nopt reports names only, including repeated unknown options. Do not
+// inspect literal arguments, known option values or assignment payloads.
+pub fn inspection_unknowns(args: &[String]) -> Vec<&str> {
+    let mut unknown = Vec::new();
+    let mut iter = args.iter().map(String::as_str);
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
+        if takes_value(arg) || matches!(arg, "--prefix" | "-C") {
+            if iter.next() == Some("--") {
+                break;
+            }
+        } else if let Some(key) = unknown_option(arg) {
+            unknown.push(key);
+        }
+    }
+    unknown
+}
+
 fn help_flag(flag: &str) -> bool {
     matches!(
         flag.strip_suffix("=true").unwrap_or(flag),
@@ -602,6 +634,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_pack = None;
     let mut leading_search = None;
     let mut leading_diff = None;
+    let mut leading_unknown = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
@@ -729,12 +762,29 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 i += 1
             }
             _ if a.starts_with("--") && a.contains('=') => i += 1,
+            _ if unknown_option(a).is_some() => {
+                leading_unknown.get_or_insert(i);
+                i += 1;
+                if args
+                    .get(i)
+                    .is_some_and(|s| matches!(s.as_str(), "true" | "false"))
+                {
+                    i += 1;
+                }
+            }
             _ => break,
         }
     }
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    if let Some(index) = leading_unknown
+        && !matches!(family, Some("ls" | "ll" | "query" | "explain"))
+    {
+        family = None;
+        i = index;
+        prefixes.retain(|(range, _)| range.end <= i);
+    }
     if let Some(index) = leading_diff
         && family != Some("diff")
     {

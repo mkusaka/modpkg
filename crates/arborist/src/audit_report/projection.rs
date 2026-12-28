@@ -88,7 +88,7 @@ impl AuditReport<'_> {
                     .ok_or_else(invalid)?
                     .extend(via.into_iter().map(Value::from));
                 for node in selected {
-                    if node.edges_in.iter().any(|(parent, _)| parent.is_empty()) {
+                    if crate::vuln::direct(self.tree, node) {
                         record["isDirect"] = json!(true);
                     }
                     let locations = record["nodes"].as_array_mut().ok_or_else(invalid)?;

@@ -261,7 +261,7 @@ impl<'a> AuditReport<'a> {
                         .map_err(|_| invalid())?;
                     if range.test(&version) {
                         nodes.insert(node.location.as_str());
-                        direct |= node.edges_in.iter().any(|(parent, _)| parent.is_empty());
+                        direct |= crate::vuln::direct(self.tree, node);
                         matches = true;
                     }
                 }
@@ -319,7 +319,7 @@ impl<'a> AuditReport<'a> {
     }
 }
 
-fn source_label(value: &Value) -> std::borrow::Cow<'_, str> {
+pub(crate) fn source_label(value: &Value) -> std::borrow::Cow<'_, str> {
     use std::borrow::Cow;
 
     match value.as_str().or_else(|| value["source"].as_str()) {

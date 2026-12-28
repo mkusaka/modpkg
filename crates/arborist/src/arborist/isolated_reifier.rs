@@ -220,6 +220,12 @@ impl Tree {
         let mut graph = Graph::new();
         let mut queue = VecDeque::from([root]);
         let mut bundles = VecDeque::new();
+        // npm builds the external store from surviving nodes, but calculates
+        // each store key from the dependency proxies before physical pruning.
+        let mut identities = VecDeque::new();
+        let mut virtual_only = HashSet::new();
+        let flags = (omit.dev || omit.optional || omit.peer)
+            .then(|| self.calc_dep_flags(Flags::default()));
         for (loc, node) in self.inventory.iter() {
             if node.is_top()
                 && !loc.is_empty()
@@ -230,10 +236,20 @@ impl Tree {
                 queue.push_back(node);
             }
         }
-        while let Some(node) = queue.pop_front() {
+        loop {
+            let (node, materialize) = if let Some(node) = queue.pop_front() {
+                (node, true)
+            } else if let Some(node) = identities.pop_front() {
+                (node, false)
+            } else {
+                break;
+            };
             let loc = node.location.as_str();
             if graph.contains_key(loc) {
                 continue;
+            }
+            if !materialize {
+                virtual_only.insert(loc);
             }
             let owner = loc.is_empty() || self.is_workspace(node);
             let mut package_name = node.package_name();
@@ -281,19 +297,27 @@ impl Tree {
             let mut local = Vec::new();
             let mut optional = Vec::new();
             let mut names = HashSet::new();
+            let mut unlinked = Vec::new();
             let mut add = |to: &str, is_optional: bool, meta_only: bool| -> Result<(), Error> {
-                if inert.contains(to) {
-                    return Ok(());
-                }
                 let Some(link) = self.inventory.get(to) else {
                     return Ok(());
                 };
+                let omitted = inert.contains(to);
+                if omitted
+                    && (owner
+                        || link.is_top()
+                        || link.target.is_some()
+                        || !flags.as_ref().is_some_and(|f| f[to].should_omit(omit)))
+                {
+                    return Ok(());
+                }
                 let target = link.target.as_deref().unwrap_or(to);
                 let Some(dep) = self.inventory.get(target) else {
                     return Err(Error::new("EMISSINGTARGET", target));
                 };
                 if dep.inert()
-                    || inert.contains(target)
+                    || (!materialize && dep.is_top())
+                    || (!omitted && inert.contains(target))
                     || self.is_archive_member(dep)
                     || (meta_only && dep.is_top())
                 {
@@ -327,7 +351,11 @@ impl Tree {
                 } else {
                     required.push(edge);
                 }
-                queue.push_back(dep);
+                if materialize && !omitted {
+                    queue.push_back(dep);
+                } else {
+                    identities.push_back(dep);
+                }
                 Ok(())
             };
             for edge in node.edges_out.values() {
@@ -339,6 +367,20 @@ impl Tree {
                         || edge.optional() && omit.optional
                         || edge.peer() && omit.peer)
                 {
+                    // An optional and a peer edge can both be omitted while
+                    // their shared provider is neither optional nor a peer.
+                    // Keep its store package without creating either link.
+                    if inert.contains(to) || bundled.contains(&edge.name) {
+                        continue;
+                    }
+                    if let Some(dep) = self.inventory.get(to).filter(|dep| {
+                        !dep.inert()
+                            && !dep.is_top()
+                            && dep.target.is_none()
+                            && !self.is_archive_member(dep)
+                    }) {
+                        unlinked.push(dep);
+                    }
                     continue;
                 }
                 if loc.is_empty() && edge.workspace() && !declared(root, &edge.name, omit) {
@@ -369,6 +411,7 @@ impl Tree {
                     }
                 }
             }
+            queue.extend(unlinked);
             required.extend(local);
             required.extend(optional);
             graph.insert(
@@ -383,6 +426,9 @@ impl Tree {
         }
         let mut paths = HashMap::new();
         for (loc, proxy) in &graph {
+            if virtual_only.contains(loc) {
+                continue;
+            }
             let node = proxy.node;
             let (folder, path) = if node.is_top() {
                 let folder = if loc.is_empty() {
@@ -439,8 +485,14 @@ impl Tree {
             .map(|loc| loc.to_ascii_lowercase())
             .collect();
         for (loc, proxy) in &graph {
+            if virtual_only.contains(loc) {
+                continue;
+            }
             let folder = &paths[loc].0;
             for dep in &proxy.dependencies {
+                if virtual_only.contains(dep.target) {
+                    continue;
+                }
                 let link = format!("{folder}/{}", dep.name);
                 let target = &paths[dep.target].1;
                 if link == *target || plan.links.get(&link) == Some(target) {

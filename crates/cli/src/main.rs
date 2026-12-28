@@ -204,6 +204,18 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if cmd == "help-search" {
             return commands::help::help_search(tail);
         }
+        if matches!(cmd.as_str(), "ls" | "ll" | "query" | "explain") {
+            let unknown = utils::cmd_list::inspection_unknowns(tail);
+            if !unknown.is_empty() {
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                let cfg = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
+                base_cmd::validate_cli(&cfg, &unknown, |warning| {
+                    if !exit.silent {
+                        eprintln!("mod warn {warning}");
+                    }
+                })?;
+            }
+        }
         if matches!(cmd.as_str(), "ls" | "list" | "ll") {
             return commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written);
         }

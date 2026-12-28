@@ -1,0 +1,205 @@
+{
+  "crit": {
+    "type": "advisory",
+    "source": 420,
+    "id": "cafebad",
+    "title": "borgsafalamash",
+    "name": "name",
+    "dependency": "name",
+    "severity": "critical",
+    "range": "1.x < 1.3",
+    "versions": [
+      "0.0.1",
+      "0.0.2",
+      "0.0.3",
+      "0.1.0",
+      "1.0.0",
+      "1.0.1",
+      "1.1.0",
+      "1.2.0",
+      "1.2.1",
+      "2.0.0",
+      "2.0.1",
+      "2.1.0",
+      "2.2.0",
+      "2.2.0-pre.0",
+      "3.0.0-pre.0",
+      "3.0.0-pre.1",
+      "3.0.0",
+      "3.0.1",
+      "3.1.0",
+      "3.2.0"
+    ]
+  },
+  "low": {
+    "type": "advisory",
+    "source": 69,
+    "id": "deadbeef",
+    "title": "flerbygurrf",
+    "name": "name",
+    "dependency": "name",
+    "severity": "low",
+    "range": "2.x < 2.3.2 || 3.x <3.0.1",
+    "versions": [
+      "0.0.1",
+      "0.0.2",
+      "0.0.3",
+      "0.1.0",
+      "1.0.0",
+      "1.0.1",
+      "1.1.0",
+      "1.2.0",
+      "1.2.1",
+      "2.0.0",
+      "2.0.1",
+      "2.1.0",
+      "2.2.0",
+      "2.2.0-pre.0",
+      "3.0.0-pre.0",
+      "3.0.0-pre.1",
+      "3.0.0",
+      "3.0.1",
+      "3.1.0",
+      "3.2.0"
+    ]
+  },
+  "meta": {
+    "type": "metavuln",
+    "source": "deadbeef",
+    "severity": "low",
+    "name": "another",
+    "dependency": "name",
+    "range": "1.x",
+    "versions": [
+      "0.0.0",
+      "1.0.0",
+      "1.0.1",
+      "1.0.2",
+      "2.0.0",
+      "2.0.1",
+      "3.0.0"
+    ]
+  },
+  "meta2": {
+    "type": "metavuln",
+    "source": "cafebad",
+    "severity": "critical",
+    "name": "another",
+    "dependency": "name",
+    "range": ">1.0.0 <=2.0.1",
+    "versions": [
+      "0.0.0",
+      "1.0.0",
+      "1.0.1",
+      "2.0.0",
+      "2.0.1",
+      "3.0.0"
+    ]
+  },
+  "json after adding effect": {
+    "name": "name",
+    "severity": "critical",
+    "isDirect": false,
+    "via": [
+      {
+        "type": "advisory",
+        "source": 420,
+        "title": "borgsafalamash",
+        "name": "name",
+        "dependency": "name",
+        "severity": "critical",
+        "range": "1.x < 1.3"
+      },
+      {
+        "type": "advisory",
+        "source": 69,
+        "title": "flerbygurrf",
+        "name": "name",
+        "dependency": "name",
+        "severity": "low",
+        "range": "2.x < 2.3.2 || 3.x <3.0.1"
+      }
+    ],
+    "effects": [
+      "another"
+    ],
+    "range": "1.0.0 - 3.0.0",
+    "nodes": [],
+    "fixAvailable": true
+  },
+  "json formatted": {
+    "name": "name",
+    "severity": "critical",
+    "isDirect": false,
+    "via": [
+      {
+        "type": "advisory",
+        "source": 420,
+        "title": "borgsafalamash",
+        "name": "name",
+        "dependency": "name",
+        "severity": "critical",
+        "range": "1.x < 1.3"
+      },
+      {
+        "type": "advisory",
+        "source": 69,
+        "title": "flerbygurrf",
+        "name": "name",
+        "dependency": "name",
+        "severity": "low",
+        "range": "2.x < 2.3.2 || 3.x <3.0.1"
+      }
+    ],
+    "effects": [],
+    "range": "1.0.0 - 3.0.0",
+    "nodes": [],
+    "fixAvailable": true
+  },
+  "json formatted after loading": {
+    "name": "name",
+    "severity": "critical",
+    "isDirect": true,
+    "via": [
+      {
+        "type": "advisory",
+        "source": 420,
+        "title": "borgsafalamash",
+        "name": "name",
+        "dependency": "name",
+        "severity": "critical",
+        "range": "1.x < 1.3"
+      },
+      {
+        "type": "advisory",
+        "source": 69,
+        "title": "flerbygurrf",
+        "name": "name",
+        "dependency": "name",
+        "severity": "low",
+        "range": "2.x < 2.3.2 || 3.x <3.0.1"
+      }
+    ],
+    "effects": [
+      "another"
+    ],
+    "range": "1.0.0 - 3.0.0",
+    "nodes": [
+      "node_modules/thing"
+    ],
+    "fixAvailable": false
+  },
+  "json formatted metavuln": {
+    "name": "another",
+    "severity": "critical",
+    "isDirect": false,
+    "via": [
+      "name",
+      "name"
+    ],
+    "effects": [],
+    "range": "1.0.0 - 2.0.1",
+    "nodes": [],
+    "fixAvailable": false
+  }
+}

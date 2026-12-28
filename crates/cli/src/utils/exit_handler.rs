@@ -69,7 +69,13 @@ impl ExitHandler {
         let error = result.err();
         let code = if let Some(message) = &error {
             self.report(message);
-            1
+            // npm forwards zlib's signed errno through process.exit, so a
+            // corrupt gzip stream returns 253 on POSIX and -3 on Windows.
+            if message.starts_with("Z_DATA_ERROR: ") {
+                -3
+            } else {
+                1
+            }
         } else {
             if self.shellout && self.status != 0 && self.json && !self.written {
                 let report = json!({"error":{"code":self.status,"summary":"","detail":""}});
@@ -125,7 +131,7 @@ impl ExitHandler {
                 .split_once(": ")
                 .map(|(code, _)| code)
                 .filter(|code| {
-                    code.starts_with('E')
+                    (code.starts_with('E') || *code == "Z_DATA_ERROR")
                         && code.len() > 1
                         && code
                             .bytes()

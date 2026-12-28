@@ -319,6 +319,15 @@ def exercise(root, command, url):
                  ["pkg", "--local", "--global"], ["pkg", "--location=global", "--global=false"]):
         run(*args, "set", "name=wrong", ok=False)
         assert (root / "package.json").read_text() == files["package.json"]
+    for alias in ("list", "la", "why", "query"):
+        args = ["--unknown-first", alias, "--unknown-second=private-value",
+                "--silent", "--json", "--", "--literal"]
+        out = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 1 and not out.stderr, (args, out)
+        report = json.loads(out.stdout)
+        assert report["error"]["code"] == "EUNKNOWNCONFIG", report
+        assert b"private-value" not in out.stdout and b"--literal" not in out.stdout
+        result.append(report)
     for operands in ([], ["unknown"], ["set"], ["set", "missing"], ["delete"]):
         report = json.loads(run("pkg", *operands, "--silent", "--json", ok=False))
         error = report["error"]

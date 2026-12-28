@@ -888,10 +888,13 @@ come from user configuration. Responses cannot enter the public cache.
 The offline audit snapshots use supplied relationship and repair data.
 Their upstream end-to-end cases remain open.
 
-[Full Linux comparison at a188659](https://github.com/mkusaka/modpkg/actions/runs/52240395344)
+[Full Linux comparison at 7bafccc4](https://github.com/mkusaka/modpkg/actions/runs/52243872153)
 passed on 87 repositories across 261 script-disabled runs. All 2,880,906
 entries, 261 public locks and 256 hidden locks matched. Five pairs had no
-hidden lock. Every result row, including digests, matched the 5fd6307 run.
+hidden lock. Every result row, including digests, matched the a188659 run.
+[Workspace lifecycle replay at d94c8969](https://github.com/mkusaka/modpkg/actions/runs/52244637308)
+matched all three installation steps, including the generated bin, manifest
+path, script working directory and the first three PATH entries.
 The [ecc99e5 Linux suite](https://github.com/mkusaka/modpkg/actions/runs/52241138271/job/161550652470)
 passed all nine publish and stage TLS cases and both forceAuth cases.
 Two CLI argument tests failed in that run. Later changes require a rerun.

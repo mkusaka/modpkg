@@ -81,3 +81,29 @@ fn strict_install() {
     );
     assert!(!msg.contains("value-not-for-output") && !msg.contains("also-private"));
 }
+
+#[test]
+fn inspection_aliases_report_unknown_options_without_values_in_json() {
+    for command in ["list", "la", "why", "query"] {
+        let args = [
+            "--unknown-first",
+            command,
+            "--unknown-second=private-value",
+            "--silent",
+            "--json",
+            "--",
+            "--literal",
+        ];
+        let out = run("", &args);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = concat!(
+            "Unknown cli flags:\n  - --unknown-first\n  - --unknown-second\n",
+            "Run `npm help config` for supported options."
+        );
+        assert_eq!(report["error"]["code"], "EUNKNOWNCONFIG");
+        assert_eq!(report["error"]["summary"], expected);
+        assert_eq!(report["error"]["detail"], "");
+    }
+}
