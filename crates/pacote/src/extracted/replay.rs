@@ -112,7 +112,9 @@ fn measure_cross_process_replay() {
     tar.append_data(&mut header, "package/payload", &payload[..])
         .unwrap();
     let mut bytes = tar.into_inner().unwrap().finish().unwrap();
-    let raw = modpkg_ssri::from_data(&bytes, "sha512").unwrap().to_string();
+    let raw = modpkg_ssri::from_data(&bytes, "sha512")
+        .unwrap()
+        .to_string();
     let pin = Integrity::parse(&raw).unwrap();
     let archive = root.join("archive.tgz");
     fs::write(&archive, &bytes).unwrap();

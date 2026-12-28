@@ -2,6 +2,7 @@
 //! No installed path is ever used as a cache source. Different destinations
 //! must remain independent through patches, bin repairs and lifecycle scripts.
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     fs::File,
     io,
@@ -31,6 +32,21 @@ pub struct ExtractionCache {
     entries: Mutex<HashMap<String, Slot>>,
 }
 
+/// Group repeated archive candidates by their preferred digest. Metadata and
+/// weaker alternatives can vary across aliases. This only selects a slot.
+/// Every caller must verify the original pin, including all its alternatives.
+pub fn archive_hint(pin: &str) -> Option<Cow<'_, str>> {
+    if pin.len() > 4096 {
+        return None;
+    }
+    if pin.bytes().any(|b| b == b'?' || b.is_ascii_whitespace()) {
+        let integrity = modpkg_ssri::Integrity::parse(pin).ok()?;
+        Some(Cow::Owned(integrity.preferred().to_string()))
+    } else {
+        Some(Cow::Borrowed(pin))
+    }
+}
+
 impl ExtractionCache {
     /// Called after policy and integrity checks, only for repeated archives.
     pub fn extract(&self, pin: &str, data: &[u8], dest: &Path) -> io::Result<()> {
@@ -42,33 +58,21 @@ impl ExtractionCache {
         }
         // Bound retained entries and always key by actual archive bytes.
         // Two valid alternatives in one SRI string need not be the same file.
-        if data.len() > 4 * 1024 * 1024 || pin.len() > 4096 {
+        if data.len() > 4 * 1024 * 1024 {
             return super::extract(data, dest);
         }
-        // A weaker alternate digest or SRI metadata can vary by alias. Use
-        // the preferred digest only as a lookup hint. The full archive byte
-        // comparison below remains mandatory, including for multi-pin SRIs.
-        let normalized = if pin.bytes().any(|b| b == b'?' || b.is_ascii_whitespace()) {
-            modpkg_ssri::Integrity::parse(pin)
-                .ok()
-                .map(|sri| sri.preferred().to_string())
-        } else {
-            None
+        let Some(hint) = archive_hint(pin) else {
+            return super::extract(data, dest);
         };
-        let hint = normalized.as_deref().unwrap_or(pin);
         let slot = {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(slot) = entries.get(hint) {
+            if let Some(slot) = entries.get(hint.as_ref()) {
                 Arc::clone(slot)
             } else if entries.len() >= 8 {
                 drop(entries);
                 return super::extract(data, dest);
             } else {
-                Arc::clone(
-                    entries
-                        .entry(normalized.unwrap_or_else(|| pin.to_owned()))
-                        .or_default(),
-                )
+                Arc::clone(entries.entry(hint.into_owned()).or_default())
             }
         };
         let cached = slot.get_or_init(|| {

@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace checks on c624efe0](https://github.com/mkusaka/modpkg/actions/runs/52301902543/job/161750593110)
+passed 194 Rust tests and all 88 offline installation comparisons. This
+includes the six combinations that previously retained orphan store
+entries. [Scripted rebuild and archive checks](https://github.com/mkusaka/modpkg/actions/runs/52301902557/job/161750593062)
+also passed on this revision. These fixtures exercise lifecycle scripts
+independently from the script-disabled project corpus.
+
 [All 261 script-disabled comparisons on 3efe2343](https://github.com/mkusaka/modpkg/actions/runs/52299311446)
 matched the corresponding rows on 07569d79. [The expanded workspace
 matrix on e113e817](https://github.com/mkusaka/modpkg/actions/runs/52300885326/job/161747209759)

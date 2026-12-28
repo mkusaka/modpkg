@@ -7,7 +7,7 @@ use super::workspace_modules as workspace;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use indexmap::IndexSet;
 use modpkg_npm_install_checks::{check_platform, Environment};
-use modpkg_pacote::extracted::VerifiedContent;
+use modpkg_pacote::extracted::{archive_hint, VerifiedContent};
 use serde_json::Value;
 use std::{
     fs, io,
@@ -1075,21 +1075,24 @@ impl Arborist {
             }
         };
         let repeated = {
-            let mut seen = std::collections::HashSet::new();
-            let mut repeated = std::collections::HashSet::new();
+            let mut seen = std::collections::HashMap::new();
             for (_, node) in tree.inventory.iter() {
-                if let Some(pin) = node.package["integrity"].as_str() {
-                    if !seen.insert(pin) && !repeated.contains(pin) {
-                        repeated.insert(pin.to_owned());
-                    }
+                if let Some(hint) = node.package["integrity"].as_str().and_then(archive_hint) {
+                    seen.entry(hint)
+                        .and_modify(|repeated| *repeated = true)
+                        .or_insert(false);
                 }
             }
-            repeated
+            seen.into_iter()
+                .filter(|(_, repeated)| *repeated)
+                .map(|(hint, _)| hint.into_owned())
+                .collect::<std::collections::HashSet<_>>()
         };
         let extract = |node: &Node, dest: &Path| {
             let reuse = node.package["integrity"]
                 .as_str()
-                .is_some_and(|pin| repeated.contains(pin));
+                .and_then(archive_hint)
+                .is_some_and(|hint| repeated.contains(hint.as_ref()));
             extract(node, dest, reuse)
         };
         let mut scheduler = scheduler::Scheduler::new(limit);
