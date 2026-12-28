@@ -1,0 +1,28 @@
+name: Linux release compiler comparisons
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-optimizations.yml'
+      - 'tools/release-optimizations.py'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install the matching LLVM profiler and pinned npm oracle
+        run: |
+          rustup component add llvm-tools-preview
+          npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Compare temporary release candidates on independent workloads
+        run: python3 tools/release-optimizations.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

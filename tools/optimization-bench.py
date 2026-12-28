@@ -97,7 +97,7 @@ def run(args, root):
         profile = args.profiles.resolve() / "mod-%m-%p.profraw"
         candidate = launcher(root, "training", ["env", f"LLVM_PROFILE_FILE={profile}", str(binary)])
     command = [sys.executable, HERE / "bench.py", candidate, oracle, "--resources",
-               "--count", str(args.count), "--runs", str(args.runs),
+               "--count", str(args.count), "--runs", str(args.runs), "--origins", str(args.origins),
                "--extra-files", str(args.extra_files), "--file-bytes", str(args.file_bytes)]
     if args.unique is not None:
         command.extend(["--unique", str(args.unique)])
@@ -132,6 +132,7 @@ def main():
             sub.add_argument("profiles", type=Path, help="New directory for raw profiles")
         sub.add_argument("--count", type=int, default=32 if mode == "train" else 64)
         sub.add_argument("--unique", type=int)
+        sub.add_argument("--origins", type=int, choices=(1, 2), default=1)
         sub.add_argument("--extra-files", type=int, default=2 if mode == "train" else 4)
         sub.add_argument("--file-bytes", type=int, default=1024 if mode == "train" else 4096)
         sub.add_argument("--runs", type=int, default=1 if mode == "train" else 3)

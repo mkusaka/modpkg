@@ -24,6 +24,38 @@ hidden lock, preserves the public lock and requires one cold request per
 unique archive and zero warm requests from both mod variants. Lifecycle
 scripts are disabled. Discard incomplete reports on a nonzero exit.
 
+### Linux release comparisons
+
+The Linux release compiler comparisons workflow runs on manual dispatch
+and changes to its workflow or driver on main. The Linux runner needs
+Cargo with the matching llvm-tools-preview component, Python 3.12 and
+the pinned npm CLI. All candidate binaries and profiles live in a fresh
+temporary directory. The comparison does not publish binaries or change
+the production compiler or allocator settings.
+
+```sh
+python3 tools/release-optimizations.py "$oracle" --runs 5
+```
+
+The driver checks for a system jemalloc and a matching pair of BOLT tools.
+A missing tool is reported as skipped. A failed experiment is an error.
+Allocator comparisons use 12 and 48 packages. PGO uses an explicit host
+target to include target dependencies and exclude host build scripts and
+proc macros. Both PGO and BOLT train on 16 names with eight unscoped
+archives, then evaluate 48 distinct scoped packages from two loopback
+registries. The independent startup probe also compares exact stdout and
+stderr over 31 launches after two warmups per command. Timings include
+process startup. These experiments do not establish production speedups.
+
+For separate real-project PGO training and evaluation, pass
+`--projects /path/to/inputs`. Under this directory supply the two
+reviewed files and a dedicated pre-seeded `cache/_cacache` for each
+project, in `typicode/lowdb/` and `actions/checkout/` respectively.
+The pinned project harness checks the input digests, npm tree and locks
+with scripts disabled and offline mode enabled. Only lowdb trains the
+compiler. The comparison replays checkout against npm separately for
+each binary, so those medians are not interleaved binary pairs.
+
 ## PERF-017 allocator
 
 The allocator command needs a glibc executable and system jemalloc in one
