@@ -1,0 +1,259 @@
+{
+  "action": null,
+  "actual": {
+    "name": "a",
+    "path": "/path/to/root",
+    "integrity": "sha512-aaa"
+  },
+  "ideal": {
+    "name": "a",
+    "path": "/path/to/root",
+    "integrity": "sha512-aaa"
+  },
+  "leaves": [
+    "/path/to/root/node_modules/b/node_modules/c",
+    "/path/to/root/node_modules/b/node_modules/d/node_modules/e",
+    "/path/to/root/node_modules/x/node_modules/y",
+    "/path/to/root/node_modules/p/node_modules/q",
+    "/path/to/root/node_modules/bundler/node_modules/not-bundled",
+    "/path/to/root/node_modules/should-have-bins",
+    "/path/to/root/foo/node_modules/baz",
+    "/path/to/root/node_modules/i/node_modules/j",
+    "/path/to/root/foo/node_modules/boo"
+  ],
+  "unchanged": [
+    "/path/to/root/node_modules/x",
+    "/path/to/root/node_modules/bundler",
+    "/path/to/root/node_modules/bundler/node_modules/bundled-a",
+    "/path/to/root/node_modules/bundler/node_modules/metabundled",
+    "/path/to/root/foo/node_modules/bar",
+    "/path/to/root/node_modules/b/node_modules/d",
+    "/path/to/root/node_modules/b/node_modules/f",
+    "/path/to/root/node_modules/x/node_modules/y/node_modules/z"
+  ],
+  "removed": [
+    "/path/to/root/node_modules/p",
+    "/path/to/root/node_modules/p/node_modules/q"
+  ],
+  "children": [
+    {
+      "action": "CHANGE",
+      "actual": {
+        "name": "baz",
+        "path": "/path/to/root/foo/node_modules/baz",
+        "integrity": "sha512-baz"
+      },
+      "ideal": {
+        "name": "baz",
+        "path": "/path/to/root/foo/node_modules/baz",
+        "integrity": "sha512-BAZ"
+      },
+      "leaves": [
+        "/path/to/root/foo/node_modules/baz"
+      ],
+      "unchanged": [],
+      "removed": [],
+      "children": []
+    },
+    {
+      "action": "ADD",
+      "actual": null,
+      "ideal": {
+        "name": "boo",
+        "path": "/path/to/root/foo/node_modules/boo",
+        "integrity": "sha512-BOO"
+      },
+      "leaves": [
+        "/path/to/root/foo/node_modules/boo"
+      ],
+      "unchanged": [],
+      "removed": [],
+      "children": []
+    },
+    {
+      "action": "CHANGE",
+      "actual": {
+        "name": "b",
+        "path": "/path/to/root/node_modules/b",
+        "integrity": "sha512-bbb"
+      },
+      "ideal": {
+        "name": "b",
+        "path": "/path/to/root/node_modules/b",
+        "integrity": "sha512-BBB"
+      },
+      "leaves": [
+        "/path/to/root/node_modules/b/node_modules/c",
+        "/path/to/root/node_modules/b/node_modules/d/node_modules/e"
+      ],
+      "unchanged": [
+        "/path/to/root/node_modules/b/node_modules/d",
+        "/path/to/root/node_modules/b/node_modules/f"
+      ],
+      "removed": [],
+      "children": [
+        {
+          "action": "CHANGE",
+          "actual": {
+            "name": "c",
+            "path": "/path/to/root/node_modules/b/node_modules/c",
+            "integrity": "sha512-ccc"
+          },
+          "ideal": {
+            "name": "c",
+            "path": "/path/to/root/node_modules/b/node_modules/c",
+            "integrity": "sha512-CCC"
+          },
+          "leaves": [
+            "/path/to/root/node_modules/b/node_modules/c"
+          ],
+          "unchanged": [],
+          "removed": [],
+          "children": []
+        },
+        {
+          "action": "CHANGE",
+          "actual": {
+            "name": "e",
+            "path": "/path/to/root/node_modules/b/node_modules/d/node_modules/e",
+            "integrity": "sha512-eee"
+          },
+          "ideal": {
+            "name": "e",
+            "path": "/path/to/root/node_modules/b/node_modules/d/node_modules/e",
+            "integrity": "sha512-EEE"
+          },
+          "leaves": [
+            "/path/to/root/node_modules/b/node_modules/d/node_modules/e"
+          ],
+          "unchanged": [],
+          "removed": [],
+          "children": []
+        }
+      ]
+    },
+    {
+      "action": "CHANGE",
+      "actual": {
+        "name": "not-bundled",
+        "path": "/path/to/root/node_modules/bundler/node_modules/not-bundled",
+        "integrity": "sha512-not-bundled"
+      },
+      "ideal": {
+        "name": "not-bundled",
+        "path": "/path/to/root/node_modules/bundler/node_modules/not-bundled",
+        "integrity": "sha512-NOT-BUNDLED"
+      },
+      "leaves": [
+        "/path/to/root/node_modules/bundler/node_modules/not-bundled"
+      ],
+      "unchanged": [],
+      "removed": [],
+      "children": []
+    },
+    {
+      "action": "ADD",
+      "actual": null,
+      "ideal": {
+        "name": "i",
+        "path": "/path/to/root/node_modules/i",
+        "integrity": "sha512-III"
+      },
+      "leaves": [
+        "/path/to/root/node_modules/i/node_modules/j"
+      ],
+      "unchanged": [],
+      "removed": [],
+      "children": [
+        {
+          "action": "ADD",
+          "actual": null,
+          "ideal": {
+            "name": "j",
+            "path": "/path/to/root/node_modules/i/node_modules/j",
+            "integrity": "sha512-JJJ"
+          },
+          "leaves": [
+            "/path/to/root/node_modules/i/node_modules/j"
+          ],
+          "unchanged": [],
+          "removed": [],
+          "children": []
+        }
+      ]
+    },
+    {
+      "action": "REMOVE",
+      "actual": {
+        "name": "p",
+        "path": "/path/to/root/node_modules/p",
+        "integrity": "sha512-ppp"
+      },
+      "ideal": null,
+      "leaves": [
+        "/path/to/root/node_modules/p/node_modules/q"
+      ],
+      "unchanged": [],
+      "removed": [
+        "/path/to/root/node_modules/p/node_modules/q"
+      ],
+      "children": [
+        {
+          "action": "REMOVE",
+          "actual": {
+            "name": "q",
+            "path": "/path/to/root/node_modules/p/node_modules/q",
+            "integrity": "sha512-qqq"
+          },
+          "ideal": null,
+          "leaves": [
+            "/path/to/root/node_modules/p/node_modules/q"
+          ],
+          "unchanged": [],
+          "removed": [],
+          "children": []
+        }
+      ]
+    },
+    {
+      "action": "CHANGE",
+      "actual": {
+        "name": "should-have-bins",
+        "path": "/path/to/root/node_modules/should-have-bins",
+        "integrity": "sha512-should-have-bins"
+      },
+      "ideal": {
+        "name": "should-have-bins",
+        "path": "/path/to/root/node_modules/should-have-bins",
+        "integrity": "sha512-should-have-bins"
+      },
+      "leaves": [
+        "/path/to/root/node_modules/should-have-bins"
+      ],
+      "unchanged": [],
+      "removed": [],
+      "children": []
+    },
+    {
+      "action": "CHANGE",
+      "actual": {
+        "name": "y",
+        "path": "/path/to/root/node_modules/x/node_modules/y",
+        "integrity": "sha512-yyy"
+      },
+      "ideal": {
+        "name": "y",
+        "path": "/path/to/root/node_modules/x/node_modules/y",
+        "integrity": "sha512-YYY"
+      },
+      "leaves": [
+        "/path/to/root/node_modules/x/node_modules/y"
+      ],
+      "unchanged": [
+        "/path/to/root/node_modules/x/node_modules/y/node_modules/z"
+      ],
+      "removed": [],
+      "children": []
+    }
+  ]
+}

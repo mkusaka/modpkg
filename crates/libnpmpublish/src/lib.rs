@@ -2,8 +2,8 @@
 //! and lib/commands/publish.js.
 mod identity;
 mod scoped;
-pub use scoped::user_registry;
 pub use identity::{PackageIdentity, publish_with_identity};
+pub use scoped::user_registry;
 pub mod provenance;
 mod unpublish;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -763,8 +763,21 @@ fn upload(
         Some(bytes) => bytes,
         None => prepare_metadata(base, archive, opts, tag, access)?,
     };
-    let bytes = upload_metadata(target, config, &payload, opts.stage).map_err(|e| e.to_string())?;
-    if opts.stage {
+    finish_upload(archive, target, opts.stage, &payload, transparency_log_url, |url, body, stage| {
+        upload_metadata(url, config, body, stage)
+    })
+}
+
+fn finish_upload(
+    archive: &mut Archive,
+    target: &Url,
+    stage: bool,
+    payload: &[u8],
+    transparency_log_url: Option<String>,
+    send: impl FnOnce(&Url, &[u8], bool) -> std::io::Result<Vec<u8>>,
+) -> Result<Option<String>, String> {
+    let bytes = send(target, payload, stage).map_err(|e| e.to_string())?;
+    if stage {
         let reply: Value =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid stage response after upload")?;
         if reply.is_object() && reply["stageId"].is_null() {

@@ -96,8 +96,7 @@ const SWITCHES: &[&str] = &[
 
 /// npm definitions accepting Boolean, excluding adapter-only switches.
 pub fn npm_boolean(name: &str) -> bool {
-    !matches!(name, "h" | "help" | "no-install" | "q" | "quiet" | "v")
-        && SWITCHES.contains(&name)
+    !matches!(name, "h" | "help" | "no-install" | "q" | "quiet" | "v") && SWITCHES.contains(&name)
 }
 
 fn shorthand(name: &str) -> &'static [&'static str] {

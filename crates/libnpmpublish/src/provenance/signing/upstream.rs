@@ -37,6 +37,31 @@ fn fixture(build: Build, env: &[(&str, &str)], provider: &str) -> Value {
         "verificationMaterial":{"tlogEntries":[{"logIndex":"2513258"}]}
     });
     let doc = attach(metadata, &bundle, "latest").unwrap();
+    let (log_url, messages) = build.notices(2513258);
+    let (base, target) = {
+        use std::collections::BTreeMap;
+        let root = tempfile::tempdir().unwrap();
+        let settings = BTreeMap::from([("registry".to_owned(), base.to_string())]);
+        let cfg = modpkg_config::Config::load_from(
+            root.path(), &BTreeMap::new(), &settings, None,
+        ).unwrap();
+        crate::destination(base.as_str(), &cfg, &archive.manifest, &options).unwrap()
+    };
+    let mut posted = None;
+    let url = crate::finish_upload(
+        &mut archive,
+        &target,
+        false,
+        &serde_json::to_vec(&doc).unwrap(),
+        Some(log_url),
+        |url, body, stage| {
+            assert!(!stage);
+            assert_eq!(url.as_str(), format!("{base}@npmcli%2flibnpmpublish-test"));
+            posted = Some(serde_json::from_slice::<Value>(body).unwrap());
+            Ok(b"{}".to_vec())
+        },
+    ).unwrap().unwrap();
+    let doc = posted.unwrap();
     let encoded = bundle.to_string();
     let version = json!({
         "_id":"@npmcli/libnpmpublish-test@1.0.0",
@@ -78,7 +103,6 @@ fn fixture(build: Build, env: &[(&str, &str)], provider: &str) -> Value {
             "digest":{"sha512":"ba5d2ecfa66724e1fafe473489339464a86ef4b5c69718ad94731f311b2d60578a83134b3393af9828aef83dc5edb19126a8aeda55253c31ec1909cbfd48f66f"}
         }])
     );
-    let (url, messages) = build.notices(2513258);
     assert_eq!(url, "https://search.sigstore.dev/?logIndex=2513258");
     assert_eq!(
         messages,

@@ -53,6 +53,11 @@
       {
         "calls": [
           [
+            193,
+            1,
+            "matchSnapshot"
+          ],
+          [
             194,
             1,
             "equal"
@@ -69,7 +74,7 @@
           ]
         ],
         "rust": [
-          "tests/diff_branches.rs::promote_unchanged_parents_and_collect_leaf_actions"
+          "tests/diff_module.rs::diff_two_trees"
         ]
       }
     ]

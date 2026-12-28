@@ -14,7 +14,11 @@ const C: &str = "node_modules/c";
 // edge.js:231-268
 #[test]
 fn accept_range_and_requested_name() {
-    for (accept, alternate) in [(None, None), (Some("2.x"), Some("2.x")), (Some(""), Some("*"))] {
+    for (accept, alternate) in [
+        (None, None),
+        (Some("2.x"), Some("2.x")),
+        (Some(""), Some("*")),
+    ] {
         let mut a = json!({"version":"1.2.3","dependencies":{"b":"1.x","c":"1.x"}});
         if let Some(spec) = accept {
             a["acceptDependencies"] = json!({"c":spec});
@@ -71,7 +75,10 @@ fn effective_override_and_original_request() {
         let edge = &tree.inventory.get(A).unwrap().edges_out["c"];
         assert_eq!(edge.spec, spec);
         assert_eq!(edge.raw_spec, raw);
-        assert_eq!(tree.satisfied_by(edge, tree.inventory.get(C).unwrap()), matches);
+        assert_eq!(
+            tree.satisfied_by(edge, tree.inventory.get(C).unwrap()),
+            matches
+        );
         let why = edge.explain(Some(json!("a explanation")), false, tree.edge_error(edge));
         assert_eq!(why["spec"], spec);
         if raw == spec {
@@ -150,12 +157,19 @@ fn bundled_dependency_explanation() {
     let edge = &parent.edges_out["bundle-child"];
     let child = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
     assert!(tree.satisfied_by(edge, child));
-    assert_eq!(parent.package["bundleDependencies"], json!(["bundle-child"]));
+    assert_eq!(
+        parent.package["bundleDependencies"],
+        json!(["bundle-child"])
+    );
     assert_eq!(edge.name, "bundle-child");
     let bundled = parent.bundles(&edge.name);
     assert!(bundled);
     assert_eq!(
-        edge.explain(Some(json!("bundleParent explanation")), bundled, tree.edge_error(edge)),
+        edge.explain(
+            Some(json!("bundleParent explanation")),
+            bundled,
+            tree.edge_error(edge)
+        ),
         json!({"type":"prod","name":"bundle-child","spec":"1.2.3","bundled":true,
             "from":"bundleParent explanation"})
     );
@@ -165,8 +179,16 @@ fn bundled_dependency_explanation() {
 #[test]
 fn standalone_printable_edges() {
     for (overrides, spec, expected) in [
-        (json!({"c":"2.x"}), "1.x", json!({"error":"MISSING","name":"c","overridden":"2.x","spec":"2.x","type":"prod"})),
-        (json!({"b":"1.x"}), "2.x", json!({"error":"MISSING","name":"c","spec":"2.x","type":"prod"})),
+        (
+            json!({"c":"2.x"}),
+            "1.x",
+            json!({"error":"MISSING","name":"c","overridden":"2.x","spec":"2.x","type":"prod"}),
+        ),
+        (
+            json!({"b":"1.x"}),
+            "2.x",
+            json!({"error":"MISSING","name":"c","spec":"2.x","type":"prod"}),
+        ),
     ] {
         let tree = graph(json!({
             "":{"name":"top","dependencies":{"a":"1.2.3"},"overrides":overrides},
@@ -174,13 +196,18 @@ fn standalone_printable_edges() {
         }));
         let a = tree.inventory.get(A).unwrap();
         let edge = &a.edges_out["c"];
-        assert_eq!(edge.printable(a, None, tree.edge_error(edge), false), expected);
+        assert_eq!(
+            edge.printable(a, None, tree.edge_error(edge), false),
+            expected
+        );
     }
     let tree = graph(json!({"":{"name":"a","devDependencies":{"b":"1.2.3"}}}));
     let a = tree.root().unwrap();
     let edge = &a.edges_out["b"];
-    assert_eq!(edge.printable(a, None, tree.edge_error(edge), false),
-        json!({"name":"b","spec":"1.2.3","type":"dev","error":"MISSING"}));
+    assert_eq!(
+        edge.printable(a, None, tree.edge_error(edge), false),
+        json!({"name":"b","spec":"1.2.3","type":"dev","error":"MISSING"})
+    );
 }
 
 // edge.js:343-350. A non-matching rule is still inherited as context.
@@ -222,8 +249,15 @@ fn printable_conflict_at_root() {
     let a = Node::new("", json!({"name":"a","dependencies":{"b":"1.2.3"}})).unwrap();
     let mut edge = a.edges_out["b"].clone();
     edge.to = Some("/node_modules/b".into());
-    let mut expected = json!({"name":"b","spec":"1.2.3","type":"prod","from":"","to":"/node_modules/b"});
-    assert_eq!(edge.printable(&a, Some(""), None, false).to_string(), expected.to_string());
+    let mut expected =
+        json!({"name":"b","spec":"1.2.3","type":"prod","from":"","to":"/node_modules/b"});
+    assert_eq!(
+        edge.printable(&a, Some(""), None, false).to_string(),
+        expected.to_string()
+    );
     expected["peerConflicted"] = true.into();
-    assert_eq!(edge.printable(&a, Some(""), None, true).to_string(), expected.to_string());
+    assert_eq!(
+        edge.printable(&a, Some(""), None, true).to_string(),
+        expected.to_string()
+    );
 }

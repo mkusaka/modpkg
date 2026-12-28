@@ -636,7 +636,8 @@ mod option_tests {
     #[test]
     fn config_read_flags_follow_nopt() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
+                .unwrap();
         let names = fixture["booleans"].as_array().unwrap();
         let mut actual: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_cli::npx::npm_boolean(key))

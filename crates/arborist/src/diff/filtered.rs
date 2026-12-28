@@ -1,6 +1,6 @@
 //! Filtered package actions from npm/cli workspaces/arborist/lib/diff.js.
 use crate::{Error, Flags, Node, Tree};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 /// A flat view of the package actions in a filtered Arborist diff.
@@ -107,6 +107,30 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
     Ok(bins.iter().any(|path| !path.exists()))
 }
 
+// npm transfers direct and transitive bundled children to an unchanged
+// ideal parent before walking it. Keep both input trees immutable here.
+fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Result<bool, Error> {
+    let candidate = node.location.match_indices("/node_modules/").any(|(i, _)| {
+        ideal.inventory.get(&node.location[..i]).is_some_and(|parent| {
+            parent.package.get("bundleDependencies").is_some()
+                || parent.package.get("bundledDependencies").is_some()
+        })
+    });
+    if !candidate {
+        return Ok(false);
+    }
+    let Some(owner) = actual.bundler(&node.location) else {
+        return Ok(false);
+    };
+    let Some(next) = ideal.inventory.get(&owner.location) else {
+        return Ok(false);
+    };
+    let declarations = next.package.get("bundleDependencies")
+        .unwrap_or(&next.package["bundledDependencies"]);
+    let bundled = declarations == true || declarations.as_array().is_some_and(|items| !items.is_empty());
+    Ok(!owner.is_top() && !owner.inert() && !next.inert() && bundled && !changed(actual, ideal, owner, next, dir)?)
+}
+
 impl FilteredDiff {
     /// Prune inspects a single installed graph. It has no new ideal edges.
     pub(crate) fn installed_scope<'a>(
@@ -164,6 +188,7 @@ impl FilteredDiff {
             let new = ideal.inventory.get(loc).filter(|n| !n.inert());
             let bucket = match (old, new) {
                 (None, None) => continue,
+                (Some(node), None) if retained_bundle(actual, ideal, node, dir)? => &mut result.unchanged,
                 (Some(_), None) => &mut result.removed,
                 (None, Some(node)) if ideal.is_archive_member(node) => &mut result.unchanged,
                 (None, Some(_)) => &mut result.added,
@@ -201,6 +226,43 @@ impl FilteredDiff {
     /// need no action of their own. A removal belongs to its parent, not
     /// to the removed branch's own list. No recursive walk is required.
     pub fn branches(&self) -> Vec<DiffBranch<'_>> {
+        self.ordered_branches(None)
+    }
+
+    /// npm visits the actual children before new ideal children, including
+    /// filesystem containers after the direct children at each level.
+    pub fn branches_in_install_order(&self, actual: &Tree, ideal: &Tree) -> Vec<DiffBranch<'_>> {
+        let mut children: HashMap<&str, indexmap::IndexSet<&str>> = HashMap::new();
+        for tree in [actual, ideal] {
+            for direct in [true, false] {
+                for (loc, node) in tree.inventory.iter() {
+                    let Some(parent) = node.in_node_modules() else {
+                        continue;
+                    };
+                    let installed = |path: &str| tree.inventory.get(path).is_some_and(|n| n.in_node_modules().is_some());
+                    if direct != (parent.is_empty() || installed(parent)) {
+                        continue;
+                    }
+                    let mut owner = parent;
+                    while !owner.is_empty() && !installed(owner) {
+                        owner = owner.rsplit_once('/').map_or("", |(dir, _)| dir);
+                    }
+                    children.entry(owner).or_default().insert(loc);
+                }
+            }
+        }
+        let mut order = HashMap::new();
+        let mut stack = vec![""];
+        while let Some(path) = stack.pop() {
+            order.insert(path, order.len());
+            if let Some(kids) = children.remove(path) {
+                stack.extend(kids.into_iter().rev());
+            }
+        }
+        self.ordered_branches(Some(&order))
+    }
+
+    fn ordered_branches(&self, order: Option<&HashMap<&str, usize>>) -> Vec<DiffBranch<'_>> {
         let mut index = std::collections::BTreeMap::new();
         for (action, locations) in [
             (DiffAction::Add, &self.added),
@@ -253,6 +315,15 @@ impl FilteredDiff {
                 removed: Vec::new(),
                 unchanged: Vec::new(),
             });
+        }
+        if let Some(order) = order {
+            let locations = nodes.iter().map(|n| n.location).collect::<Vec<_>>();
+            let rank = |path: &str| order.get(path).copied().unwrap_or(usize::MAX);
+            for node in &mut nodes {
+                node.children.sort_by_key(|&id| rank(locations[id]));
+                node.unchanged.sort_by_key(|loc| rank(loc));
+                node.removed.sort_by_key(|loc| rank(loc));
+            }
         }
         // All descendants follow their parent in lexical path order.
         for id in (0..nodes.len()).rev() {
