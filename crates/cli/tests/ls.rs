@@ -835,3 +835,36 @@ fn ls_5556_human_output_annotates_the_patched_dependency() {
 fn ls_5563_json_output_records_the_patch_path() {
     case("5563");
 }
+
+#[test]
+fn global_scope_is_resolved_before_applying_a_list_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    fs::create_dir_all(root.join("lib")).unwrap();
+    let list = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .arg("--prefix")
+            .arg(&root)
+            .args(args)
+            .arg("--parseable")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        output.stdout
+    };
+    let local = list(&["ls"]);
+    let global = list(&["ls", "--global"]);
+    if !cfg!(windows) {
+        assert_ne!(local, global);
+    }
+    assert_eq!(list(&["--global", "true", "list"]), global);
+    assert_eq!(list(&["ls", "--global=true"]), global);
+    assert_eq!(list(&["--local", "false", "ls"]), global);
+    assert_eq!(list(&["-L", "global", "ls", "--no-global"]), global);
+    assert_eq!(list(&["--global", "false", "ls"]), local);
+    assert_eq!(list(&["ls", "--global", "--local"]), local);
+    assert_eq!(list(&["ls", "-g=false"]), local);
+}

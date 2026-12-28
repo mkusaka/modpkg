@@ -352,10 +352,10 @@ fn preview_registry_selection() {
 }
 
 // test/lib/commands/unpublish.js:459 covers CLI precedence without a package
-// argument. The native preview selects the CLI registry. For real changes,
-// authorization still requires agreement with a declared publish destination.
+// argument. Exercise both the read-only preview and the revision-bound
+// request against the explicit loopback registry.
 #[test]
-fn conflicting_publish_registry_is_preview_only() {
+fn explicit_force_overrides_generic_publish_registry() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
     let cli = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -378,10 +378,8 @@ fn conflicting_publish_registry_is_preview_only() {
             .output()
             .unwrap()
     };
-    for (args, code) in [
-        (vec!["--offline", "--dry-run"], "ENOTCACHED"),
-        (vec!["--offline"], "EREGISTRY"),
-    ] {
+    for args in [vec!["--offline", "--dry-run"], vec!["--offline"]] {
+        let code = "ENOTCACHED";
         let out = run(&args);
         assert!(!out.status.success(), "{out:?}");
         assert!(
@@ -405,6 +403,16 @@ fn conflicting_publish_registry_is_preview_only() {
     let requests = worker.join().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].0, "GET /cli/test-package?write=true");
+
+    let replies = vec![("200 OK", single(PKG, "1.0.0")), ("200 OK", json!({}))];
+    let worker = registry::serve(cli.try_clone().unwrap(), replies);
+    let out = run(&[]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "- test-package\n");
+    let requests = worker.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, "GET /cli/test-package?write=true");
+    assert_eq!(requests[1].0, "DELETE /cli/test-package/-rev/1-old");
     for socket in [&cli, &other] {
         assert_eq!(
             socket.accept().unwrap_err().kind(),

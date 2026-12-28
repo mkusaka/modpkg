@@ -690,13 +690,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let path_command = matches!(family, Some("root" | "prefix"));
     if let Some(index) = leading_path
         && !path_command
-        && !matches!(family, Some("config" | "get"))
+        && !matches!(family, Some("config" | "get" | "ls" | "ll"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_location
         && !path_command
-        && !matches!(family, Some("config" | "get" | "set" | "pkg"))
+        && !matches!(family, Some("config" | "get" | "set" | "pkg" | "ls" | "ll"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -794,6 +794,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 end += 1;
             }
         }
+        if matches!(command.as_str(), "ls" | "ll") {
+            // Re-read both sides after collapsing the scope flags. A local
+            // prefix changes cwd, while a global prefix names the store.
+            end = normalize_list_scope(args, end)?;
+            prefixes.clear();
+            i = 0;
+        }
         if matches!(
             command.as_str(),
             "install"
@@ -875,6 +882,58 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     Ok(())
 }
+
+// npm.global combines the last value of global with location=global.
+// Keep the flag at its first option position so it cannot become the
+// value of another option or cross a literal separator.
+fn normalize_list_scope(args: &mut Vec<String>, mut end: usize) -> Result<usize, String> {
+    let mut first = None;
+    let mut global = false;
+    let mut location_global = false;
+    let mut i = 0;
+    while i < end {
+        let arg = args[i].as_str();
+        let (key, inline) = match arg.split_once('=') {
+            Some((key, value)) => (key, Some(value)),
+            None => (arg, None),
+        };
+        let operand = inline.or_else(|| args[..end].get(i + 1).map(String::as_str));
+        let take = match key {
+            "--global" | "-g" | "--no-global" | "--local" => {
+                let explicit = matches!(operand, Some("true" | "false"));
+                if inline.is_some() && !explicit {
+                    return Err("EUSAGE: invalid global switch".into());
+                }
+                global = matches!(key, "--global" | "-g") != (operand == Some("false"));
+                explicit && inline.is_none()
+            }
+            "--location" => {
+                location_global = match operand {
+                    Some("global") => true,
+                    Some("project" | "user") => false,
+                    _ => return Err("EUSAGE: invalid location".into()),
+                };
+                inline.is_none()
+            }
+            _ => {
+                i += 1 + usize::from(takes_value(arg) || matches!(arg, "--prefix" | "-C"));
+                continue;
+            }
+        };
+        first.get_or_insert(i);
+        let width = 1 + usize::from(take);
+        args.drain(i..i + width);
+        end -= width;
+    }
+    if let Some(index) = first
+        && (global || location_global)
+    {
+        args.insert(index, "--global".into());
+        end += 1;
+    }
+    Ok(end)
+}
+
 // npm parses options on either side of the subcommand. Do not mistake
 // a workspace named "set" for an instruction to modify the manifest.
 fn normalize_pkg(args: &mut [String]) -> Result<(), String> {

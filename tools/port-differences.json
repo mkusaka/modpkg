@@ -132,19 +132,6 @@
   {
     "crate": "cli",
     "file": "test/lib/commands/unpublish.js",
-    "line": 459,
-    "name": "prioritize CLI flags over publishConfig no spec",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "src/commands/unpublish.rs::cli_registry_over_publish_config_without_spec",
-      "tests/unpublish_upstream.rs::conflicting_publish_registry_is_preview_only"
-    ],
-    "difference": "The CLI registry wins during preview. Rust rejects a real deletion when the CLI registry and publishConfig disagree."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/unpublish.js",
     "line": 489,
     "name": "publishConfig with spec",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",

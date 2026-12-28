@@ -194,8 +194,13 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         let registry = if dry {
             registry
         } else {
+            let raw_specified = raw.is_some();
             let raw = cfg.get("registry").ok_or("Missing registry")?;
-            if manifest["name"] == name
+            // A forced project invocation can explicitly override
+            // the manifest's generic registry. Scope selection and all
+            // workspace destinations must still match the CLI destination.
+            if (!force || raw_specified || workspace.is_some())
+                && manifest["name"] == name
                 && let Some(other) = manifest["publishConfig"].get("registry")
                 && other.as_str().map(|s| s.trim_end_matches('/'))
                     != Some(raw.trim_end_matches('/'))

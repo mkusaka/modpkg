@@ -500,6 +500,13 @@ def prefix_paths(root, command):
             result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
                                     capture_output=True, check=True)
             paths[args] = result.stdout
+    (root / "lib").mkdir(exist_ok=True)
+    for args in (("--global", "true", "list"), ("ls", "--global=true"), ("--local", "false", "ls"),
+                 ("-L", "global", "ls", "--no-global"), ("--global", "false", "ls"),
+                 ("ls", "--global", "--local"), ("ls", "-g=false")):
+        result = subprocess.run([*command, "--prefix", str(root), *args, "--parseable"],
+                                cwd=root, env=env, timeout=30, capture_output=True, check=True)
+        paths[args] = result.stdout
     return paths
 
 

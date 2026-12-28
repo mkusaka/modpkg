@@ -34,7 +34,8 @@ all passed. The 24-archive worker probe measured peak pending requests of
 peaked at 8. A single trial with 10 ms loopback delay checks concurrency
 and the cap, not a throughput improvement.
 
-The NYC update replay tests placement for an explicit update plan against
+[The 143-node NYC update replay on c9451fa](https://github.com/mkusaka/modpkg/actions/runs/52237695692/job/161539735173)
+passed alongside the 371, 349 and 472 node comparisons. It tests placement for an explicit update plan against
 upstream tree snapshots. End-to-end selection of that plan from registry
 reports remains outside the evidence from this fixture.
 
@@ -802,7 +803,7 @@ always run together. The dedicated workflow also checks both full trees.
 The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
-The reviewed literal count is 4,599 of 4,730, leaving 131 unmapped.
+The reviewed literal count is 4,600 of 4,730, leaving 130 unmapped.
 298 dynamic sites have 3,237 reviewed cases tracked separately.
 Of 310 dynamic sites, 12 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 18 test
