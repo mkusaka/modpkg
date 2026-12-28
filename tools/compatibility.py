@@ -388,6 +388,30 @@ def exercise(root, command, url):
     return result
 
 
+def workspace_urls(root, command):
+    """Compare complete PackageUrlCommand output without starting a browser."""
+    for folder, name in (("", "root"), ("p/a", "a"), ("p/b", "b")):
+        path = root / folder
+        path.mkdir(parents=True)
+        pkg = {"name": name, "version": "1.0.0", "homepage": f"https://example.invalid/{name}/",
+               "bugs": {"url": f"https://example.invalid/{name}/issues"}}
+        if not folder:
+            pkg["workspaces"] = ["p/*"]
+        (path / "package.json").write_text(json.dumps(pkg))
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    reports = {}
+    for cwd, args in (("", ("--ws", "true", "home")),
+                      ("", ("docs", "--workspaces", "false")),
+                      ("", ("--no-workspaces", "false", "issues", "--iwr", "true")),
+                      ("p/b", ("docs", "--iwr", "true")),
+                      ("p/b", ("--ws", "false", "bugs"))):
+        out = subprocess.run([*command, *args, "--browser=false"], cwd=root / cwd,
+                             env=env, timeout=30, capture_output=True, check=True)
+        reports[args] = (out.stdout, out.stderr)
+    return reports
+
+
 def run_workspace_scripts(root, command, registry):
     """Check lifecycle ordering, missing events and verbatim forwarded arguments."""
     root.mkdir()
@@ -1429,6 +1453,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     registry = url.rsplit("/", 1)[0] + "/"
     offline_cache_interop(Path(d) / "cache-replay", registry)
     print("Matched offline trees from independent cache copies with and without lockfiles")
+    expected = workspace_urls(Path(d) / "npm-workspace-urls", oracle)
+    found = workspace_urls(Path(d) / "mod-workspace-urls", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm workspace URL commands and implicit selections")
     expected = run_workspace_scripts(Path(d) / "npm-run", oracle, registry)
     found = run_workspace_scripts(Path(d) / "mod-run", [binary], registry)
     for actual, wanted in zip(found, expected, strict=True):

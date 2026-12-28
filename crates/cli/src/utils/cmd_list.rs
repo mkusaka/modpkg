@@ -231,6 +231,30 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
     }
 }
 
+// Workspace selection precedes command-specific flag parsing. Normalize
+// explicit booleans only where the scanner has identified an option.
+fn bind_workspace_switch(args: &mut Vec<String>, index: usize) {
+    let arg = args[index].as_str();
+    let (key, inline) = arg
+        .split_once('=')
+        .map_or((arg, None), |(key, value)| (key, Some(value)));
+    let name = match key {
+        "--workspaces" | "--no-workspaces" => "workspaces",
+        "--include-workspace-root" | "--no-include-workspace-root" => "include-workspace-root",
+        _ => return,
+    };
+    let value = inline.or_else(|| args.get(index + 1).map(String::as_str));
+    let Some(value @ ("true" | "false")) = value else {
+        return;
+    };
+    let enabled = (value == "true") != key.starts_with("--no-");
+    let separate = inline.is_none();
+    args[index] = format!("--{name}={enabled}");
+    if separate {
+        args.remove(index + 1);
+    }
+}
+
 fn expand_group(args: &mut Vec<String>, index: usize) {
     if args[index] == "-L" || args[index].starts_with("-L=") {
         args[index].replace_range(..2, "--location");
@@ -585,8 +609,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     while i < args.len() {
         expand_group(args, i);
         expand_prefix(&mut args[i..]);
+        modpkg_config::normalize_cli_flag(&mut args[i])?;
+        bind_workspace_switch(args, i);
         let a = &mut args[i];
-        modpkg_config::normalize_cli_flag(a)?;
         if project_boolean(a) || inspection_boolean(a) {
             i += 1;
             if args
@@ -828,6 +853,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
+            bind_workspace_switch(args, end);
             if command == "exec" {
                 let Some(width) = exec_option_width(&args[end..]) else {
                     break;
@@ -1425,5 +1451,19 @@ fn install_scope_obeys_last_switch_and_literal_boundaries() {
             normalize(&mut args).unwrap();
             assert_eq!(global_requested(&args[1..]), global, "{args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_switches_do_not_bind_child_arguments_or_option_values() {
+    for args in [
+        ["exec", "tool", "--workspaces", "false"],
+        ["run", "--", "--workspaces", "false"],
+        ["docs", "--registry", "--workspaces", "false"],
+    ] {
+        let mut actual = Vec::from(args.map(String::from));
+        normalize(&mut actual).unwrap();
+        assert_eq!(actual, args);
     }
 }

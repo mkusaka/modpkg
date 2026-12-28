@@ -1225,3 +1225,17 @@ Homebridge passed lint, build and synthetic registration on both installs
 with 12 matching dist files. Husky was disabled. Homebridge install
 scripts were disabled. These three inputs do not establish lifecycle
 parity for the entire corpus.
+
+### Login and scope verification
+
+The legacy login prompt requires an interactive terminal and an HTTPS
+registry. Test identities use a temporary local CA, a pseudoterminal and a
+disposable user config. The first Couch login request and HTTP 404 web
+fallback are implemented. Registry conflict retries and MFA challenges
+remain open. No real account is used in the tests.
+
+[15fdafe on Linux](https://github.com/mkusaka/modpkg/actions/runs/52243488998/job/161558130799)
+passed the global file link tests, scope-based mutual TLS and the bare
+authentication error case. Its three test failures read a deleted fixture
+directory. The CLI comparison still differed on location overrides.
+The lifetime and option changes in a9914f3 and 7bafccc require rechecking.

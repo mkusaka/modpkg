@@ -48,6 +48,20 @@ class Identity(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.server.login:
+            valid = (self.path == "/team/-/user/org.couchdb.user:fixture-user"
+                     and "Authorization" not in self.headers
+                     and payload["name"] == "fixture-user"
+                     and payload["_id"] == "org.couchdb.user:fixture-user"
+                     and payload["type"] == "user" and payload["roles"] == []
+                     and payload["date"].endswith("Z")
+                     and payload["password"] == "fixture-password")
+            self.server.events.append(("PUT", valid))
+            self.send_response(201 if valid else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"token":"fixture-result"}')
+            return
         valid = (self.authorized()
                  and payload["name"] == self.server.package
                  and payload["versions"]["1.0.0"]["name"] == self.server.package
@@ -60,7 +74,13 @@ class Identity(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'{}')
 
-    do_POST = do_PUT
+    def do_POST(self):
+        if not self.server.login:
+            return self.do_PUT()
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.events.append(("POST", self.path == "/team/-/v1/login"
+                                   and "Authorization" not in self.headers))
+        self.send_error(404)
 
     def do_GET(self):
         if self.path == "/team/hello":
@@ -93,6 +113,60 @@ class Identity(BaseHTTPRequestHandler):
             self.wfile.write(b'{"username":"fixture"}')
 
 
+def login_case(binary, project, env, user, scope, trust, server):
+    import pty
+    import select
+    import termios
+
+    mode = sys.argv[2]
+    scoped = mode in ("login-scoped", "login-custom")
+    fallback = mode == "login-web"
+    registry = f"https:{scope}"
+    settings = f"cafile={trust}\n{scope}:_authToken=old-fixture\n{scope}:email=user@example.invalid\n"
+    args = [binary, "login", "--auth-type", "web" if fallback else "legacy"]
+    if scoped:
+        args.extend(["--scope", "@npmcli"])
+    if mode == "login-custom":
+        settings += f"@npmcli:registry={registry}\n"
+    else:
+        args.extend(["--registry", registry])
+    user.write_text(settings)
+    master, slave = pty.openpty()
+    transcript = bytearray()
+
+    def wait_for(marker):
+        while marker not in transcript:
+            if not select.select([master], [], [], 8)[0]:
+                raise RuntimeError("Timed out waiting for login prompt")
+            transcript.extend(os.read(master, 4096))
+
+    try:
+        with subprocess.Popen(args, cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave) as proc:
+            try:
+                wait_for(b"Username: ")
+                os.write(master, b"fixture-user\n")
+                wait_for(b"Password: ")
+                assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                os.write(master, b"fixture-password\n")
+                wait_for(b"Logged in successfully.")
+                assert proc.wait(timeout=5) == 0
+                assert termios.tcgetattr(slave)[3] & termios.ECHO
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert b"fixture-password" not in transcript and b"fixture-result" not in transcript
+    saved = user.read_text()
+    assert f"{scope}:_authToken=fixture-result" in saved
+    assert "old-fixture" not in saved and "fixture-password" not in saved
+    assert f"{scope}:email=user@example.invalid" in saved
+    if scoped:
+        assert f"@npmcli:registry={registry}" in saved
+    assert server.events == ([("POST", True)] if fallback else []) + [("PUT", True)]
+
+
 def compare(root, server, binary):
     project = root / "project"
     project.mkdir()
@@ -114,6 +188,8 @@ def compare(root, server, binary):
         assert server.events == ([("/team/-/whoami", True)] if received else []), server.events
         return proc
 
+    if server.login:
+        return login_case(binary, project, env, user, scope, root / "ca.pem", server)
     if len(sys.argv) > 2:
         case = sys.argv[2]
         stage = case in ("stage", "stage-basic", "stage-config")
@@ -182,6 +258,9 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     root = Path(directory)
     context = credentials(root)
     server.expected = None
+    server.login = len(sys.argv) > 2 and sys.argv[2].startswith("login-")
+    if server.login:
+        context.verify_mode = ssl.CERT_OPTIONAL
     publishing = sys.argv[1] in ("oidc-fallback", "oidc-missing", "oidc-stage")
     if publishing:
         context.verify_mode = ssl.CERT_OPTIONAL

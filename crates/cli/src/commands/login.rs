@@ -1,5 +1,5 @@
-//! npm/cli lib/commands/login.js and npm-profile web login, without legacy
-//! password collection. Show only the browser challenge, never the poll URL.
+//! npm/cli lib/commands/login.js and npm-profile web and legacy login.
+//! Show only the browser challenge, never the poll URL.
 use modpkg_config::{Config, Source, nerf_dart};
 use modpkg_npm_registry_fetch::web_login::{self, Response};
 use serde_json::Value;
@@ -28,6 +28,9 @@ fn poll_url(registry: &Url, done: Url) -> Url {
     poll
 }
 
+mod terminal;
+
+#[cfg(test)]
 fn login_web(
     cfg: &Config,
     request: impl FnMut(&Url, bool) -> Result<Response, String>,
@@ -142,16 +145,23 @@ fn save_login(
 }
 pub fn login(args: &[String]) -> Result<(), String> {
     let (cfg, fields) = super::config::parse_options(args)?;
-    if !fields.is_empty() || cfg.get("auth-type").is_some_and(|s| s != "web") {
-        return Err("EUSAGE: mod login [--auth-type=web] [--scope scope] [--registry url]".into());
+    if !fields.is_empty()
+        || cfg
+            .get("auth-type")
+            .is_some_and(|s| !matches!(s, "web" | "legacy"))
+    {
+        return Err(
+            "EUSAGE: mod login [--auth-type=web|legacy] [--scope scope] [--registry url]".into(),
+        );
     }
-    login_web(
+    login_with(
         &cfg,
         |url, start| {
             web_login::request(url.as_str(), &cfg, start)
                 .map_err(|_| "ELOGIN: registry login request failed".into())
         },
         |url| eprintln!("Log in at {url}"),
+        Some(&mut |url| terminal::authenticate(&cfg, url)),
     )?;
     println!("Logged in successfully.");
     Ok(())

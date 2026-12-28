@@ -159,7 +159,7 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, fields) = super::config::parse_options(&package_args)?;
     let packages = if fields.is_empty() {
-        super::workspaces::select(args)?
+        super::workspaces::select_implicit(args)?
             .targets
             .into_iter()
             .map(|(_, dir)| PackageJson::load(&dir).map(|p| p.content))

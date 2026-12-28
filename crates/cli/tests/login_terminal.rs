@@ -1,0 +1,58 @@
+//! npm/cli test/lib/commands/login.js:45,69,91,156 over a local TLS registry.
+#![cfg(target_os = "linux")]
+
+use std::process::Command;
+
+fn check(mode: &str) {
+    let out = Command::new("python3")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["../../tools/identity-mtls.py", env!("CARGO_BIN_EXE_mod")])
+        .arg(mode)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn basic() {
+    check("login-basic");
+}
+
+#[test]
+fn scoped_default() {
+    check("login-scoped");
+}
+
+#[test]
+fn scoped_custom() {
+    check("login-custom");
+}
+
+#[test]
+fn web_not_supported() {
+    check("login-web");
+}
+
+#[test]
+fn redirected_credentials_are_not_accepted() {
+    let root = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root.path())
+        .env("HOME", root.path())
+        .env("npm_config_userconfig", root.path().join("user.npmrc"))
+        .args([
+            "login",
+            "--auth-type=legacy",
+            "--registry=https://example.invalid/",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("interactive terminal"));
+    assert!(!root.path().join("user.npmrc").exists());
+}

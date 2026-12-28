@@ -52,3 +52,62 @@ pub fn request(raw: &str, config: &Config, start: bool) -> Result<Response> {
         status => Ok(Response::UnexpectedStatus(status)),
     }
 }
+
+/// npm-profile loginCouch. Send one explicitly prompted login to the
+/// checked HTTPS endpoint. Never attach the previous token or follow a
+/// redirect. The registry response is private, even on failure.
+pub fn legacy(
+    registry: &url::Url,
+    config: &Config,
+    username: &str,
+    password: &str,
+    date: &str,
+) -> std::result::Result<String, String> {
+    if config.offline() {
+        return Err("ENOTCACHED: login requires network access".into());
+    }
+    if registry.scheme() != "https"
+        || username.is_empty()
+        || username.len() > 214
+        || username.chars().any(|c| c.is_control() || c.is_whitespace())
+        || username.contains(['/', '\\', ':'])
+        || password.is_empty()
+    {
+        return Err("ELOGIN: invalid login parameters".into());
+    }
+    let mut url = super::endpoint(registry.as_str(), "-/user/")?;
+    let id = format!("org.couchdb.user:{username}");
+    url.path_segments_mut()
+        .map_err(|_| "ELOGIN: invalid registry")?
+        .pop_if_empty()
+        .push(&id);
+    let body = serde_json::json!({
+        "_id":id, "name":username, "password":password, "type":"user",
+        "roles":[], "date":date
+    });
+    let unavailable = "ELOGIN: registry login request failed";
+    let agent = super::isolated_agent(config, None).map_err(|_| unavailable)?;
+    let mut response = agent
+        .put(url.as_str())
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .send(body.to_string().as_bytes())
+        .map_err(|_| unavailable)?;
+    if !response.status().is_success() {
+        let status = response.status().as_u16();
+        return Err(format!("{unavailable} with HTTP {status}"));
+    }
+    let invalid = "ELOGIN: invalid registry login response";
+    let bytes = response
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_vec()
+        .map_err(|_| invalid)?;
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid)?;
+    reply["token"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| invalid.to_owned())
+}
