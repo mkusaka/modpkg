@@ -24,6 +24,8 @@ pub trait SigstoreVerifier: Send + Sync {
 pub struct Failure {
     pub code: String,
     pub message: String,
+    /// Public signature fields only, for structured audit reports.
+    pub signature_details: Option<Box<Value>>,
 }
 
 impl Failure {
@@ -31,6 +33,7 @@ impl Failure {
         Self {
             code: code.into(),
             message: message.into(),
+            signature_details: None,
         }
     }
     fn malformed() -> Self {
@@ -233,10 +236,16 @@ impl Verification<'_> {
                 }
             }
             self.provider.verify(bundle, pem).map_err(|reason| {
-                Failure::new(
+                let mut failure = Failure::new(
                     "EATTESTATIONVERIFY",
                     format!("{id} failed to verify attestation: {reason}"),
-                )
+                );
+                failure.signature_details = Some(Box::new(serde_json::json!({
+                    "keyid": keyid,
+                    "signature": signature["sig"],
+                    "predicateType": record["predicateType"]
+                })));
+                failure
             })?;
         }
         Ok(records)

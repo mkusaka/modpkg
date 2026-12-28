@@ -87,7 +87,7 @@ jobs:
         run: cargo test --locked -p modpkg-npm-registry-fetch 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile key_source commands::publish::exchange_tests
+        run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile commands::audit::signatures commands::publish::exchange_tests
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

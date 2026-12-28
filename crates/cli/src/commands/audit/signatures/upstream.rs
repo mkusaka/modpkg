@@ -4,13 +4,20 @@ use super::{Config, TrustProvider, Value, audit_with_provider, json, registry};
 use crate::commands::workspaces::Selection;
 use std::{cell::Cell, collections::BTreeMap, fs, net::TcpListener};
 
-struct Provider {
+mod attestations;
+
+struct Provider<'a> {
+    verifier: Option<&'a dyn super::SigstoreVerifier>,
     expected: String,
     calls: Cell<usize>,
     target: Result<Option<Vec<u8>>, String>,
 }
 
-impl TrustProvider for Provider {
+impl TrustProvider for Provider<'_> {
+    fn attestations(&self) -> Option<&dyn super::SigstoreVerifier> {
+        self.verifier
+    }
+
     fn target(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         assert_eq!(name, self.expected);
         self.calls.set(self.calls.get() + 1);
@@ -27,23 +34,33 @@ fn fixture() -> Value {
 }
 
 #[derive(Default)]
-struct Run {
+struct Run<'a> {
+    verifier: Option<&'a dyn super::SigstoreVerifier>,
+    json: bool,
+    include: bool,
     requests: Vec<String>,
     warnings: Vec<String>,
     registry: String,
 }
 
-impl Run {
+impl Run<'_> {
     fn execute(
         &mut self,
         case: &str,
         target: Result<Option<Vec<u8>>, String>,
         replies: Vec<(&'static str, Value)>,
     ) -> Result<(i32, String), String> {
+        self.project(&fixture()["fixtures"][case], target, replies)
+    }
+
+    fn project(
+        &mut self,
+        project: &Value,
+        target: Result<Option<Vec<u8>>, String>,
+        replies: Vec<(&'static str, Value)>,
+    ) -> Result<(i32, String), String> {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let data = fixture();
-        let project = &data["fixtures"][case];
         for field in ["package.json", "package-lock.json"] {
             fs::write(root.join(field), project[field].to_string()).unwrap();
         }
@@ -57,6 +74,7 @@ impl Run {
         let addr = listener.local_addr().unwrap();
         let server = registry::serve(listener, replies);
         let provider = Provider {
+            verifier: self.verifier,
             expected: format!("{addr}/keys.json"),
             calls: Cell::new(0),
             target,
@@ -72,6 +90,7 @@ impl Run {
             ("fetch-retries".into(), "0".into()),
             ("fetch-timeout".into(), "2000".into()),
             ("color".into(), "false".into()),
+            ("include-attestations".into(), self.include.to_string()),
         ]);
         let cfg = Config::load_from(root, &env, &cli, None).unwrap();
         let selection = Selection {
@@ -83,7 +102,7 @@ impl Run {
             &cfg,
             &selection,
             &selection.args,
-            false,
+            self.json,
             Some(&provider),
             |message| self.warnings.push(message.to_owned()),
         );
@@ -156,17 +175,22 @@ fn errors_when_the_keys_endpoint_errors() {
 #[test]
 fn trusted_target_has_priority_over_the_legacy_api() {
     let fixture = fixture();
+    let pack = fixture["packs"]["981-kms-demo"].clone();
+    let mut run = Run::default();
+    let reply = Ok(Some(target_keys()));
+    let replies = vec![("200 OK", pack)];
+    assert_verified(run.execute("981", reply, replies).unwrap());
+    assert!(run.warnings.is_empty());
+    assert_eq!(run.requests, ["GET /kms-demo"]);
+}
+
+fn target_keys() -> Vec<u8> {
+    let fixture = fixture();
     let key = &fixture["keys"]["981"][0];
     let target = json!({"keys":[{
         "keyId":key["keyid"],"keyUsage":"npm:signatures",
         "publicKey":{"keyDetails":"PKIX_ECDSA_P256_SHA_256","rawBytes":key["key"],
                      "validFor":{"start":"1999-01-01T00:00:00.000Z"}}
     }]});
-    let pack = fixture["packs"]["981-kms-demo"].clone();
-    let mut run = Run::default();
-    let reply = Ok(Some(serde_json::to_vec(&target).unwrap()));
-    let replies = vec![("200 OK", pack)];
-    assert_verified(run.execute("981", reply, replies).unwrap());
-    assert!(run.warnings.is_empty());
-    assert_eq!(run.requests, ["GET /kms-demo"]);
+    serde_json::to_vec(&target).unwrap()
 }

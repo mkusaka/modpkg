@@ -306,6 +306,17 @@ fn audit_with_provider(
             {
                 data["resolved"] = raw.into();
             }
+            let dependency_type = || {
+                if edge.optional() {
+                    "optionalDependencies"
+                } else if edge.peer() {
+                    "peerDependencies"
+                } else if edge.kind == EdgeType::Dev {
+                    "devDependencies"
+                } else {
+                    "dependencies"
+                }
+            };
             if !keys.is_empty() {
                 results.audited += 1;
             }
@@ -327,7 +338,19 @@ fn audit_with_provider(
                     }
                     Err(e) if e.code == "EATTESTATIONVERIFY" => {
                         data["code"] = e.code.into();
-                        data["message"] = format!("{id} failed to verify attestation").into();
+                        if let Some(details) = e.signature_details {
+                            // Use a fixed reason rather than exposing provider diagnostics.
+                            data["message"] = format!(
+                                "{id} failed to verify attestation: artifact signature verification failed"
+                            )
+                            .into();
+                            for field in ["keyid", "signature", "predicateType"] {
+                                data[field] = details[field].clone();
+                            }
+                            data["type"] = dependency_type().into();
+                        } else {
+                            data["message"] = format!("{id} failed to verify attestation").into();
+                        }
                         results.invalid.push(data);
                         continue;
                     }
@@ -340,16 +363,7 @@ fn audit_with_provider(
                     data["message"] = e.message.into();
                     data["keyid"] = e.keyid.into();
                     data["signature"] = e.signature.into();
-                    data["type"] = if edge.optional() {
-                        "optionalDependencies"
-                    } else if edge.peer() {
-                        "peerDependencies"
-                    } else if edge.kind == EdgeType::Dev {
-                        "devDependencies"
-                    } else {
-                        "dependencies"
-                    }
-                    .into();
+                    data["type"] = dependency_type().into();
                     results.invalid.push(data);
                 }
                 Err(e) => return Err(e.to_string().escape_default().to_string()),

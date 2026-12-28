@@ -1,0 +1,174 @@
+{
+  "packs": {
+    "sigstore": {
+      "name": "sigstore",
+      "versions": {
+        "1.0.0": {
+          "name": "sigstore",
+          "version": "1.0.0",
+          "dist": {
+            "integrity": "sha512-e+qfbn/zf1+rCza/BhIA//Awmf0v1pa5HQS8Xk8iXrn9bgytytVLqYD0P7NSqZ6IELTgq+tcDvLPkQjNHyWLNg==",
+            "tarball": "https://registry.npmjs.org/sigstore/-/sigstore-1.0.0.tgz",
+            "attestations": {
+              "url": "https://registry.npmjs.org/-/npm/v1/attestations/sigstore@1.0.0",
+              "provenance": {
+                "predicateType": "https://slsa.dev/provenance/v0.2"
+              }
+            },
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEQCIBlpcHT68iWOpx8pJr3WUzD1EqQ7tb0CmY36ebbceR6IAiAVGRaxrFoyh0/5B7H1o4VFhfsHw9F8G+AxOZQq87q+lg=="
+              }
+            ]
+          }
+        }
+      }
+    },
+    "tuf-js": {
+      "name": "tuf-js",
+      "versions": {
+        "1.0.0": {
+          "name": "tuf-js",
+          "version": "1.0.0",
+          "dist": {
+            "integrity": "sha512-1dxsQwESDzACJjTdYHQ4wJ1f/of7jALWKfJEHSBWUQB/5UTJUx9SW6GHXp4mZ1KvdBRJCpGjssoPFGi4hvw8/A==",
+            "tarball": "https://registry.npmjs.org/tuf-js/-/tuf-js-1.0.0.tgz",
+            "attestations": {
+              "url": "https://registry.npmjs.org/-/npm/v1/attestations/tuf-js@1.0.0",
+              "provenance": {
+                "predicateType": "https://slsa.dev/provenance/v0.2"
+              }
+            },
+            "signatures": [
+              {
+                "keyid": "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                "sig": "MEYCIQDgGQeY2QLkLuoO9YxOqFZ+a6zYuaZpXhc77kUfdCUXDQIhAJp/vV+9Xg1bfM5YlTvKIH9agUEOu5T76+tQaHY2vZyO"
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "reports": {
+    "1938": "audited 1 package in xxx\n\n1 package has a verified registry signature\n\n1 package has a verified attestation\n(use --json --include-attestations to view attestation details)",
+    "2124": "audited 1 package in xxx\n\n1 package has an invalid attestation:\n\nsigstore@1.0.0 (https://registry.npmjs.org/)\n\nSomeone might have tampered with this package since it was published on the registry!",
+    "2156": {
+      "invalid": [
+        {
+          "code": "EATTESTATIONVERIFY",
+          "message": "sigstore@1.0.0 failed to verify attestation: artifact signature verification failed",
+          "integrity": "sha512-e+qfbn/zf1+rCza/BhIA//Awmf0v1pa5HQS8Xk8iXrn9bgytytVLqYD0P7NSqZ6IELTgq+tcDvLPkQjNHyWLNg==",
+          "keyid": "",
+          "location": "node_modules/sigstore",
+          "name": "sigstore",
+          "registry": "https://registry.npmjs.org/",
+          "resolved": "https://registry.npmjs.org/sigstore/-/sigstore-1.0.0.tgz",
+          "signature": "MEYCIQD10kAn3lC/1rJvXBtSDckbqkKEmz369gPDKb4lG4zMKQIhAP1+RhbMcASsfXhxpXKNCAjJb+3Av3Br95eKD7VL/BEB",
+          "predicateType": "https://slsa.dev/provenance/v0.2",
+          "type": "dependencies",
+          "version": "1.0.0"
+        }
+      ],
+      "missing": []
+    },
+    "2188": "audited 2 packages in xxx\n\n2 packages have invalid attestations:\n\nsigstore@1.0.0 (https://registry.npmjs.org/)\ntuf-js@1.0.0 (https://registry.npmjs.org/)\n\nSomeone might have tampered with these packages since they were published on the registry!"
+  },
+  "projects": {
+    "single": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "sigstore": "1.0.0"
+        }
+      },
+      "node_modules": {
+        "sigstore": {
+          "package.json": {
+            "name": "sigstore",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "test-dep",
+            "version": "1.0.0",
+            "dependencies": {
+              "sigstore": "^1.0.0"
+            }
+          },
+          "node_modules/sigstore": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "sigstore": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    },
+    "multiple": {
+      "package.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "dependencies": {
+          "sigstore": "1.0.0",
+          "tuf-js": "1.0.0"
+        }
+      },
+      "node_modules": {
+        "sigstore": {
+          "package.json": {
+            "name": "sigstore",
+            "version": "1.0.0"
+          }
+        },
+        "tuf-js": {
+          "package.json": {
+            "name": "tuf-js",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "package-lock.json": {
+        "name": "test-dep",
+        "version": "1.0.0",
+        "lockfileVersion": 2,
+        "requires": true,
+        "packages": {
+          "": {
+            "name": "test-dep",
+            "version": "1.0.0",
+            "dependencies": {
+              "sigstore": "^1.0.0",
+              "tuf-js": "^1.0.0"
+            }
+          },
+          "node_modules/sigstore": {
+            "version": "1.0.0"
+          },
+          "node_modules/tuf-js": {
+            "version": "1.0.0"
+          }
+        },
+        "dependencies": {
+          "sigstore": {
+            "version": "1.0.0"
+          },
+          "tuf-js": {
+            "version": "1.0.0"
+          }
+        }
+      }
+    }
+  }
+}
