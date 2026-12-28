@@ -35,7 +35,10 @@ def archive(package="demo", version="1.0.0", **fields):
 
 
 data = archive()
-consumer = archive("peer-consumer", peerDependencies={"multi": "^1.0.0"})
+peer_ranges = {"peer-consumer": "^1.0.0", "peer-compatible": "~1.0.0",
+               "peer-broad": "1 || 2", "peer-pin": "1.0.0"}
+consumers = {name: archive(name, peerDependencies={"multi": spec})
+             for name, spec in peer_ranges.items()}
 multi = {version: archive("multi", version) for version in ("1.0.0", "2.0.0")}
 
 
@@ -92,7 +95,7 @@ class Registry(BaseHTTPRequestHandler):
             return
         archives = {f"/multi-{v}.tgz": blob for v, blob in multi.items()}
         archives["/demo.tgz"] = data
-        archives["/peer-consumer.tgz"] = consumer
+        archives.update({f"/{name}.tgz": blob for name, blob in consumers.items()})
         if self.path not in archives:
             self.send_error(404)
             return
@@ -500,57 +503,85 @@ def filtered_update(base, command, registry):
 
 
 def named_peer_update(base, command, registry):
-    """The only incoming request for multi belongs to peer-consumer."""
-    manifest = {"name": "app", "version": "1.0.0", "dependencies": {"peer-consumer": "1"}}
-
-    def entry(filename, blob, **fields):
-        return {"version": "1.0.0", "resolved": registry + filename,
+    """Only peer consumers request multi; no root dependency can trigger the update."""
+    def entry(filename, blob, version="1.0.0", **fields):
+        return {"version": version, "resolved": registry + filename,
                 "integrity": "sha512-" + base64.b64encode(hashlib.sha512(blob).digest()).decode(),
                 **fields}
 
-    lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
-            "packages": {
-                "": manifest,
-                "node_modules/peer-consumer": entry("peer-consumer.tgz", consumer,
-                                                    peerDependencies={"multi": "^1.0.0"}),
-                "node_modules/multi": entry("multi-1.0.0.tgz", multi["1.0.0"], peer=True),
-            }}
+    cases = [(strategy, prefer, None, "1.0.1")
+             for strategy in ("hoisted", "nested", "shallow") for prefer in (False, True)]
+    # DepsQueue visits peer-broad before peer-consumer. The registry's latest
+    # 2.0.0 conflicts with the latter, which can still upgrade to 1.0.1.
+    cases.extend([
+        ("hoisted", False, "peer-compatible", "1.0.1"),
+        ("hoisted", False, "peer-broad", "1.0.1"),
+        ("hoisted", False, "peer-pin", "1.0.0"),
+    ])
     results = {}
-    for strategy in ("hoisted", "nested", "shallow"):
-        for prefer in (False, True):
-            home = base / f"{strategy}-{prefer}"
-            root = home / "app"
-            root.mkdir(parents=True)
-            (root / "package.json").write_text(json.dumps(manifest))
-            public = root / "package-lock.json"
-            public.write_text(json.dumps(lock, indent=2) + "\n")
-            for rc in ("user.npmrc", "global.npmrc"):
-                (home / rc).write_text("")
-            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
-                       npm_config_userconfig=str(home / "user.npmrc"),
-                       npm_config_globalconfig=str(home / "global.npmrc"),
-                       npm_config_update_notifier="false", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
-            options = ["--registry", registry, "--cache", str(home / "cache"),
-                       "--install-strategy", strategy, "--no-audit", "--no-fund", "--ignore-scripts"]
-            if prefer:
-                options.append("--prefer-dedupe")
-            for args, version in [(("ci",), "1.0.0"), (("update", "multi"), "1.0.1"),
-                                  (("ci", "--offline"), "1.0.1")]:
-                subprocess.run([*command, *args, *options], cwd=root, env=env, timeout=40,
-                               check=True, stdout=subprocess.PIPE)
-                key = strategy, prefer, args
-                assert json.loads((root / "package.json").read_text()) == manifest, key
-                visible = json.loads(public.read_text())
-                modules = root / "node_modules"
-                hidden = json.loads((modules / ".package-lock.json").read_text())
-                files = {path.relative_to(modules).as_posix(): path.read_bytes()
-                         for path in modules.rglob("*") if path.is_file() and path.name != ".package-lock.json"}
-                for document in (visible, hidden):
-                    meta = document["packages"]["node_modules/multi"]
-                    assert meta["version"] == version and meta["peer"] is True, (key, meta)
-                assert json.loads(files["multi/package.json"])["version"] == version, key
-                assert not (modules / "peer-consumer/node_modules/multi").exists(), key
-                results[key] = visible, hidden, files
+    for strategy, prefer, other, wanted in cases:
+        participants = sorted(["peer-consumer", other] if other else ["peer-consumer"])
+        manifest = {"name": "app", "version": "1.0.0",
+                    "dependencies": {name: "1" for name in participants}}
+        packages = {"": manifest, "node_modules/multi": entry(
+            "multi-1.0.0.tgz", multi["1.0.0"], peer=True)}
+        for name in participants:
+            packages[f"node_modules/{name}"] = entry(
+                f"{name}.tgz", consumers[name], peerDependencies={"multi": peer_ranges[name]})
+        lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3,
+                "requires": True, "packages": packages}
+        home = base / f"{strategy}-{prefer}-{other}"
+        root = home / "app"
+        root.mkdir(parents=True)
+        (root / "package.json").write_text(json.dumps(manifest))
+        public = root / "package-lock.json"
+        public.write_text(json.dumps(lock, indent=2) + "\n")
+        for rc in ("user.npmrc", "global.npmrc"):
+            (home / rc).write_text("")
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_userconfig=str(home / "user.npmrc"),
+                   npm_config_globalconfig=str(home / "global.npmrc"),
+                   npm_config_update_notifier="false", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        options = ["--registry", registry, "--cache", str(home / "cache"),
+                   "--install-strategy", strategy, "--no-audit", "--no-fund", "--ignore-scripts"]
+        if prefer:
+            options.append("--prefer-dedupe")
+        for args, version in [(("ci",), "1.0.0"), (("update", "multi"), wanted),
+                              (("ci", "--offline"), wanted)]:
+            subprocess.run([*command, *args, *options], cwd=root, env=env, timeout=40,
+                           check=True, stdout=subprocess.PIPE)
+            key = strategy, prefer, other, args
+            assert json.loads((root / "package.json").read_text()) == manifest, key
+            modules = root / "node_modules"
+            visible = public.read_bytes()
+            hidden = (modules / ".package-lock.json").read_bytes()
+            files = {path.relative_to(modules).as_posix(): path.read_bytes()
+                     for path in modules.rglob("*") if path.is_file() and path.name != ".package-lock.json"}
+            for document in (visible, hidden):
+                table = json.loads(document)["packages"]
+                meta = table["node_modules/multi"]
+                expected = entry(f"multi-{version}.tgz", multi[version], version, peer=True)
+                assert meta == expected, (key, meta, expected)
+                for name in participants:
+                    loc = f"node_modules/{name}"
+                    assert table[loc] == packages[loc], (key, loc, table[loc])
+            assert json.loads(files["multi/package.json"])["version"] == version, key
+            for name in participants:
+                pkg = json.loads(files[f"{name}/package.json"])
+                assert pkg["peerDependencies"] == {"multi": peer_ranges[name]}, (key, pkg)
+                assert not (modules / name / "node_modules/multi").exists(), (key, name)
+            if other:
+                # Resolve from each participant without executing its package code.
+                paths = subprocess.check_output(["node", "-e", """
+                    const { createRequire } = require('node:module')
+                    const { resolve } = require('node:path')
+                    for (const name of process.argv.slice(1)) {
+                      const req = createRequire(resolve('node_modules', name, 'package.json'))
+                      console.log(req.resolve('multi/package.json'))
+                    }
+                """, *participants], cwd=root, env=env, timeout=10, text=True).splitlines()
+                assert paths == [str((modules / "multi/package.json").resolve())] * len(participants), (key, paths)
+            results[key] = visible, hidden, files
     return results
 
 
@@ -645,8 +676,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = named_peer_update(Path(d) / "npm-peer-update", oracle, registry)
     found = named_peer_update(Path(d) / "mod-peer-update", [binary], registry)
     for key, wanted in expected.items():
-        assert found[key] == wanted, (key, found[key], wanted)
-    print("Matched npm named peer updates, both locks and offline replay across six placement settings")
+        labels = ("package-lock.json", "node_modules/.package-lock.json", "installed files")
+        for label, actual, reference in zip(labels, found[key], wanted, strict=True):
+            assert actual == reference, (key, label, actual, reference)
+    print("Matched npm named peer updates, byte-identical locks and replay for six placements and three shared providers")
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)

@@ -1,7 +1,10 @@
 //! Public registry JSON replay for pacote and libnpmsearch. Reuse verified
 //! npm cache records while keeping mod's own pointer files separate.
+mod npm;
 use super::{Config, Url};
 use modpkg_ssri::Integrity;
+pub(super) use npm::FULL_JSON;
+use npm::Seed;
 use serde_json::Value;
 use std::{
     path::Path,
@@ -18,14 +21,22 @@ fn now() -> Option<u64> {
 
 pub(super) struct CachePolicy {
     pub cacheable: bool,
+    npm: Option<Seed>,
     expires: Option<u64>,
     pub(super) unchanged: bool,
     validator: Option<String>,
 }
 impl CachePolicy {
+    pub(super) fn consider_npm(&mut self, headers: &HeaderMap) {
+        if self.cacheable && self.expires.is_some() {
+            self.npm = Seed::from_headers(headers);
+        }
+    }
+
     pub(super) fn new(cacheable: bool, headers: &HeaderMap) -> Self {
         Self {
             cacheable,
+            npm: None,
             expires: if cacheable { expires(headers) } else { None },
             unchanged: false,
             validator: if cacheable && known_variants(headers) {
@@ -171,7 +182,11 @@ fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> 
     {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            modpkg_cacache::entry_index::read_http(&cache, url, |meta| public_record(meta, url))?
+            modpkg_cacache::entry_index::read_http(&cache, url, |meta| {
+                // An invalidated private pointer must not be resurrected
+                // by the create-only npm copy of our own response.
+                meta["modpkg"] != "full-json-v1" && public_record(meta, url)
+            })?
         }
         Err(e) => return Err(e),
     };
@@ -188,10 +203,12 @@ fn cache_packument(
     c: &Config,
     expires: Option<u64>,
     tag: Option<&str>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Integrity> {
     let digest = modpkg_ssri::from_data(bytes, "sha512")?.to_string();
-    modpkg_cacache::write(&c.cache(), &Integrity::parse(&digest)?, bytes)?;
-    write_pointer(path, &digest, expires, tag)
+    let key = Integrity::parse(&digest)?;
+    modpkg_cacache::write(&c.cache(), &key, bytes)?;
+    write_pointer(path, &digest, expires, tag)?;
+    Ok(key)
 }
 
 fn write_pointer(
@@ -323,9 +340,9 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
         )
         .map_err(|e| e.to_string())
     };
-    let unconditional = || get(super::ExtraHeaders::Remote(&[]));
+    let unconditional = || get(super::ExtraHeaders::Json(None));
     let (bytes, policy) = if let Some((key, tag)) = cached {
-        let (body, policy) = get(super::ExtraHeaders::Revalidate(tag))?;
+        let (body, policy) = get(super::ExtraHeaders::Json(Some(tag)))?;
         if !policy.unchanged {
             (body, policy)
         } else if let Ok(bytes) = modpkg_cacache::read(&c.cache(), &key) {
@@ -357,7 +374,7 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
     };
     let pack = serde_json::from_slice(&bytes).map_err(|e| format!("EJSONPARSE: {e}"))?;
     if shared && policy.cacheable {
-        cache_packument(
+        let digest = cache_packument(
             &path,
             &bytes,
             c,
@@ -365,6 +382,11 @@ fn fetch(url: &str, c: &Config, shared: bool, refresh: bool) -> Result<Value, St
             policy.validator.as_deref(),
         )
         .map_err(|e| e.to_string())?;
+        if let Some(seed) = policy.npm {
+            // The native cache already succeeded. Never fail the install
+            // because a shared npm index is unavailable or read-only.
+            let _ = seed.publish(c, url, &pack, &digest, bytes.len());
+        }
     } else if shared && path.is_file() {
         // A later private/no-store response must not leave a stale pointer.
         std::fs::remove_file(path).map_err(|e| e.to_string())?;

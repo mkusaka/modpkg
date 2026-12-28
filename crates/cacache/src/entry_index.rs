@@ -1,5 +1,5 @@
 //! Reads npm/cacache lib/entry-index.js index-v5 buckets. Public records
-//! written by mod live separately because we do not emulate HTTP cache policy.
+//! normally live separately. A public full-document response may seed a new bucket.
 mod write;
 use modpkg_ssri::{Integrity, from_data};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub(crate) use write::line;
-pub use write::{EntryOptions, compact, delete, insert};
+pub use write::{EntryOptions, compact, delete, insert, seed};
 pub const HTTP_KEY: &str = "make-fetch-happen:request-cache:";
 
 fn bucket(cache: &Path, index: &str, key: &str) -> Result<PathBuf> {

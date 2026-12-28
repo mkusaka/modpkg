@@ -407,7 +407,9 @@ fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
     let end = if command == "exec" {
         1 + exec_options_end(&args[1..])
     } else {
-        args.iter().position(|arg| arg == "--").unwrap_or(args.len())
+        args.iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(args.len())
     };
     let requested = usage_requested(&args[..end]).is_some();
     args[..=index].rotate_left(1);
@@ -761,7 +763,13 @@ mod tests {
         assert!(!scan(&["trust", "github", "--usage"]));
         assert!(!scan(&["i", "--usage=true", "--no-usage"]));
         assert!(!scan(&["--viewer", "--usage", "list"]));
-        assert!(!scan(&["--install-strategy", "nested", "i", "--", "--usage"]));
+        assert!(!scan(&[
+            "--install-strategy",
+            "nested",
+            "i",
+            "--",
+            "--usage"
+        ]));
         assert!(!scan(&["--json", "false", "x", "tool", "--usage"]));
         assert!(!scan(&["--usage", "true", "list", "--no-usage"]));
     }

@@ -1,0 +1,307 @@
+//! Create-only full-document interoperability with npm/cli's
+//! make-fetch-happen/lib/cache/{entry,policy,key}.js. The official installer
+//! and view both request application/json. Never invent an install-v1 entry.
+use super::{Config, HeaderMap, Integrity, SystemTime, UNIX_EPOCH, Value};
+use crate::{checked_url, endpoint, in_registry, public_metadata};
+use modpkg_cacache::entry_index::{HTTP_KEY, seed};
+use serde_json::json;
+use std::io;
+
+pub(crate) const FULL_JSON: &str = "application/json";
+
+pub(super) struct Seed {
+    control: String,
+    time: u64,
+}
+
+impl Seed {
+    pub(super) fn from_headers(headers: &HeaderMap) -> Option<Self> {
+        // Only direct, anonymous 200 responses with an explicit unexpired
+        // lifetime reach this point. Skip uncertain variants and encodings.
+        if [
+            "age",
+            "content-encoding",
+            "content-range",
+            "expires",
+            "pragma",
+            "proxy-authenticate",
+            "set-cookie2",
+            "vary",
+            "www-authenticate",
+        ]
+        .iter()
+        .any(|name| headers.contains_key(*name))
+        {
+            return None;
+        }
+        let mut types = headers.get_all("content-type").iter();
+        if types.next()?.to_str().ok()? != FULL_JSON || types.next().is_some() {
+            return None;
+        }
+        let mut controls = headers.get_all("cache-control").iter();
+        let control = controls.next()?.to_str().ok()?;
+        let mut public = false;
+        let mut lifetime = false;
+        for directive in control.split(',').map(str::trim) {
+            if !public && directive.eq_ignore_ascii_case("public") {
+                public = true;
+            } else if !lifetime
+                && let Some((key, value)) = directive.split_once('=')
+                && key.eq_ignore_ascii_case("max-age")
+                && value.bytes().all(|b| b.is_ascii_digit())
+                && (1..=super::DAY).contains(&value.parse::<u64>().ok()?)
+            {
+                lifetime = true;
+            } else {
+                return None;
+            }
+        }
+        if controls.next().is_some() || !public || !lifetime {
+            return None;
+        }
+        Some(Self {
+            control: control.to_owned(),
+            time: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis()
+                .try_into()
+                .ok()?,
+        })
+    }
+
+    pub(super) fn publish(
+        self,
+        c: &Config,
+        url: &str,
+        pack: &Value,
+        digest: &Integrity,
+        size: usize,
+    ) -> io::Result<bool> {
+        if !eligible(c, url, pack) {
+            return Ok(false);
+        }
+        let metadata = json!({
+            "time": self.time, "url": url,
+            "reqHeaders": {"accept": FULL_JSON},
+            "resHeaders": {"content-type": FULL_JSON, "cache-control": self.control},
+            "options": {"compress": true},
+            "modpkg": "full-json-v1"
+        });
+        seed(
+            &c.cache(),
+            &format!("{HTTP_KEY}{url}"),
+            digest,
+            size,
+            self.time,
+            metadata,
+        )
+    }
+}
+
+fn eligible(c: &Config, url: &str, pack: &Value) -> bool {
+    let (Some(name), Some(versions)) = (pack["name"].as_str(), pack["versions"].as_object()) else {
+        return false;
+    };
+    let Ok(parsed) = checked_url(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" && parsed.host_str() != Some("127.0.0.1") {
+        return false;
+    }
+    let registry = c.registry_for(name);
+    let safe_name = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+    };
+    let valid_name = match name.strip_prefix('@').and_then(|s| s.split_once('/')) {
+        Some((scope, pkg)) => safe_name(scope) && safe_name(pkg),
+        None => safe_name(name),
+    };
+    let public = |doc: &Value| {
+        doc.get("private").is_none_or(|v| v == false)
+            && ["_auth", "_authToken", "_password", "password", "token"]
+                .iter()
+                .all(|key| doc.get(*key).is_none())
+    };
+    valid_name
+        && public(pack)
+        && !versions.is_empty()
+        && endpoint(registry, &name.replace('/', "%2f")).is_ok_and(|u| u.as_str() == url)
+        && public_metadata(url, c).unwrap_or(false)
+        && versions.iter().all(|(number, version)| {
+            version["name"] == name
+                && version["version"] == number.as_str()
+                && public(version)
+                && version["dist"]["tarball"]
+                    .as_str()
+                    .is_some_and(|raw| in_registry(registry, raw))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata::{CachePolicy, cacheable};
+    use modpkg_cacache::entry_index::{bucket_path, delete};
+    use std::{collections::BTreeMap, fs};
+
+    fn headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", FULL_JSON.parse().unwrap());
+        headers.insert("cache-control", "public, max-age=60".parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn only_fresh_explicit_public_json_is_eligible() {
+        let allowed = |headers: &HeaderMap, direct: bool| {
+            let mut policy = CachePolicy::new(direct && cacheable(headers), headers);
+            policy.consider_npm(headers);
+            policy.npm.is_some()
+        };
+        assert!(allowed(&headers(), true));
+        assert!(!allowed(&headers(), false));
+        for name in ["content-type", "cache-control"] {
+            let mut input = headers();
+            input.remove(name);
+            assert!(!allowed(&input, true));
+            let mut input = headers();
+            let duplicate = input[name].clone();
+            input.append(name, duplicate);
+            assert!(!allowed(&input, true));
+        }
+        for value in [
+            "max-age=60",
+            "public",
+            "private, max-age=60",
+            "public, max-age=0",
+            "public, max-age=86401",
+            "public, max-age=60, no-cache",
+            "public, max-age=60, no-store",
+            "public, max-age=60, private",
+            "public, max-age=60, unknown",
+            "public, max-age=60, max-age=60",
+        ] {
+            let mut input = headers();
+            input.insert("cache-control", value.parse().unwrap());
+            assert!(!allowed(&input, true), "{value}");
+        }
+        for name in [
+            "age",
+            "authorization",
+            "content-encoding",
+            "content-range",
+            "content-type",
+            "cookie",
+            "expires",
+            "npm-otp",
+            "pragma",
+            "proxy-authenticate",
+            "proxy-authorization",
+            "set-cookie",
+            "set-cookie2",
+            "vary",
+            "www-authenticate",
+        ] {
+            let mut input = headers();
+            input.insert(name, "accept".parse().unwrap());
+            assert!(!allowed(&input, true), "{name}");
+        }
+    }
+
+    fn config(root: &std::path::Path, registry: &str, auth: bool) -> Config {
+        let mut options = BTreeMap::from([
+            ("cache".into(), root.join("cache").display().to_string()),
+            ("registry".into(), registry.to_string()),
+        ]);
+        if auth {
+            options.insert("//reg.example/:_authToken".into(), "synthetic".into());
+        }
+        Config::load_from(root, &BTreeMap::new(), &options, None).unwrap()
+    }
+
+    fn packument() -> Value {
+        json!({
+            "name":"demo",
+            "versions":{"1.0.0":{"name":"demo","version":"1.0.0",
+                "dist":{"tarball":"https://reg.example/demo/-/demo-1.0.0.tgz"}}}
+        })
+    }
+
+    #[test]
+    fn require_matching_public_registry_and_public_manifests() {
+        let temp = tempfile::tempdir().unwrap();
+        let cfg = config(temp.path(), "https://reg.example/", false);
+        let url = "https://reg.example/demo";
+        assert!(eligible(&cfg, url, &packument()));
+        let private = config(temp.path(), "https://reg.example/", true);
+        assert!(!eligible(&private, url, &packument()));
+        for bad in [
+            "https://else.example/demo",
+            "https://reg.example/other",
+            "https://reg.example/-/v1/search?text=demo",
+            "https://reg.example/demo?token=example",
+            "https://reg.example/demo#fragment",
+            "https://user:pass@reg.example/demo",
+        ] {
+            assert!(!eligible(&cfg, bad, &packument()), "{bad}");
+        }
+        let http = config(temp.path(), "http://reg.example/", false);
+        assert!(!eligible(&http, "http://reg.example/demo", &packument()));
+        for (pointer, value) in [
+            ("/name", json!("other")),
+            ("/versions", json!({})),
+            ("/versions/1.0.0/name", json!("other")),
+            ("/versions/1.0.0/version", json!("2.0.0")),
+            ("/versions/1.0.0/dist/tarball", json!("https://x.example/demo")),
+            ("/versions/1.0.0/dist/tarball", json!("https://a:b@reg.example/demo")),
+            ("/versions/1.0.0/dist/tarball", json!("https://reg.example/demo?token=secret")),
+        ] {
+            let mut pack = packument();
+            *pack.pointer_mut(pointer).unwrap() = value;
+            assert!(!eligible(&cfg, url, &pack));
+        }
+        for path in ["", "/versions/1.0.0"] {
+            for key in ["private", "_auth", "_authToken", "_password", "password", "token"] {
+                let mut pack = packument();
+                pack.pointer_mut(path).unwrap()[key] = true.into();
+                assert!(!eligible(&cfg, url, &pack));
+            }
+        }
+    }
+
+    #[test]
+    fn never_replace_an_existing_bucket_or_deletion() {
+        let temp = tempfile::tempdir().unwrap();
+        let cfg = config(temp.path(), "https://reg.example/", false);
+        let url = "https://reg.example/demo";
+        let cache = cfg.cache();
+        let key = format!("{HTTP_KEY}{url}");
+        let path = bucket_path(&cache, &key).unwrap();
+        let pack = packument();
+        let data = pack.to_string();
+        let hash = modpkg_ssri::from_data(data.as_bytes(), "sha512").unwrap();
+        let integrity = Integrity::parse(&hash.to_string()).unwrap();
+        modpkg_cacache::write(&cache, &integrity, data.as_bytes()).unwrap();
+        let publish = || {
+            Seed::from_headers(&headers())
+                .unwrap()
+                .publish(&cfg, url, &pack, &integrity, data.len())
+                .unwrap()
+        };
+        assert!(publish());
+        let original = fs::read(&path).unwrap();
+        assert!(!publish());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        delete(&cache, &key, false).unwrap();
+        let deleted = fs::read(&path).unwrap();
+        assert!(!publish());
+        assert_eq!(fs::read(&path).unwrap(), deleted);
+        fs::write(&path, []).unwrap();
+        assert!(!publish());
+        assert_eq!(fs::metadata(path).unwrap().len(), 0);
+    }
+}

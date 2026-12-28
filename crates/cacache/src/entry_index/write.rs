@@ -1,5 +1,4 @@
-//! The npm-compatible append log. HTTP requests handled by mod continue
-//! using the isolated mod-index-v1 store in record().
+//! The npm-compatible append log and create-only public metadata entries.
 use super::{bucket_entries, bucket_path};
 use modpkg_ssri::from_data;
 use serde_json::{Value, json};
@@ -39,6 +38,35 @@ fn append(cache: &Path, key: &str, entry: &Value) -> Result<()> {
         .append(true)
         .open(path)?
         .write_all(bytes.as_bytes())
+}
+
+/// Publish the first entry for a key. Unlike insert(), this can never
+/// replace or append to an existing bucket, even an empty one or a tombstone.
+pub fn seed(
+    cache: &Path,
+    key: &str,
+    integrity: &modpkg_ssri::Integrity,
+    size: usize,
+    time: u64,
+    metadata: Value,
+) -> Result<bool> {
+    let path = bucket_path(cache, key)?;
+    crate::util::mkdir(cache)?;
+    crate::util::check_parent(cache, &path, true)?;
+    if path.try_exists()? {
+        return Ok(false);
+    }
+    let item = json!({
+        "key": key, "integrity": integrity.to_string(), "size": size,
+        "time": time, "metadata": metadata
+    });
+    let mut tmp = tempfile::NamedTempFile::new_in(crate::util::staging(cache)?)?;
+    tmp.write_all(line(&item)?.as_bytes())?;
+    match tmp.into_temp_path().persist_noclobber(path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e.error),
+    }
 }
 
 pub fn insert(

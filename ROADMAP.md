@@ -25,13 +25,27 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
-### Latest Linux verification
+### Cross-platform test evidence at af97683
 
 [Linux at af97683](https://github.com/mkusaka/modpkg/actions/runs/52198576345/job/161414816837)
 passed 3,964 Nextest tests without skips. The name join matched 4,539
 of 4,546 mapped literal sites, 3,099 of 3,107 mapped dynamic cases and
 all 186 mapped parent calls. Two literal targets are compile-fail examples
 checked by rustdoc, and the remaining unmatched names are Windows tests.
+The [Windows job](https://github.com/mkusaka/modpkg/actions/runs/52198576345/job/161414816814)
+passed all 3,842 tests. Its log confirms native_absolute_keys,
+windows_without_git_bash, permissions_windows, powershell_executes_inferred_commands
+and the windows package-argument matrix. Linux rustdoc passed the negative
+examples at shrinkwrap/edit.rs line 18 and ssri/src/lib.rs line 54.
+Together the two jobs account for every mapped target at this revision.
+This excludes unported inputs and does not measure assertion-level coverage.
+
+| Mapped entries | Linux Nextest | Windows Nextest | Combined with rustdoc |
+| --- | ---: | ---: | ---: |
+| Literal | 4,539 | 4,459 | 4,546 |
+| Dynamic | 3,099 | 3,035 | 3,107 |
+| Parent call | 186 | 175 | 186 |
+
 The [full corpus](https://github.com/mkusaka/modpkg/actions/runs/52198576315)
 matched 261 runs and the [three projects](https://github.com/mkusaka/modpkg/actions/runs/52198576327)
 passed. The six named peer updates matched npm through offline replay.

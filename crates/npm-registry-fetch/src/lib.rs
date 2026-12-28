@@ -443,7 +443,7 @@ fn request_with<T>(
 
 enum ExtraHeaders<'a> {
     Remote(&'a [(&'a str, &'a str)]),
-    Revalidate(&'a str),
+    Json(Option<&'a str>),
 }
 
 fn request_with_headers<T>(
@@ -455,9 +455,9 @@ fn request_with_headers<T>(
     extra: ExtraHeaders<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
-    let (headers, validator) = match extra {
-        ExtraHeaders::Remote(headers) => (headers, None),
-        ExtraHeaders::Revalidate(tag) => (&[][..], Some(tag)),
+    let (headers, validator, full_json) = match extra {
+        ExtraHeaders::Remote(headers) => (headers, None, false),
+        ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata),
     };
     check_remote_headers(raw, c, remote, headers)?;
     if c.offline() {
@@ -482,7 +482,9 @@ fn request_with_headers<T>(
         for hop in 0..=5 {
             options.check()?;
             let mut request = agent.get(current.as_str());
-            if options.install_metadata && !remote {
+            if full_json {
+                request = request.header("accept", metadata::FULL_JSON);
+            } else if options.install_metadata && !remote {
                 request = request.header(
                     "accept",
                     "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*",
@@ -582,6 +584,9 @@ fn request_with_headers<T>(
                 && metadata::cacheable(response.headers());
             let mut policy = metadata::CachePolicy::new(cacheable, response.headers());
             policy.unchanged = unchanged;
+            if full_json && status == 200 {
+                policy.consider_npm(response.headers());
+            }
             match consume(response.body_mut())? {
                 Some(bytes) => return Ok((bytes, policy)),
                 None if attempt < retries => break,
