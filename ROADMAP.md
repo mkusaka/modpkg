@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[All three OS jobs on 26e82e22](https://github.com/mkusaka/modpkg/actions/runs/52352819179)
+passed with no skipped cases in the primary Nextest runs. Windows passed
+4,731 cases and macOS passed 4,907. The Windows pack checks covered the
+manifest path, prefix selection, missing sources, invalid output paths
+and loopback requests. The mapped-test job passed. Nine known differences
+and five upstream skips retain separate regression coverage.
+
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52352819103) matched
+all 261 installations on 87 projects (2,880,906 entries).
+[Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52352819127)
+matched 18 installations (165,546 entries) on three of the same projects.
+Together the checks covered 279 public locks, 270 hidden locks and nine
+paired absences. [All four real project checks](https://github.com/mkusaka/modpkg/actions/runs/52352819212)
+passed on that same revision.
+
 On 26e82e22, stable Linux Nextest passed 4,993 tests without skips,
 including the linked owner rebuild under explicit script permission.
 Clippy passed with warnings denied. The native install tests verify the
@@ -1362,7 +1377,7 @@ to locate the controls and platform limits.
 | PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
 | PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) checked both authenticated paths after a 401. |
 | PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
-| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. macOS requires a volume probe and native parity verification. Nested dependency edits still require full staging. |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. Nested dependency edits still require full staging. |
 | PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
 | PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) confirmed the final single request at each limit. |
 | PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |
@@ -1405,6 +1420,23 @@ worker limit (1, 2, 4, 16 and 32). The 32-worker request is capped at
 - Binary SHA-256 `42d3e10cfe302966bb496da459242a8804e008e04a593ec0f975ddcc07d90571`
 - Archive corpus SHA-256 `3b712ebee816a188b988dcfb934bcc64cbeb5192518d46ef2c7bea2825397822`
 - [Reproduction commands](.github/workflows/release-bench.yml)
+
+### PERF-008 macOS volume and incremental checks
+
+[The native macOS job on 26e82e22](https://github.com/mkusaka/modpkg/actions/runs/52352819127/job/161924598983)
+passed 31 partial publication tests, including exclusive rename, swap,
+stale input and rollback cases. The offline comparison ran one trial
+per variant with four production packages and 4,096-byte assets. All
+24 reports passed the sample and median checks from 3e2da07f. For the
+shared dependency, npm 12.2.3 and mod kept all eight production files
+during omission and restoration. The forced restage replaced all eight
+files (16,685 bytes) in each direction. Complete snapshots and both
+lockfiles matched npm, with no new registry connections. Mixed scoped
+and unscoped edits also retained eight files per variant.
+
+This is a correctness check on one macOS volume. It does not establish
+a timing advantage or enable partial publication for nested changes.
+Unsupported volumes continue to use full staging.
 
 ### PERF-005 overlap and failure probe
 

@@ -361,6 +361,8 @@ fn visit_archive(
         // trailing slash even when the type flag says regular file.
         let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
         if metadata {
+            // A metadata-only archive supplies no installable package.
+            skipped_special = true;
             let size = entry.size();
             remaining = remaining
                 .checked_sub(size)

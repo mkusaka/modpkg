@@ -112,6 +112,10 @@ fn empty_gnu_dump_markers_are_filtered_but_contiguous_files_are_extracted() {
 
     let metadata = archive(&[("package/docs", dump, 0o755, b"metadata")]);
     assert!(extract(&metadata, dest.path()).is_err());
+    let volume = archive(&[("package/volume", EntryType::new(b'V'), 0o644, b"")]);
+    assert!(extract(&volume, dest.path()).is_err());
+    assert!(!dest.path().join("volume").exists());
+    assert_eq!(fs::read(dest.path().join("docs/guide")).unwrap(), b"guide");
     let invalid = archive(&[("package/../docs", dump, 0o755, b"")]);
     assert!(extract(&invalid, dest.path()).is_err());
 }
