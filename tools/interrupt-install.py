@@ -116,9 +116,22 @@ def trial(binary, name, root):
                     if not (stage / "node_modules").is_dir():
                         raise AssertionError(f"Missing private stage: {list(root.iterdir())}")
                     send_event(child, name)
+                    # The guard must keep the process alive until the blocked
+                    # read completes and reification can unwind its stage.
+                    try:
+                        child.wait(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        raise AssertionError(f"{name} terminated the child before cleanup")
                     release.set()
                     out, err = child.communicate(timeout=30)
-                    if not child.returncode or name.encode() not in err or b"process terminated" not in err:
+                    if os.name == "nt":
+                        if child.returncode != 1 or name.encode() not in err or b"process terminated" not in err:
+                            raise AssertionError((name, child.returncode, out, err))
+                    elif child.returncode != -getattr(signal, name):
+                        # Unix Guard::drop restores the prior disposition and
+                        # re-raises the original signal after rollback.
                         raise AssertionError((name, child.returncode, out, err))
                 finally:
                     release.set()
@@ -147,6 +160,12 @@ if __name__ == "__main__":
                            creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=90,
                            stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr)
     else:
+        if os.name == "nt":
+            # CI runners can inherit the console's ignore-Ctrl+C flag.
+            # Reset it only on this private worker, before spawning mod.
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            if not kernel.SetConsoleCtrlHandler(None, False):
+                raise ctypes.WinError(ctypes.get_last_error())
         for event in ([sys.argv[2]] if os.name == "nt" else ["SIGINT", "SIGTERM", "SIGHUP"]):
             with tempfile.TemporaryDirectory() as tmp:
                 trial(exe, event, Path(tmp))
