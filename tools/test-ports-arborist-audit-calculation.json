@@ -1,0 +1,11 @@
+[
+  ["arborist", "test/audit-report.js", 54, "vulnerable dep not from registry", "tests/audit_nonregistry.rs::direct_git_peer_snapshot"],
+  ["arborist", "test/audit-report.js", 70, "metavuln where dep is not a registry dep", "tests/audit_nonregistry.rs::indirect_git_dependency_snapshot"],
+  ["arborist", "test/audit-report.js", 87, "metavuln where a dep is not on the registry at all", "tests/audit_nonregistry.rs::missing_packument_snapshot_preserves_empty_range"],
+  ["arborist", "test/audit-report.js", 130, "unfixable, but not a semver major forced fix", "tests/audit_snapshots.rs::pinned_replacement_is_not_a_major_update"],
+  ["arborist", "test/audit-report.js", 327, "one vulnerability", "tests/audit_snapshots.rs::one_vulnerability"],
+  ["arborist", "test/audit-report.js", 342, "a dep vuln that also has its own advisory against it", "tests/audit_snapshots.rs::dependency_with_own_advisory"],
+  ["arborist", "test/audit-report.js", 443, "audit supports alias deps", "tests/audit_snapshots.rs::alias_snapshot"],
+  ["arborist", "test/audit-report.js", 549, "audit with filterSet limiting to only mkdirp and minimist", "tests/audit_snapshots.rs::filter_set_snapshot"],
+  ["arborist", "test/audit-report.js", 571, "determinism: multiple metavulns with identical range but different dependencies", "tests/audit_nonregistry.rs::identical_ranges_keep_both_dependencies_independent_of_arrival_order"]
+]

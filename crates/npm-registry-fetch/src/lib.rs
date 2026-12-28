@@ -1,6 +1,7 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
 mod client_identity;
+mod deflate;
 mod force_auth;
 pub use force_auth::{ForceAuth, get_with_force_auth};
 mod options;
@@ -600,6 +601,7 @@ fn request_with_headers<T>(
                     }
                 }
                 request = request
+                    .header("accept-encoding", "gzip,deflate")
                     .header("connection", "keep-alive")
                     .header(
                         "user-agent",
@@ -695,7 +697,18 @@ fn request_with_headers<T>(
             if full_json && status == 200 {
                 policy.consider_npm(response.headers());
             }
-            match consume(response.body_mut())? {
+            // ureq transparently handles gzip. For deflate, discard the wire
+            // Content-Length before verifying the archive against its SRI.
+            let encoded = remote
+                && response
+                    .headers()
+                    .get("content-encoding")
+                    .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"deflate"));
+            let mut body = response.into_body();
+            if encoded {
+                body = deflate::decode(body);
+            }
+            match consume(&mut body)? {
                 Some(bytes) => return Ok((bytes, policy)),
                 None if attempt < retries => break,
                 None => return Err(Error::other("failed to read registry response")),

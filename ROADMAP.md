@@ -888,13 +888,24 @@ come from user configuration. Responses cannot enter the public cache.
 [Arborist vulnerability objects](https://github.com/mkusaka/modpkg/actions/runs/52246247682/job/161566874247)
 passed the pinned test/vuln.js assertions and four snapshots. The same
 job passed terminal credential tests and exposed CLI option differences.
-The offline audit report snapshots use supplied relationship and repair data.
-Their upstream end-to-end cases remain open.
+[Nine audit cases at 542ea5f0](https://github.com/mkusaka/modpkg/actions/runs/52247221307/job/161569966044)
+now derive incoming relationships, severity and repair decisions from
+tree edges and projected registry histories. Cases include aliases, a
+329-dependency filtered tree, missing packuments, Git dependencies and
+combined advisories. CLI transport integration, larger historical reports
+and release-time policy remain separate work.
 
-[Full Linux comparison at 7bafccc4](https://github.com/mkusaka/modpkg/actions/runs/52243872153)
+[Linked installation replay](https://github.com/mkusaka/modpkg/actions/runs/52246678057)
+matched 44 fresh trees and seven incremental policy transitions including
+dangling peer links preserved by npm. [Archive comparison](https://github.com/mkusaka/modpkg/actions/runs/52246456158)
+matched non-tar, corrupt gzip, CRC and truncation exits on Linux. The
+[three real builds](https://github.com/mkusaka/modpkg/actions/runs/52245782967)
+passed at 875da520.
+
+[Full Linux comparison at d94c8969](https://github.com/mkusaka/modpkg/actions/runs/52244637291)
 passed on 87 repositories across 261 script-disabled runs. All 2,880,906
 entries, 261 public locks and 256 hidden locks matched. Five pairs had no
-hidden lock. Every result row, including digests, matched the a188659 run.
+hidden lock. Every result row, including digests, matched the 7bafccc4 run.
 [Workspace lifecycle replay at d94c8969](https://github.com/mkusaka/modpkg/actions/runs/52244637308)
 matched all three installation steps, including the generated bin, manifest
 path, script working directory and the first three PATH entries.
@@ -908,7 +919,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,625 of 4,730, leaving 105 unmapped.
+The reviewed literal count is 4,634 of 4,730, leaving 96 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test

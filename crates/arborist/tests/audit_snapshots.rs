@@ -77,7 +77,9 @@ fn summary(report: AuditReport<'_>, repair: Repair<'_>) -> AuditSummary {
         },
     ];
     let projected = report.report_with_details(&bulk, 1, &details).unwrap();
-    let computed = report.calculate(&bulk, 1, |name| Ok(history(name))).unwrap();
+    let computed = report
+        .calculate(&bulk, 1, |name| Ok(history(name)))
+        .unwrap();
     assert_eq!(computed.json, projected.json);
     assert_eq!(computed.top_vulns, projected.top_vulns);
     computed
@@ -220,7 +222,9 @@ fn combined(case: &str, packages: Value, both: bool) {
             "severity":"high","vulnerable_versions":"<0.5.5"
         }]);
     }
-    let result = report.calculate(&bulk, 1, |name| Ok(history(name))).unwrap();
+    let result = report
+        .calculate(&bulk, 1, |name| Ok(history(name)))
+        .unwrap();
     assert_eq!(result.json, expected[case]);
     assert!(result.top_vulns.is_empty());
 }

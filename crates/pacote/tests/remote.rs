@@ -39,6 +39,15 @@ fn serve_path(
     data: Vec<u8>,
     status: &'static str,
 ) -> (String, std::thread::JoinHandle<String>) {
+    serve_response(path, data, status, "")
+}
+
+fn serve_response(
+    path: &'static str,
+    data: Vec<u8>,
+    status: &'static str,
+    encoding: &'static str,
+) -> (String, std::thread::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}{path}", listener.local_addr().unwrap());
     let join = std::thread::spawn(move || {
@@ -63,7 +72,7 @@ fn serve_path(
             "HTTP/1.1 {status}\r\nCache-Control: max-age=432000\r\n\
              Accept-Ranges: bytes\r\nETag: \"a2177e7d2ad8d263e6c38e6fe8dd6f79\"\r\n\
              Last-Modified: Sat, 26 May 2018 16:03:07 GMT\r\nVary: Accept-Encoding\r\n\
-             Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+             {encoding}Content-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             data.len()
         )
         .unwrap();
@@ -166,6 +175,70 @@ fn registry_tarball_requires_origin_and_directory_before_cache_lookup() {
 }
 
 const ABBREV: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+
+fn deflated_archive() -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(ABBREV).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn http_compression_is_removed_before_verifying_and_caching_tarballs() {
+    let pin = modpkg_ssri::from_data(ABBREV, "sha512")
+        .unwrap()
+        .to_string();
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+    gzip.write_all(ABBREV).unwrap();
+    for (header, wire) in [
+        ("Content-Encoding: deflate\r\n", deflated_archive()),
+        ("Content-Encoding: gzip\r\n", gzip.finish().unwrap()),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (url, worker) = serve_response("/abbrev.tgz", wire.clone(), "200 OK", header);
+        let cfg = config(tmp.path(), &url, "root", false);
+        assert_eq!(tarball(&cfg, &url, &pin).unwrap(), ABBREV);
+        let request = worker.join().unwrap();
+        assert!(request.contains("\r\naccept-encoding: gzip,deflate\r\n"));
+        let offline = config(tmp.path(), &url, "root", true);
+        assert_eq!(tarball(&offline, &url, &pin).unwrap(), ABBREV);
+
+        let (url, worker) = serve_response("/abbrev.tgz", wire, "200 OK", header);
+        assert_eq!(
+            modpkg_npm_registry_fetch::get_remote(&url, &cfg).unwrap(),
+            ABBREV
+        );
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn http_deflate_rejects_wrong_pin_or_incomplete_transport_before_publish() {
+    let wire = deflated_archive();
+    let actual = modpkg_ssri::from_data(ABBREV, "sha512")
+        .unwrap()
+        .to_string();
+    let wrong = modpkg_ssri::from_data(&wire, "sha512").unwrap().to_string();
+    let mut truncated = wire.clone();
+    truncated.pop();
+    let mut trailing = wire.clone();
+    trailing.push(0);
+    for (data, pin) in [(wire, &wrong), (truncated, &actual), (trailing, &actual)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let header = "Content-Encoding: deflate\r\n";
+        let (url, worker) = serve_response("/abbrev.tgz", data, "200 OK", header);
+        let cfg = config(tmp.path(), &url, "root", false);
+        let err = tarball(&cfg, &url, pin).unwrap_err();
+        worker.join().unwrap();
+        if pin == &wrong {
+            assert!(err.to_string().contains("EINTEGRITY"), "{err}");
+        }
+        let offline = config(tmp.path(), &url, "root", true);
+        for digest in [&actual, &wrong] {
+            let err = tarball(&offline, &url, digest).unwrap_err();
+            assert_eq!(err.to_string(), "ENOTCACHED");
+        }
+    }
+}
 
 #[test]
 fn bad_integrity() {
@@ -565,6 +638,7 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
         ("host", host),
         ("accept", "*/*"),
         ("connection", "keep-alive"),
+        ("accept-encoding", "gzip,deflate"),
         ("pacote-version", version),
         ("pacote-req-type", "tarball"),
         ("pacote-pkg-id", id.as_str()),

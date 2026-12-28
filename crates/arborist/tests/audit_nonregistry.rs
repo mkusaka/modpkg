@@ -29,9 +29,11 @@ fn render(case: &str, packages: Value, extra: Option<PackageDetail<'_>>) -> Audi
     let computed = report
         .calculate(&bulk, 1, |name| {
             Ok(match name {
-                "@fixture/parent" => Some(json!({"versions":{"1.0.0":{"name":name,"version":"1.0.0","dependencies":{
-                    "fixture-child":"git+https://example.invalid/child.git"
-                }}}})),
+                "@fixture/parent" => Some(
+                    json!({"versions":{"1.0.0":{"name":name,"version":"1.0.0","dependencies":{
+                        "fixture-child":"git+https://example.invalid/child.git"
+                    }}}}),
+                ),
                 "fixture-child" => Some(json!({"versions":{"0.0.8":{},"0.2.1":{}}})),
                 _ => None,
             })

@@ -498,6 +498,7 @@ def offline_argv(root, command, registry):
                  ["-sw", "exec", "rum", "check", "--"],
                  ["run-script", "-sw=exec", "check", "--"],
                  ["-q", "run", "-w", "exec", "--loglevel", "silent", "check", "--"],
+                 ["exec", "--", "argv-probe"],
                  ["--package", "run", "x", "--", "argv-probe"],
                  ["--loglevel", "silent", "x", "--package", "run", "--", "argv-probe"],
                  ["exec", "--yes", "false", "--quiet", "--package", "run", "--", "argv-probe"]):
@@ -506,7 +507,8 @@ def offline_argv(root, command, registry):
         assert result.returncode == 0, result
         actual = json.loads(result.stdout)
         assert actual == child, (args, actual)
-        outputs.append(actual)
+        stderr = result.stderr.replace("npm notice run ", "mod notice run ")
+        outputs.append((actual, stderr))
     return outputs
 
 
