@@ -13,6 +13,14 @@ impl Display {
     pub fn paint(self, style: u8, text: &str) -> String {
         if self.color {
             let reset = if style == 2 { 22 } else { 39 };
+            // A matched workspace is already blue. Chalk reopens the
+            // outer highlight after every nested foreground reset.
+            if text.contains('\x1b') {
+                let open = format!("\x1b[{style}m");
+                let close = format!("\x1b[{reset}m");
+                let nested = text.replace(&close, &format!("{close}{open}"));
+                return format!("{open}{nested}{close}");
+            }
             format!("\x1b[{style}m{text}\x1b[{reset}m")
         } else {
             text.to_owned()

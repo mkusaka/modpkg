@@ -715,3 +715,55 @@ fn missing_script_shell_preserves_the_signed_system_status() {
         if cfg!(windows) { -4058 } else { -2 }
     );
 }
+
+#[test]
+fn missing_manifest_after_virtual_validation_keeps_enoent_and_log_status() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let lock = root.join("package-lock.json");
+    let content = r#"{"lockfileVersion":3,"packages":{"":{}}}"#;
+    std::fs::write(&lock, content).unwrap();
+    std::fs::write(root.join("blocked"), "preserved").unwrap();
+    for mode in ["--logs-dir=blocked", "--silent"] {
+        let out = cli(
+            root,
+            &["ci", "--json", "--offline", "--ignore-scripts", mode],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(if cfg!(windows) { -4058 } else { 254 }),
+            "{out:?}"
+        );
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(summary.starts_with(
+            "Could not read package.json: Error: ENOENT: no such file or directory, open '"
+        ));
+        let suffix = std::path::Path::new(root.file_name().unwrap()).join("package.json");
+        assert!(
+            summary.ends_with(&format!("{}'", suffix.display())),
+            "{summary}"
+        );
+        assert_eq!(
+            report["error"]["detail"],
+            "This is related to mod not being able to find a file."
+        );
+        if mode == "--silent" {
+            assert!(out.stderr.is_empty(), "{out:?}");
+        } else {
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(stderr.contains("mod error code ENOENT"), "{stderr}");
+            assert!(
+                stderr.contains("error writing to the directory"),
+                "{stderr}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), content);
+        assert_eq!(
+            std::fs::read_to_string(root.join("blocked")).unwrap(),
+            "preserved"
+        );
+        assert!(!root.join("node_modules").exists());
+    }
+}

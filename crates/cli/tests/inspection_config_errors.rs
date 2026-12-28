@@ -171,6 +171,11 @@ fn implicit_workspace_human_links_and_descriptions_use_native_layout() {
         plain.as_bytes(),
         checked(root, &["list", "--workspace=lib"], 0)
     );
+    let colored = String::from_utf8(checked(&cwd, &["ls", "lib", "--color=always"], 0)).unwrap();
+    assert!(
+        colored.contains("\x1b[33m\x1b[94mlib@1.0.0\x1b[39m\x1b[33m\x1b[39m -> "),
+        "{colored:?}"
+    );
     let long = String::from_utf8(checked(&cwd, &["ll"], 0)).unwrap();
     assert!(long.ends_with(&format!(
         "\n| root heading\n| second line\n`-- {label}\n    workspace heading\n    child line\n\n"
@@ -1939,6 +1944,24 @@ fn actual_parent_order_distinguishes_physical_and_synthetic_workspace_links() {
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(&member, &link).unwrap();
     check(&["packages/lib", ""]);
+    for args in [
+        &["why", "lib", "--json"][..],
+        &["why", "packages/lib", "node_modules/lib", "--json"][..],
+    ] {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, args, 0)).unwrap();
+        let link = rows
+            .iter()
+            .find(|v| v["location"] == "node_modules/lib")
+            .unwrap();
+        let target = rows
+            .iter()
+            .find(|v| v["location"] == "packages/lib")
+            .unwrap();
+        assert_eq!(link["dev"], false);
+        assert_eq!(target["linksIn"][0]["location"], link["location"]);
+        assert!(target["linksIn"][0].get("dev").is_none());
+    }
 }
 
 #[test]
@@ -2568,4 +2591,192 @@ fn explain_resolves_empty_inventory_keys_before_relative_paths() {
         assert_eq!(data.len(), 1);
         assert_eq!(data[0]["location"], expected);
     }
+}
+
+#[test]
+fn explain_shares_selected_flags_and_the_first_cycle_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"app","version":"1.0.0","dependencies":{"a":"1","b":"1"}}).to_string(),
+    )
+    .unwrap();
+    for (name, dep) in [("a", "b"), ("b", "a")] {
+        let path = root.join("node_modules").join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            json!({"name":name,"version":"1.0.0","dependencies":{(dep):"1"}}).to_string(),
+        )
+        .unwrap();
+    }
+    for (cmd, first, second) in [("why", "a", "b"), ("explain", "b", "a")] {
+        let rows: serde_json::Value =
+            serde_json::from_slice(&checked(root, &[cmd, first, second, "--json"], 0)).unwrap();
+        assert_eq!(rows[0]["dependents"][1]["from"], rows[1]);
+        assert_eq!(rows[1]["dev"], false);
+        assert_eq!(
+            rows[1]["dependents"][1]["from"],
+            json!({"name":first,"version":"1.0.0"})
+        );
+        let plain =
+            String::from_utf8(checked(root, &[cmd, first, second, "--no-color"], 0)).unwrap();
+        assert_eq!(plain.matches(&format!("node_modules/{first}")).count(), 1);
+    }
+}
+
+#[test]
+fn explain_orders_physical_copies_and_dependents_by_loading_phase_within_each_operand() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), json!({"name":"app","version":"1.0.0","dependencies":{"a":"1","b":"1","child":"1","common":"1"}}).to_string()).unwrap();
+    for (path, name, version, deps) in [
+        ("a", "a", "1.0.0", json!({"child":"2"})),
+        (
+            "a/node_modules/child",
+            "child",
+            "2.0.0",
+            json!({"common":"1"}),
+        ),
+        ("b", "b", "1.0.0", json!({"common":"1"})),
+        ("child", "child", "1.0.0", json!({})),
+        ("common", "common", "1.0.0", json!({})),
+    ] {
+        let dir = root.join("node_modules").join(path);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            json!({"name":name,"version":version,"dependencies":deps}).to_string(),
+        )
+        .unwrap();
+    }
+    for selector in ["child", "child@*"] {
+        let rows: serde_json::Value =
+            serde_json::from_slice(&checked(root, &["why", selector, "--json"], 0)).unwrap();
+        assert_eq!(rows[0]["location"], "node_modules/child");
+        assert_eq!(rows[1]["location"], "node_modules/a/node_modules/child");
+    }
+    let explicit: serde_json::Value = serde_json::from_slice(&checked(
+        root,
+        &["explain", "child@2", "child@1", "--json"],
+        0,
+    ))
+    .unwrap();
+    assert_eq!(explicit[0]["version"], "2.0.0");
+    let common: serde_json::Value =
+        serde_json::from_slice(&checked(root, &["why", "common", "--json"], 0)).unwrap();
+    assert_eq!(common[0]["dependents"][1]["from"]["name"], "b");
+    assert_eq!(common[0]["dependents"][2]["from"]["name"], "child");
+}
+
+#[test]
+fn listing_observes_shared_invalid_edges_at_visit_but_parseable_reads_final_state() {
+    for parent in ["a", "z"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        fs::write(
+            root.join("package.json"),
+            json!({"name":"app","version":"1.0.0","dependencies":{(parent):"1","child":"1"}})
+                .to_string(),
+        )
+        .unwrap();
+        for (name, deps) in [(parent, json!({"child":"2"})), ("child", json!({}))] {
+            let dir = root.join("node_modules").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("package.json"),
+                json!({"name":name,"version":"1.0.0","dependencies":deps}).to_string(),
+            )
+            .unwrap();
+        }
+        let json: serde_json::Value =
+            serde_json::from_slice(&checked(&root, &["ls", "--all", "--json"], 1)).unwrap();
+        let first = &json["dependencies"]["child"];
+        let duplicate = &json["dependencies"][parent]["dependencies"]["child"];
+        let reason = format!("\"2\" from node_modules/{parent}");
+        assert_eq!(duplicate["invalid"], reason);
+        assert_eq!(first.get("invalid").is_some(), parent == "a");
+        assert_eq!(first.get("problems").is_some(), parent == "a");
+        let plain = String::from_utf8(checked(
+            &root,
+            &["ls", "--all", "--no-color", "--no-unicode"],
+            1,
+        ))
+        .unwrap();
+        assert_eq!(
+            plain.matches("invalid:").count(),
+            if parent == "a" { 2 } else { 1 }
+        );
+        let parseable =
+            String::from_utf8(checked(&root, &["ls", "--all", "--parseable", "--long"], 1))
+                .unwrap();
+        assert!(parseable.contains(":child@1.0.0:INVALID"));
+    }
+}
+
+#[test]
+fn long_listing_defaults_falsy_dependency_maps_only_in_the_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for (dev, peer, fallback) in [
+        (json!(false), json!(""), true),
+        (json!(0), json!(null), true),
+        (json!([]), json!(true), false),
+    ] {
+        let data =
+            json!({"name":"app","version":"1.0.0","devDependencies":dev,"peerDependencies":peer})
+                .to_string();
+        let file = root.join("package.json");
+        fs::write(&file, &data).unwrap();
+        let output: serde_json::Value =
+            serde_json::from_slice(&checked(&root, &["ll", "--json"], 0)).unwrap();
+        assert_eq!(
+            output["devDependencies"],
+            if fallback { json!({}) } else { dev }
+        );
+        assert_eq!(
+            output["peerDependencies"],
+            if fallback { json!({}) } else { peer }
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), data);
+    }
+}
+
+#[test]
+fn listing_disabled_workspaces_checks_missing_root_edges_before_omit_or_link() {
+    let summary = Some("Cannot read properties of null (reading 'isWorkspace')");
+    let unlinked = workspace();
+    compare(
+        unlinked.path(),
+        &["ls", "--no-workspaces", "--json"],
+        summary,
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","optionalDependencies":{"leaf":"1"}}"#,
+    )
+    .unwrap();
+    compare(
+        root,
+        &["ls", "--no-workspaces", "--json", "--omit=optional"],
+        summary,
+    );
+    compare(
+        root,
+        &["list", "--workspaces=false", "--json", "--link"],
+        summary,
+    );
+    fs::write(root.join(".npmrc"), "workspaces=false\njson=true\n").unwrap();
+    compare(root, &["ls"], summary);
+    let normal: serde_json::Value = serde_json::from_slice(&checked(
+        root,
+        &["ls", "--workspaces=null", "--omit=optional"],
+        0,
+    ))
+    .unwrap();
+    assert_eq!(normal["name"], "app");
+    assert!(normal.get("error").is_none());
 }

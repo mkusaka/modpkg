@@ -14,7 +14,7 @@ struct Item<'a> {
     depth: usize,
     name: String,
     label: String,
-    invalid_at: Option<usize>,
+    invalid_at: Option<(usize, usize)>,
     description: &'a str,
     output: Value,
     include: bool,
@@ -368,7 +368,10 @@ fn details(
     output["path"] = json!(node_path(cwd, &node.location));
     output["_dependencies"] = Value::Object(deps);
     for field in ["devDependencies", "peerDependencies"] {
-        if output[field].is_null() {
+        // npm's long projection uses package[field] || {}. Keep truthy
+        // values (including arrays) and leave the source manifest alone.
+        let value = &output[field];
+        if value.is_null() || value == false || value.as_f64() == Some(0.0) || value == "" {
             output[field] = json!({});
         }
     }
@@ -428,6 +431,7 @@ pub fn ls(
     selection.warn_ignored_config(&config);
     options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;
+    let workspaces_disabled = scope.filtered() && !scope.selects_members();
     // ll.js sets long after config loading, including an explicit --no-long.
     let long = force_long || config.get("long") == Some("true");
     let all = config.get("all") == Some("true");
@@ -557,7 +561,7 @@ pub fn ls(
     // Missing nodes share an undefined path in npm's seenNodes map.
     // Only the first keeps the original required spec when serialized.
     let mut seen_missing = false;
-    let mut problems = Vec::new();
+    let mut pending = BTreeMap::<usize, Vec<String>>::new();
     let mut invalid_reasons = BTreeMap::<&str, String>::new();
     let mut cursor = 0;
     while cursor < items.len() {
@@ -566,6 +570,35 @@ pub fn ls(
         let Some(parent) = items[parent_idx].node else {
             continue;
         };
+        // treeverse visits the original node when it reaches the front
+        // of the queue. A preceding sibling can have exposed an invalid
+        // incoming edge since discovery, but later siblings cannot change
+        // its already-rendered item.
+        let item = &mut items[parent_idx];
+        if let Some((label_at, field_at)) = item.invalid_at
+            && let Some(invalid) = invalid_reasons.get(parent.location.as_str())
+        {
+            item.label.insert_str(
+                label_at,
+                &format!(" {}", display.paint(31, &format!("invalid: {invalid}"))),
+            );
+            let fields = item
+                .output
+                .as_object_mut()
+                .expect("listing output is an object");
+            if fields.contains_key("invalid") {
+                fields.insert("invalid".into(), json!(invalid));
+            } else {
+                fields.shift_insert(field_at, "invalid".into(), json!(invalid));
+            }
+            if item.include {
+                let path = node_path(&cwd, &parent.location);
+                pending
+                    .entry(parent_idx)
+                    .or_default()
+                    .insert(0, format!("invalid: {} {}", id(parent), path.display()));
+            }
+        }
         let parent = parent
             .target
             .as_deref()
@@ -580,6 +613,11 @@ pub fn ls(
         }
         let mut children = BTreeMap::new();
         for edge in parent.edges_out.values() {
+            // ls.js filterBySelectedWorkspaces reads edge.to.isWorkspace
+            // before filtering by edge type, even for an optional request.
+            if workspaces_disabled && edge.from.is_empty() && edge.to.is_none() {
+                return Err("Cannot read properties of null (reading 'isWorkspace')".into());
+            }
             if !scope.accepts(edge) || linked && level > 0 && edge.kind == EdgeType::Dev {
                 continue;
             }
@@ -703,15 +741,31 @@ pub fn ls(
                     }
                     reasons.push_str(&format!("{} from {from}", json!(e.spec)));
                 }
-                if let Some(invalid) = invalid_reasons.get(n.location.as_str()) {
-                    invalid_at = Some(label.len());
+                // A duplicate is a snapshot of the original at discovery.
+                if deduped && let Some(invalid) = invalid_reasons.get(n.location.as_str()) {
+                    label.push_str(&format!(
+                        " {}",
+                        display.paint(31, &format!("invalid: {invalid}"))
+                    ));
                     output["invalid"] = json!(invalid);
                     issues.push(format!("invalid: {} {}", id(n), path.display()));
                 }
+                // Human labels place invalid before extraneous, while the
+                // JSON field is added after the extraneous flag.
+                let invalid_label_at = label.len();
                 if !global && flags[n.location.as_str()].extraneous && !deduped && !n.is_top() {
                     label.push_str(&format!(" {}", display.paint(31, "extraneous")));
                     output["extraneous"] = json!(true);
                     issues.push(format!("extraneous: {} {}", id(n), path.display()));
+                }
+                if !deduped {
+                    invalid_at = Some((
+                        invalid_label_at,
+                        output
+                            .as_object()
+                            .expect("listing output is an object")
+                            .len(),
+                    ));
                 }
                 if output["overridden"] == true {
                     label.push_str(&format!(" {}", display.paint(2, "overridden")));
@@ -786,12 +840,7 @@ pub fn ls(
                 }
             }
             if include && !issues.is_empty() {
-                output["problems"] = json!(issues);
-                for issue in issues {
-                    if !problems.contains(&issue) {
-                        problems.push(issue);
-                    }
-                }
+                pending.insert(items.len(), issues);
             }
             let child_idx = items.len();
             items[parent_idx].children.push(child_idx);
@@ -817,21 +866,12 @@ pub fn ls(
             });
         }
     }
-    // npm holds the original node by reference. A duplicate keeps the
-    // reasons known at the moment it is encountered, while the first
-    // occurrence includes subsequent invalid incoming edges as well.
-    for item in &mut items {
-        if let Some(pos) = item.invalid_at {
-            if let Some(node) = item.node
-                && let Some(invalid) = invalid_reasons.get(node.location.as_str())
-            {
-                item.output["invalid"] = json!(invalid);
-            }
-            if let Some(invalid) = item.output["invalid"].as_str() {
-                item.label.insert_str(
-                    pos,
-                    &format!(" {}", display.paint(31, &format!("invalid: {invalid}"))),
-                );
+    let mut problems = Vec::new();
+    for (index, issues) in pending {
+        items[index].output["problems"] = json!(issues);
+        for issue in issues {
+            if !problems.contains(&issue) {
+                problems.push(issue);
             }
         }
     }
@@ -914,7 +954,8 @@ pub fn ls(
                 if item.output["extraneous"] == true {
                     line.push_str(":EXTRANEOUS");
                 }
-                if !item.output["invalid"].is_null() {
+                // parseableOutput reads the final seenNodes map directly.
+                if invalid_reasons.contains_key(n.location.as_str()) {
                     line.push_str(":INVALID");
                 }
                 if item.output["overridden"] == true {

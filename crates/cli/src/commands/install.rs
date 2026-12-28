@@ -1289,10 +1289,15 @@ pub(super) fn install_with_config(
             yarn_edit = None;
         }
     } else if cfg.get("json") == Some("true") && cfg.get("loglevel") != Some("silent") {
-        report = format!(
-            "{}\n",
-            serde_json::json!({"add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,"remove":[],"removed":0})
+        let summary = crate::utils::reify_output::json_summary(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+            None,
         );
+        report = format!("{summary:#}\n");
     }
     super::patch::warn_lock_upgrade(&cfg, warning);
     let _publication = saving

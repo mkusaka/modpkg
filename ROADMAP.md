@@ -25,6 +25,25 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The Linux integration build before the offline metadata merge passed
+1,086 selected stable Nextest cases with no skips, 13 doctests, and
+workspace Clippy with warnings denied. This included the two updated
+exit-handler tests and all selected listing and global update cases.
+
+Linux stable Nextest ran 5,636 tests on the frozen-input integration
+build. All 1,225 library and 1,480 Arborist cases passed. The CLI
+passed 2,929 of 2,931. The two outdated empty-directory assertions
+described below passed on rerun after correction. All 13 doctests
+passed. These are separate runs, not a green full-suite result.
+
+A subsequent Ohm build passed all 139 ls snapshots, including the
+combined invalid and extraneous label regression. The same source
+passed stable workspace Clippy with warnings denied. The offline
+usage job now exercises exec with a PTY, piped commands, workspace
+selection, package-only invocation, forced colors, CI and metadata
+misses. All 11 Linux comparisons passed locally. The comparison
+normalizes the log producer name and preserves the child output.
+
 [Full Linux comparison on d5076d81](https://github.com/mkusaka/modpkg/actions/runs/52389394470)
 passed 261 installations of 87 projects across four shards. All
 2,880,906 entries and 261 public locks matched. The hidden lock matched
@@ -55,11 +74,10 @@ expectations for the empty directory, which were checked against npm.
 Piped input to argument-free exec matched npm's output and status 17
 for the default command, a separator, an explicit shell, a workspace and
 an empty call. The terminal comparison matched the default prompt and
-the CI warning. Workspace prompt text and forced colors need a separate
-replay. Offline exec now checks for missing registry metadata before the install
-prompt. Regression cases cover bare names, scopes, ranges and explicit
-packages. Warm-cache execution without installation consent and missing
-local executables need separate verification.
+the CI warning. Later comparisons also matched workspace prompts, forced colors
+and six offline ENOTCACHED responses. The integrated command keeps the
+metadata preflight before installation consent. Warm-cache execution
+without installation consent still needs separate verification.
 
 [Nested restarts on a5e4a29d](https://github.com/mkusaka/modpkg/actions/runs/52392263881/job/162059521846)
 matched npm 12.2.3 on hook order, start-only suppression and forwarding
@@ -2870,6 +2888,18 @@ prefix intact and every final prefix matched. Both long JSON reports
 matched exactly in 23 cases. In the other five, scoped update-all
 reports differed only in sibling order. The tests require deterministic
 native output and compare npm against the observed full reports.
+
+Four further named updates combined an invalid leaf with a valid
+shared or hoisted sibling. Both edits on the owner and valid sibling
+survived while the parent and invalid child were replaced. Six more
+comparisons covered a missing private leaf below an owner whose
+request conflicted with the direct version. Named updates preserved
+the owner when its dependency directory was absent or empty and
+when a newer owner was available. Update-all refreshed the parent
+and both direct packages with scripts enabled and disabled. All ten
+npm-installed prefixes and both reports per case matched. The tests
+also cover rollback into an empty directory and hidden install hooks
+on the private package.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons

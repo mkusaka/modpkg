@@ -8,11 +8,72 @@ import sys
 import tempfile
 
 
+def check_exec_sessions(binary, oracle, root, env):
+    """Exercise non-terminal, terminal and offline branches of libnpmexec."""
+    if os.name != "posix":
+        return
+    import pty
+    project = root / "exec-sessions"
+    member = project / "ws"
+    member.mkdir(parents=True)
+    (project / "package.json").write_text(json.dumps({
+        "name": "host", "version": "1.0.0", "workspaces": ["ws"],
+        "dependencies": {"demo": "1.0.0"},
+    }))
+    (member / "package.json").write_text('{"name":"child","version":"1.0.0"}')
+    package = project / "node_modules/demo"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text(
+        '{"name":"demo","version":"1.0.0","bin":{"probe":"probe"}}')
+    (package / "probe").write_text("#!/bin/sh\necho demo\n")
+    (package / "probe").chmod(0o755)
+    bins = package.parent / ".bin"
+    bins.mkdir()
+    (bins / "probe").symlink_to("../demo/probe")
+
+    def compare(args, expected, terminal=False, ci=False):
+        results = []
+        for command in (["node", oracle], [binary]):
+            script = 'probe\necho "$npm_package_name $npm_command $npm_lifecycle_event $npm_lifecycle_script"\nexit 18\n'
+            options = {"input": script}
+            if terminal:
+                master, slave = pty.openpty()
+                options = {"stdin": slave}
+            try:
+                if terminal:
+                    os.write(master, b"exit 0\n")
+                result = subprocess.run(
+                    [*command, "exec", *args], cwd=project, env=dict(env, CI=str(ci).lower()),
+                    text=True, capture_output=True, timeout=30, **options)
+            finally:
+                if terminal:
+                    os.close(master)
+                    os.close(slave)
+            # Normalize only the log prefix. Preserve the prompt and child output.
+            stderr = result.stderr.replace("npm notice ", "mod notice ").replace(
+                "npm warn ", "mod warn ").replace("\x1b[1mnpm\x1b[22m ", "\x1b[1mmod\x1b[22m ")
+            results.append((result.returncode, result.stdout, stderr))
+        if results[0] != results[1] or results[0][0] != expected:
+            raise AssertionError((args, results))
+        if expected == 1 and json.loads(results[0][1])["error"]["code"] != "ENOTCACHED":
+            raise AssertionError((args, results))
+
+    for args in ([], ["--package=demo"], ["--package=demo@1.0.0", "--no"], ["--workspace=child"]):
+        compare(args, 18)
+    for args in ([], ["--workspace=child"], ["--workspace=child", "--color", "always"]):
+        compare(args, 0, terminal=True)
+    compare([], 0, terminal=True, ci=True)
+    for args in (["--yes", "missing-bin"], ["--no", "missing-bin"], ["@demo/missing"]):
+        compare(["--silent", "--json", *args], 1)
+    print("Matched 11 exec shell and offline metadata cases")
+
+
 def check(binary, oracle, root):
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false",
                npm_config_registry="http://127.0.0.1:1/", npm_config_cache=str(root / ".cache"))
     (root / "package.json").write_text('{"name":"usage-fixture","private":true}')
+    check_exec_sessions(binary, oracle, root, env)
     source = oracle.parents[1] / "lib/utils/cmd-list.js"
     script = """
         const {commands, aliases} = require(process.argv[1])

@@ -991,6 +991,12 @@ fn no_arguments_inherit_stdin_and_shell_status_without_a_tty() {
         (&[][..], "sh", tmp.path()),
         (&["--"][..], "sh", tmp.path()),
         (&["--call="][..], "sh", tmp.path()),
+        (&["--package=@npmcli/foo"][..], "sh", tmp.path()),
+        (
+            &["--package=@npmcli/foo@1.2.3", "--no"][..],
+            "sh",
+            tmp.path(),
+        ),
         (&["--script-shell=/bin/sh"][..], "/bin/sh", tmp.path()),
         (&["--workspace=child"][..], "sh", child.as_path()),
     ] {

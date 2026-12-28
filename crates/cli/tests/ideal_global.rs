@@ -2038,11 +2038,95 @@ fn current_global_parent_preserves_a_nested_leaf_alongside_a_shared_request() {
     nested_conflict_update(Conflict::SharedAndNested);
 }
 
+#[test]
+fn named_update_attaches_a_private_leaf_with_scripts_enabled() {
+    nested_conflict_update(Conflict::Private);
+}
+
+#[test]
+fn named_update_checks_a_private_leaf_for_an_unexpected_install_hook() {
+    nested_conflict_update(Conflict::PrivateHook);
+}
+
+#[test]
+fn named_update_attaches_a_leaf_in_an_empty_private_directory_with_scripts_enabled() {
+    nested_conflict_update(Conflict::PrivateEmpty);
+}
+
+#[test]
+fn named_update_attaches_a_leaf_in_an_empty_private_directory_with_scripts_disabled() {
+    nested_conflict_update(Conflict::PrivateEmptyDisabled);
+}
+
+#[test]
+fn named_update_attaches_a_private_leaf_below_an_older_owner_with_scripts_enabled() {
+    nested_conflict_update(Conflict::PrivateOlder);
+}
+
+#[test]
+fn update_all_replaces_a_tree_missing_a_private_leaf_with_scripts_enabled() {
+    nested_conflict_update(Conflict::All);
+}
+
+#[test]
+fn update_all_replaces_a_tree_missing_a_private_leaf_with_scripts_disabled() {
+    nested_conflict_update(Conflict::AllDisabled);
+}
+
+#[test]
+fn update_all_rejects_a_hidden_install_hook_in_a_private_leaf() {
+    nested_conflict_update(Conflict::AllHook);
+}
+
+#[test]
+fn named_update_keeps_a_private_sibling_when_adding_a_leaf_with_scripts_enabled() {
+    nested_conflict_update(Conflict::PrivateSibling);
+}
+
+#[test]
+fn named_update_keeps_a_private_sibling_when_a_hidden_hook_aborts_the_repair() {
+    nested_conflict_update(Conflict::PrivateSiblingHook);
+}
+
+#[test]
+fn named_update_adds_two_private_leaves_with_scripts_enabled() {
+    nested_conflict_update(Conflict::PrivatePair);
+}
+
+#[test]
+fn named_update_checks_both_of_two_private_leaves_before_publication() {
+    nested_conflict_update(Conflict::PrivatePairHook);
+}
+
+#[test]
+fn update_all_upgrades_the_owner_of_a_missing_private_leaf() {
+    nested_conflict_update(Conflict::AllOlder);
+}
+
+#[test]
+fn update_all_checks_the_new_owner_of_a_missing_private_leaf_for_hidden_hooks() {
+    nested_conflict_update(Conflict::AllOlderHook);
+}
+
 enum Conflict {
     MissingDirect,
     OlderNested,
     OlderOwner,
     MissingNested,
+    Private,
+    PrivatePair,
+    PrivatePairHook,
+    PrivateSibling,
+    PrivateSiblingHook,
+    All,
+    AllHook,
+    AllOlder,
+    AllOlderHook,
+    AllDisabled,
+    PrivateOlder,
+    PrivateEmpty,
+    PrivateEmptyDisabled,
+    PrivateHook,
     MissingBelowOlder,
     MissingAndInvalid,
     TwoNested,
@@ -2050,11 +2134,40 @@ enum Conflict {
 }
 
 fn nested_conflict_update(case: Conflict) {
-    let paired = matches!(case, Conflict::TwoNested | Conflict::SharedAndNested);
+    let sibling = matches!(
+        case,
+        Conflict::PrivateSibling | Conflict::PrivateSiblingHook
+    );
+    let both = matches!(case, Conflict::PrivatePair | Conflict::PrivatePairHook);
+    let paired = both || sibling || matches!(case, Conflict::TwoNested | Conflict::SharedAndNested);
     let shared = matches!(case, Conflict::SharedAndNested);
     let invalid = matches!(case, Conflict::MissingAndInvalid);
-    let missing_child =
-        matches!(case, Conflict::MissingNested | Conflict::MissingBelowOlder) || invalid;
+    let empty = matches!(
+        case,
+        Conflict::PrivateEmpty | Conflict::PrivateEmptyDisabled
+    );
+    let upgrade = matches!(case, Conflict::AllOlder | Conflict::AllOlderHook);
+    let all = upgrade
+        || matches!(
+            case,
+            Conflict::All | Conflict::AllHook | Conflict::AllDisabled
+        );
+    let scripts = upgrade
+        || both
+        || sibling
+        || matches!(case, Conflict::All | Conflict::AllHook)
+        || matches!(
+            case,
+            Conflict::Private
+                | Conflict::PrivateHook
+                | Conflict::PrivateEmpty
+                | Conflict::PrivateOlder
+        );
+    let missing_child = all
+        || empty
+        || scripts
+        || matches!(case, Conflict::MissingNested | Conflict::MissingBelowOlder)
+        || invalid;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
@@ -2072,8 +2185,9 @@ fn nested_conflict_update(case: Conflict) {
     }
     let mut registry = json!([outer, keep, util, direct]);
     if paired {
+        let offer = if both { "1.0.0" } else { "1.1.0" };
         registry.as_array_mut().unwrap().extend([
-            json!({"name":"other","version":"1.1.0"}),
+            json!({"name":"other","version":offer}),
             json!({"name":"other","version":"2.0.0"}),
         ]);
     }
@@ -2083,7 +2197,12 @@ fn nested_conflict_update(case: Conflict) {
             .unwrap()
             .push(json!({"name":"tool","version":"1.0.0"}));
     }
-    if matches!(case, Conflict::OlderOwner | Conflict::MissingBelowOlder) {
+    if upgrade
+        || matches!(
+            case,
+            Conflict::OlderOwner | Conflict::MissingBelowOlder | Conflict::PrivateOlder
+        )
+    {
         registry[1]["version"] = json!("1.1.0");
     }
     if matches!(
@@ -2108,13 +2227,16 @@ fn nested_conflict_update(case: Conflict) {
         }
         if paired {
             for (root, version) in [(&parent, "2.0.0"), (&retained, "1.0.0")] {
-                if shared && version == "1.0.0" {
+                if (shared || both) && version == "1.0.0" {
                     continue;
                 }
                 let other = root.join("node_modules").join("other");
                 write_package(&other, &json!({"name":"other","version":version}));
                 fs::write(other.join("local"), version).unwrap();
             }
+        }
+        if empty {
+            fs::create_dir_all(retained.join("node_modules")).unwrap();
         }
         let installed = if missing_child {
             (parent.join("node_modules/util"), &direct)
@@ -2128,6 +2250,21 @@ fn nested_conflict_update(case: Conflict) {
     };
     let untouched = root.join("untouched");
     seed(&untouched);
+    if matches!(case, Conflict::AllOlderHook) {
+        seed(root);
+        return reject_unexpected_hook(root, registry, "keep", false);
+    }
+    if matches!(case, Conflict::PrivatePairHook) {
+        seed(root);
+        return reject_unexpected_hook(root, registry, "other", true);
+    }
+    if matches!(
+        case,
+        Conflict::PrivateHook | Conflict::PrivateSiblingHook | Conflict::AllHook
+    ) {
+        seed(root);
+        return reject_unexpected_hook(root, registry, "util", !all);
+    }
     let exercise = |oracle: Option<&Path>| {
         seed(root);
         let parent = modules(root).join("outer");
@@ -2142,24 +2279,52 @@ fn nested_conflict_update(case: Conflict) {
                 "to":{"name":"tool","version":"1.0.0","path":tool}
             }));
         }
+        if all {
+            for (name, version) in [("util", "2.0.0"), ("keep", "1.0.0")] {
+                let entry = json!({"name":name,"version":version,"path":parent.join("node_modules").join(name)});
+                let mut target = entry.clone();
+                if upgrade && name == "keep" {
+                    target["version"] = json!("1.1.0");
+                }
+                changes.push(json!({"from":entry,"to":target}));
+            }
+        }
         let added = if missing_child {
             json!({"name":"util","version":"1.0.0","path":child})
         } else {
             json!({"name":"util","version":"2.0.0","path":parent.join("node_modules").join("util")})
         };
+        let mut additions = vec![added];
+        if both {
+            let path = retained.join("node_modules").join("other");
+            additions.push(json!({"name":"other","version":"1.0.0","path":path}));
+        }
         let expected = json!({
-            "added":1, "add":[added], "removed":0, "remove":[],
+            "added":additions.len(), "add":additions, "removed":0, "remove":[],
             "changed":changes.len(), "change":changes, "funding":0, "audited":0
         });
         for preview in [true, false] {
-            let mut args = vec!["update", "outer", "--json", "--long"];
+            let mut args = vec!["update", "--json", "--long"];
+            if !all {
+                args.push("outer");
+            }
+            if scripts {
+                args.push("--ignore-scripts=false");
+            }
             if preview {
                 args.push("--dry-run");
             }
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            if all && oracle.is_some() && report != expected {
+                // npm emitted both complete sibling orders for this tree.
+                let mut alternate = expected.clone();
+                alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
+            } else {
+                assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            }
             if preview {
                 compare_prefix(&prefix, &untouched.join("prefix"));
             }
@@ -2173,7 +2338,11 @@ fn nested_conflict_update(case: Conflict) {
                     continue;
                 }
                 assert_eq!(version(&other), expected);
-                assert_eq!(fs::read_to_string(other.join("local")).unwrap(), expected);
+                if both && expected == "1.0.0" {
+                    assert!(!other.join("local").exists());
+                } else {
+                    assert_eq!(fs::read_to_string(other.join("local")).unwrap(), expected);
+                }
             }
         }
         if invalid {
@@ -2183,7 +2352,13 @@ fn nested_conflict_update(case: Conflict) {
         }
         assert_eq!(version(&parent.join("node_modules/util")), "2.0.0");
         assert_eq!(version(&child), "1.0.0");
-        assert_eq!(version(&retained), "1.0.0");
+        assert_eq!(version(&retained), if upgrade { "1.1.0" } else { "1.0.0" });
+        if all {
+            assert!(!retained.join("local").exists());
+            assert!(!child.join("local").exists());
+            assert!(!parent.join("node_modules/util/local").exists());
+            return;
+        }
         assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), "keep");
         let shared = parent.join("node_modules/util");
         let (preserved, added) = if missing_child {
@@ -4960,9 +5135,31 @@ fn named_update_replaces_an_invalid_hoist_in_a_scope_with_scripts_disabled() {
     invalid_script_free_leaf("@scope/tool", true, InvalidFixture::DisabledHoist);
 }
 
+#[test]
+fn named_update_keeps_a_valid_shared_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::SharedSibling);
+}
+
+#[test]
+fn named_update_keeps_a_valid_shared_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::SharedSibling);
+}
+
+#[test]
+fn named_update_keeps_a_valid_hoisted_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::HoistedSibling);
+}
+
+#[test]
+fn named_update_keeps_a_valid_hoisted_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::HoistedSibling);
+}
+
 enum InvalidFixture {
     Single,
     Shared,
+    SharedSibling,
+    HoistedSibling,
     Broad,
     Hoist,
     Disabled,
@@ -4991,7 +5188,10 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
         InvalidFixture::Hoist | InvalidFixture::DisabledHoist
     );
     let broad = matches!(fixture, InvalidFixture::Broad);
-    let shared = older_owner || hoist || broad || matches!(fixture, InvalidFixture::Shared);
+    let shared_sibling = matches!(fixture, InvalidFixture::SharedSibling);
+    let third = shared_sibling || matches!(fixture, InvalidFixture::HoistedSibling);
+    let shared =
+        third || older_owner || hoist || broad || matches!(fixture, InvalidFixture::Shared);
     let sibling = older
         || shared
         || matches!(
@@ -5031,10 +5231,20 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
         let range = if broad { "*" } else { "1" };
         keep["dependencies"] = json!({(name):range});
     }
+    if shared_sibling {
+        outer["dependencies"]["third"] = json!("1");
+    }
+    if third {
+        keep["dependencies"]["third"] = json!("1");
+    }
     let offered = if older { "1.1.0" } else { "1.0.0" };
     let mut next = keep.clone();
     next["version"] = json!(offered);
-    let registry = json!([outer, {"name":name,"version":"1.0.0"}, next]);
+    let mut registry = json!([outer, {"name":name,"version":"1.0.0"}, next]);
+    let valid = json!({"name":"third","version":"1.0.0"});
+    if third {
+        registry.as_array_mut().unwrap().push(valid.clone());
+    }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
         write_package(&parent, &outer);
@@ -5042,6 +5252,11 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
         let child = parent.join("node_modules").join(name);
         write_package(&child, &json!({"name":name,"version":"0.9.0"}));
         fs::write(child.join("local"), "child").unwrap();
+        if third {
+            let dir = parent.join("node_modules/third");
+            write_package(&dir, &valid);
+            fs::write(dir.join("local"), "third").unwrap();
+        }
         if sibling {
             let dir = parent.join("node_modules/keep");
             write_package(&dir, &keep);
@@ -5114,6 +5329,11 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
             if dry {
                 compare_prefix(&prefix, &untouched.join("prefix"));
             }
+        }
+        if third {
+            let dir = parent.join("node_modules/third");
+            assert_eq!(version(&dir), "1.0.0");
+            assert_eq!(fs::read_to_string(dir.join("local")).unwrap(), "third");
         }
         if sibling || missing {
             assert_eq!(version(&kept), if named { "1.0.0" } else { offered });

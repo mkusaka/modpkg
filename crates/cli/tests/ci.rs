@@ -3064,3 +3064,110 @@ fn lock_only_validates_before_cleanup_without_fetching_packages() {
     assert!(!modules.exists());
     assert_eq!(fs::read(&lock).unwrap(), original);
 }
+
+#[test]
+fn ci_json_matches_indented_reify_report_and_entry_key_order() {
+    let tmp = fixture();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .args([
+            "ci",
+            "--dry-run",
+            "--offline",
+            "--ignore-scripts",
+            "--json",
+            "--no-audit",
+            "--no-fund",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["added"], 1);
+    let entry = report["add"][0].as_object().unwrap();
+    assert_eq!(
+        entry.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["name", "version", "path"]
+    );
+    assert_eq!(out.stdout, format!("{report:#}\n").as_bytes());
+}
+
+#[test]
+fn local_install_orders_workspace_and_directory_additions_by_request_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"project","workspaces":["packages/*"],
+        "dependencies":{"zebra":"file:zebra","alpha":"file:alpha","Zed":"file:Zed","cat":"file:cat"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for name in ["zebra", "alpha", "Zed", "cat", "kilo", "delta"] {
+        let local = if matches!(name, "kilo" | "delta") {
+            root.join("packages").join(name)
+        } else {
+            root.join(name)
+        };
+        fs::create_dir_all(&local).unwrap();
+        fs::write(
+            local.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    let preview = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args([
+            "install",
+            "--dry-run",
+            "--ignore-scripts",
+            "--offline",
+            "--no-color",
+            "--no-fund",
+            "--no-audit",
+        ])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    let output = String::from_utf8(preview.stdout).unwrap();
+    assert!(output.starts_with("add Zed 1.0.0\nadd zebra 1.0.0\nadd kilo 1.0.0\nadd delta 1.0.0\nadd cat 1.0.0\nadd alpha 1.0.0\n\nadded 6 packages in "), "{output}");
+    for args in [&["install", "--dry-run"][..], &["install"][..]] {
+        let report = invoke(root, args);
+        let names = report["add"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["Zed", "zebra", "kilo", "delta", "cat", "alpha"]);
+    }
+}
+
+#[test]
+fn ci_color_operands_style_only_the_diff_labels() {
+    let tmp = fixture();
+    for (args, color) in [
+        (&["--color", "always", "ci"][..], true),
+        (&["ci", "--color=always"][..], true),
+        (&["ci", "--color", "true"][..], false),
+        (&["ci", "--color=always", "--no-color"][..], false),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(args)
+            .args([
+                "--dry-run",
+                "--offline",
+                "--no-audit",
+                "--no-fund",
+                "--ignore-scripts",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let (add, remove) = if color {
+            ("\x1b[32madd\x1b[39m", "\x1b[34mremove\x1b[39m")
+        } else {
+            ("add", "remove")
+        };
+        assert!(stdout.starts_with(&format!("{add} abbrev 1.0.0\n{remove} test-file undefined\n\nadded 1 package, and removed 1 package in ")), "{stdout:?}");
+    }
+}

@@ -382,7 +382,7 @@ fn install_tree(
                 .join("node_modules")
                 .symlink_metadata()
                 .is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
-        let addition_count = match &refresh {
+        let mut addition_count = match &refresh {
             Refresh::Named(repairs) if plain_parent => {
                 retained::script_free_additions(&prefix, &actual, &ideal, repairs)
             }
@@ -447,6 +447,18 @@ fn install_tree(
             preserve = Some(leaves);
             placement = order;
         }
+        if preserve.is_none()
+            && plain_parent
+            && !options.ignore_scripts
+            && !plain_addition
+            && let Refresh::Named(repairs) = &refresh
+            && let Some(leaves) =
+                retained::script_free_conflict(&target, &top, &actual, &ideal, repairs)
+        {
+            preserve = Some(leaves);
+            plain_addition = true;
+            addition_count = Some(repairs.len());
+        }
         if parent_only && !plain_parent {
             return Ok((name, false));
         }
@@ -480,7 +492,11 @@ fn install_tree(
                 preserve = Some(leaves);
             }
         }
+        let private_additions = checked_leaves
+            .as_ref()
+            .map_or(0, retained::private_additions);
         let fresh_branch = (preserve.is_some()
+            || private_additions > 0
             || !staged_additions.is_empty()
             || target
                 .join("node_modules")
@@ -706,10 +722,9 @@ fn install_tree(
                     .cmp(b.path.split("/node_modules/").map(std::cmp::Reverse))
             });
         }
-        if checked_leaves
-            .as_ref()
-            .is_some_and(|leaves| leaves.len() + staged_additions.len() != replacements.len())
-        {
+        if checked_leaves.as_ref().is_some_and(|leaves| {
+            leaves.len() + staged_additions.len() + private_additions != replacements.len()
+        }) {
             // A whole-tree swap must not discard unselected siblings.
             return Ok((name, false));
         }
@@ -717,6 +732,9 @@ fn install_tree(
             && refresh_parent
             && (replacements.len() != expected
                 || (placement.len() != expected
+                    && preserve
+                        .as_ref()
+                        .is_none_or(|leaves| retained::private_additions(leaves) != expected)
                     && (expected > 1
                         || (preserve.is_some()
                             && replacements.iter().any(|leaf| leaf.name.contains('/')))))

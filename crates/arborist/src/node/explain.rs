@@ -8,6 +8,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
+/// loadFSTree waits for loadFSChildren to attach all siblings before
+/// descending into their nested node_modules. Scope directories are not
+/// another dependency level. Keep a workspace target beside its link.
+pub fn actual_scan_depth(location: &str) -> usize {
+    location.matches("/node_modules/").count()
+}
+
 impl Node {
     // A project without a name still has an installation identity. It is not
     // an enumerable manifest field in npm query or the short JSON listing.
@@ -86,7 +93,14 @@ impl Tree {
     }
 }
 
+#[derive(Default)]
+struct Command {
+    fields: HashMap<String, Value>,
+    cycle_edges: RefCell<HashSet<(usize, usize)>>,
+}
+
 pub struct Explainer<'a> {
+    command: Option<Command>,
     tree: &'a Tree,
     base: &'a Path,
     source: Option<Reference>,
@@ -98,6 +112,7 @@ pub struct Explainer<'a> {
 impl<'a> Explainer<'a> {
     pub fn new(tree: &'a Tree, base: &'a Path) -> Self {
         Self {
+            command: None,
             tree,
             base,
             source: None,
@@ -155,7 +170,7 @@ impl<'a> Explainer<'a> {
             return Ok(value.clone());
         }
         let node = self.node(location)?;
-        let why = self.visit(node, &mut HashSet::new(), None, true)?;
+        let why = self.visit(node, &mut HashSet::new(), None, true, None)?;
         let value = Rc::new(why);
         self.cache
             .borrow_mut()
@@ -167,13 +182,45 @@ impl<'a> Explainer<'a> {
     /// This answer must not replace the node's ordinary cached dependents.
     pub fn explain_via(&self, loc: &str, origin: &Self, edge: &Edge) -> Result<Value, String> {
         let node = self.node(loc)?;
-        self.visit(node, &mut HashSet::new(), Some((origin, edge)), true)
+        self.visit(node, &mut HashSet::new(), Some((origin, edge)), true, None)
     }
 
     /// The command adds its own flags and serializes ordinary JS errors as {}.
     /// Avoid caching another copy of every selected result.
     pub fn command_node(&self, location: &str) -> Result<Value, String> {
-        self.visit(self.node(location)?, &mut HashSet::new(), None, false)
+        self.visit(self.node(location)?, &mut HashSet::new(), None, false, None)
+    }
+
+    /// npm decorates selected Node.explain() objects in place. Nested
+    /// references see the same flags and the first traversal's cycle cuts.
+    /// Retain just those cuts, so repeated output still consumes the same
+    /// depth and node budgets and we never store copies of entire subtrees.
+    pub fn command_nodes(mut self, entries: Vec<(&str, Value)>) -> Result<Vec<Value>, String> {
+        let mut command = Command::default();
+        let mut locations = Vec::with_capacity(entries.len());
+        for (location, fields) in entries {
+            locations.push(location);
+            command.fields.insert(location.to_owned(), fields);
+        }
+        self.command = Some(command);
+        locations
+            .into_iter()
+            .map(|loc| self.command_node(loc))
+            .collect()
+    }
+
+    fn decorate(&self, node: &Node, mut value: Value) -> Value {
+        if let Some(fields) = self
+            .command
+            .as_ref()
+            .and_then(|c| c.fields.get(&node.location))
+            .and_then(Value::as_object)
+        {
+            if let Some(object) = value.as_object_mut() {
+                object.extend(fields.clone());
+            }
+        }
+        value
     }
 
     fn visit(
@@ -182,6 +229,7 @@ impl<'a> Explainer<'a> {
         seen: &mut HashSet<String>,
         via: Option<(&Self, &Edge)>,
         details: bool,
+        previous: Option<&Node>,
     ) -> Result<Value, String> {
         if seen.len() > 100 || self.remaining.get() == 0 {
             return Err("E2BIG: dependency explanation too large".into());
@@ -190,7 +238,7 @@ impl<'a> Explainer<'a> {
         if node.location.is_empty() {
             return match &self.source {
                 Some(source) => Ok((*source.explanation).clone()),
-                None => Ok(json!({"location":self.base})),
+                None => Ok(self.decorate(node, json!({"location":self.base}))),
             };
         }
         let tree = self.tree;
@@ -248,6 +296,24 @@ impl<'a> Explainer<'a> {
                 result["whileInstalling"] = source.installing.clone();
             }
         }
+        if let (Some(command), Some(previous)) = (&self.command, previous) {
+            let inventory = &tree.inventory.nodes;
+            let edge = (
+                inventory
+                    .get_index_of(&previous.location)
+                    .ok_or("ENOENT: missing explanation source")?,
+                inventory
+                    .get_index_of(&node.location)
+                    .ok_or("ENOENT: missing explanation target")?,
+            );
+            if seen.contains(&node.location) {
+                command.cycle_edges.borrow_mut().insert(edge);
+                return Ok(result);
+            }
+            if command.cycle_edges.borrow().contains(&edge) {
+                return Ok(result);
+            }
+        }
         if !seen.insert(node.location.clone()) {
             return Ok(result);
         }
@@ -270,7 +336,7 @@ impl<'a> Explainer<'a> {
         let mut dependents = Vec::new();
         if let Some((origin, edge)) = via {
             let parent = origin.node(&edge.from)?;
-            let from = origin.visit(parent, seen, None, details)?;
+            let from = origin.visit(parent, seen, None, details, Some(node))?;
             let error = origin.tree.edge_error(edge);
             dependents.push(parent.explain_edge(edge, Some(from), error));
         } else {
@@ -282,7 +348,12 @@ impl<'a> Explainer<'a> {
                 let phase = self
                     .workspace_pass
                     .map_or(0, |count| tree.workspace_parent_phase(source, count));
-                (phase, tree.inventory.nodes.get_index_of(source))
+                let depth = if self.command.is_some() {
+                    actual_scan_depth(source)
+                } else {
+                    0
+                };
+                (phase, depth, tree.inventory.nodes.get_index_of(source))
             });
             for (source, key) in incoming {
                 let Some(parent) = tree.inventory.get(source) else {
@@ -295,7 +366,7 @@ impl<'a> Explainer<'a> {
                 if error.is_some() && !source.is_empty() {
                     continue;
                 }
-                let from = self.visit(parent, seen, None, details)?;
+                let from = self.visit(parent, seen, None, details, Some(node))?;
                 let mut why = parent.explain_edge(edge, Some(from), error);
                 if edge.workspace() {
                     why["spec"] = json!(edge.display_spec(self.base));
@@ -311,13 +382,19 @@ impl<'a> Explainer<'a> {
                 .iter()
                 .filter(|(_, n)| n.target.as_ref() == Some(&node.location))
             {
-                links.push(self.visit(link, seen, None, details)?);
+                links.push(self.visit(link, seen, None, details, Some(node))?);
             }
             if !links.is_empty() {
                 result["linksIn"] = Value::Array(links);
             }
         }
         seen.remove(&node.location);
-        Ok(result)
+        // Node._explain builds linksIn by calling link[_explain] directly,
+        // not link.explain(). This copy never acquires command-level flags
+        // even if the link itself is also selected.
+        if previous.is_some_and(|parent| node.target.as_ref() == Some(&parent.location)) {
+            return Ok(result);
+        }
+        Ok(self.decorate(node, result))
     }
 }

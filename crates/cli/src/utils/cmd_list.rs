@@ -280,6 +280,7 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
             | "foreground-scripts"
             | "if-present"
             | "global-style"
+            | "color"
             | "legacy-bundling"
             | "workspaces-update"
             | "production"
@@ -340,8 +341,22 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             args.extend(tail.by_ref().take(1));
             continue;
         }
+        if matches!(arg.as_str(), "--color=always" | "--no-color=always") {
+            args.extend(tail.by_ref().take(1));
+            continue;
+        }
+        if matches!(arg.as_str(), "--color" | "--no-color")
+            && tail.as_slice().get(1).is_some_and(|v| v == "always")
+        {
+            args.push("--color=always".into());
+            let _ = tail.nth(1);
+            continue;
+        }
         if let Some((key, enabled, width)) = exec_switch(tail.as_slice())
-            && matches!(key, "json" | "parseable" | "offline" | "prefer-offline")
+            && matches!(
+                key,
+                "json" | "parseable" | "offline" | "prefer-offline" | "color"
+            )
         {
             args.push(format!("--{key}={enabled}"));
             let _ = tail.nth(width - 1);
@@ -921,7 +936,7 @@ fn registry_flag(flag: &str) -> bool {
 
 // Bind boolean values once before diagnostics and command dispatch. A
 // value-taking option and the child's argument tail are both opaque.
-fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, command: &str) {
+fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bool, command: &str) {
     let registry = matches!(command, "view" | "outdated" | "search" | "ping");
     let mut read = 0;
     let mut write = 0;
@@ -949,7 +964,7 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, command: &s
             flag.replace_range(..2, "--force");
         }
         let nullable = nullable_install_boolean(flag);
-        let color = (run || inspect || command == "pkg" || registry)
+        let color = (run || inspect || install || command == "pkg" || registry)
             && matches!(flag.as_str(), "--color" | "--no-color");
         let boolean = (registry && registry_flag(flag))
             || if inspect {
@@ -1621,6 +1636,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query" | "outdated"));
     if let Some(index) = leading_color
+        && !install
         && !read
         && !inspect
         && !matches!(
@@ -1740,6 +1756,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 {
                     let flag = args[end].replace("--no-", "--");
                     args[end] = format!("{flag}=null");
+                    args.remove(end + 1);
+                }
+                if matches!(args[end].as_str(), "--color" | "--no-color")
+                    && args.get(end + 1).is_some_and(|value| value == "always")
+                {
+                    args[end] = "--color=always".into();
                     args.remove(end + 1);
                 }
                 if let Some(("json", enabled, 2)) = exec_switch(&args[end..]) {
@@ -1877,7 +1899,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             normalize_global_scope(args, options_end, false, true, true)?;
         }
         if run || search || install || pkg || inspect || package || command == "ping" {
-            project_options(args, run || search, inspect, &command);
+            project_options(args, run || search, inspect, install, &command);
         }
         if command == "pkg" {
             normalize_pkg(args);
@@ -2934,4 +2956,23 @@ fn dry_run_is_inert_for_read_commands_and_preserved_for_writes_and_literals() {
         .to_vec();
     normalize(&mut edit).unwrap();
     assert!(edit.iter().any(|s| s.starts_with("--dry-run")));
+}
+
+#[cfg(test)]
+#[test]
+fn exec_color_stops_at_the_explicit_separator() {
+    for (value, expected) in [("false", "--color=false"), ("always", "--color=always")] {
+        if value == "always" {
+            let mut before =
+                Vec::from(["exec", "--workspace=app", "--color", value].map(String::from));
+            normalize(&mut before).unwrap();
+            assert_eq!(before, ["exec", "--workspace=app", expected]);
+        }
+        let mut args = Vec::from(["exec", "tool", "--color", value].map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["exec", expected, "tool"]);
+        let mut args = Vec::from(["exec", "--", "tool", "--color", value].map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["exec", "--", "tool", "--color", value]);
+    }
 }

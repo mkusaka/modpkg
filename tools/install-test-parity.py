@@ -37,6 +37,71 @@ def exercise(root, command):
 
     results = []
     label = "npm" if command[0] == "node" else "mod"
+    reports = root / "reify-output"
+    local = reports / "local"
+    local.mkdir(parents=True)
+    (local / "package.json").write_text('{"name":"local","version":"1.0.0"}')
+    (reports / "package.json").write_text(json.dumps(dict(manifest, dependencies={"local": "file:local"})))
+    entry = {"name": "local", "version": "1.0.0", "path": str(reports.resolve() / "node_modules/local")}
+    for args, action in ((["install", "--package-lock-only"], None), (["install", "--dry-run"], "add"),
+                         (["ci"], "add"), (["install"], None), (["update"], None), (["uninstall", "local"], "remove")):
+        out = subprocess.run([*command, *args, "--json", "--ignore-scripts", "--no-audit", "--no-fund", "--offline"],
+                             cwd=reports, env=env, capture_output=True, timeout=30)
+        expected = dict(add=[], added=0, audited=0, change=[], changed=0, funding=0, remove=[], removed=0)
+        if action:
+            expected[action].append(entry)
+            expected["added" if action == "add" else "removed"] = 1
+        assert out.returncode == 0 and not out.stderr, (args, out)
+        assert out.stdout == (json.dumps(expected, indent=2, ensure_ascii=False) + "\n").encode(), (args, out)
+        results.append((reports / "package-lock.json").read_bytes())
+
+    display = root / "reify-color"
+    (display / "local").mkdir(parents=True)
+    (display / "node_modules/old").mkdir(parents=True)
+    (display / "node_modules/old/package.json").write_text('{"name":"old","version":"0.0.1"}')
+    (display / "local/package.json").write_text('{"name":"local","version":"1.0.0"}')
+    (display / "package.json").write_text(json.dumps(dict(manifest, dependencies={"local": "file:local"})))
+    invoke(display, "install", "--package-lock-only", "--ignore-scripts")
+    for args in (["--color", "always", "install"], ["ci", "--color=always"], ["ci", "--color", "true"],
+                 ["install", "--color=false"], ["ci", "--color=always", "--no-color"]):
+        out = subprocess.run([*command, *args, "--dry-run", "--ignore-scripts", "--no-audit", "--no-fund", "--offline"],
+                             cwd=display, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stderr, (args, out)
+        message, sep, duration = out.stdout.rpartition(b" in ")
+        assert sep and duration.endswith(b"s\n"), (args, out)
+        results.append(message)
+        assert (display / "node_modules/old/package.json").exists()
+        assert not (display / "node_modules/local").exists()
+
+    ordered = root / "ordered-local"
+    dependencies = {}
+    for name in ("zebra", "alpha", "Zed", "cat", "kilo", "delta"):
+        if name in ("kilo", "delta"):
+            local = ordered / "packages" / name
+        else:
+            dependencies[name] = "file:" + name
+            local = ordered / name
+        local.mkdir(parents=True)
+        (local / "package.json").write_text(json.dumps({"name": name, "version": "1.0.0"}))
+    (ordered / "package.json").write_text(json.dumps(dict(
+        manifest, workspaces=["packages/*"], dependencies=dependencies)))
+    preview = subprocess.run([*command, "install", "--dry-run", "--no-color", "--ignore-scripts", "--no-audit",
+                              "--no-fund", "--offline"], cwd=ordered, env=env, capture_output=True, timeout=30)
+    assert preview.returncode == 0 and not preview.stderr, preview
+    actions, sep, duration = preview.stdout.rpartition(b" in ")
+    assert sep and duration.endswith(b"s\n"), preview
+    results.append(actions)
+    for args in (["--dry-run"], []):
+        out = subprocess.run([*command, "install", *args, "--json", "--ignore-scripts", "--no-audit", "--no-fund",
+                              "--offline"], cwd=ordered, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stderr, (args, out)
+        report = json.loads(out.stdout)
+        assert report["added"] == 6
+        results.append([item["name"] for item in report["add"]])
+        if args:
+            assert not (ordered / "node_modules").exists()
+    results.append([(ordered / name).read_bytes() for name in ("package-lock.json", "node_modules/.package-lock.json")])
+
     missing = root / "missing-shell"
     missing.mkdir()
     shell = str(missing / "absent")

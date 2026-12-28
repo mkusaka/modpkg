@@ -5,7 +5,7 @@ mod global;
 mod local;
 pub use global::exec_global;
 mod run_script;
-pub use run_script::interactive;
+pub use run_script::{interactive, interactive_in_workspace};
 pub mod strict_allow_scripts_preflight;
 mod with_lock;
 pub use local::installed_tag;
@@ -143,9 +143,51 @@ pub fn exec_with_directory_cache(
 /// only be enabled for trusted, explicitly selected executable paths.
 #[derive(Default)]
 pub struct ExecContext<'a> {
+    pub interactive: Option<Interactive<'a>>,
     pub project: Option<&'a Value>,
     pub notice: Option<&'a mut dyn FnMut(&str)>,
     pub missing_shell: Option<fn(&Path, &Path) -> String>,
+}
+
+/// Callers opt in to a shell without a command. Resolve requested packages
+/// first so their verified bin paths are available for the shell's lifetime.
+pub struct Interactive<'a> {
+    pub workspace: Option<&'a str>,
+    pub tty: bool,
+    pub ci: bool,
+    pub color: bool,
+    pub output: &'a mut dyn FnMut(&str),
+}
+
+impl Interactive<'_> {
+    fn run(
+        self,
+        opts: RunOptions,
+        project: &Value,
+        notice: Option<&mut dyn FnMut(&str)>,
+        missing_shell: Option<fn(&Path, &Path) -> String>,
+    ) -> Result<i32, String> {
+        interactive_in_workspace(
+            opts,
+            self.workspace,
+            self.tty,
+            self.ci,
+            self.color,
+            self.output,
+            |shell| {
+                if let Some(notice) = notice {
+                    notice(
+                        shell
+                            .script_shell
+                            .as_deref()
+                            .and_then(|p| p.to_str())
+                            .unwrap_or("sh"),
+                    );
+                }
+                launch(shell, project, missing_shell)
+            },
+        )
+    }
 }
 
 /// Start an already prepared npx script and preserve explicit shell diagnostics.
@@ -201,6 +243,7 @@ pub fn exec_local_with_context(
     context: ExecContext<'_>,
 ) -> Result<i32, String> {
     let ExecContext {
+        interactive,
         project,
         notice,
         missing_shell,
@@ -212,7 +255,7 @@ pub fn exec_local_with_context(
     for package in packages {
         if let Some(dir) = local::path(root, package) {
             let local = local::Directory::open(dir)?;
-            if call.is_some() {
+            if call.is_some() || interactive.is_some() {
                 if shims.is_none() {
                     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
                     opts.bin_paths.insert(0, tmp.path().to_owned());
@@ -236,6 +279,12 @@ pub fn exec_local_with_context(
     {
         directory_cache::prepare(dir, &directories, shims.as_ref().map(|tmp| tmp.path()))
             .map_err(|e| e.to_string())?;
+    }
+    if call.is_none()
+        && args.is_empty()
+        && let Some(session) = interactive
+    {
+        return session.run(opts, project.unwrap_or(&pkg), notice, missing_shell);
     }
     opts.cmd = Some(match (call, args) {
         (Some(command), _) if !command.is_empty() => {
@@ -356,6 +405,7 @@ pub fn exec_installed_with_context(
     context: ExecContext<'_>,
 ) -> Result<i32, String> {
     let ExecContext {
+        interactive,
         project,
         notice,
         missing_shell,
@@ -363,6 +413,17 @@ pub fn exec_installed_with_context(
     run_script::defaults(&mut opts);
     let modules = prefix.join("node_modules");
     opts.bin_paths.insert(0, modules.join(".bin"));
+    if call.is_none()
+        && args.is_empty()
+        && let Some(session) = interactive
+    {
+        return session.run(
+            opts,
+            &project_manifest(root, project),
+            notice,
+            missing_shell,
+        );
+    }
     opts.cmd = Some(match (call, args) {
         (Some(cmd), _) if !cmd.is_empty() => run_script::call_script(cmd, args, &mut opts),
         (None, [command, tail @ ..]) => {

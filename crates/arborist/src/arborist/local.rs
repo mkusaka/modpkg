@@ -408,13 +408,22 @@ impl Arborist {
         let mut applied = std::collections::HashSet::new();
         let overrides = crate::override_set::Context::root(&root.package)?;
         let mut root_link = false;
-        for edge in root.edges_out.values() {
-            if edge.kind != EdgeType::Workspace
-                && !edge.spec.starts_with("file:")
-                && !edge.spec.starts_with("./")
-            {
-                continue;
-            }
+        // build-ideal-tree places a parent's resolved tasks in English
+        // name order. Directory and workspace requests are resolved here
+        // before the general queue, but share that placement order.
+        let mut local_requests: Vec<_> = root
+            .edges_out
+            .values()
+            .filter(|edge| {
+                edge.kind == EdgeType::Workspace
+                    || edge.spec.starts_with("file:")
+                    || edge.spec.starts_with("./")
+            })
+            .collect();
+        if frozen.is_none() {
+            local_requests.sort_by(|a, b| crate::printable::compare_english(&a.name, &b.name));
+        }
+        for edge in local_requests {
             if edge.kind == EdgeType::Workspace
                 && edge.spec == "file:"
                 && edge.name == root.package_name()

@@ -1,5 +1,8 @@
 //! npm/cli lib/commands/explain.js and the node and edge explain methods.
-use modpkg_arborist::{Arborist, Flags, Node, node::explain::Explainer};
+use modpkg_arborist::{
+    Arborist, Flags, Node,
+    node::explain::{Explainer, actual_scan_depth},
+};
 use modpkg_cli::error_report::explain_eresolve::explain_node;
 use modpkg_node_semver::{Range, SemVer};
 use modpkg_npm_package_arg::{Kind, npa};
@@ -148,7 +151,7 @@ pub fn explain(
     let allowed = scope.explain_dependencies(&tree);
     let flags = tree.calc_dep_flags(Flags::default());
     let bundled = tree.bundled_locations();
-    let mut results = Vec::new();
+    let mut entries = Vec::new();
     let mut selected = HashSet::new();
     // Dependents report the physical global root, even when the requested
     // prefix crosses a symlink. Keep the lexical root for argument selection.
@@ -182,6 +185,7 @@ pub fn explain(
             };
             Selector::Version(name, range)
         };
+        let start = entries.len();
         let nodes = tree.inventory.iter();
         let limit = if by_name { indexed_len } else { nodes.len() };
         for (location, node) in nodes.take(limit) {
@@ -191,7 +195,7 @@ pub fn explain(
             if !selector.matches(location, node) || !selected.insert(location) {
                 continue;
             }
-            let mut result = explain.command_node(location)?;
+            let mut result = json!({});
             let f = flags[location];
             if f.extraneous {
                 result["extraneous"] = json!(true);
@@ -203,15 +207,19 @@ pub fn explain(
                 result["bundled"] = json!(bundled.contains(location));
                 result["overridden"] = json!(tree.overridden(node));
             }
-            results.push(result);
+            entries.push((location, result));
         }
+        // Order matches within this operand only. npm retains the order
+        // of explicit operands, even when a nested version was named first.
+        entries[start..].sort_by_key(|(location, _)| actual_scan_depth(location));
     }
-    if results.is_empty() {
+    if entries.is_empty() {
         return Err(format!(
             "No dependencies found matching {}",
             args.join(", ")
         ));
     }
+    let results = explain.command_nodes(entries)?;
     if json {
         println!(
             "{}",

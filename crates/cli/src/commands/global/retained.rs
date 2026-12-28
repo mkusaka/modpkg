@@ -15,6 +15,9 @@ struct Nested {
     // Validate its archive against the selected version before moving
     // any missing children into the older installed directory.
     staged_owner: Option<String>,
+    // An empty directory still belongs to the owner. Attach individual
+    // children so rollback also preserves the directory and its mode.
+    empty_directory: bool,
     installed: BTreeMap<String, String>,
     staged: BTreeMap<String, String>,
     staged_dependencies: BTreeMap<String, Value>,
@@ -102,7 +105,7 @@ impl Leaf {
                     .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound));
         }
         if let Some(children) = &self.nested
-            && !children.installed.is_empty()
+            && (children.empty_directory || !children.installed.is_empty())
         {
             return self.matches_nested(path, name, &self.version, &children.installed, None);
         }
@@ -319,6 +322,63 @@ pub(super) fn script_free_additions(
     Some(additions)
 }
 
+/// An incompatible direct version can leave a private request pointing
+/// to the wrong package. Reuse the conflict plan for script-free leaves
+/// below a single retained owner. The normal addition path rechecks
+/// every archive before any retained directory is moved.
+pub(super) fn script_free_conflict(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    repairs: &BTreeSet<(String, String)>,
+) -> Option<Leaves> {
+    let (from, _) = repairs.first()?;
+    let prefix = format!("{top}/node_modules/");
+    let owner = from.strip_prefix(&prefix)?;
+    if !direct_slot(owner, false) {
+        return None;
+    }
+    for (requester, key) in repairs {
+        let location = format!("{from}/node_modules/{key}");
+        let child = ideal.inventory.get(&location)?;
+        if requester != from
+            || !direct_slot(key, false)
+            || actual.inventory.get(&location).is_some()
+            || !child.edges_out.is_empty()
+            || !no_runtime_entries(&child.package)
+            || !script_free(&child.package, None)
+            || !registry_request(ideal, child, from, key)
+        {
+            return None;
+        }
+    }
+    let (leaves, order) = plan_conflict(parent, top, actual, ideal, repairs)?;
+    let children = leaves.get(owner)?.nested.as_ref()?;
+    if !order.is_empty()
+        || !children.missing().eq(repairs.iter().map(|(_, key)| key))
+        || !leaves.iter().all(|(name, leaf)| {
+            let path = format!("{prefix}{name}");
+            // An owner offer may be newer. plan_conflict verifies the
+            // same incoming ranges and dependencies, and publication
+            // validates the staged owner before detaching its child.
+            let offered = leaf
+                .nested
+                .as_ref()
+                .and_then(|children| children.staged_owner.as_deref())
+                .unwrap_or(&leaf.version);
+            !leaf.replacing()
+                && ideal.inventory.get(&path).is_some_and(|node| {
+                    node.version.as_deref() == Some(offered) && script_free(&node.package, None)
+                })
+        })
+        || !script_free_files(parent, &leaves).ok()?
+    {
+        return None;
+    }
+    Some(leaves)
+}
+
 /// Read the archive manifest separately. A new owner may have ordinary
 /// dependencies only when the registry supplied the identical requests.
 pub(super) fn script_free_archive(pkg: &Value, dir: &Path, planned: &Node) -> bool {
@@ -355,18 +415,27 @@ pub(super) fn invalid_script_free_leaves(
     let mut added = Leaves::new();
     let mut invalid = false;
     let mut names = BTreeSet::new();
-    // A direct production owner can also request an invalid hoist
-    // absent from the parent manifest. Visit each physical slot once.
-    // checked_invalid_requests validates every edge, not just the
-    // first requester chosen as the representative below.
+    // A direct owner may also request hoists absent from the parent
+    // manifest. Prefer a direct request, then an invalid request, so a
+    // broader sibling range cannot mask a needed replacement.
+    // checked_invalid_requests validates every edge to each slot.
     let mut requests: BTreeMap<_, _> = root.edges_out.keys().map(|name| (name, top)).collect();
     for edge in root.edges_out.values() {
         let Some(owner) = edge.to.as_deref().and_then(|to| actual.inventory.get(to)) else {
             continue;
         };
         for (name, child) in &owner.edges_out {
-            if actual.edge_error(child) == Some("INVALID") {
-                requests.entry(name).or_insert(owner.location.as_str());
+            if root.edges_out.contains_key(name) {
+                continue;
+            }
+            match actual.edge_error(child) {
+                Some("INVALID") => {
+                    requests.insert(name, owner.location.as_str());
+                }
+                None => {
+                    requests.entry(name).or_insert(owner.location.as_str());
+                }
+                _ => return None,
             }
         }
     }
@@ -508,16 +577,30 @@ fn checked_invalid_requests(
                 && before.spec == after.spec
                 && before.to.as_deref() == Some(format!("{prefix}{name}").as_str())
                 && before.to == after.to
-                && root.edges_out.get(name).is_none_or(|direct| {
-                    before.to == direct.to && actual.edge_error(direct) == Some("INVALID")
-                })
-                // A broader sibling range may accept both versions.
-                // Only the direct invalid request selects that replacement.
                 && match actual.edge_error(before) {
-                    Some("INVALID") => true,
-                    None if root.edges_out.contains_key(name) => before.to.as_deref()
+                    Some("INVALID") => root.edges_out.get(name).is_none_or(|direct| {
+                        before.to == direct.to && actual.edge_error(direct) == Some("INVALID")
+                    }),
+                    None => before
+                        .to
+                        .as_deref()
                         .and_then(|path| actual.inventory.get(path))
-                        .is_some_and(|target| registry_request(actual, target, &old.location, name)),
+                        .is_some_and(|target| {
+                            // A broader owner request may accept the invalid
+                            // direct version. A shared valid sibling must
+                            // satisfy both installed requests.
+                            registry_request(actual, target, &old.location, name)
+                                && root.edges_out.get(name).is_none_or(|direct| {
+                                    before.to == direct.to
+                                        && (actual.edge_error(direct) == Some("INVALID")
+                                            || registry_request(
+                                                actual,
+                                                target,
+                                                &root.location,
+                                                name,
+                                            ))
+                                })
+                        }),
                     _ => false,
                 }
         })
@@ -558,6 +641,7 @@ pub(super) fn partial_script_free(
 ) -> Option<(Leaves, Leaves, Placement)> {
     let prefix = format!("{top}/node_modules/");
     let mut repairs = BTreeSet::new();
+    let mut invalid = false;
     for (from, node) in actual.inventory.iter() {
         if from != top && !from.starts_with(&prefix) {
             continue;
@@ -567,13 +651,38 @@ pub(super) fn partial_script_free(
                 return None;
             }
             match actual.edge_error(edge) {
-                Some("MISSING") => {
+                Some(reason @ ("MISSING" | "INVALID")) => {
+                    invalid |= reason == "INVALID";
                     repairs.insert((from.to_owned(), edge.name.clone()));
                 }
                 None => {}
                 _ => return None,
             }
         }
+    }
+    if invalid {
+        // A private request currently resolves to an incompatible
+        // sibling. Publish the complete tree only after validating the
+        // same narrow conflict accepted by the named repair path.
+        if repairs.len() != 1 {
+            return None;
+        }
+        let mut installed = script_free_conflict(parent, top, actual, ideal, &repairs)?;
+        for leaf in installed.values_mut() {
+            // A private sibling retained during a named repair would
+            // also need its own change record in a whole-tree swap.
+            if leaf
+                .nested
+                .as_ref()
+                .is_some_and(|children| !children.installed.is_empty())
+            {
+                return None;
+            }
+            if let Some(version) = leaf.nested.as_ref().and_then(|n| n.staged_owner.as_ref()) {
+                leaf.action = Action::CheckedOffer(version.clone());
+            }
+        }
+        return Some((installed, Leaves::new(), Placement::new()));
     }
     let count = script_free_additions(&prefix, actual, ideal, &repairs)?;
     let (mut installed, order) = plan(parent, &prefix, actual, ideal)?;
@@ -652,9 +761,17 @@ fn check_update_offers(
     Some(())
 }
 
+pub(super) fn private_additions(leaves: &Leaves) -> usize {
+    leaves
+        .values()
+        .filter_map(|leaf| leaf.nested.as_ref())
+        .map(|children| children.missing().count())
+        .sum()
+}
+
 /// Load the actual manifests, since registry packuments can omit hooks.
 pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, String> {
-    script_free_files_using(parent, leaves, &Leaves::new(), |leaf| &leaf.version)
+    script_free_files_using(parent, leaves, &Leaves::new(), false)
 }
 
 pub(super) fn script_free_staged_files(
@@ -662,14 +779,14 @@ pub(super) fn script_free_staged_files(
     leaves: &Leaves,
     added: &Leaves,
 ) -> Result<bool, String> {
-    script_free_files_using(parent, leaves, added, Leaf::staged_version)
+    script_free_files_using(parent, leaves, added, true)
 }
 
 fn script_free_files_using(
     parent: &Path,
     leaves: &Leaves,
     added: &Leaves,
-    version: fn(&Leaf) -> &str,
+    staged: bool,
 ) -> Result<bool, String> {
     let modules = parent.join("node_modules");
     if !modules.symlink_metadata().map_err(io_error)?.is_dir() {
@@ -697,7 +814,39 @@ fn script_free_files_using(
                 return Ok(false);
             };
             let path = modules.join(key);
-            if !leaf_manifest(&path, key, version(leaf))?.is_some_and(|pkg| {
+            let version = if staged {
+                leaf.staged_version()
+            } else {
+                &leaf.version
+            };
+            let package = if let Some(nested) = &leaf.nested
+                && (staged
+                    || nested.empty_directory
+                    || (nested.needs_transfer() && !nested.installed.is_empty()))
+            {
+                let children = if staged {
+                    &nested.staged
+                } else {
+                    &nested.installed
+                };
+                if !leaf.matches_nested(&path, key, version, children, None)? {
+                    return Ok(false);
+                }
+                // An installed sibling or staged archive may have
+                // lifecycle hooks absent from registry metadata.
+                for (name, wanted) in children {
+                    let dir = path.join("node_modules").join(name);
+                    if !leaf_manifest(&dir, name, wanted)?.is_some_and(|pkg| {
+                        no_runtime_entries(&pkg) && script_free_parent(&pkg, &dir)
+                    }) {
+                        return Ok(false);
+                    }
+                }
+                Some(super::plain_manifest(&path, key, version)?)
+            } else {
+                leaf_manifest(&path, key, version)?
+            };
+            if !package.is_some_and(|pkg| {
                 same_runtime_entries(&pkg, &leaf.dependencies) && script_free_parent(&pkg, &path)
             }) {
                 return Ok(false);
@@ -1613,6 +1762,16 @@ pub(super) fn plan_conflict(
             return None;
         }
         let mut children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
+        if children.installed.is_empty() && children.needs_transfer() {
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            children.empty_directory = match entry.path().join("node_modules").symlink_metadata() {
+                Ok(meta) if meta.is_dir() => true,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+                _ => return None,
+            };
+        }
         if old.version != next.version && children.needs_transfer() {
             children.staged_owner = Some(next.version.clone()?);
         }
@@ -2181,7 +2340,7 @@ fn publish_with(
             {
                 let children = installed.join(key).join("node_modules");
                 let branch = detached.join(key);
-                if nested.installed.is_empty() {
+                if nested.installed.is_empty() && !nested.empty_directory {
                     move_leaf(&branch, &children)?;
                     moved.push((branch, children));
                 } else {
@@ -2910,7 +3069,17 @@ mod tests {
         failed_transfer(2, 5);
     }
 
+    #[test]
+    fn rollback_restores_an_empty_private_directory_before_and_after_attachment() {
+        failed_transfer_with_directory(1, 2, true);
+        failed_transfer_with_directory(1, 3, true);
+    }
+
     fn failed_transfer(owners: usize, fail_at: usize) {
+        failed_transfer_with_directory(owners, fail_at, false);
+    }
+
+    fn failed_transfer_with_directory(owners: usize, fail_at: usize, empty_directory: bool) {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path();
         let target = base.join("installed");
@@ -2936,6 +3105,7 @@ mod tests {
                     dependencies: pkg["dependencies"].clone(),
                     action: Action::Keep,
                     nested: with_child.then(|| Nested {
+                        empty_directory,
                         staged: BTreeMap::from([("c".into(), "2.0.0".into())]),
                         ..Nested::default()
                     }),
@@ -2946,6 +3116,9 @@ mod tests {
                 let leaf = root.join("node_modules").join(key);
                 fs::create_dir_all(&leaf).unwrap();
                 fs::write(leaf.join("package.json"), pkg.to_string()).unwrap();
+            }
+            if with_child && empty_directory {
+                fs::create_dir(target.join("node_modules").join(key).join("node_modules")).unwrap();
             }
             fs::write(target.join("node_modules").join(key).join("edit"), key).unwrap();
         }
@@ -2966,13 +3139,12 @@ mod tests {
         assert!(!target.join("new").exists());
         assert!(source.join("new").is_file());
         for key in leaves.keys() {
-            assert!(
-                !target
-                    .join("node_modules")
-                    .join(key)
-                    .join("node_modules")
-                    .exists()
-            );
+            let children = target.join("node_modules").join(key).join("node_modules");
+            if empty_directory && leaves[key].nested.is_some() {
+                assert_eq!(fs::read_dir(children).unwrap().count(), 0);
+            } else {
+                assert!(!children.exists());
+            }
             assert_eq!(
                 fs::read_to_string(target.join("node_modules").join(key).join("edit")).unwrap(),
                 *key

@@ -149,7 +149,7 @@ impl Inventory {
         self.nodes.get(location)
     }
 
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &Node)> {
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &Node)> + DoubleEndedIterator {
         self.nodes.iter().map(|(k, n)| (k.as_str(), n))
     }
 

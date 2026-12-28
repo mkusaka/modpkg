@@ -125,6 +125,10 @@ pub(super) fn config_from_flags(
             cli.insert("fund".into(), "false".into());
             continue;
         }
+        if matches!(arg.as_str(), "--color=always" | "--no-color=always") {
+            cli.insert("color".into(), "always".into());
+            continue;
+        }
         if let Some(flag) = key.strip_prefix("--") {
             let positive = flag.strip_prefix("no-").unwrap_or(flag);
             if matches!(
@@ -137,6 +141,7 @@ pub(super) fn config_from_flags(
                     | "dry-run"
                     | "json"
                     | "long"
+                    | "color"
                     | "strict-allow-scripts"
                     | "package-lock"
                     | "package-lock-only"
@@ -702,6 +707,23 @@ impl RootScripts<'_> {
     }
 }
 
+// npm's depth traversal visits the last sibling first. json_summary
+// already reverses each action list. Walk the same inventory backwards
+// only when printing the action lines, without buffering the whole diff.
+fn diff_entries(
+    tree: &modpkg_arborist::Tree,
+    show_diff: bool,
+) -> impl Iterator<Item = (&str, &modpkg_arborist::Node)> {
+    let mut entries = tree.inventory.iter();
+    std::iter::from_fn(move || {
+        if show_diff {
+            entries.next_back()
+        } else {
+            entries.next()
+        }
+    })
+}
+
 pub(super) fn reify_selected(
     cfg: &modpkg_config::Config,
     mut ideal: Option<modpkg_arborist::Tree>,
@@ -1046,13 +1068,25 @@ pub(super) fn reify_selected(
     let silent = cfg.get("loglevel") == Some("silent");
     let json = cfg.get("json") == Some("true");
     let show_diff = !json && !silent && (dry || cfg.get("long") == Some("true"));
+    use std::io::IsTerminal;
+    let (add_label, remove_label, change_label) =
+        if show_diff && cfg.color_for_tty(std::io::stdout().is_terminal()) {
+            (
+                "\x1b[32madd\x1b[39m",
+                "\x1b[34mremove\x1b[39m",
+                "\x1b[36mchange\x1b[39m",
+            )
+        } else {
+            ("add", "remove", "change")
+        };
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     archive_warnings.emit(&cwd, &tree);
     let describe = |n: &modpkg_arborist::Node| {
-        let mut item = serde_json::json!({"name":n.name,"path":cwd.join(&n.location)});
+        let mut item = serde_json::json!({"name":n.name});
         if let Some(v) = &n.version {
             item["version"] = v.clone().into();
         }
+        item["path"] = serde_json::json!(cwd.join(&n.location));
         item
     };
     let (mut add, mut change, mut remove) = (Vec::new(), Vec::new(), Vec::new());
@@ -1130,7 +1164,7 @@ pub(super) fn reify_selected(
                     });
                     if let (Some(node), Some(key)) = (tree.inventory.get(source), key) {
                         let version = node.version.as_deref().unwrap_or("undefined");
-                        hooks.report(format_args!("add {key} {version}"));
+                        hooks.report(format_args!("{add_label} {key} {version}"));
                     }
                 }
             }
@@ -1159,7 +1193,7 @@ pub(super) fn reify_selected(
                 }
             }
             for (name, version) in lines.into_iter().rev() {
-                hooks.report(format_args!("add {name} {version}"));
+                hooks.report(format_args!("{add_label} {name} {version}"));
             }
             // The isolated tree also has one workspace child per member.
             // Undeclared members participate in the diff at a synthetic path
@@ -1196,7 +1230,7 @@ pub(super) fn reify_selected(
                         != Some(loc)
                     {
                         let version = node.version.as_deref().unwrap_or("undefined");
-                        hooks.report(format_args!("add {label} {version}"));
+                        hooks.report(format_args!("{add_label} {label} {version}"));
                     }
                 }
             }
@@ -1214,7 +1248,7 @@ pub(super) fn reify_selected(
                     }
                     if show_diff {
                         hooks.report(format_args!(
-                            "remove {} {}",
+                            "{remove_label} {} {}",
                             n.name,
                             n.version.as_deref().unwrap_or("undefined")
                         ));
@@ -1226,9 +1260,7 @@ pub(super) fn reify_selected(
                 }
             }
         } else {
-            for (loc, n) in tree
-                .inventory
-                .iter()
+            for (loc, n) in diff_entries(&tree, show_diff)
                 .filter(|(k, _)| k.starts_with("node_modules/") || k.contains("/node_modules/"))
             {
                 if omitted(loc) || tree.is_archive_member(n) {
@@ -1241,7 +1273,7 @@ pub(super) fn reify_selected(
                     None => {
                         if show_diff {
                             hooks.report(format_args!(
-                                "add {} {}",
+                                "{add_label} {} {}",
                                 n.name,
                                 n.version.as_deref().unwrap_or("undefined")
                             ));
@@ -1264,7 +1296,7 @@ pub(super) fn reify_selected(
                     {
                         if show_diff {
                             hooks.report(format_args!(
-                                "change {} {} => {}",
+                                "{change_label} {} {} => {}",
                                 old.name,
                                 old.version.as_deref().unwrap_or("undefined"),
                                 n.version.as_deref().unwrap_or("undefined")
@@ -1279,7 +1311,7 @@ pub(super) fn reify_selected(
                 }
             }
             if let Some(old) = actual {
-                for (loc, node) in old.inventory.iter() {
+                for (loc, node) in diff_entries(&old, show_diff) {
                     // Unlike ci, a workspace install keeps the existing payload
                     // outside its selection even though it is not reified.
                     if command != "ci" && arb.outside_selection(loc) {
@@ -1290,7 +1322,7 @@ pub(super) fn reify_selected(
                     {
                         if show_diff {
                             hooks.report(format_args!(
-                                "remove {} {}",
+                                "{remove_label} {} {}",
                                 node.name,
                                 node.version.as_deref().unwrap_or("undefined")
                             ));
@@ -1332,11 +1364,7 @@ pub(super) fn reify_selected(
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
         reify_output::include_scripts(&mut result, &tree.unreviewed_scripts, &cwd);
-        if command == "ci" {
-            hooks.report(format_args!("{result:#}"));
-        } else {
-            hooks.report(format_args!("{result}"));
-        }
+        hooks.report(format_args!("{result:#}"));
     } else {
         hooks.report(format_args!(
             "{}",

@@ -118,7 +118,20 @@ pub(super) fn command(
 /// The interactive entry point is opt-in. Embedders decide where terminal
 /// messages go and use their existing foreground runner for the shell.
 pub fn interactive(
+    opts: RunOptions,
+    tty: bool,
+    ci: bool,
+    color: bool,
+    output: impl FnMut(&str),
+    run: impl FnOnce(&RunOptions) -> Result<i32, String>,
+) -> Result<i32, String> {
+    interactive_in_workspace(opts, None, tty, ci, color, output, run)
+}
+
+/// Use npm's workspace location message for an explicitly selected package.
+pub fn interactive_in_workspace(
     mut opts: RunOptions,
+    workspace: Option<&str>,
     tty: bool,
     ci: bool,
     color: bool,
@@ -132,13 +145,21 @@ pub fn interactive(
             return Ok(0);
         }
         let path = opts.path.to_string_lossy().replace(char::is_control, " ");
+        let location = workspace.map_or_else(String::new, |name| {
+            let name = name.replace(char::is_control, " ");
+            if color {
+                format!("in workspace \x1b[32m{name}\x1b[39m")
+            } else {
+                format!("in workspace {name}")
+            }
+        });
         let prompt = if color {
             format!(
-                "\x1b[0m\x1b[0m\n\x1b[0mEntering npm script environment\x1b[0m\x1b[0m at location:\x1b[0m\n\x1b[0m\x1b[2m{path}\x1b[22m\x1b[0m\x1b[1m\x1b[22m\n\x1b[1mType 'exit' or ^D when finished\x1b[22m\n\x1b[1m\x1b[22m"
+                "\x1b[0m\x1b[0m\n\x1b[0mEntering npm script environment\x1b[0m\x1b[0m{location} at location:\x1b[0m\n\x1b[0m\x1b[2m{path}\x1b[22m\x1b[0m\x1b[1m\x1b[22m\n\x1b[1mType 'exit' or ^D when finished\x1b[22m\n\x1b[1m\x1b[22m"
             )
         } else {
             format!(
-                "\nEntering npm script environment at location:\n{path}\nType 'exit' or ^D when finished\n"
+                "\nEntering npm script environment{location} at location:\n{path}\nType 'exit' or ^D when finished\n"
             )
         };
         output(&prompt);
@@ -297,6 +318,28 @@ mod tests {
         assert_eq!(messages, expected);
     }
 
+    #[test]
+    fn interactive_workspace_location() {
+        for color in [false, true] {
+            let mut output = String::new();
+            interactive_in_workspace(
+                RunOptions::new(Path::new("pkg"), "npx"),
+                Some("app"),
+                true,
+                false,
+                color,
+                |message| output.push_str(message),
+                |_| Ok(0),
+            )
+            .unwrap();
+            let expected = if color {
+                "in workspace \x1b[32mapp\x1b[39m at location:"
+            } else {
+                "environmentin workspace app at location:\npkg"
+            };
+            assert!(output.contains(expected), "{output:?}");
+        }
+    }
     #[test]
     fn tty_and_ci() {
         let mut opts = RunOptions::new(Path::new("/foo/"), "npx");

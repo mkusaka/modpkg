@@ -567,3 +567,34 @@ fn registry_exec_defaults_to_invocation_directory() {
     );
     assert!(!root.join("npm-exec-test-success").exists());
 }
+
+#[test]
+fn offline_metadata_miss_precedes_install_approval() {
+    for args in [
+        vec!["missing-bin@1.0.0"],
+        vec!["--no", "missing-bin"],
+        vec!["--yes", "missing-bin"],
+        vec!["--package=missing-bin", "--call", "echo unexpected"],
+        vec!["@demo/nonexistent"],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = vec!["exec", "--silent", "--json"];
+        command.extend_from_slice(&args);
+        let result = run(dir.path(), &command, false);
+        let name = if args[0].starts_with('@') {
+            "@demo%2fnonexistent"
+        } else {
+            "missing-bin"
+        };
+        let summary = format!(
+            "request to https://registry.invalid/{name} failed: cache mode is 'only-if-cached' but no cached response is available."
+        );
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap(),
+            json!({"error":{"code":"ENOTCACHED","summary":summary,"detail":""}}),
+            "{args:?}"
+        );
+        assert!(!dir.path().join("node_modules").exists());
+    }
+}
