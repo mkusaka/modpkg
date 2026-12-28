@@ -1,0 +1,5 @@
+[
+  ["cli", "test/bin/windows-shims.js", 43, "bash", "bin-links:src/link_gently/node_shim.rs::bash_shim_contents"],
+  ["cli", "test/bin/windows-shims.js", 50, "cmd", "bin-links:src/link_gently/node_shim.rs::cmd_shim_contents"],
+  ["cli", "test/bin/windows-shims.js", 57, "pwsh", "bin-links:src/link_gently/node_shim.rs::pwsh_shim_contents"]
+]

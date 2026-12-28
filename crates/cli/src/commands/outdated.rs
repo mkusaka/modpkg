@@ -150,12 +150,24 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let mut omit = vec![];
-    let mut iter = selection.args.iter();
+    let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
+        let (key, inline) = match arg.split_once('=') {
+            Some((key, value)) => (key, Some(value)),
+            None => (arg.as_str(), None),
+        };
+        let target = match key {
+            "--long" | "--no-long" | "-l" => Some(&mut long),
+            "--parseable" | "--no-parseable" | "-p" => Some(&mut parseable),
+            "--all" | "--no-all" | "-a" => Some(&mut all),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let enabled = super::config::boolean_operand(inline, &mut iter)?;
+            *target = enabled != key.starts_with("--no-");
+            continue;
+        }
         match arg.as_str() {
-            "--long" | "-l" => long = true,
-            "--parseable" | "-p" => parseable = true,
-            "--all" | "-a" => all = true,
             "--omit" => omit.push(iter.next().ok_or("EUSAGE: missing omit type")?.as_str()),
             s if s.starts_with("--omit=") => omit.push(&s[7..]),
             "-g" | "--location=global" => rest.push("--global".into()),

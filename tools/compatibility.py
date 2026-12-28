@@ -564,6 +564,27 @@ def list_directory_packages(root, command):
     return reports
 
 
+def outdated_output(root, command, registry):
+    """Compare the same installed dependency in short and extended outdated reports."""
+    child = root / "node_modules/demo"
+    child.mkdir(parents=True, exist_ok=True)
+    pkg = {"name": root.name, "version": "1.0.0", "dependencies": {"demo": "*"}}
+    (root / "package.json").write_text(json.dumps(pkg))
+    (child / "package.json").write_text('{"name":"demo","version":"0.9.0"}')
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root), NO_PROXY="*",
+               npm_config_registry=registry, npm_config_update_notifier="false")
+    results = {}
+    for args in (("--long", "false", "outdated", "--parseable", "true"),
+                 ("outdated", "--no-long", "false", "--parseable=true"),
+                 ("--all", "true", "outdated", "--no-parseable", "false"),
+                 ("outdated", "--json", "true", "--global", "false", "--long=false"),
+                 ("--json", "true", "outdated", "--long", "true", "--no-all=false")):
+        out = subprocess.run([*command, *args], cwd=root, env=env, timeout=30, capture_output=True)
+        assert out.returncode == 1 and b"demo" in out.stdout, out
+        results[args] = json.loads(out.stdout) if "--json" in args else out.stdout
+    return results
+
+
 def funding_output(root, command):
     """Ambiguous funding choices stay on stdout even when JSON is requested."""
     root.mkdir()
@@ -1184,6 +1205,11 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for key, report in expected.items():
         assert found[key] == report, (key, found[key], report)
     print("Matched npm directory and workspace link validation")
+    expected = outdated_output(Path(d) / "outdated", oracle, registry)
+    found = outdated_output(Path(d) / "outdated", [binary], registry)
+    for key, report in expected.items():
+        assert found[key] == report, (key, found[key], report)
+    print("Matched npm outdated explicit flags and report formats")
     expected = funding_output(Path(d) / "npm-fund", oracle)
     found = funding_output(Path(d) / "mod-fund", [binary])
     assert found == expected, (found, expected)

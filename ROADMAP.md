@@ -28,7 +28,9 @@ test oracle. User-authored scripts may invoke tools of their choice.
 [Linux on 9a965ff](https://github.com/mkusaka/modpkg/actions/runs/52237588433/job/161539385815)
 passed 4,240 of 4,242 tests. All six explicit publication fixtures passed
 over loopback HTTPS. The two failures were a relative warning path and
-the layout of dependencies inherited from a v1 linked lock. The worker
+the layout of dependencies inherited from a v1 linked lock. [The linked
+fixture on 03c115d](https://github.com/mkusaka/modpkg/actions/runs/52238412836/job/161542044878)
+subsequently matched the full upstream snapshot. The worker
 limit, inflight, pool, verified buffer and CLI differential checks passed.
 
 [Linux at 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236214065/job/161534988950)
@@ -818,10 +820,15 @@ always run together. The dedicated workflow also checks both full trees.
 
 ## Upstream inventory
 
+The three Windows shim content ports compare generated Bash, batch and
+PowerShell scripts byte for byte, changing only the npm/npx target name.
+They also verify substitution of the packaged mod entry. No npm or npx
+runtime command is installed by these fixtures.
+
 The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
-The reviewed literal count is 4,600 of 4,730, leaving 130 unmapped.
+The reviewed literal count is 4,603 of 4,730, leaving 127 unmapped.
 298 dynamic sites have 3,237 reviewed cases tracked separately.
 Of 310 dynamic sites, 12 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 18 test

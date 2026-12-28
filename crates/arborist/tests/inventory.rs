@@ -177,3 +177,23 @@ fn a_later_literal_package_can_share_an_existing_alias_name() {
     assert_eq!(inv.values("name").count(), 0);
     assert_eq!(inv.values("packageName").count(), 0);
 }
+
+#[test]
+fn virtual_links_share_their_target_realpath_bucket() {
+    let mut packages = json!({
+        "":{"name":"root","version":"1.0.0"},
+        "node_modules/target":{"name":"target","version":"1.0.0"}
+    });
+    for i in 0..64 {
+        packages[format!("node_modules/link-{i}")] =
+            json!({"link":true,"resolved":"node_modules/target"});
+    }
+    let raw = json!({"lockfileVersion":3,"packages":packages});
+    let lock = modpkg_arborist::Shrinkwrap::from_json(raw).unwrap();
+    let tree = modpkg_arborist::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let inventory = tree.inventory;
+    assert_eq!(inventory.iter().len(), 66);
+    assert_eq!(inventory.values("realpath").count(), 2);
+    let links = inventory.query("realpath", Some("node_modules/target"));
+    assert_eq!(links.count(), 65);
+}

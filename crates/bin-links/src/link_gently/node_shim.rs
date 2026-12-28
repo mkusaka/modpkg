@@ -99,3 +99,51 @@ const POWERSHELL: &str = concat!(
     "}\n",
     "exit $ret\n",
 );
+
+// npm/cli test/bin/windows-shims.js:43,50,57. Compare generated launchers
+// as bytes so that quoting, argument handling and line endings are covered.
+#[cfg(test)]
+mod tests {
+    use super::scripts;
+
+    fn only_entry_name_changes(index: usize) {
+        let npm = &scripts("../npm/bin/npm-cli.js")[index];
+        let npx = &scripts("../npm/bin/npx-cli.js")[index];
+        let native = &scripts("../@modpkg/cli/bin/mod.cjs")[index];
+        let separator = if index == 1 { "\\" } else { "/" };
+        let path = |target: &str| target.replace('/', separator);
+        let from = path("../npm/bin/npm-cli.js");
+        assert!(npm.contains(&from));
+        assert_eq!(
+            npm.replace(&from, &path("../@modpkg/cli/bin/mod.cjs")),
+            *native
+        );
+        assert_eq!(npm.len(), npx.len());
+        let mut changed = 0;
+        for (a, b) in npm.bytes().zip(npx.bytes()) {
+            if a != b {
+                assert_eq!(
+                    (a.to_ascii_uppercase(), b.to_ascii_uppercase()),
+                    (b'M', b'X')
+                );
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, npm.matches(&from).count());
+    }
+
+    #[test]
+    fn bash_shim_contents() {
+        only_entry_name_changes(0);
+    }
+
+    #[test]
+    fn cmd_shim_contents() {
+        only_entry_name_changes(1);
+    }
+
+    #[test]
+    fn pwsh_shim_contents() {
+        only_entry_name_changes(2);
+    }
+}

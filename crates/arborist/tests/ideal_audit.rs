@@ -3,7 +3,7 @@
 //! share one v1 lock. Candidates are projections of the independent
 //! registry-mocks/content/{mkdirp,minimist}.min.json manifests.
 use modpkg_arborist::audit_report::{AuditReport, ReleaseWindow, RootFix};
-use modpkg_arborist::{Arborist, Edge, Tree};
+use modpkg_arborist::{Arborist, Edge, InstallStrategy, Tree};
 use modpkg_node_semver::satisfies;
 use serde_json::{json, Value};
 use std::{cell::RefCell, fs};
@@ -190,22 +190,26 @@ fn audit_fix_includes_the_cutoff_and_falls_back_to_an_older_patch() {
 
 // npm/cli build-ideal-tree.js:962. The caller supplies the empty set of
 // eligible versions. No report discovery or transport is involved.
-#[test]
-fn no_fix_available_in_linked_project() {
+fn linked_plan(strategy: InstallStrategy, root_pin: bool) -> Tree {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join("audit-mkdirp");
     let linked = project.join("mkdirp-unfixable");
     fs::create_dir_all(&linked).unwrap();
-    let root = json!({"dependencies":{"mkdirp-unfixable":"file:mkdirp-unfixable"}});
+    let mut root = json!({"dependencies":{"mkdirp-unfixable":"file:mkdirp-unfixable"}});
+    if root_pin {
+        root["dependencies"]["minimist"] = "1.2.5".into();
+    }
     let local = json!({"dependencies":{"mkdirp":"0.5.1"}});
     let lock = include_str!("fixtures/ideal-audit-linked-lock.json");
     fs::write(project.join("package.json"), root.to_string()).unwrap();
     fs::write(linked.join("package.json"), local.to_string()).unwrap();
     fs::write(project.join("package-lock.json"), lock).unwrap();
-    let arb = Arborist::new(&project).with_legacy_warnings(None, |heading, message, code| {
-        assert!(code.is_none());
-        record(heading, message);
-    });
+    let arb = Arborist::new(&project)
+        .with_install_strategy(strategy)
+        .with_legacy_warnings(None, |heading, message, code| {
+            assert!(code.is_none());
+            record(heading, message);
+        });
     let prior = arb.load_virtual().unwrap();
     let registry: Value =
         serde_json::from_str(include_str!("fixtures/ideal-audit-registry.json")).unwrap();
@@ -236,12 +240,35 @@ fn no_fix_available_in_linked_project() {
         "Manual fix required in linked project at ./mkdirp-unfixable for mkdirp@*.\n\
          'cd ./mkdirp-unfixable' and run 'npm audit' for details."
     );
-    let expected: Value =
-        serde_json::from_str(include_str!("fixtures/ideal-audit-linked-tree.json")).unwrap();
-    let base = std::path::Path::new("{CWD}/test/fixtures/audit-mkdirp");
-    assert_eq!(tree.printable(base), expected);
     let saved = fs::read_to_string(linked.join("package.json")).unwrap();
     assert_eq!(saved, local.to_string());
     let saved = fs::read_to_string(project.join("package-lock.json")).unwrap();
     assert_eq!(saved, lock);
+    tree
+}
+
+#[test]
+fn no_fix_available_in_linked_project() {
+    let tree = linked_plan(InstallStrategy::Hoisted, false);
+    let expected: Value =
+        serde_json::from_str(include_str!("fixtures/ideal-audit-linked-tree.json")).unwrap();
+    let base = std::path::Path::new("{CWD}/test/fixtures/audit-mkdirp");
+    assert_eq!(tree.printable(base), expected);
+}
+
+#[test]
+fn linked_pins_stay_private_for_nested_strategy_or_root_conflict() {
+    let nested = linked_plan(InstallStrategy::Nested, false);
+    let conflict = linked_plan(InstallStrategy::Hoisted, true);
+    for tree in [&nested, &conflict] {
+        let owner = "mkdirp-unfixable/node_modules/mkdirp";
+        let node = tree.inventory.get(owner).unwrap();
+        let edge = &node.edges_out["minimist"];
+        assert!(tree.edge_valid(edge));
+        let private = "mkdirp-unfixable/node_modules/minimist";
+        assert_eq!(edge.to.as_deref(), Some(private));
+        assert_eq!(tree.inventory.get(private).unwrap().version(), "0.0.8");
+    }
+    let root_pin = conflict.inventory.get("node_modules/minimist").unwrap();
+    assert_eq!(root_pin.version(), "1.2.5");
 }

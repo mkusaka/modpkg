@@ -186,7 +186,12 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
             cli.insert("json".into(), (enabled == (key == "json")).to_string());
             continue;
         }
-        if validate && matches!(key, "description" | "no-description" | "desc" | "no-parseable") {
+        if validate
+            && matches!(
+                key,
+                "description" | "no-description" | "desc" | "no-parseable"
+            )
+        {
             let enabled = boolean_operand(value, &mut iter)?;
             let name = if key == "no-parseable" {
                 "parseable"

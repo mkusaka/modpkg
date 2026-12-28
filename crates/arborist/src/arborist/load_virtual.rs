@@ -131,9 +131,14 @@ impl Arborist {
         // A supplied manifest or workspace projection can leave the root
         // record in the table. It is inserted exactly once either way.
         let count = lock.packages.len() + usize::from(!lock.packages.contains_key(""));
-        let mut inventory = Inventory::with_node_capacity(count);
+        let link_count = lock
+            .packages
+            .iter()
+            .filter(|(location, pkg)| !location.is_empty() && pkg["link"] == true)
+            .count();
+        let mut inventory = Inventory::with_virtual_capacity(count, count - link_count);
         inventory.add(root_node);
-        let mut links = Vec::new();
+        let mut links = Vec::with_capacity(link_count);
         for (location, meta) in lock.packages {
             if location.is_empty() {
                 continue;

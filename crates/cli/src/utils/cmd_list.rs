@@ -703,7 +703,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let path_command = matches!(family, Some("root" | "prefix"));
+    let path_command = matches!(family, Some("root" | "prefix" | "outdated"));
     if let Some(index) = leading_path
         && !path_command
         && !matches!(family, Some("config" | "get" | "ls" | "ll"))
@@ -723,6 +723,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         )
     };
     if let Some(index) = leading_install
+        && family != Some("outdated")
         && !installation(family)
         && !matches!(
             family,
@@ -733,7 +734,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     let usage = (usage_only.is_some() || first_value.is_some())
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
-    let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query"));
+    let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query" | "outdated"));
     if let Some(index) = leading_color
         && !inspect
         && family != Some("search")
@@ -813,7 +814,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 end += 1;
             }
         }
-        if matches!(command.as_str(), "ls" | "ll") {
+        if matches!(command.as_str(), "ls" | "ll" | "outdated") {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
             end = normalize_list_scope(args, end)?;
@@ -834,6 +835,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 | "pkg"
                 | "ls"
                 | "ll"
+                | "outdated"
                 | "query"
                 | "explain"
                 | "install-test"

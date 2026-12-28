@@ -73,11 +73,14 @@ impl Inventory {
     pub const INDEXES: [&'static str; 5] =
         ["name", "license", "funding", "realpath", "packageName"];
 
-    // The complete virtual lock supplies an exact node count. Secondary
-    // index cardinalities depend on aliases and links, so grow them on demand.
-    pub(crate) fn with_node_capacity(count: usize) -> Self {
+    // Every ordinary node creates a realpath key. Links share their target's
+    // key. The other secondary indexes have unknown cardinalities.
+    pub(crate) fn with_virtual_capacity(nodes: usize, realpaths: usize) -> Self {
+        let mut indexes = HashMap::with_capacity(Self::INDEXES.len());
+        indexes.insert("realpath", Values::with_capacity(realpaths));
         Self {
-            nodes: IndexMap::with_capacity(count),
+            nodes: IndexMap::with_capacity(nodes),
+            indexes,
             ..Self::default()
         }
     }

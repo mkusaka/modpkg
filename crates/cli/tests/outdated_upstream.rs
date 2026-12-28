@@ -29,6 +29,10 @@ fn seed(root: &Path, files: &Value) {
 }
 
 fn case(site: &str) {
+    case_with_options(site, &[]);
+}
+
+fn case_with_options(site: &str, options: &[&str]) {
     let test = &DATA["cases"][site];
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -55,6 +59,7 @@ fn case(site: &str) {
     command
         .current_dir(&project)
         .args(&args)
+        .args(options)
         .env("HOME", &root)
         .env("USERPROFILE", &root)
         .env("NO_PROXY", "*");
@@ -297,4 +302,14 @@ fn outdated_781_exact_name_exclude_restores_the_newer_version() {
 #[test]
 fn outdated_794_glob_exclude_restores_the_newer_version() {
     case("794");
+}
+
+#[test]
+fn explicit_booleans_reproduce_the_pinned_outdated_snapshots() {
+    case_with_options("311", &["--long=false", "--all", "false", "--no-parseable"]);
+    case_with_options("362", &["--no-long", "false"]);
+    case_with_options("374", &["--json", "true", "--global", "false"]);
+    case_with_options("399", &["--parseable=true", "--no-long"]);
+    case_with_options("411", &["-p", "true", "-l=true"]);
+    case_with_options("424", &["--no-all=false"]);
 }
