@@ -703,6 +703,25 @@ impl crate::Arborist {
     }
 }
 
+// A narrower peer can reuse a fresh provider's ordinary dependency graph
+// when every previous declaration survives. Newly added requests go back
+// through the normal queue once the peer group has been revalidated.
+fn preserves_dependencies(old: &Node, new: &Node) -> bool {
+    let regular = |edge: &Edge| edge.prod() && Range::parse(&edge.spec).is_ok();
+    !old.edges_out.is_empty()
+        && old.name == old.package_name()
+        && old.package["bundleDependencies"].is_null()
+        && old.package["bundledDependencies"].is_null()
+        && new.edges_out.values().all(regular)
+        && old.edges_out.values().all(|edge| {
+            edge.kind == crate::EdgeType::Prod
+                && new
+                    .edges_out
+                    .get(&edge.name)
+                    .is_some_and(|next| next.spec == edge.spec)
+        })
+}
+
 // A later consumer can narrow a provider's range after its plugin
 // has placed a peer edge back to it. Only retire dependencies owned
 // exclusively by this provider. Shared nodes remain in the inventory.
@@ -834,8 +853,12 @@ impl PeerSet {
             if replacements.len() == 1 {
                 retire = private_plugin(tree, old, new);
             }
+            let preserve = replacements.len() == 1
+                && tree.original.is_none()
+                && tree.links_in(loc).is_empty()
+                && preserves_dependencies(old, new);
             if retire.is_none()
-                && (old.edges_out.values().any(|e| !e.peer())
+                && (!preserve && old.edges_out.values().any(|e| !e.peer())
                     || tree.inventory.iter().any(|(k, _)| {
                         k.strip_prefix(loc)
                             .is_some_and(|s| s.starts_with("/node_modules/"))
@@ -861,7 +884,7 @@ impl PeerSet {
                 }
                 warnings.push(request.clone());
             }
-            if retire.is_some() {
+            if retire.is_some() || preserve {
                 continue;
             }
             for request in new.edges_out.values() {
@@ -1043,5 +1066,28 @@ fn optional_peer_promotes_provider_in_accept_range_only() {
         assert!(tree.edge_valid(edge));
         assert_eq!(edge.to.as_deref(), Some(path));
         assert_eq!(tree.inventory.get(path).unwrap().version(), version);
+    }
+}
+
+#[cfg(test)]
+mod refinement_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ordinary_children_must_survive_peer_refinement() {
+        let provider = |pkg| Node::new("node_modules/provider", pkg).unwrap();
+        let prior = provider(json!({"dependencies":{"shared":"1"}}));
+        let expanded = provider(json!({"dependencies":{"shared":"1","extra":"2"}}));
+        assert!(preserves_dependencies(&prior, &expanded));
+        for changed in [
+            json!({"dependencies":{"shared":"2"}}),
+            json!({"dependencies":{"extra":"2"}}),
+            json!({"optionalDependencies":{"shared":"1"}}),
+            json!({"dependencies":{"shared":"1","extra":"file:vendor"}}),
+            json!({"dependencies":{"shared":"1"},"peerDependencies":{"extra":"*"}}),
+        ] {
+            assert!(!preserves_dependencies(&prior, &provider(changed)));
+        }
     }
 }

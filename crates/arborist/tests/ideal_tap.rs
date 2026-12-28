@@ -3,7 +3,8 @@
 //! The registry and snapshots are projected independently. In particular,
 //! the selected versions and paths never come from the snapshot in fetch().
 //! The checked-in projections run on every platform. Set MODPKG_TAP_COLLISION
-//! to the --full-collision fixture to also verify the complete upstream graph.
+//! to the --full-collision fixture or MODPKG_TAP_FLOW to --full-flow to also
+//! verify the complete upstream graphs.
 #[path = "support/ideal_tap_full.rs"]
 mod ideal_tap_full;
 
@@ -62,13 +63,26 @@ fn react15_keeps_tap_and_ink_on_nested_react16() {
 
 #[test]
 fn updating_all_selects_new_flow_parser_and_tap() {
-    compare("tap-and-flow", &fixture()["flow"], &[], 0, 84);
+    let data = fixture();
+    let flow = &data["flow"];
+    let react = &flow["metadata"]["react"];
+    // The broad Ink peer initially permits React 17. Its reconciler needs
+    // React 16, whose manifest adds prop-types to the shared dependencies.
+    assert_eq!(react["tags"]["latest"], "17.0.1");
+    assert!(react["versions"]["17.0.1"].is_object());
+    compare("tap-and-flow", flow, &[], 0, 84);
+    if let Some(input) = std::env::var_os("MODPKG_TAP_FLOW") {
+        ideal_tap_full::replay(Path::new(&input), Some("all"));
+    }
 }
 
 #[test]
 fn updating_only_ink_respects_the_locked_flow_parser_and_tap() {
     let updates = ["ink".to_owned()];
     compare("tap-and-flow", &fixture()["flow"], &updates, 1, 101);
+    if let Some(input) = std::env::var_os("MODPKG_TAP_FLOW") {
+        ideal_tap_full::replay(Path::new(&input), Some("ink"));
+    }
 }
 
 #[test]

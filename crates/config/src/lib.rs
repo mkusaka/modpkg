@@ -6,7 +6,7 @@ pub use basic_auth::{BasicCredentials, RegistryCredentials};
 pub mod definition;
 mod definitions;
 mod diagnostics;
-pub use diagnostics::{Diagnostics, Origin, Unknown, normalize_cli_flag};
+pub use diagnostics::{Diagnostics, Origin, Unknown, expand_cli_group, normalize_cli_flag};
 mod flatten;
 pub use flatten::flatten;
 mod env_replace;

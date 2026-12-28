@@ -62,7 +62,7 @@ if (['--full-collision', '--full-flow'].includes(process.argv[3])) {
 
 const versions = {
   tap: ['14.10.2-unbundled', '14.10.5', '14.10.8'],
-  react: ['15.7.0', '16.12.0', '16.14.0'],
+  react: ['15.7.0', '16.12.0', '16.14.0', '17.0.1'],
   ink: ['2.6.0', '2.7.1'],
   'react-reconciler': ['0.24.0'],
   treport: ['1.0.2'],

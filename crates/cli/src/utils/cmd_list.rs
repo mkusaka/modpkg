@@ -208,24 +208,33 @@ fn exec_takes_value(arg: &str) -> bool {
 // All tokens after either belong to the child, including npm option names.
 pub fn exec_options_end(args: &[String]) -> usize {
     let mut index = 0;
-    while let Some(arg) = args.get(index) {
-        match arg.as_str() {
-            "--" => break,
-            a if matches!(a, "--prefix" | "-C") || exec_takes_value(a) => index += 2,
-            "--yes" | "-y" => {
-                index += 1;
-                if args
-                    .get(index)
-                    .is_some_and(|s| matches!(s.as_str(), "true" | "false"))
-                {
-                    index += 1;
-                }
-            }
-            a if a.starts_with('-') => index += 1,
-            _ => break,
-        }
+    while let Some(width) = exec_option_width(&args[index..]) {
+        index += width;
     }
-    index.min(args.len())
+    index
+}
+
+fn exec_option_width(args: &[String]) -> Option<usize> {
+    let arg = args.first()?.as_str();
+    match arg {
+        "--" => None,
+        "--yes" | "-y" => {
+            let value = args
+                .get(1)
+                .is_some_and(|s| matches!(s.as_str(), "true" | "false"));
+            Some(1 + usize::from(value))
+        }
+        "--prefix" | "-C" => Some(2.min(args.len())),
+        _ if exec_takes_value(arg) => Some(2.min(args.len())),
+        _ if arg.starts_with('-') => Some(1),
+        _ => None,
+    }
+}
+
+fn expand_group(args: &mut Vec<String>, index: usize) {
+    if let Some(flags) = modpkg_config::expand_cli_group(&args[index]) {
+        args.splice(index..=index, flags);
+    }
 }
 
 // In npm's definitions, -C is the shorthand for --prefix. Expand it
@@ -522,6 +531,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut long_only = true;
     let mut json_only = true;
     while i < args.len() {
+        expand_group(args, i);
         expand_prefix(&mut args[i..]);
         let a = &mut args[i];
         modpkg_config::normalize_cli_flag(a)?;
@@ -687,17 +697,24 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             command.clear();
             command.push_str(canonical);
         }
-        // Arguments after the separator belong to the child process.
-        let end = if command == "exec" {
-            i + exec_options_end(&args[i..])
-        } else {
-            args[i..]
-                .iter()
-                .position(|a| a == "--")
-                .map_or(args.len(), |j| i + j)
-        };
-        for arg in &mut args[i..end] {
-            modpkg_config::normalize_cli_flag(arg)?;
+        // Resolve grouped options before locating exec's first positional.
+        // Never expand a group after that positional or a literal separator.
+        let mut end = i;
+        while end < args.len() && args[end] != "--" {
+            expand_group(args, end);
+            modpkg_config::normalize_cli_flag(&mut args[end])?;
+            if command == "exec" {
+                let Some(width) = exec_option_width(&args[end..]) else {
+                    break;
+                };
+                end += width;
+            } else if (takes_value(&args[end]) || matches!(args[end].as_str(), "--prefix" | "-C"))
+                && args.get(end + 1).is_some_and(|arg| arg != "--")
+            {
+                end += 2;
+            } else {
+                end += 1;
+            }
         }
         if matches!(
             command.as_str(),
@@ -1083,4 +1100,52 @@ fn leading_command_names_are_values_and_child_argv_is_opaque() {
         assert_eq!(args[..3], [command, flag, operand]);
         assert_eq!(args[3..], child);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn grouped_shorthands_respect_exact_names_operands_and_child_argv() {
+    let parse = |args: &[&str]| {
+        let mut args = args.iter().map(|s| s.to_string()).collect();
+        normalize(&mut args).unwrap();
+        args
+    };
+    assert_eq!(
+        parse(&["-sw", "exec", "rum", "check", "--", "-glp"]),
+        [
+            "run",
+            "--loglevel=silent",
+            "--workspace",
+            "exec",
+            "check",
+            "--",
+            "-glp"
+        ]
+    );
+    assert_eq!(
+        parse(&["list", "-glp", "--all", "--ws"]),
+        [
+            "ls",
+            "--global",
+            "--long",
+            "--parseable",
+            "--all",
+            "--workspaces"
+        ]
+    );
+    assert_eq!(
+        parse(&["x", "-sw=exec", "tool", "-DE", "--ws"]),
+        [
+            "exec",
+            "--loglevel=silent",
+            "--workspace=exec",
+            "tool",
+            "-DE",
+            "--ws"
+        ]
+    );
+    assert_eq!(
+        parse(&["i", "-DE", "--tag", "-glp"]),
+        ["install", "--save-dev", "--save-exact", "--tag", "-glp"]
+    );
 }

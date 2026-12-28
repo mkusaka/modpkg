@@ -10,6 +10,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     let root = workspace.unwrap_or(&selection.targets[0].1);
     let cfg = modpkg_config::Config::load(root).map_err(|e| e.to_string())?;
     let mut options = Options {
+        allow_same_version: cfg.get("allow-same-version") == Some("true"),
+        sign_git_tag: cfg.get("sign-git-tag") == Some("true"),
+        sign_git_commit: cfg.get("sign-git-commit") == Some("true"),
+        silent,
         preid: cfg.get("preid").unwrap_or_default().to_owned(),
         ignore_scripts: cfg.get("ignore-scripts") == Some("true"),
         commit_hooks: cfg.get("commit-hooks") != Some("false"),
@@ -23,23 +27,57 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         cfg.source("allow-scripts"),
         Some(modpkg_config::Source::Cli | modpkg_config::Source::Environment)
     ) && cfg.get("allow-scripts").is_some_and(|v| !v.is_empty());
-    let mut save = false;
+    let mut save = cfg.get("save") == Some("true")
+        && cfg.source("save") != Some(modpkg_config::Source::Default);
+    let mut json = json || cfg.get("json") == Some("true");
     let mut requested = None;
-    let mut iter = selection.args.iter();
+    let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
+        if arg == "--" {
+            for positional in iter {
+                if requested.replace(positional.as_str()).is_some() {
+                    return Err("EUSAGE: Usage: mod version [<newversion>]".into());
+                }
+            }
+            break;
+        }
+        // nopt consumes only a literal boolean after a boolean flag. Preserve
+        // the release argument when there is no explicit operand.
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let positive = !flag.starts_with("--no-");
+        let name = flag
+            .strip_prefix("--no-")
+            .or_else(|| flag.strip_prefix("--"));
+        let target = match name {
+            Some("git-tag-version") => Some(&mut options.git_tag_version),
+            Some("ignore-scripts") => Some(&mut options.ignore_scripts),
+            Some("force") => Some(&mut options.force),
+            None if flag == "-f" => Some(&mut options.force),
+            Some("commit-hooks") => Some(&mut options.commit_hooks),
+            Some("sign-git-tag") => Some(&mut options.sign_git_tag),
+            Some("sign-git-commit") => Some(&mut options.sign_git_commit),
+            Some("strict-allow-scripts") => Some(&mut strict),
+            Some("allow-same-version") => Some(&mut options.allow_same_version),
+            Some("save") => Some(&mut save),
+            Some("workspaces-update") => Some(&mut update),
+            Some("json") => Some(&mut json),
+            _ => None,
+        };
+        if let Some(target) = target {
+            let value = inline.or_else(|| {
+                iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
+                    .map(String::as_str)
+            });
+            *target = match value {
+                None | Some("true") => positive,
+                Some("false") => !positive,
+                Some(_) => return Err(format!("EUSAGE: expected a boolean for {flag}")),
+            };
+            continue;
+        }
         match arg.as_str() {
-            "--no-git-tag-version" | "--git-tag-version=false" => options.git_tag_version = false,
-            "--git-tag-version" | "--git-tag-version=true" => options.git_tag_version = true,
-            "--ignore-scripts" | "--ignore-scripts=true" => options.ignore_scripts = true,
-            "--no-ignore-scripts" | "--ignore-scripts=false" => options.ignore_scripts = false,
-            "--force" | "-f" => options.force = true,
-            "--commit-hooks" => options.commit_hooks = true,
-            "--sign-git-tag" => options.sign_git_tag = true,
-            "--sign-git-commit" => options.sign_git_commit = true,
-            "--no-sign-git-tag" => options.sign_git_tag = false,
-            "--no-sign-git-commit" => options.sign_git_commit = false,
-            "--strict-allow-scripts" | "--strict-allow-scripts=true" => strict = true,
-            "--no-strict-allow-scripts" | "--strict-allow-scripts=false" => strict = false,
             "--allow-scripts" => {
                 transient_policy = !iter
                     .next()
@@ -49,22 +87,21 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             s if s.starts_with("--allow-scripts=") => {
                 transient_policy = s.len() > "--allow-scripts=".len()
             }
-            "--save" => save = true,
-            "--no-save" => save = false,
-            "--workspaces-update" => update = true,
-            "--no-workspaces-update" | "--workspaces-update=false" => update = false,
-            "--allow-same-version" => options.allow_same_version = true,
-            "--no-commit-hooks" => options.commit_hooks = false,
-            "--preid" | "--tag-version-prefix" | "-m" | "--message" => {
+            "--silent" | "-s" => options.silent = true,
+            "--preid" | "--script-shell" | "--tag-version-prefix" | "-m" | "--message" => {
                 let value = iter
                     .next()
                     .ok_or_else(|| format!("EUSAGE: expected value for {arg}"))?
                     .clone();
                 match arg.as_str() {
                     "--preid" => options.preid = value,
+                    "--script-shell" => options.script_shell = Some(value.into()),
                     "--tag-version-prefix" => options.tag_version_prefix = value,
                     _ => options.message = value,
                 }
+            }
+            s if s.starts_with("--script-shell=") => {
+                options.script_shell = Some(s["--script-shell=".len()..].into())
             }
             s if s.starts_with("--preid=") => options.preid = s["--preid=".len()..].into(),
             s if s.starts_with("--tag-version-prefix=") => {

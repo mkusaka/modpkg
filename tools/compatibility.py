@@ -406,9 +406,11 @@ def offline_argv(root, command, registry):
     shim.symlink_to("../run/probe.cjs")
     env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_registry=registry, npm_config_update_notifier="false")
-    child = ["--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
+    child = ["-glp", "--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
     outputs = []
     for args in (["--workspace", "exec", "run", "--silent", "check", "--"],
+                 ["-sw", "exec", "rum", "check", "--"],
+                 ["run-script", "-sw=exec", "check", "--"],
                  ["-q", "run", "-w", "exec", "--loglevel", "silent", "check", "--"],
                  ["--package", "run", "x", "--", "argv-probe"],
                  ["--loglevel", "silent", "x", "--package", "run", "--", "argv-probe"],

@@ -180,6 +180,58 @@ const LONG_SHORTHANDS: &[&str] = &[
     "ws",
 ];
 
+fn single_option(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'd' => "--loglevel=info",
+        'q' => "--loglevel=warn",
+        's' => "--loglevel=silent",
+        'n' => "--no-yes",
+        'a' => "--all",
+        'c' => "--call",
+        'f' => "--force",
+        'g' => "--global",
+        'L' => "--location",
+        'l' => "--long",
+        'm' => "--message",
+        'p' => "--parseable",
+        'C' => "--prefix",
+        'S' => "--save",
+        'B' => "--save-bundle",
+        'D' => "--save-dev",
+        'E' => "--save-exact",
+        'O' => "--save-optional",
+        'P' => "--save-prod",
+        '?' | 'H' | 'h' => "--usage",
+        'v' => "--version",
+        'w' => "--workspace",
+        'y' => "--yes",
+        _ => return None,
+    })
+}
+
+/// nopt checks exact definitions and shorthands before grouped flags.
+/// Keep an attached value on the final option, e.g. -sw=app.
+pub fn expand_cli_group(arg: &str) -> Option<Vec<String>> {
+    let key = arg.strip_prefix('-')?.trim_start_matches('-');
+    let (key, suffix) = key.split_at(key.find('=').unwrap_or(key.len()));
+    if key.len() < 2
+        || !key.chars().all(|ch| single_option(ch).is_some())
+        || LONG_SHORTHANDS.contains(&key)
+        || crate::save::DEFINITIONS
+            .iter()
+            .any(|&(name, _)| key == name)
+    {
+        return None;
+    }
+    let mut flags: Vec<_> = key
+        .chars()
+        .filter_map(single_option)
+        .map(String::from)
+        .collect();
+    flags.last_mut()?.push_str(suffix);
+    Some(flags)
+}
+
 pub fn normalize_cli_flag(arg: &mut String) -> Result<(), String> {
     if !arg.starts_with('-') || arg == "--" {
         return Ok(());
@@ -213,10 +265,7 @@ pub fn normalize_cli_flag(arg: &mut String) -> Result<(), String> {
         return Ok(());
     }
     // nopt accepts combinations of single-character aliases such as -glp.
-    if key
-        .chars()
-        .all(|ch| "dqsnacfgLlmpCSBDEOP?Hhvwy".contains(ch))
-    {
+    if key.chars().all(|ch| single_option(ch).is_some()) {
         return Ok(());
     }
     let name = key.trim_start_matches("no-");

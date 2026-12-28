@@ -540,7 +540,21 @@ XFS. Its timer excludes file creation, validation and writeback.
 measured 0 of 7 clones on ext4 (693,793 ns median) and 7 of 7 on XFS
 (18,671 ns median). Both preserved source bytes after destination writes.
 These measurements compare operations on different filesystems. Persistent
-reuse and end-to-end release measurements on both filesystems remain open.
+reuse across separate processes remains open.
+
+[Linux release installs on de7ca5c](https://github.com/mkusaka/modpkg/actions/runs/52234185426/job/161528607094)
+used 12 aliases of three archives, five trials per condition, with scripts
+disabled. Cold installs made 12 loopback requests with npm and three with
+mod. Warm installs made none. All trees and hidden locks matched. These
+medians include process startup and installation, so they do not isolate
+the effect of cloning.
+
+| Filesystem | Cache | mod (ms) | npm (ms) |
+| --- | --- | ---: | ---: |
+| ext4 | Cold | 23.01 | 421.21 |
+| ext4 | Warm | 21.64 | 347.57 |
+| XFS | Cold | 48.07 | 420.78 |
+| XFS | Warm | 29.71 | 340.50 |
 
 Run tools/bench.py with --count 16 --unique 2 --runs 5 --extra-files 64
 --file-bytes 8192 --resources and --baseline pointing to the pre-cache
@@ -679,8 +693,7 @@ runs. Debug smoke jobs captured resource counters on three platforms. Linux rele
 The loopback HTTP/3 trial found no benefit. Release profiles on all three
 platforms matched the 12-name loopback fixture. [Linux release job 161387844674](https://github.com/mkusaka/modpkg/actions/runs/52190194294/job/161387844674)
 also measured registry installs from empty caches on e47ac99. Both projects
-reproduced the offline trees including hidden locks. End-to-end installs on reflink-capable
-filesystems remain open.
+reproduced the offline trees including hidden locks. The later ext4 and XFS comparison used synthetic archives.
 
 [Linux release measurements on 227e918](https://github.com/mkusaka/modpkg/actions/runs/52202846541/job/161428416014)
 used three alternating pairs per condition. Each trial ran ci with scripts
