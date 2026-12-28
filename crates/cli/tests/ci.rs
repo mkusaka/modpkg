@@ -844,10 +844,11 @@ fn orphan_install(
         assert!(!out.status.success(), "{out:?}");
         let err = String::from_utf8(out.stderr).unwrap();
         assert!(
-            err.contains("ESTRICTALLOWSCRIPTS")
-                && err.contains(
-                    "1 package(s) have install scripts not covered by allowScripts:\n  abbrev@1.0.0"
-                ),
+            err.contains(concat!(
+                "mod error code ESTRICTALLOWSCRIPTS\n",
+                "mod error --strict-allow-scripts: 1 package(s) have install scripts not covered by allowScripts:\n",
+                "mod error   abbrev@1.0.0 (install: (install scripts present))\n"
+            )),
             "{err}"
         );
         assert!(!err.contains("orphan@"), "{err}");

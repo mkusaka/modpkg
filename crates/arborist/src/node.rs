@@ -22,6 +22,15 @@ struct Sources {
     workspace: Option<Arc<String>>,
 }
 
+// loadActual may have to infer a name from the install slot. Retain the
+// manifest's distinct absent and null states without copying the manifest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ManifestName {
+    Declared,
+    Absent,
+    Null,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub errors: Vec<Error>,
@@ -43,6 +52,7 @@ pub struct Node {
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
+    pub(crate) manifest_name: ManifestName,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -138,6 +148,7 @@ impl Node {
             workspace_map_set: false,
             override_context: None,
             unnamed_local: false,
+            manifest_name: ManifestName::Declared,
             edges_in: Vec::new(),
         };
         node.read_deps(node.target.is_none())?;
@@ -159,6 +170,15 @@ impl Node {
 
     pub fn package_name(&self) -> &str {
         self.package["name"].as_str().unwrap_or(&self.name)
+    }
+
+    /// Bare npm explain selectors match the declared name, whereas path
+    /// and query id selectors can also refer to the install directory.
+    pub fn declared_name(&self) -> Option<&str> {
+        match self.manifest_name {
+            ManifestName::Declared => self.package["name"].as_str(),
+            ManifestName::Absent | ManifestName::Null => None,
+        }
     }
 
     fn load_deps(&mut self) -> Result<(), Error> {

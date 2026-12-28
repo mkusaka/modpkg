@@ -11,8 +11,12 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink() {
         return Err("EINVALIDLOCATION: symlinked project metadata".into());
     }
-    let mut lock = Shrinkwrap::load(root)
-        .map_err(|_| "EUSAGE: A package-lock.json file is required in package-lock-only mode")?;
+    let mut lock = Shrinkwrap::load(root).map_err(|_| {
+        super::help::usage_error(
+            "query",
+            "A package-lock.json file is required in package-lock-only mode",
+        )
+    })?;
     let manifest = PackageJson::load(root).ok().map(|pkg| pkg.content);
     if let Some(pkg) = &manifest
         && pkg.get("workspaces").is_some()
@@ -148,7 +152,9 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             }
         }
     }
-    let selector = selector.ok_or("EUSAGE: query <selector>")?;
+    // Query passes args[0] through to Arborist. An absent selector is
+    // an empty query, including the usual result-count checks.
+    let selector = selector.unwrap_or_default();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let project = selection
         .workspace_prefix
@@ -254,7 +260,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                 &scope,
                 Some(&root),
                 |node| {
-                    super::ls::inspection_manifest(node, &root, frozen)
+                    node.inspection_manifest(&root, frozen)
                         .map(std::borrow::Cow::Owned)
                         .map_err(|e| modpkg_arborist::Error::new("EINVALIDPACKAGEDATA", e))
                 },
@@ -290,7 +296,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             let mut item = if result.missing {
                 n.package.clone()
             } else {
-                super::ls::inspection_manifest(n, &root, frozen)?
+                n.inspection_manifest(&root, frozen)?
             };
             let id = format!(
                 "{}@{}",
@@ -306,7 +312,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             item["pkgid"] = if real.is_empty() && !result.missing {
                 json!(format!(
                     "{}@{}",
-                    super::ls::project_name(n, &root),
+                    n.project_name(&root),
                     n.version.as_deref().unwrap_or_default()
                 ))
             } else if !real.is_empty() && n.name != n.package_name() {

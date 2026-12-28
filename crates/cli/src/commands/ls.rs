@@ -197,7 +197,16 @@ pub(super) fn listing_option(
     let name = key.strip_prefix("no-").unwrap_or(key);
     if !matches!(
         name,
-        "all" | "long" | "parseable" | "link" | "package-lock-only" | "unicode"
+        "all"
+            | "long"
+            | "parseable"
+            | "link"
+            | "package-lock-only"
+            | "unicode"
+            | "package-lock"
+            | "ignore-scripts"
+            | "fund"
+            | "audit"
     ) {
         return Ok(false);
     }
@@ -212,45 +221,13 @@ fn parse_depth(value: &str) -> Result<f64, String> {
         .ok_or_else(|| "EUSAGE: invalid depth".into())
 }
 
-// A project without a name still has an installation identity. It is not
-// an enumerable manifest field in npm query or the short JSON listing.
-pub(super) fn project_name(root: &Node, cwd: &std::path::Path) -> String {
-    if root.name.is_empty() {
-        modpkg_arborist::node::detached::folder_name(cwd).unwrap_or_default()
-    } else {
-        root.name.clone()
-    }
-}
-
-pub(super) fn inspection_manifest(
-    node: &Node,
-    cwd: &std::path::Path,
-    lock_only: bool,
-) -> Result<Value, String> {
-    // loadActual reads normalized manifests. loadVirtual uses the lock
-    // record for registry nodes, then Node.syncNormalize in both cases.
-    // This display pass must not scan bin directories or mutate the tree.
-    let mut package = modpkg_package_json::PackageJson::create(cwd);
-    package.content = node.package.clone();
-    // loadVirtual.#loadNode supplies nameFromFolder before the synchronous
-    // normalizer derives _id, even when the root manifest is empty.
-    if lock_only && node.location.is_empty() && node.package_name().is_empty() {
-        package.content["name"] = json!(project_name(node, cwd));
-    }
-    if !lock_only || node.location.is_empty() {
-        package.normalize_steps(&["_attributes", "bin"], None)?;
-    }
-    package.sync_normalize()?;
-    Ok(package.content)
-}
-
 fn details(
     output: &mut Value,
     node: &Node,
     cwd: &std::path::Path,
     lock_only: bool,
 ) -> Result<(), String> {
-    let Value::Object(mut fields) = inspection_manifest(node, cwd, lock_only)? else {
+    let Value::Object(mut fields) = node.inspection_manifest(cwd, lock_only)? else {
         return Err("EINVALIDPACKAGEDATA: invalid package metadata".into());
     };
     let mut deps = match fields.shift_remove("dependencies") {
@@ -266,7 +243,7 @@ fn details(
     // npm writes the install name before assigning packageInfo. The
     // manifest can replace its value without changing the key position.
     output["name"] = if node.location.is_empty() {
-        json!(project_name(node, cwd))
+        json!(node.project_name(cwd))
     } else {
         json!(node.name)
     };
@@ -404,7 +381,7 @@ pub fn ls(
     };
     let root = tree.root().ok_or("ENOENT: missing root")?;
     let broken = root.errors.iter().any(|e| e.code == "EJSONPARSE");
-    let root_name = project_name(root, &cwd);
+    let root_name = root.project_name(&cwd);
     let display_name = global || root.package.as_object().is_some_and(|pkg| !pkg.is_empty());
     let workspace_paths: HashSet<_> = root
         .edges_out

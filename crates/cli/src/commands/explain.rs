@@ -10,7 +10,8 @@ fn matches_spec(node: &Node, spec: &str) -> bool {
     // The remaining selector must parse as a version or range.
     npa(spec, Path::new(".")).is_ok_and(|s| {
         matches!(s.kind, Kind::Version | Kind::Range)
-            && s.name.as_deref() == Some(node.package_name())
+            && s.name.is_some()
+            && s.name.as_deref() == node.declared_name()
             && node.dep_valid(&s.raw_spec)
     })
 }
@@ -95,9 +96,6 @@ pub fn explain(
             args.push(arg.as_str());
         }
     }
-    if args.is_empty() {
-        return Err("EUSAGE: explain <package-spec> ...".into());
-    }
     let local = selection
         .workspace_prefix
         .clone()
@@ -110,6 +108,9 @@ pub fn explain(
     exit.silent = config.get("loglevel") == Some("silent");
     selection.warn_inspection_config(&config);
     let scope = selection.inspection_scope(input, &config)?;
+    if args.is_empty() {
+        return Err(super::help::usage_error("explain", ""));
+    }
     let global = config.get("global") == Some("true") || config.get("location") == Some("global");
     // npm explain passes npm.prefix directly to Arborist, even on Unix
     // where query instead resolves the parent of npm.dir.
@@ -156,7 +157,7 @@ pub fn explain(
                 continue;
             }
             let matched = if by_name {
-                node.package_name() == arg
+                node.declared_name() == Some(arg)
             } else if let Some(loc) = &loc {
                 location == loc.as_str()
             } else {

@@ -56,9 +56,9 @@ fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<
     Some(())
 }
 
-// Keep the constant-time inventory bound for large mismatches. One extra
-// location can be a hoisted production leaf. Confirm its shape in memory
-// before scanning node_modules. prepare checks every direct request.
+// Direct-only inventories keep the constant-time count check. If there
+// are extra entries, reject unsupported shapes in memory before scanning
+// node_modules. The full plan still verifies every payload and edge.
 fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
     let nodes = tree.inventory.iter().len();
     let requests: usize = ["dependencies", "devDependencies"]
@@ -66,14 +66,17 @@ fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
         .filter_map(|field| root[field].as_object())
         .map(|requests| requests.len())
         .sum();
-    if nodes < 3 || nodes - 2 > requests {
+    if nodes < 3 || requests == 0 {
         return false;
     }
     nodes - 1 <= requests
-        || tree
-            .inventory
-            .iter()
-            .any(|(_, node)| hoisted_leaf(tree, node))
+        || tree.inventory.iter().all(|(loc, node)| {
+            loc.is_empty()
+                || (node.location.strip_prefix("node_modules/") == Some(node.name.as_str())
+                    && (root["dependencies"][&node.name].is_string()
+                        || root["devDependencies"][&node.name].is_string()
+                        || hoisted_leaf(tree, node)))
+        })
 }
 
 fn top_level(name: &str) -> bool {
@@ -995,6 +998,25 @@ mod tests {
             }
             fs::remove_file(modules.join(LOCK)).unwrap();
             fs::remove_dir(modules).unwrap();
+        }
+    }
+
+    #[test]
+    fn multiple_hoisted_leaves_require_direct_production_parents() {
+        for (section, fits) in [("dependencies", true), ("devDependencies", false)] {
+            let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+                "lockfileVersion":3, "packages":{
+                    "":{"name":"fixture",(section):{"parent":"1"}},
+                    "node_modules/parent":{"version":"1.0.0","dependencies":{"leaf":"1","@s/other":"1"}},
+                    "node_modules/leaf":{"version":"1.0.0"},
+                    "node_modules/@s/other":{"version":"1.0.0"}
+                }
+            })).unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            assert_eq!(
+                fits_direct_requests(&tree, &tree.root().unwrap().package),
+                fits
+            );
         }
     }
 

@@ -189,9 +189,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if cmd == "config" {
             return commands::config::config(tail);
         }
-        if matches!(cmd.as_str(), "get" | "set") {
-            return commands::config::config(&args);
-        }
         if cmd == "prune" {
             return commands::prune::prune(tail, exit.json);
         }
@@ -215,6 +212,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
                     }
                 })?;
             }
+        }
+        if matches!(cmd.as_str(), "get" | "set") {
+            return commands::config::config(&args);
         }
         if cmd == "completion" {
             return commands::completion::completion(tail);

@@ -105,6 +105,26 @@ fn expand_bin_directory() {
 }
 
 #[test]
+fn prepare_clamps_bin_directory_to_the_package_root() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("project");
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::write(root.join("bin/echo"), "inside").unwrap();
+    std::fs::write(parent.path().join("outside"), "outside").unwrap();
+    for raw in ["../", "..", "./", "/"] {
+        let input = json!({"directories":{"bin":raw}});
+        std::fs::write(root.join("package.json"), input.to_string()).unwrap();
+        let pkg =
+            PackageJson::prepare_with_steps(&root, &root, Some(&["binDir"]), |_, _| {}).unwrap();
+        assert_eq!(
+            pkg.content["bin"],
+            json!({"bin":"/bin","echo":"/bin/echo","package.json":"/package.json"}),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
 fn dedupe_optional_and_set_id() {
     assert_eq!(
         normalize(json!({"dependencies":{"a":"1"},"optionalDependencies":{"a":"2"}})),

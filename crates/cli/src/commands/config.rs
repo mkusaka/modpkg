@@ -73,6 +73,15 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
     parse(args, true, &mut Vec::new())
 }
 
+// npm accepts both numeric and string literals for lockfile-version.
+// CLI operands are strings and diagnostics list each version just once.
+fn config_choices(key: &str) -> Option<&'static [&'static str]> {
+    match key {
+        "lockfile-version" => Some(&["null", "1", "2", "3"]),
+        _ => modpkg_config::typed_field::npm_choices(key),
+    }
+}
+
 // A no- prefix selects boolean parsing even when the definition itself
 // is not boolean. nopt then validates that result against the original type.
 fn negated_scalar(
@@ -81,9 +90,9 @@ fn negated_scalar(
     inline: Option<&str>,
     iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
 ) -> Result<Option<String>, String> {
-    use modpkg_cli::npx::{npm_choices, npm_number, npm_string, nullable_number, nullable_string};
+    use modpkg_cli::npx::{npm_number, npm_string, nullable_number, nullable_string};
 
-    let choices = npm_choices(key).unwrap_or_default();
+    let choices = config_choices(key).unwrap_or_default();
     let nullable = nullable_number(key) || nullable_string(key) || choices.contains(&"null");
     if !(nullable || npm_number(key) || npm_string(key)) || is_private(key, "") {
         return Ok(None);
@@ -174,7 +183,7 @@ fn read_flag_ordered(
             .push_str(value);
         return Ok(true);
     }
-    if let Some(choices) = modpkg_cli::npx::npm_choices(flag)
+    if let Some(choices) = config_choices(flag)
         && let Some(raw) = inline.or_else(|| iter.peek().map(|s| s.as_str()))
     {
         let value = if raw == "false" && choices.contains(&"null") {
@@ -234,7 +243,6 @@ fn read_flag_ordered(
             "https-proxy" | "proxy" | "registry" | "init-author-url" | "init.author.url" => {
                 url::Url::parse(value).map_or_else(|_| value.to_owned(), String::from)
             }
-            "lockfile-version" if value == "false" => "null".into(),
             _ => value.to_owned(),
         };
         cli.insert(flag.into(), normalized);
@@ -398,6 +406,7 @@ fn parse_with_loader(
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
     let mut workspace = false;
+    let mut ordinary_arguments = Vec::new();
     // Preserve nopt's boolean operands separately from the literal strings
     // "true" and "false" until we render option diagnostics.
     let mut choice_booleans = BTreeMap::new();
@@ -469,7 +478,7 @@ fn parse_with_loader(
                     .map_or((option, None), |(k, v)| (k, Some(v)));
                 let (key, negated) = modpkg_cli::npx::npm_negation(flag);
                 let list = matches!(key, "omit" | "include");
-                let choices = modpkg_cli::npx::npm_choices(key);
+                let choices = config_choices(key);
                 if !list {
                     choice_booleans.remove(&(key, 0));
                 }
@@ -609,6 +618,31 @@ fn parse_with_loader(
                 unknown.push(key);
                 continue;
             }
+            // npm config get skips BaseCommand's unknown-option check.
+            // Without '=', only a literal boolean belongs to this option.
+            _ if action == Some("get")
+                && let Some(name) = crate::utils::cmd_list::unknown_option(a)
+                && !is_private(name, value.unwrap_or_default())
+                && !name.chars().any(char::is_control) =>
+            {
+                let resolved = if let Some(raw) = value.filter(|_| name == key) {
+                    raw.to_owned()
+                } else {
+                    if value.is_none()
+                        && let Some(next) = iter.peek().copied().map(String::as_str)
+                        && !matches!(next, "" | "true" | "false")
+                        && !next.starts_with('-')
+                        && !is_private(next, next)
+                        && !ordinary_arguments.contains(&next)
+                    {
+                        ordinary_arguments.push(next);
+                    }
+                    let (_, negated) = modpkg_cli::npx::npm_negation(key);
+                    (boolean_operand(value, &mut iter)? != negated).to_string()
+                };
+                cli.insert(name.to_owned(), resolved);
+                continue;
+            }
             _ => return Err("EUSAGE: unsupported option".into()),
         };
         cli.insert(key.to_owned(), value.to_owned());
@@ -661,6 +695,10 @@ fn parse_with_loader(
         crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     } else {
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            for arg in ordinary_arguments {
+                let arg = modpkg_cli::error_message::terminal(arg);
+                eprintln!("mod warn \"{arg}\" is being parsed as a normal command line argument.");
+            }
             for (key, display, requirement) in invalid {
                 eprintln!("mod warn invalid config {key}={display} set in command line options");
                 eprintln!("mod warn invalid config Must be {requirement}");
@@ -1171,7 +1209,7 @@ fn invalid_requirement(key: &str, value: &str) -> Option<String> {
             || (key == "include" && value == "prod")))
             .then(|| dependency_requirement(key).to_owned());
     }
-    if let Some(choices) = modpkg_config::typed_field::npm_choices(key) {
+    if let Some(choices) = config_choices(key) {
         if choices.contains(&value) {
             return None;
         }
@@ -1195,9 +1233,10 @@ fn invalid_requirement(key: &str, value: &str) -> Option<String> {
 }
 
 fn invalid_display(key: &str, value: &str) -> String {
-    // Display short plain words or comma-joined public dependency types.
+    // Display public version numbers, short plain words or dependency types.
     if value.len() <= 24
-        && (value.bytes().all(|b| b.is_ascii_alphabetic())
+        && ((key == "lockfile-version" && value.parse::<f64>().is_ok())
+            || value.bytes().all(|b| b.is_ascii_alphabetic())
             || (matches!(key, "include" | "omit")
                 && value
                     .split(',')

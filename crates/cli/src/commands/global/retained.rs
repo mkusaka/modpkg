@@ -11,6 +11,10 @@ use std::{
 
 #[derive(Default)]
 struct Nested {
+    // The registry can offer a newer owner with identical requests.
+    // Validate its archive against the selected version before moving
+    // any missing children into the older installed directory.
+    staged_owner: Option<String>,
     installed: BTreeMap<String, String>,
     staged: BTreeMap<String, String>,
     staged_dependencies: BTreeMap<String, Value>,
@@ -83,7 +87,7 @@ impl Leaf {
         if let Some(children) = &self.nested
             && !children.installed.is_empty()
         {
-            return self.matches_nested(path, name, &children.installed, None);
+            return self.matches_nested(path, name, &self.version, &children.installed, None);
         }
         Ok(
             leaf_manifest(path, name, &self.version)?.is_some_and(|pkg| {
@@ -97,10 +101,11 @@ impl Leaf {
         &self,
         path: &Path,
         name: &str,
+        version: &str,
         children: &BTreeMap<String, String>,
         dependencies: Option<&BTreeMap<String, Value>>,
     ) -> Result<bool, String> {
-        let pkg = super::plain_manifest(path, name, &self.version)?;
+        let pkg = super::plain_manifest(path, name, version)?;
         let modules = path.join("node_modules");
         if !ordinary_manifest(&pkg)
             || pkg["dependencies"] != self.dependencies
@@ -659,50 +664,82 @@ fn stable_requests(
     })
 }
 
-// A version conflict can put a single dependency below a retained
-// sibling. Require the same physical resolution in both graphs and
-// a terminal child so moving the directory cannot hide a new subtree.
-fn nested_request(actual: &Tree, ideal: &Tree, old: &Node, new: &Node) -> Option<Nested> {
+// Conflicting versions can place several children below one retained
+// sibling. Require the same physical resolutions in both graphs and only
+// terminal children so moving the directory cannot hide a new subtree.
+fn nested_request(
+    prefix: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    old: &Node,
+    new: &Node,
+) -> Option<Nested> {
     let deps = old.package["dependencies"].as_object()?;
-    if deps.len() != 1
-        || old.edges_out.len() != 1
-        || new.edges_out.len() != 1
-        || old.version != new.version
+    let nested_path = |path: &str| {
+        path.strip_prefix(&old.location)
+            .is_some_and(|tail| tail.starts_with("/node_modules/"))
+    };
+    if deps.is_empty()
+        || old.edges_out.len() != deps.len()
+        || new.edges_out.len() != deps.len()
+        // Avoid path allocation for owners with only hoisted requests.
+        || !old.edges_out.values().any(|edge| edge.to.as_deref().is_some_and(nested_path))
         || old.package["dependencies"] != new.package["dependencies"]
     {
         return None;
     }
-    let (key, spec) = deps.iter().next()?;
-    if key.contains('/') {
-        return None;
-    }
-    super::super::link::check(key).ok()?;
-    let location = format!("{}/node_modules/{key}", old.location);
-    for (tree, owner) in [(actual, old), (ideal, new)] {
-        let edge = owner.edges_out.get(key)?;
-        let child = tree.inventory.get(&location)?;
-        if edge.to.as_deref() != Some(location.as_str())
-            || spec.as_str() != Some(edge.spec.as_str())
-            || child.target.is_some()
-            || !child.errors.is_empty()
-            || child.edges_in.len() != 1
-            || !child.edges_out.is_empty()
-            || !child.package["bin"].is_null()
-            || !child.package["bundleDependencies"].is_null()
-            || !child.package["bundledDependencies"].is_null()
-            || !registry_requests(tree, child)
-        {
+    let mut nested = Nested::default();
+    let mut seen = BTreeSet::new();
+    for (key, spec) in deps {
+        if key.contains('/') || (deps.len() > 1 && !seen.insert(key.to_ascii_lowercase())) {
             return None;
         }
+        super::super::link::check(key).ok()?;
+        let path = old.edges_out.get(key)?.to.as_deref()?;
+        if !nested_path(path) {
+            // Only an existing sibling at the same shared location can
+            // stay outside the retained directory. Missing or redirected
+            // requests require a different placement plan.
+            if path.strip_prefix(prefix) != Some(key.as_str()) {
+                return None;
+            }
+            for (tree, owner) in [(actual, old), (ideal, new)] {
+                let sibling = tree.inventory.get(path)?;
+                if !registry_request(tree, sibling, &owner.location, key)
+                    || spec.as_str() != Some(owner.edges_out.get(key)?.spec.as_str())
+                {
+                    return None;
+                }
+            }
+            continue;
+        }
+        let location = format!("{}/node_modules/{key}", old.location);
+        for (tree, owner) in [(actual, old), (ideal, new)] {
+            let edge = owner.edges_out.get(key)?;
+            let child = tree.inventory.get(&location)?;
+            if edge.to.as_deref() != Some(location.as_str())
+                || spec.as_str() != Some(edge.spec.as_str())
+                || child.target.is_some()
+                || !child.errors.is_empty()
+                || child.edges_in.len() != 1
+                || !child.edges_out.is_empty()
+                || !child.package["bin"].is_null()
+                || !child.package["bundleDependencies"].is_null()
+                || !child.package["bundledDependencies"].is_null()
+                || !registry_requests(tree, child)
+            {
+                return None;
+            }
+        }
+        let installed = actual.inventory.get(&location)?;
+        if !ideal.satisfied_by(new.edges_out.get(key)?, installed) {
+            return None;
+        }
+        nested
+            .installed
+            .insert(key.clone(), installed.version.clone()?);
     }
-    let installed = actual.inventory.get(&location)?;
-    if !ideal.satisfied_by(new.edges_out.get(key)?, installed) {
-        return None;
-    }
-    Some(Nested {
-        installed: BTreeMap::from([(key.clone(), installed.version.clone()?)]),
-        ..Nested::default()
-    })
+    Some(nested)
 }
 
 // The preserved physical child can be older than the staged copy.
@@ -828,7 +865,6 @@ pub(super) fn plan_conflict(
     let mut seen = BTreeSet::new();
     let mut count = 0;
     let mut invalid = 0;
-    let mut retained_version = false;
     let mut pending = BTreeSet::new();
     for entry in fs::read_dir(&modules).ok()? {
         let entry = entry.ok()?;
@@ -889,7 +925,6 @@ pub(super) fn plan_conflict(
                     return None;
                 }
             }
-            retained_version = true;
         }
         if old.target.is_some()
             || !old.errors.is_empty()
@@ -899,7 +934,10 @@ pub(super) fn plan_conflict(
         {
             return None;
         }
-        let children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
+        let mut children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
+        if old.version != next.version && children.needs_transfer() {
+            children.staged_owner = Some(next.version.clone()?);
+        }
         count += children.missing().count();
         for key in children.staged_dependencies.keys() {
             pending.insert(Owner(format!("{name}/node_modules/{key}")));
@@ -949,8 +987,9 @@ pub(super) fn plan_conflict(
         }
         missing += 1;
     }
-    if (invalid == 0 && (count == 0 || retained_version))
-        || (invalid != 0 && count != 0)
+    // Direct replacements keep their incoming placements. A separate
+    // nested conflict may therefore be repaired in the same parent move.
+    if (invalid == 0 && count == 0)
         || leaves.len() + direct != root.edges_out.len()
         || invalid + count + missing != repairs.len()
     {
@@ -994,19 +1033,19 @@ pub(super) fn plan(
             dependencies: old.package["dependencies"].clone(),
             hoisted,
             action: Action::Keep,
-            nested: nested_request(actual, ideal, old, new),
+            nested: nested_request(prefix, actual, ideal, old, new),
         };
         // A satisfying owner may predate the latest offer. Only fill
-        // missing hoists when its requests, placements and incoming
+        // missing packages when its requests, placements and incoming
         // owners are unchanged and every ideal edge accepts the old copy.
         if old.target.is_some()
             || !old.errors.is_empty()
             || (hoisted && (!registry_requests(actual, old) || !registry_requests(ideal, new)))
+            || (!old.edges_out.is_empty()
+                && old.version != new.version
+                && (!same_incoming(old, new) || !staged_package(ideal, new)))
             || (leaf.nested.is_none()
-                && ((!old.edges_out.is_empty()
-                    && old.version != new.version
-                    && (!same_incoming(old, new) || !staged_package(ideal, new)))
-                    || !stable_requests(prefix, actual, ideal, old, new, &mut checked)))
+                && !stable_requests(prefix, actual, ideal, old, new, &mut checked))
             || !new.package["bin"].is_null()
             || new.edges_in.is_empty()
             || !new.edges_in.iter().all(|(from, name)| {
@@ -1175,6 +1214,7 @@ fn publish_with(
             if !leaf.matches_nested(
                 &staged.join(key),
                 key,
+                children.staged_owner.as_deref().unwrap_or(&leaf.version),
                 &children.staged,
                 Some(&children.staged_dependencies),
             )? {
@@ -1469,7 +1509,16 @@ mod tests {
     }
 
     #[test]
+    fn changed_staged_owner_version_aborts_before_moving_nested_children() {
+        reject_changed_nested_manifest(Some("1.1.0"), "1");
+    }
+
+    #[test]
     fn changed_staged_grandchild_request_aborts_before_moving_the_owner() {
+        reject_changed_nested_manifest(None, "2");
+    }
+
+    fn reject_changed_nested_manifest(staged_owner: Option<&str>, alpha: &str) {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path();
         let target = base.join("installed");
@@ -1482,7 +1531,7 @@ mod tests {
         }
         let child = source.join("node_modules/keep/node_modules/util");
         fs::create_dir_all(&child).unwrap();
-        let pkg = json!({"name":"util","version":"1.0.0","dependencies":{"alpha":"2"}});
+        let pkg = json!({"name":"util","version":"1.0.0","dependencies":{"alpha":alpha}});
         fs::write(child.join("package.json"), pkg.to_string()).unwrap();
         let leaves = Leaves::from([(
             "keep".into(),
@@ -1492,6 +1541,7 @@ mod tests {
                 hoisted: true,
                 action: Action::Keep,
                 nested: Some(Nested {
+                    staged_owner: staged_owner.map(str::to_owned),
                     staged: BTreeMap::from([("util".into(), "1.0.0".into())]),
                     staged_dependencies: BTreeMap::from([("util".into(), json!({"alpha":"1"}))]),
                     ..Nested::default()

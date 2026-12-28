@@ -160,15 +160,15 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
-        empty_maps=False, shared=False, hoisted=False):
+        empty_maps=False, shared=False, hoisted=False, leaves=1):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
     shared_edges = {}
     if shared:
-        # All but one direct production package share the same retained leaf.
-        names = [f"stable-{i:04}" for i in range(max(3, args.count))]
-        shared_edges = {parent: {names[-1]: "^1.0.0"} for parent in names[:-1]}
+        # Direct production parents request every shared leaf.
+        names = [f"stable-{i:04}" for i in range(max(2 + leaves, args.count))]
+        shared_edges = {parent: dict.fromkeys(names[-leaves:], "^1.0.0") for parent in names[:-leaves]}
     if nested and not last_child:
         names[-1] = "@fixture/" + names[-1]
     development = ["only-development", "other-development"] if nested else ["only-development"]
@@ -179,7 +179,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
                     devDependencies=dict.fromkeys(development, "~1.0.0" if nested else spec))
     if hoisted:
-        del manifest["dependencies"][names[-1]]
+        for leaf in names[-leaves:]:
+            del manifest["dependencies"][leaf]
     binary = str(args.binary.resolve())
     tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [binary], "mod-serial": [binary]}
     targets = {name: name for name in [*names, *development]}
@@ -243,9 +244,10 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
         invoke("npm", "install")
         if shared:
             locked = json.loads((npm / "package-lock.json").read_text())["packages"]
-            if hoisted and (names[-1] in locked[""]["dependencies"]
-                            or f"node_modules/{names[-1]}" not in locked):
-                raise RuntimeError("npm did not hoist the transitive leaf")
+            if hoisted:
+                for leaf in names[-leaves:]:
+                    if leaf in locked[""]["dependencies"] or f"node_modules/{leaf}" not in locked:
+                        raise RuntimeError(f"npm did not hoist {leaf}")
             for parent, deps in shared_edges.items():
                 if locked[f"node_modules/{parent}"].get("dependencies") != deps:
                     raise RuntimeError(f"Missing shared production edge on {parent}")
@@ -500,6 +502,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 phase = "alias-" + phase
             if shared:
                 phase = ("hoisted-" if hoisted else "shared-") + phase
+                if leaves > 1:
+                    phase = f"{leaves}-leaves-{phase}"
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
                                   connections=server.connections - connections, median=median, samples=samples)))
 
@@ -524,3 +528,4 @@ if __name__ == "__main__":
     run(args, aliases=True)
     run(args, shared=True)
     run(args, shared=True, hoisted=True)
+    run(args, shared=True, hoisted=True, leaves=2)

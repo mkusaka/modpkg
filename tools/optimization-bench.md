@@ -1141,6 +1141,22 @@ its device, inode, modification timestamp or size changed. Linux block
 output counts come from `getrusage(RUSAGE_CHILDREN)` for one client at a
 time. These counters include writes outside node_modules.
 
+The two-leaf fixture has two direct production parents, each requesting
+both hoisted leaves, plus one development dependency. The admission check
+now examines surplus locations in memory. Each retained package must
+still pass archive verification and the dependency edge checks. A changed
+mode forces the restaging control to replace all production files.
+
+A Linux debug run with npm 12.2.3, `--count 4 --bytes 4096 --runs 3`
+recorded these medians. The runner was also compiling other targets, so
+the timings are descriptive only. All trials matched both lockfiles and
+the npm snapshot. None made a new registry connection.
+
+| Operation | mod ms | Restage ms | Files replaced by npm / mod / restage | Bytes replaced by restage |
+| --- | ---: | ---: | ---: | ---: |
+| Omit dev | 92.61 | 104.09 | 0 / 0 / 8 | 16,692 |
+| Restore dev | 84.77 | 167.40 | 0 / 0 / 8 | 16,692 |
+
 [Before partial publication](https://github.com/mkusaka/modpkg/actions/runs/52258639165/job/161606799961),
 the native CLI rewrote all 48 production files (1,573,896 bytes) when
 omitting or restoring one development package. Median block outputs on

@@ -42,6 +42,7 @@ fn load_with_scratch(
     target: Option<&str>,
     scratch: &mut ManifestScratch,
 ) -> Result<Node, Error> {
+    use crate::node::ManifestName;
     use std::io::Read;
 
     let ManifestScratch { path, data } = scratch;
@@ -67,10 +68,15 @@ fn load_with_scratch(
     match manifest.and_then(|pkg| {
         // An install slot can supply a missing dependency name. Preserve
         // the absence of a project name separately from an explicit "".
-        let anonymous_root = location.is_empty() && pkg.get("name").is_none();
+        let name = match pkg.get("name") {
+            None => ManifestName::Absent,
+            Some(Value::Null) => ManifestName::Null,
+            Some(_) => ManifestName::Declared,
+        };
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
         let mut node = Node::with_target(location, pkg, target.map(str::to_owned))?;
-        if anonymous_root {
+        node.manifest_name = name;
+        if location.is_empty() && name == ManifestName::Absent {
             node.package.as_object_mut().unwrap().shift_remove("name");
         }
         node.unnamed_local = unnamed;
@@ -85,6 +91,7 @@ fn load_with_scratch(
             if location.is_empty() {
                 node.package.as_object_mut().unwrap().shift_remove("name");
             }
+            node.manifest_name = ManifestName::Absent;
             node.errors.push(error);
             Ok(node)
         }
@@ -905,6 +912,12 @@ mod manifest_reads {
             .is_none());
         let dep = load_fs_node("node_modules/@org/lib", root, None).unwrap();
         assert_eq!(dep.package["name"], "@org/lib");
+        assert_eq!(dep.declared_name(), None);
+        assert!(dep
+            .inspection_manifest(root, false)
+            .unwrap()
+            .get("name")
+            .is_none());
         let link = load_fs_node("node_modules/lib", root, Some("packages/lib")).unwrap();
         assert!(link.unnamed_local);
         assert_eq!(link.name, "lib");

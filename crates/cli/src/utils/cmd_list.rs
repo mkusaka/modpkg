@@ -570,6 +570,7 @@ pub fn checks_cli_options(command: &str) -> bool {
     matches!(
         command,
         "ls" | "ll"
+            | "get"
             | "query"
             | "explain"
             | "pkg"
@@ -585,7 +586,7 @@ pub fn checks_cli_options(command: &str) -> bool {
     )
 }
 
-fn unknown_option(arg: &str) -> Option<&str> {
+pub(crate) fn unknown_option(arg: &str) -> Option<&str> {
     let key = arg.strip_prefix("--")?.split('=').next()?;
     let key = key.trim_start_matches("no-");
     if key.is_empty()

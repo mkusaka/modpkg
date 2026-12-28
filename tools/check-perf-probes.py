@@ -34,13 +34,18 @@ def incremental(rows, runs, count):
     expected = {(cli, phase) for cli in ("npm", "mod", "mod-serial")
                 for phase in ("unchanged", "version", *edits)}
     expected.update((cli, prefix + phase) for cli in ("npm", "mod", "mod-restage")
-                    for prefix in ("alias-", "shared-", "hoisted-") for phase in edits)
+                    for prefix in ("alias-", "shared-", "hoisted-", "2-leaves-hoisted-") for phase in edits)
     for row in rows:
         case = row["cli"], row["phase"]
         if case not in expected:
             raise ValueError(f"Duplicate or unexpected incremental result: {case}")
         expected.remove(case)
-        files = 2 * (max(count, 3) if row["phase"].startswith(("shared-", "hoisted-")) else count)
+        minimum = 1
+        if row["phase"].startswith("2-leaves-hoisted-"):
+            minimum = 4
+        elif row["phase"].startswith(("shared-", "hoisted-")):
+            minimum = 3
+        files = 2 * max(count, minimum)
         if row["runs"] != runs or len(row["samples"]) != runs:
             raise ValueError(f"Incomplete trials: {case}")
         if row["connections"] != 0 or row["retained_files"] != files:

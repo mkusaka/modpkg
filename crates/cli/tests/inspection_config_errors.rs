@@ -725,6 +725,7 @@ fn explain_and_query_parse_listing_flags_without_changing_their_output() {
         &["explain", "--depth", "0", "--json", "demo"][..],
         &["why", "-l", "-p", "-a", "demo", "--json"][..],
         &["why", "--link", "--no-unicode", "demo", "--json"][..],
+        &["why", "--json", "--no-package-lock", "demo"][..],
     ] {
         assert_eq!(checked(root, args, 0), expected, "{args:?}");
     }
@@ -738,7 +739,147 @@ fn explain_and_query_parse_listing_flags_without_changing_their_output() {
         &["query", "--package", "example", "#demo"][..],
         &["query", "--package=demo", "#demo"][..],
         &["query", "--omit", "dev", "#demo"][..],
+        &["query", "--no-package-lock", "#demo"][..],
+        &[
+            "query",
+            "--no-fund",
+            "--no-audit",
+            "--ignore-scripts",
+            "#demo",
+        ][..],
     ] {
         assert_eq!(checked(root, args, 0), expected, "{args:?}");
     }
+    assert_eq!(
+        checked(root, &["ls", "--json", "--package-lock=false"], 0),
+        checked(root, &["ls", "--json"], 0),
+    );
+    assert!(!root.join("package-lock.json").exists());
+}
+
+#[test]
+fn an_absent_query_selector_still_applies_result_expectations() {
+    let dir = workspace();
+    for (args, expected) in [
+        (&["query"][..], 0),
+        (&["query", "--no-json"][..], 0),
+        (&["query", "--expect-result-count=0"][..], 0),
+        (&["query", "--expect-results"][..], 1),
+    ] {
+        assert_eq!(checked(dir.path(), args, expected), b"[]\n");
+    }
+}
+
+fn usage_summary(cwd: &Path, args: &[&str], command: &str) -> String {
+    let bytes = run(Command::new(env!("CARGO_BIN_EXE_mod")), cwd, args, 1, true);
+    let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(actual["error"]["code"], "EUSAGE");
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let expected = String::from_utf8(run(npm, cwd, args, 1, true))
+            .unwrap()
+            .replace(&format!("npm {command}"), &format!("mod {command}"))
+            .replace(
+                &format!("npm help {command}"),
+                &format!("mod help {command}"),
+            )
+            .replace("`npm ", "`mod ");
+        assert_eq!(bytes, expected.as_bytes(), "{args:?}");
+    }
+    actual["error"]["summary"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn empty_explain_and_why_use_the_command_reference_and_project_json() {
+    let dir = workspace();
+    for args in [&["explain"][..], &["why", "--json"][..]] {
+        let summary = usage_summary(dir.path(), args, "explain");
+        assert!(summary.contains("Usage:\nmod explain <package-spec>"));
+        assert!(summary.contains("alias: why"));
+    }
+}
+
+#[test]
+fn query_without_a_required_lock_includes_the_full_command_reference() {
+    let dir = workspace();
+    for args in [
+        &["query", ":root", "--package-lock-only"][..],
+        &["query", "*", "--package-lock-only", "--workspace=lib"][..],
+    ] {
+        let summary = usage_summary(dir.path(), args, "query");
+        assert!(
+            summary
+                .starts_with("A package-lock.json file is required in package-lock-only mode\n\n")
+        );
+        assert!(summary.contains("Usage:\nmod query <selector>"));
+        assert!(!dir.path().join("package-lock.json").exists());
+    }
+}
+
+#[test]
+fn explain_distinguishes_an_install_slot_from_the_declared_package_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let module = root.join("node_modules/demo");
+    fs::create_dir_all(&module).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"*"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let path = module.join("package.json");
+    for package in [
+        json!({"version":"1.0.0","bin":"./cli.js"}),
+        json!({"name":null,"version":"1.0.0"}),
+    ] {
+        let manifest = package.to_string();
+        fs::write(&path, &manifest).unwrap();
+        for spec in ["demo", "demo@1"] {
+            let summary = format!("No dependencies found matching {spec}");
+            compare(root, &["why", "--json", spec], Some(&summary));
+        }
+        let explanation: serde_json::Value = serde_json::from_slice(&checked(
+            root,
+            &["explain", "--json", "node_modules/demo"],
+            0,
+        ))
+        .unwrap();
+        assert_eq!(explanation[0]["name"], "demo");
+        assert_eq!(explanation[0]["errors"], json!([{}]));
+        let observed = &explanation[0]["package"];
+        assert_eq!(observed.get("name"), package.get("name"));
+        assert!(observed.get("bin").is_none());
+        assert!(observed.get("_id").is_none());
+
+        let listing: serde_json::Value =
+            serde_json::from_slice(&checked(root, &["ll", "--json"], 0)).unwrap();
+        assert_eq!(listing["dependencies"]["demo"]["version"], "1.0.0");
+        let result: serde_json::Value =
+            serde_json::from_slice(&checked(root, &["query", "#demo"], 0)).unwrap();
+        assert_eq!(result[0]["pkgid"], "demo@1.0.0");
+        assert_eq!(result[0].get("name"), package.get("name"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), manifest);
+    }
+}
+
+#[test]
+fn incomplete_explanation_uses_normalized_manifest_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let module = root.join("node_modules/demo");
+    fs::create_dir_all(&module).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"*"}});
+    let demo = json!({
+        "name":"demo", "funding":"https://example.invalid/fund", "bin":"./cli.js",
+        "scripts":{"test":"echo test","bad":1}, "_where":"literal"
+    });
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(module.join("package.json"), demo.to_string()).unwrap();
+    let rows: serde_json::Value =
+        serde_json::from_slice(&checked(root, &["why", "demo", "--json"], 0)).unwrap();
+    assert_eq!(
+        rows[0]["package"],
+        json!({
+            "name":"demo","funding":{"url":"https://example.invalid/fund"},
+            "bin":{"demo":"cli.js"},"scripts":{"test":"echo test"}
+        })
+    );
 }

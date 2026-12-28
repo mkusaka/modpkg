@@ -8,6 +8,45 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
+impl Node {
+    // A project without a name still has an installation identity. It is not
+    // an enumerable manifest field in npm query or the short JSON listing.
+    pub fn project_name(&self, cwd: &Path) -> String {
+        if self.name.is_empty() {
+            super::detached::folder_name(cwd).unwrap_or_default()
+        } else {
+            self.name.clone()
+        }
+    }
+
+    pub fn inspection_manifest(&self, cwd: &Path, lock_only: bool) -> Result<Value, String> {
+        // loadActual reads normalized manifests. loadVirtual uses the lock
+        // record for registry nodes, then Node.syncNormalize in both cases.
+        // This display pass must not scan bin directories or mutate the tree.
+        let mut package = modpkg_package_json::PackageJson::create(cwd);
+        package.content = self.package.clone();
+        match self.manifest_name {
+            super::ManifestName::Declared => {}
+            super::ManifestName::Absent => {
+                if let Some(map) = package.content.as_object_mut() {
+                    map.shift_remove("name");
+                }
+            }
+            super::ManifestName::Null => package.content["name"] = Value::Null,
+        }
+        // loadVirtual.#loadNode supplies nameFromFolder before the synchronous
+        // normalizer derives _id, even when the root manifest is empty.
+        if lock_only && self.location.is_empty() && self.package_name().is_empty() {
+            package.content["name"] = json!(self.project_name(cwd));
+        }
+        if !lock_only || self.location.is_empty() {
+            package.normalize_steps(&["_attributes", "bin"], None)?;
+        }
+        package.sync_normalize()?;
+        Ok(package.content)
+    }
+}
+
 struct Reference {
     explanation: Rc<Value>,
     installing: Value,
@@ -117,11 +156,11 @@ impl<'a> Explainer<'a> {
             result["version"] = json!(version);
         }
         let invalid = node.package_name().is_empty() || node.version().is_empty();
-        if !details && invalid && node.errors.is_empty() {
+        if !details && (invalid || node.declared_name().is_none()) && node.errors.is_empty() {
             // Node._explain creates an ordinary Error for an incomplete
             // manifest. Its message is not enumerable in JSON.stringify.
             result["errors"] = json!([{}]);
-            result["package"] = node.package.clone();
+            result["package"] = node.inspection_manifest(self.base, false)?;
         }
         if details {
             if !node.errors.is_empty() || invalid {

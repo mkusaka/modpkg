@@ -229,8 +229,7 @@ impl Config {
                     [v] if v == "true" || v == "false" => json!(v == "true"),
                     [v] if v == "null" => Value::Null,
                     [v] if prototype.is_some_and(Value::is_number)
-                        || crate::typed_field::npm_number(key)
-                        || key == "lockfile-version" =>
+                        || crate::typed_field::npm_number(key) =>
                     {
                         crate::typed_field::number(v).map_or_else(|| json!(v), Value::Number)
                     }

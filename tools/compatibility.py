@@ -2634,6 +2634,33 @@ def config_warning_order(root):
     assert logs[0].replace("npm warn config ", "mod warn config ") == logs[1], logs
 
 
+def config_unknown_reads(root):
+    """Only the config command itself skips unknown flag validation."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for args in (
+        ["config", "get", "tag", "--unknown-cli-demo=nonpublic-value"],
+        ["config", "get", "unknown-cli-demo", "--unknown-cli-demo=public"],
+        ["config", "get", "unknown-cli-demo", "--unknown-cli-demo"],
+        ["config", "get", "unknown-cli-demo", "--no-unknown-cli-demo"],
+        ["config", "get", "tag", "--unknown-cli-demo", "false"],
+        ["config", "get", "tag", "--unknown-cli-demo", "demo-2"],
+        ["config", "get", "tag", "--unknown-cli-demo", "--", "tag"],
+        ["get", "tag", "--unknown-cli-demo=nonpublic-value", "--silent", "--json"],
+        ["--unknown-cli-demo", "get", "tag", "--silent", "--json"],
+    ):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True,
+                                 text=True, timeout=15)
+            assert "nonpublic-value" not in out.stdout + out.stderr
+            assert out.returncode == (0 if args[0] == "config" else 1), (args, out)
+            results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ")))
+        assert results[0] == results[1], (args, results)
+
+
 def config_workspace_sources(root):
     """Workspace dispatch includes loaded settings, after global config selection."""
     project = root / "project"
@@ -2663,6 +2690,28 @@ def config_workspace_sources(root):
         assert results[0] == results[1], (setting, options, results)
 
 
+def config_lockfile_version(root):
+    """Preserve npm's textual version until the install settings are flattened."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    (root / ".npmrc").write_text("lockfile-version=2\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for flags, expected in (
+        ([], "2"),
+        (["--lockfile-version=4", "--silent"], "2"),
+        (["--lockfile-version=3"], "3"),
+        (["--no-lockfile-version"], None),
+        (["--no-lockfile-version", "1"], "1"),
+    ):
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", "list", "--json", *flags], cwd=root,
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stderr, (flags, out.stderr)
+            actual = json.loads(out.stdout)["lockfile-version"]
+            assert actual == expected, (flags, expected, actual)
+
+
 def config_invalid_reads(root):
     """nopt validates only the final scalar and inherits on failure."""
     root.mkdir(parents=True)
@@ -2672,6 +2721,7 @@ def config_invalid_reads(root):
     for key, bad, expected, reason in (
         ("fetch-retries", "many", "2", "numeric value"),
         ("depth", "many", "null", "one of: null, numeric value"),
+        ("lockfile-version", "4", "null", "one of: null, 1, 2, 3"),
         ("install-strategy", "other", "hoisted", "one of: hoisted, nested, shallow, linked"),
     ):
         flag = f"--{key}={bad}"
@@ -2690,6 +2740,7 @@ def config_invalid_reads(root):
         ("install-strategy", "hoisted", "hoisted, nested, shallow, linked"),
         ("audit-level", "null", "null, info, low, moderate, high, critical, none"),
         ("location", "user", "global, user, project"),
+        ("lockfile-version", "null", "null, 1, 2, 3"),
     ):
         for label, command in (("npm", oracle), ("mod", [binary])):
             args = [*command, "config", "get", key, f"--{key}"]
@@ -2982,7 +3033,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     import traceback
     failed = []
     for check in (config_switches, config_path_bases, config_json_types,
-                  config_load_options, config_invalid_reads, config_workspace_sources,
+                  config_lockfile_version, config_load_options, config_invalid_reads, config_workspace_sources, config_unknown_reads,
                   config_warning_order, config_set_choices,
                   config_array_types, config_derived_fields, config_editor_args, config_write_order,
                   config_public_defaults, config_short_listing, config_long_listing,

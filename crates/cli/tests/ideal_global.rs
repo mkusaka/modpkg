@@ -1718,27 +1718,90 @@ fn current_global_parent_refreshes_missing_conflict_and_keeps_older_nested_versi
 }
 
 #[test]
+fn current_global_parent_restores_a_direct_conflict_beside_an_older_nested_owner() {
+    nested_conflict_update(Conflict::OlderOwner);
+}
+
+#[test]
 fn current_global_parent_refreshes_only_the_missing_conflicting_child() {
     nested_conflict_update(Conflict::MissingNested);
+}
+
+#[test]
+fn current_global_parent_restores_a_missing_child_below_an_older_owner() {
+    nested_conflict_update(Conflict::MissingBelowOlder);
+}
+
+#[test]
+fn current_global_parent_repairs_a_direct_leaf_and_fills_a_separate_nested_conflict() {
+    nested_conflict_update(Conflict::MissingAndInvalid);
+}
+
+#[test]
+fn current_global_parent_preserves_two_older_nested_leaves_on_direct_repair() {
+    nested_conflict_update(Conflict::TwoNested);
+}
+
+#[test]
+fn current_global_parent_preserves_a_nested_leaf_alongside_a_shared_request() {
+    nested_conflict_update(Conflict::SharedAndNested);
 }
 
 enum Conflict {
     MissingDirect,
     OlderNested,
+    OlderOwner,
     MissingNested,
+    MissingBelowOlder,
+    MissingAndInvalid,
+    TwoNested,
+    SharedAndNested,
 }
 
 fn nested_conflict_update(case: Conflict) {
-    let missing_child = matches!(case, Conflict::MissingNested);
+    let paired = matches!(case, Conflict::TwoNested | Conflict::SharedAndNested);
+    let shared = matches!(case, Conflict::SharedAndNested);
+    let invalid = matches!(case, Conflict::MissingAndInvalid);
+    let missing_child =
+        matches!(case, Conflict::MissingNested | Conflict::MissingBelowOlder) || invalid;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
-    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2","keep":"1"}});
-    let keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"1"}});
+    let mut outer =
+        json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2","keep":"1"}});
+    let mut keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"1"}});
     let util = json!({"name":"util","version":"1.0.0"});
     let direct = json!({"name":"util","version":"2.0.0"});
+    if invalid {
+        outer["dependencies"]["tool"] = json!("1");
+    }
+    if paired {
+        outer["dependencies"]["other"] = json!("2");
+        keep["dependencies"]["other"] = if shared { json!("2") } else { json!("1") };
+    }
     let mut registry = json!([outer, keep, util, direct]);
-    if matches!(case, Conflict::OlderNested) {
+    if paired {
+        registry.as_array_mut().unwrap().extend([
+            json!({"name":"other","version":"1.1.0"}),
+            json!({"name":"other","version":"2.0.0"}),
+        ]);
+    }
+    if invalid {
+        registry
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"tool","version":"1.0.0"}));
+    }
+    if matches!(case, Conflict::OlderOwner | Conflict::MissingBelowOlder) {
+        registry[1]["version"] = json!("1.1.0");
+    }
+    if matches!(
+        case,
+        Conflict::OlderNested
+            | Conflict::OlderOwner
+            | Conflict::TwoNested
+            | Conflict::SharedAndNested
+    ) {
         registry
             .as_array_mut()
             .unwrap()
@@ -1747,6 +1810,21 @@ fn nested_conflict_update(case: Conflict) {
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
         let retained = parent.join("node_modules").join("keep");
+        if invalid {
+            let tool = parent.join("node_modules").join("tool");
+            write_package(&tool, &json!({"name":"tool","version":"2.0.0"}));
+            fs::write(tool.join("local"), "tool").unwrap();
+        }
+        if paired {
+            for (root, version) in [(&parent, "2.0.0"), (&retained, "1.0.0")] {
+                if shared && version == "1.0.0" {
+                    continue;
+                }
+                let other = root.join("node_modules").join("other");
+                write_package(&other, &json!({"name":"other","version":version}));
+                fs::write(other.join("local"), version).unwrap();
+            }
+        }
         let installed = if missing_child {
             (parent.join("node_modules/util"), &direct)
         } else {
@@ -1764,7 +1842,24 @@ fn nested_conflict_update(case: Conflict) {
         let parent = modules(root).join("outer");
         let retained = parent.join("node_modules").join("keep");
         let child = retained.join("node_modules/util");
-        let mut reports = Vec::new();
+        let entry = json!({"name":"outer","version":"1.0.0","path":parent});
+        let mut changes = vec![json!({"from":entry,"to":entry})];
+        if invalid {
+            let tool = parent.join("node_modules/tool");
+            changes.push(json!({
+                "from":{"name":"tool","version":"2.0.0","path":tool},
+                "to":{"name":"tool","version":"1.0.0","path":tool}
+            }));
+        }
+        let added = if missing_child {
+            json!({"name":"util","version":"1.0.0","path":child})
+        } else {
+            json!({"name":"util","version":"2.0.0","path":parent.join("node_modules/util")})
+        };
+        let expected = json!({
+            "added":1, "add":[added], "removed":0, "remove":[],
+            "changed":changes.len(), "change":changes, "funding":0, "audited":0
+        });
         for preview in [true, false] {
             let mut args = vec!["update", "outer", "--json", "--long"];
             if preview {
@@ -1773,19 +1868,31 @@ fn nested_conflict_update(case: Conflict) {
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(report["added"], 1, "{report}");
-            assert_eq!(report["add"][0]["name"], "util");
-            assert_eq!(report["changed"], 1, "{report}");
-            assert_eq!(report["removed"], 0, "{report}");
-            assert_eq!(report["change"][0]["to"]["name"], "outer");
-            reports.push(report);
+            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
             if preview {
                 compare_prefix(&prefix, &untouched.join("prefix"));
             }
         }
         assert!(!parent.join("local").exists());
+        if paired {
+            for (root, expected) in [(&parent, "2.0.0"), (&retained, "1.0.0")] {
+                let other = root.join("node_modules/other");
+                if shared && expected == "1.0.0" {
+                    assert!(!other.exists());
+                    continue;
+                }
+                assert_eq!(version(&other), expected);
+                assert_eq!(fs::read_to_string(other.join("local")).unwrap(), expected);
+            }
+        }
+        if invalid {
+            let tool = parent.join("node_modules/tool");
+            assert_eq!(version(&tool), "1.0.0");
+            assert!(!tool.join("local").exists());
+        }
         assert_eq!(version(&parent.join("node_modules/util")), "2.0.0");
         assert_eq!(version(&child), "1.0.0");
+        assert_eq!(version(&retained), "1.0.0");
         assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), "keep");
         let shared = parent.join("node_modules/util");
         let (preserved, added) = if missing_child {
@@ -1795,13 +1902,12 @@ fn nested_conflict_update(case: Conflict) {
         };
         assert_eq!(fs::read_to_string(preserved.join("local")).unwrap(), "util");
         assert!(!added.join("local").exists());
-        reports
     };
-    let actual = exercise(None);
+    exercise(None);
     if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let saved = root.join("mod-prefix");
         fs::rename(&prefix, &saved).unwrap();
-        assert_eq!(actual, exercise(Some(Path::new(&script))));
+        exercise(Some(Path::new(&script)));
         compare_prefix(&saved, &prefix);
     }
 }

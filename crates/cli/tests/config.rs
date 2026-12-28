@@ -1307,6 +1307,7 @@ fn invalid_read_options_use_lower_layers_and_validate_only_the_final_value() {
     fs::write(root.join(".npmrc"), "fetch-retries=8\n").unwrap();
     for (key, bad, expected, reason) in [
         ("fetch-retries", "many", "8", "numeric value"),
+        ("lockfile-version", "4", "null", "one of: null, 1, 2, 3"),
         ("depth", "many", "null", "one of: null, numeric value"),
         (
             "install-strategy",
@@ -1343,6 +1344,28 @@ fn invalid_read_options_use_lower_layers_and_validate_only_the_final_value() {
     let out = invoke(root, &["get", "fetch-retries", bad, good]);
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     assert_eq!(out.stdout, b"5\n");
+}
+
+#[test]
+fn lockfile_version_preserves_string_choices_before_install_flattening() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+    for (args, expected) in [
+        (vec![], serde_json::json!("2")),
+        (
+            vec!["--lockfile-version=4", "--silent"],
+            serde_json::json!("2"),
+        ),
+        (vec!["--lockfile-version=3"], serde_json::json!("3")),
+        (vec!["--no-lockfile-version"], Value::Null),
+        (vec!["--no-lockfile-version", "1"], serde_json::json!("1")),
+    ] {
+        let mut flags = vec!["list", "--json"];
+        flags.extend(args);
+        let output: Value = serde_json::from_str(&ok(root, &flags)).unwrap();
+        assert_eq!(output.get("lockfile-version"), Some(&expected), "{flags:?}");
+    }
 }
 
 #[test]
@@ -1482,4 +1505,34 @@ fn nonfinite_numeric_settings_use_js_get_and_list_formats() {
         assert!(listing.lines().any(|line| line == format!("{key} = null")));
         assert_eq!(json.get(key), Some(&Value::Null));
     }
+}
+
+#[test]
+fn config_get_binds_unknown_flags_without_consuming_unrelated_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (arg, expected) in [
+        ("--example-option", "true\n"),
+        ("--no-example-option", "false\n"),
+        ("--example-option=public", "public\n"),
+    ] {
+        assert_eq!(ok(root, &["get", "example-option", arg]), expected);
+    }
+    let out = invoke(root, &["get", "tag", "--example-option", "demo-2"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"tag=latest\ndemo-2=undefined\n");
+    assert_eq!(
+        out.stderr,
+        b"mod warn \"demo-2\" is being parsed as a normal command line argument.\n"
+    );
+    for args in [
+        ["get", "example-token", "--example-token=nonpublic-value"],
+        ["set", "tag=changed", "--example-option=nonpublic-value"],
+    ] {
+        let out = invoke(root, &args);
+        assert!(!out.status.success());
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("nonpublic-value"));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("nonpublic-value"));
+    }
+    assert!(!root.join(".npmrc").exists());
 }

@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The Linux stable run before [dbe8625](https://github.com/mkusaka/modpkg/commit/dbe862567f93002411aab1b66f7de9f8dfa167cc66e696475abc3cac88dff254)
+passed all 666 selected CLI and Arborist cases with the pinned oracle.
+The [workspace lifecycle comparison](https://github.com/mkusaka/modpkg/actions/runs/52373941352),
+[workspace flags](https://github.com/mkusaka/modpkg/actions/runs/52373941346) and
+[upstream tree replay](https://github.com/mkusaka/modpkg/actions/runs/52373941528)
+passed on that commit. The full installation comparison was cancelled.
+
+The focused Nextest rerun of strict script rejection passed with the
+separate error code and per-line label. A concurrent main change separated
+preparation from rebuild validation for explicit parent segments in
+directories.bin. All 21 normalization and change-report cases passed
+locally with that change and a preparation fixture that excludes an
+outside file. Rebuild still rejects these parent segments.
+
 A Linux stable Nextest run of 611 CLI and Arborist tests passed with
 the pinned npm oracle, including the original E403 notifier argument
 and both invalid-leaf repair orders. These were focused tests on the
@@ -1549,6 +1563,15 @@ worker limit (1, 2, 4, 16 and 32). The 32-worker request is capped at
 - [Reproduction commands](.github/workflows/release-bench.yml)
 
 ### PERF-008 hoisted production leaves
+
+Multiple top-level leaves may now be retained when all their incoming
+edges belong to verified direct production packages. The Linux debug
+[two-leaf probe](tools/optimization-bench.md#incremental-dependency-edits-perf-008)
+matched npm on both lockfiles and retained all eight files across six
+timed edits. Restaging rewrote 16,692 bytes per edit. A separate run
+passed the complete 36-row report check with four packages, 4,096-byte
+assets and one trial. The partial publication unit suite passed 34 tests.
+Nested placements and lifecycle builds still require full staging.
 
 The incremental probe also removes the shared leaf from the project's
 direct dependencies. npm must place it at the top level for three direct
