@@ -491,7 +491,7 @@ def offline_argv(root, command, registry):
     shim.symlink_to("../run/probe.cjs")
     env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_registry=registry, npm_config_update_notifier="false")
-    child = ["-glp", "--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
+    child = ["--unknown-cli-demo=child", "-glp", "--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
     outputs = []
     for args in (["--workspace", "exec", "run", "--silent", "check", "--"],
                  ["-sw", "exec", "rum", "check", "--"],
@@ -507,6 +507,50 @@ def offline_argv(root, command, registry):
         assert actual == child, (args, actual)
         outputs.append(actual)
     return outputs
+
+
+def unknown_cli_options(root, oracle, binary):
+    """Compare unknown flag routing without contacting a public registry."""
+    root.mkdir()
+    cases = [
+        ["pkg", "get", "name"], ["rum", "missing"], ["x", "--call", "node --version"],
+        ["ci", "--dry-run"], ["add", "--dry-run"], ["home", "--browser=false"],
+        ["fund"], ["prefix"], ["root"], ["search", "demo"], ["view", "demo"],
+        ["cache", "ls", "demo"],
+    ]
+    failures = []
+    for i, case in enumerate(cases):
+        flag = "--unknown-cli-demo=private-value"
+        args = ["--silent", "--json", *([flag, *case] if i % 2 else [*case, flag])]
+        outputs = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            home = root / label / str(i)
+            home.mkdir(parents=True)
+            (home / "package.json").write_text(json.dumps({
+                "name": "demo", "version": "1.0.0", "homepage": "https://example.test/"
+            }))
+            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                       npm_config_offline="true", npm_config_registry="http://127.0.0.1:9/",
+                       npm_config_update_notifier="false", npm_config_cache=str(home / "cache"),
+                       npm_config_browser="false", npm_config_ignore_scripts="true",
+                       npm_config_audit="false", npm_config_fund="false")
+            result = subprocess.run(command + args, cwd=home, env=env, timeout=15,
+                                    text=True, capture_output=True)
+            try:
+                out = json.loads(result.stdout)
+            except json.JSONDecodeError:
+                out = result.stdout
+            outputs.append((result.returncode, out, result.stderr))
+        if outputs[0] != outputs[1]:
+            failures.append((args, *outputs))
+    assert not failures, failures
+
+
+if sys.argv[3:] == ["--options-only"]:
+    with tempfile.TemporaryDirectory() as directory:
+        unknown_cli_options(Path(directory) / "cli-options", oracle, binary)
+    print("Unknown option matrix matched npm")
+    sys.exit(0)
 
 
 def command_help(root, oracle, binary):
@@ -1685,4 +1729,5 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     global_run("update")
     assert json.loads(installed.read_text())["version"] == "2.0.0"
     srv.shutdown()
+    unknown_cli_options(Path(d) / "cli-options", oracle, binary)
     print("pkg get, clean install, offline replay, lock mismatch and workspace edits passed")

@@ -1,0 +1,41 @@
+name: Command and audit parity
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/command-parity.yml'
+      - 'tools/compatibility.py'
+      - 'tools/identity-mtls.py'
+      - 'crates/cli/src/main.rs'
+      - 'crates/cli/src/utils/cmd_list.rs'
+      - 'crates/cli/src/commands/profile/**'
+      - 'crates/cli/src/commands/login/**'
+      - 'crates/arborist/src/vuln.rs'
+      - 'crates/arborist/tests/vuln.rs'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install the pinned npm reference
+        run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Run Arborist vulnerability snapshots
+        run: cargo test --locked -p modpkg-arborist --test vuln
+      - name: Test terminal prompts against the loopback registry
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli --test login_terminal
+      - name: Compare option handling with npm
+        if: ${{ !cancelled() }}
+        run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

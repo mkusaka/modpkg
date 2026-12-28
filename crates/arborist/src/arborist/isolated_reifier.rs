@@ -226,6 +226,12 @@ impl Tree {
         let mut virtual_only = HashSet::new();
         let flags =
             (omit.dev || omit.optional || omit.peer).then(|| self.calc_dep_flags(Flags::default()));
+        let excluded = |to: &str| {
+            flags
+                .as_ref()
+                .and_then(|all| all.get(to))
+                .is_some_and(|flag| flag.should_omit(omit))
+        };
         for (loc, node) in self.inventory.iter() {
             if node.is_top()
                 && !loc.is_empty()
@@ -302,13 +308,9 @@ impl Tree {
                 let Some(link) = self.inventory.get(to) else {
                     return Ok(());
                 };
-                let omitted = inert.contains(to);
-                if omitted
-                    && (owner
-                        || link.is_top()
-                        || link.target.is_some()
-                        || !flags.as_ref().is_some_and(|f| f[to].should_omit(omit)))
-                {
+                let omit_node = excluded(to);
+                let omitted = inert.contains(to) || omit_node;
+                if omitted && (owner || link.is_top() || link.target.is_some() || !omit_node) {
                     return Ok(());
                 }
                 let target = link.target.as_deref().unwrap_or(to);
@@ -370,7 +372,7 @@ impl Tree {
                     // An optional and a peer edge can both be omitted while
                     // their shared provider is neither optional nor a peer.
                     // Keep its store package without creating either link.
-                    if inert.contains(to) || bundled.contains(&edge.name) {
+                    if inert.contains(to) || excluded(to) || bundled.contains(&edge.name) {
                         continue;
                     }
                     if let Some(dep) = self.inventory.get(to).filter(|dep| {

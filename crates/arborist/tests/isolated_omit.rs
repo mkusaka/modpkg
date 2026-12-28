@@ -31,6 +31,9 @@ fn omitted_transitive_peer_keeps_the_parent_identity_without_installing_its_subt
     let inert = tree.inert(options).unwrap();
     assert_eq!(inert.len(), 2);
     let plan = tree.isolated_tree(omit, &inert).unwrap();
+    let preview = tree.isolated_tree(omit, &Default::default()).unwrap();
+    assert_eq!(preview.packages, plan.packages);
+    assert_eq!(preview.links, plan.links);
     let parent = "node_modules/parent";
     assert_eq!(plan.links[parent], all.links[parent]);
     assert_eq!(plan.packages.len(), 1);
@@ -60,5 +63,20 @@ fn mixed_optional_and_peer_provider_stays_in_store_without_either_owner_link() {
     let plan = tree.isolated_tree(omit, &inert).unwrap();
     assert_eq!(plan.packages.len(), 1);
     assert_eq!(plan.packages[0], "node_modules/shared");
+    assert!(plan.links.is_empty());
+}
+
+#[test]
+fn omitted_owner_edges_do_not_retain_an_exclusively_dev_package() {
+    let tree = tree(json!({
+        "":{"devDependencies":{"dev-only":"1.0.0"}},
+        "node_modules/dev-only":{"version":"1.0.0"}
+    }));
+    let omit = Flags {
+        dev: true,
+        ..Default::default()
+    };
+    let plan = tree.isolated_tree(omit, &Default::default()).unwrap();
+    assert!(plan.packages.is_empty());
     assert!(plan.links.is_empty());
 }

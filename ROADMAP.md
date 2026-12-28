@@ -905,7 +905,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,620 of 4,730, leaving 110 unmapped.
+The reviewed literal count is 4,624 of 4,730, leaving 106 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -931,8 +931,10 @@ The unresolved user auth variable case exercises an in-memory repair
 preview. It cannot send or persist a placeholder. Ordinary repair still
 rejects migration when an environment variable is missing.
 The peer omission port checks installed locations against the saved lock
-and checks timer pairing and 31 completion names. Legacy login tests use
-injected callbacks and temporary user config. Legacy login and profile password changes now use terminal prompts with echo
+and checks timer pairing and 31 completion names. [Linux at 8d5192ff](https://github.com/mkusaka/modpkg/actions/runs/52245075593/job/161563149210)
+passed 4,337 Nextest cases, including four legacy login flows over loopback
+TLS with a pseudo-terminal, and 63 pinned reference tests. The same job
+reported separate archive exit and workspace command differences. Legacy login and profile password changes now use terminal prompts with echo
 disabled. The profile tests inject prompt and registry callbacks and check
 confirmation retries, cancellation, request fields and output redaction.
 Live account changes are not part of the test suite.

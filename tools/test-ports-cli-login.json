@@ -1,4 +1,8 @@
 [
+  ["cli", "test/lib/commands/login.js", 45, "basic login", "tests/login_terminal.rs::basic"],
+  ["cli", "test/lib/commands/login.js", 69, "scoped login default registry", "tests/login_terminal.rs::scoped_default"],
+  ["cli", "test/lib/commands/login.js", 91, "scoped login scoped registry", "tests/login_terminal.rs::scoped_custom"],
+  ["cli", "test/lib/commands/login.js", 156, "fallback", "tests/login_terminal.rs::web_not_supported"],
   ["cli", "test/lib/commands/login.js", 39, "usage", "src/commands/login.rs::usage"],
   ["cli", "test/lib/commands/login.js", 120, "basic login", "src/commands/login.rs::web"],
   ["cli", "test/lib/commands/login.js", 145, "server error", "src/commands/login.rs::unavailable"]
