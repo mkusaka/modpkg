@@ -85,15 +85,19 @@ pub struct RegistryCache<'a> {
 // Publish the cache lock under the same lease as the installed modules.
 // An untrusted cache entry must never redirect this write through a link.
 fn save_lock(dir: &Path, tree: &modpkg_arborist::Tree, manifest: &Value) -> io::Result<()> {
-    let path = dir.join("package-lock.json");
+    let mut lock = tree.lockfile_v3().map_err(io::Error::other)?;
+    lock["packages"][""] = json!({"dependencies": manifest["dependencies"]});
+    write_lock(dir, "package-lock.json", &lock)
+}
+
+pub(super) fn write_lock(dir: &Path, name: &str, lock: &Value) -> io::Result<()> {
+    let path = dir.join(name);
     let original = match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => fs::read(&path)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         _ => return Err(io::Error::other("Expected ordinary cache lockfile")),
     };
-    let mut lock = tree.lockfile_v3().map_err(io::Error::other)?;
-    lock["packages"][""] = json!({"dependencies": manifest["dependencies"]});
-    let text = modpkg_arborist::Shrinkwrap::render(&lock, &original).map_err(io::Error::other)?;
+    let text = modpkg_arborist::Shrinkwrap::render(lock, &original).map_err(io::Error::other)?;
     if text.as_bytes() != original {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(text.as_bytes())?;

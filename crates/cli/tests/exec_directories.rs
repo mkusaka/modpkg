@@ -131,3 +131,57 @@ fn package_sets_are_order_independent_and_policy_is_rechecked() {
     assert!(!wrong.status.success());
     assert!(wrong.stdout.is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn executable_directory_bins_use_relative_links_and_cache_locks() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    local(root, "source", "@test/tool", "say", "one.js", "first");
+    let script = root.join("source/one.js");
+    let content = "#!/usr/bin/env node\nconsole.log('first', process.argv[2])\n";
+    fs::write(&script, content).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    check(root, &["--", "file:./source", "hello"], "first hello");
+    let dir = entry(root);
+    let modules = dir.join("node_modules");
+    let link = modules.join("@test/tool");
+    let shim = modules.join(".bin/say");
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        Path::new("../../../../../source")
+    );
+    assert_eq!(
+        fs::read_link(&shim).unwrap(),
+        Path::new("../@test/tool/one.js")
+    );
+    fn lock(path: PathBuf) -> Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+    let public = lock(dir.join("package-lock.json"));
+    let hidden = lock(modules.join(".package-lock.json"));
+    assert_eq!(
+        public["packages"][""]["dependencies"]["@test/tool"],
+        "file:../../../source"
+    );
+    assert!(hidden["packages"].get("").is_none());
+    for table in [&public["packages"], &hidden["packages"]] {
+        assert_eq!(table["../../../source"]["name"], "@test/tool");
+        assert_eq!(
+            table["node_modules/@test/tool"]["resolved"],
+            "../../../source"
+        );
+        assert_eq!(table["node_modules/@test/tool"]["link"], true);
+    }
+    fs::remove_file(&shim).unwrap();
+    fs::write(&shim, "exit 93\n").unwrap();
+    check(
+        root,
+        &["--package=./source", "--call", "say again"],
+        "first again",
+    );
+    assert_eq!(shim.canonicalize().unwrap(), script.canonicalize().unwrap());
+    assert_eq!(fs::read_to_string(script).unwrap(), content);
+}

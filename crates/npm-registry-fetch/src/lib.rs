@@ -4,6 +4,7 @@ mod client_identity;
 mod deflate;
 mod force_auth;
 pub use force_auth::{ForceAuth, get_with_force_auth};
+pub mod oidc;
 mod options;
 mod otp;
 pub use options::{GetOptions, get_with_options};

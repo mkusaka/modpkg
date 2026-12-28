@@ -38,33 +38,6 @@ on:
 permissions:
   contents: read
 jobs:
-  resolve-tuf:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Resolve the optional TUF client against the current lock
-        run: |
-          cat >> crates/cli/Cargo.toml <<'TOML'
-
-          [features]
-          sigstore-tuf = ["dep:tough", "dep:tokio"]
-
-          [dependencies.tough]
-          version = "=0.24.1"
-          features = ["http"]
-          optional = true
-
-          [dependencies.tokio]
-          version = "1"
-          features = ["rt", "time", "net"]
-          optional = true
-          TOML
-          cargo metadata --format-version 1 --features modpkg-cli/sigstore-tuf --no-default-features > /dev/null
-          git diff --stat Cargo.lock
-          sed 's/^/LOCK:/' Cargo.lock
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -88,6 +61,9 @@ jobs:
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-config 'oidc::'
+      - name: Check registry and issuer destination boundaries
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-npm-registry-fetch 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile key_source commands::publish::exchange_tests

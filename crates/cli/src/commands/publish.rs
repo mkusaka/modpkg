@@ -286,6 +286,23 @@ fn execute_with_source(
         opts.node_version = super::run_script::engines::node_runtime().map(str::to_owned);
         opts.npm_version = Some(super::script_env::NPM_VERSION.into());
     }
+    // Only a direct, explicit npm registry upload may use the built-in CI
+    // source. Injected sources own their own destination and transport.
+    let ci = if source.is_none() && opts.registry_scope.is_none()
+        && upload.is_some_and(|(url, cfg)| {
+            url.trim_end_matches('/') == modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/')
+                && !cfg.offline() && !cfg.interpolated("registry")
+                && cfg.get("cafile").is_none()
+        }) && paths.iter().all(|path| path.is_dir())
+    {
+        modpkg_config::oidc::ci::Ci::detect(
+            |key| std::env::var(key).ok(),
+            modpkg_npm_registry_fetch::oidc::Npm::new(config.get("loglevel")),
+        )
+    } else {
+        None
+    };
+    let source = source.or_else(|| ci.as_ref().map(|value| value as &dyn PublishSource));
     // An identity belongs to one HTTPS publication. Never exchange during
     // previews, for archives, or for the separate scoped-credential mode.
     let source = source.filter(|_| {

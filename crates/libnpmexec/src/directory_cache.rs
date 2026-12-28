@@ -1,6 +1,11 @@
 //! Directory specs are live links. Never copy the source, install its
 //! dependencies, run its hooks or trust cached scripts as executable input.
-use crate::{cache::cache_key, local::Directory, with_lock};
+use crate::{
+    cache::{cache_key, write_lock},
+    local::Directory,
+    with_lock,
+};
+use modpkg_arborist::{Flags, Node, Shrinkwrap};
 use modpkg_npm_package_arg::{npa, relative};
 use serde_json::json;
 use std::{fs, io, path::Path, sync::atomic::Ordering};
@@ -20,7 +25,10 @@ fn ensure_link(path: &Path, source: &Path) -> io::Result<()> {
         Ok(_) => Err(io::Error::other("Unexpected npm exec directory link")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             #[cfg(unix)]
-            std::os::unix::fs::symlink(source, path)?;
+            {
+                let parent = path.parent().ok_or_else(invalid)?.canonicalize()?;
+                std::os::unix::fs::symlink(relative(&parent, source), path)?;
+            }
             #[cfg(windows)]
             std::os::windows::fs::symlink_dir(source, path)?;
             Ok(())
@@ -41,6 +49,33 @@ fn same_requests(old: &serde_json::Value, packages: &[String]) -> io::Result<boo
     Ok(previous == current)
 }
 
+// Keep --call's wrappers private. For executable Unix sources, the
+// persistent .bin entry is npm's relative link. Never chmod a live source.
+#[cfg(unix)]
+fn cache_links(locals: &[Directory], dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let mut seen = std::collections::HashSet::new();
+    for local in locals {
+        let name = local.pkg["name"].as_str().ok_or_else(invalid)?;
+        for (bin, file) in modpkg_bin_links::bins(&local.pkg) {
+            if !local.root.join(&file).is_file() || !seen.insert(bin.clone()) {
+                continue;
+            }
+            let source = local
+                .command(&bin)
+                .map_err(io::Error::other)?
+                .ok_or_else(invalid)?;
+            if source.metadata()?.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+            let shim = dir.join(bin);
+            fs::remove_file(&shim)?;
+            symlink(Path::new("..").join(name).join(file), shim)?;
+        }
+    }
+    Ok(())
+}
+
 fn same_shims(expected: &Path, bins: &Path) -> io::Result<bool> {
     if fs::read_dir(expected)?.count() != fs::read_dir(bins)?.count() {
         return Ok(false);
@@ -51,6 +86,13 @@ fn same_shims(expected: &Path, bins: &Path) -> io::Result<bool> {
         let Ok(metadata) = file.symlink_metadata() else {
             return Ok(false);
         };
+        #[cfg(unix)]
+        if entry.file_type()?.is_symlink() {
+            if !metadata.is_symlink() || fs::read_link(&file)? != fs::read_link(entry.path())? {
+                return Ok(false);
+            }
+            continue;
+        }
         if !metadata.is_file() || metadata.len() != entry.metadata()?.len() {
             return Ok(false);
         }
@@ -98,7 +140,8 @@ pub(super) fn prepare(
     with_lock(&install.join("concurrency.lock"), |lost| {
         let manifest = install.join("package.json");
         let base = install.canonicalize()?;
-        for (name, source) in &links {
+        let mut entries = json!({});
+        for ((name, source), local) in links.iter().zip(locals) {
             let relative_path = relative(&base, source);
             let value = relative_path.to_str().ok_or_else(invalid)?;
             let value = if cfg!(windows) {
@@ -107,9 +150,12 @@ pub(super) fn prepare(
                 value.to_owned()
             };
             dependencies[*name] = json!(format!("file:{value}"));
+            let node = Node::new(&value, local.pkg.clone()).map_err(io::Error::other)?;
+            entries[&value] =
+                Shrinkwrap::meta_from_node(&node, Flags::default()).map_err(io::Error::other)?;
+            entries[format!("node_modules/{name}")] = json!({"resolved":value,"link":true});
         }
         let pkg = json!({
-            "private": true,
             "dependencies": dependencies,
             "_npx": {"packages": packages}
         });
@@ -139,13 +185,15 @@ pub(super) fn prepare(
         let bins = modules.join(".bin");
         directory(&bins)?;
         let generated;
-        let expected = if let Some(path) = wrappers {
+        let expected = if let Some(path) = wrappers.filter(|_| !cfg!(unix)) {
             path
         } else {
             generated = tempfile::tempdir()?;
             for local in locals {
                 local.expose(generated.path()).map_err(io::Error::other)?;
             }
+            #[cfg(unix)]
+            cache_links(locals, generated.path())?;
             generated.path()
         };
         if !same_shims(expected, &bins)? {
@@ -155,7 +203,13 @@ pub(super) fn prepare(
             fs::create_dir(&next)?;
             for entry in fs::read_dir(expected)? {
                 let entry = entry?;
-                fs::copy(entry.path(), next.join(entry.file_name()))?;
+                let target = next.join(entry.file_name());
+                #[cfg(unix)]
+                if entry.file_type()?.is_symlink() {
+                    std::os::unix::fs::symlink(fs::read_link(entry.path())?, target)?;
+                    continue;
+                }
+                fs::copy(entry.path(), target)?;
             }
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));
@@ -175,9 +229,23 @@ pub(super) fn prepare(
         }
         if !current {
             let mut temp = tempfile::NamedTempFile::new_in(&install)?;
-            serde_json::to_writer(&mut temp, &pkg)?;
+            serde_json::to_writer_pretty(&mut temp, &pkg)?;
+            std::io::Write::write_all(&mut temp, b"\n")?;
             temp.persist(&manifest)?;
         }
+        let hash = install
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(invalid)?;
+        let mut lock = json!({
+            "name": hash,
+            "lockfileVersion": 3,
+            "requires": true,
+            "packages": entries,
+        });
+        write_lock(&modules, ".package-lock.json", &lock)?;
+        lock["packages"][""] = json!({"dependencies": dependencies});
+        write_lock(&install, "package-lock.json", &lock)?;
         Ok(())
     })
 }

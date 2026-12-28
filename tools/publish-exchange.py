@@ -21,7 +21,7 @@ class Registry(BaseHTTPRequestHandler):
         valid = bool(expected)
         if valid:
             method, name, token = expected.pop(0)
-            valid = self.command == method and self.path == "/team/" + name.replace("/", "%2f")
+            valid = self.command == method and self.path == self.server.base + name.replace("/", "%2f")
             valid &= self.headers.get_all("Authorization") == ["Bearer " + token]
             if self.command == "PUT":
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -40,10 +40,15 @@ class Registry(BaseHTTPRequestHandler):
 def exercise(binary, test, case, root, server):
     project = root / "project"
     project.mkdir()
-    prefix = f"//127.0.0.1:{server.server_port}/team/"
+    server.base = "/" if test.startswith("provider::") else "/team/"
+    prefix = f"//127.0.0.1:{server.server_port}{server.base}"
     settings = f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=3000\n"
-    if case != "missing":
+    if case != "missing" and not case.startswith("custom-"):
         settings += f"{prefix}:_authToken=existing-fallback\n"
+    if case == "custom-scope":
+        settings += f"@npmcli:registry=https:{prefix}\n"
+    if case == "custom-config":
+        settings += f"registry=https:{prefix}\n"
     user = root / "user.npmrc"
     user.write_text(settings)
 
@@ -62,8 +67,12 @@ def exercise(binary, test, case, root, server):
         if case == "fallback":
             operations.append(("workspace-b", "existing-fallback"))
     else:
-        package(project, "@npmcli/test-package")
-        operations.append(("@npmcli/test-package", "fixture-exchange"))
+        manifest = {}
+        if case == "custom-manifest":
+            manifest["publishConfig"] = {"registry": "https:" + prefix}
+        package(project, "@npmcli/test-package", **manifest)
+        token = "existing-fallback" if case.startswith("fallback-") else "fixture-exchange"
+        operations.append(("@npmcli/test-package", token))
     server.valid = True
     server.expected = [(verb, name, token) for name, token in operations for verb in ("GET", "PUT")]
     env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_userconfig=str(user),

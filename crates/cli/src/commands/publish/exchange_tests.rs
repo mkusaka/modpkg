@@ -87,7 +87,9 @@ impl Publisher for Package<'_> {
     }
 }
 
-fn exercise(test: &str, case: &str) {
+mod provider;
+
+fn registry_for(test: &str, case: &str) -> Option<String> {
     let Ok(registry) = std::env::var("MODPKG_TEST_PUBLISH_REGISTRY") else {
         let result = Command::new("python3")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -101,6 +103,13 @@ fn exercise(test: &str, case: &str) {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        return None;
+    };
+    Some(registry)
+}
+
+fn exercise(test: &str, case: &str) {
+    let Some(registry) = registry_for(test, case) else {
         return;
     };
     let port = registry
