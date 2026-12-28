@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,656 of 4,730, leaving 74 unmapped.
+The reviewed literal count is 4,658 of 4,730, leaving 72 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1310,6 +1310,13 @@ tests. Selected workspace repairs still require verification.
 
 [Interactive profile checks](https://github.com/mkusaka/modpkg/actions/runs/52250829259/job/161581466519)
 passed with a local TLS registry and synthetic prompts. Configured OTP,
-invalid challenges and already-active mode have mappings. Enrollment supports
-manual entry only. QR rendering and legacy login migration remain open.
+invalid challenges and already-active mode have mappings. [QR rendering and pending enrollment](https://github.com/mkusaka/modpkg/actions/runs/52251279276/job/161582891187)
+passed with synthetic challenges. The test compares the complete output with the
+upstream mock QR placeholder and checks native rendering separately.
+Legacy login migration remains open.
 The same run found a save-exact environment override difference in exec.
+
+[Linux replay at 53249a80](https://github.com/mkusaka/modpkg/actions/runs/52249518795)
+matched the previous 261 rows across 87 projects, including all 2,880,906
+entries, 261 public locks and 256 hidden locks. The other five hidden locks
+were absent on both sides. Scripts were disabled in this comparison.

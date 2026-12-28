@@ -5,6 +5,22 @@ use super::{Exchange, Identity, Options, Provider, SharedConfig, Source};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
 
+/// Application-supplied CI identity. A publisher is bound to one package
+/// and one explicitly selected registry for the lifetime of the operation.
+pub trait PublishSource {
+    fn identity(&self) -> Identity<'_>;
+    fn publisher<'a>(
+        &'a self,
+        registry: &'a str,
+        name: &'a str,
+        config: &'a crate::Config,
+    ) -> Result<Box<dyn Publisher + 'a>, String>;
+
+    fn sigstore_available(&self) -> bool {
+        false
+    }
+}
+
 pub trait Publisher {
     fn request(&self, audience: &str) -> Option<String>;
     fn exchange(&self, identity: &str) -> std::io::Result<Option<String>>;
@@ -46,7 +62,7 @@ impl Exchange {
         registry: &str,
         identity: Identity<'_>,
         sigstore_available: bool,
-        publisher: &impl Publisher,
+        publisher: &(impl Publisher + ?Sized),
     ) -> bool {
         let provider = identity.provider;
         let explicit = !matches!(

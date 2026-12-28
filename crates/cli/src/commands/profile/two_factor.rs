@@ -222,6 +222,9 @@ mod tests {
                 json!({"tfa":["123456"]}),
             ]
         );
-        assert_eq!(format!("{output}\n{message}"), "Scan into your authenticator app:\nqrcode\n Or enter code: 1234\n2FA successfully enabled. Below are your recovery codes, please print these out.\nYou will need these to recover access to your account if you lose your authentication device.\n\t123456\n\t789101");
+        assert_eq!(
+            format!("{output}\n{message}"),
+            "Scan into your authenticator app:\nqrcode\n Or enter code: 1234\n2FA successfully enabled. Below are your recovery codes, please print these out.\nYou will need these to recover access to your account if you lose your authentication device.\n\t123456\n\t789101"
+        );
     }
 }

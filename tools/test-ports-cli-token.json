@@ -13,5 +13,6 @@
   ["cli", "test/lib/commands/token.js", 205, "token revoke requires an id", "tests/token_upstream.rs::usage"],
   ["cli", "test/lib/commands/token.js", 214, "token revoke ambiguous id errors", "tests/token_upstream.rs::ambiguous"],
   ["cli", "test/lib/commands/token.js", 449, "token create ipv6 cidr", "tests/token_upstream.rs::invalid_cidr"],
-  ["cli", "test/lib/commands/token.js", 464, "token create invalid cidr", "tests/token_upstream.rs::invalid_cidr"]
+  ["cli", "test/lib/commands/token.js", 464, "token create invalid cidr", "tests/token_upstream.rs::invalid_cidr"],
+  ["cli", "test/lib/commands/token.js", 348, "token create readonly", "src/commands/token/create/tests.rs::read_only_access"]
 ]

@@ -418,3 +418,53 @@ fn selected_workspace_repair_preserves_the_other_members_resolution() {
         }
     }
 }
+
+#[test]
+fn implicit_workspace_repair_cannot_replace_an_excluded_members_hoisted_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = server.local_addr().unwrap();
+    let pkg = json!({"name":"root","workspaces":["packages/*"]});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let mut packages = json!({"":pkg,"node_modules/shared":{"version":"1.0.0"}});
+    for name in ["a", "b"] {
+        let loc = format!("packages/{name}");
+        let dir = root.join(&loc);
+        fs::create_dir_all(&dir).unwrap();
+        let member = json!({"name":name,"version":"1.2.3","dependencies":{"shared":"^1.0.0"}});
+        fs::write(dir.join("package.json"), member.to_string()).unwrap();
+        packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":loc});
+        packages[loc] = member;
+    }
+    let path = root.join("package-lock.json");
+    let lock = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+    fs::write(&path, lock.to_string()).unwrap();
+    let digest = modpkg_ssri::from_data(b"unused", "sha512").unwrap();
+    let pack = json!({"name":"shared","versions":{
+        "1.0.0":{"name":"shared","version":"1.0.0"},
+        "1.0.1":{"name":"shared","version":"1.0.1","dist":{
+            "integrity":digest.to_string(),
+            "tarball":format!("http://{addr}/shared/-/shared-1.0.1.tgz")
+        }}
+    }});
+    let replies = HashMap::from([("/shared".into(), pack.to_string().into_bytes())]);
+    let bulk = json!({"shared":[{"id":1,"severity":"low","vulnerable_versions":"1.0.0"}]});
+    let worker = serve(server, replies, bulk, false);
+    let member = root.join("packages/b");
+    let out = command(root)
+        .current_dir(&member)
+        .args(["audit", "fix", "--package-lock-only", "--registry"])
+        .arg(format!("http://{addr}/"))
+        .output()
+        .unwrap();
+    drop(TcpStream::connect(addr).unwrap());
+    let payloads = worker.join().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.contains("unselected dependency"), "{message}");
+    assert_eq!(payloads, [json!({"shared":["1.0.0"]})]);
+    assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
+    assert!(!member.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}

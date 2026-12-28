@@ -129,9 +129,10 @@
     "kind": "test",
     "rust": [
       "src/commands/unpublish.rs::publish_config_without_spec",
-      "tests/unpublish_upstream.rs::preview_registry_selection"
+      "tests/unpublish_upstream.rs::preview_registry_selection",
+      "tests/publish_scoped.rs::unpublish_with_local_publish_config"
     ],
-    "difference": "Rust selects publishConfig, checks the warning and previews the result. A real deletion requires an explicit --registry."
+    "difference": "The CLI checks registry selection, authenticated GET, revision-specific DELETE and output over loopback TLS. Unlike npm, it also requires an explicit matching registry on the command line."
   },
   {
     "crate": "cli",
@@ -142,9 +143,10 @@
     "kind": "test",
     "rust": [
       "src/commands/unpublish.rs::publish_config_with_spec",
-      "tests/unpublish_upstream.rs::preview_registry_selection"
+      "tests/unpublish_upstream.rs::preview_registry_selection",
+      "tests/publish_scoped.rs::unpublish_with_named_publish_config"
     ],
-    "difference": "A matching named package uses publishConfig for preview. Rust requires an explicit --registry before deletion."
+    "difference": "The CLI checks registry selection, authenticated GET, revision-specific DELETE and output over loopback TLS. Unlike npm, it also requires an explicit matching registry on the command line."
   },
   {
     "crate": "cli",
@@ -155,9 +157,10 @@
     "kind": "test",
     "rust": [
       "src/commands/unpublish.rs::scoped_registry_for_another_package",
-      "tests/unpublish_upstream.rs::preview_registry_selection"
+      "tests/unpublish_upstream.rs::preview_registry_selection",
+      "tests/publish_scoped.rs::unpublish_another_package_with_scope_mapping"
     ],
-    "difference": "Scoped selection and preview are covered. The scoped npmrc setting alone cannot authorize deletion in Rust."
+    "difference": "The CLI checks registry selection, authenticated GET, revision-specific DELETE and output over loopback TLS. Unlike npm, it also requires an explicit matching registry on the command line."
   },
   {
     "crate": "cli",

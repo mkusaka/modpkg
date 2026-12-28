@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// The caller binds the exchange to one named package and registry.
 /// Never derive the exchange transport from the package manifest.
-pub struct PackageIdentity<'a, P> {
+pub struct PackageIdentity<'a, P: ?Sized> {
     pub name: &'a str,
     pub identity: Identity<'a>,
     pub sigstore_available: bool,
@@ -14,7 +14,7 @@ pub struct PackageIdentity<'a, P> {
 
 /// A failed exchange may use the original scoped identity. Each call owns
 /// temporary options, so a workspace cannot inherit another member's token.
-pub fn publish_with_identity<P: Publisher>(
+pub fn publish_with_identity<P: Publisher + ?Sized>(
     root: &Path,
     opts: &Options,
     workspaces: &[PathBuf],

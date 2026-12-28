@@ -692,6 +692,57 @@ def registry_exec_prefixes(root, registry):
     assert not differences, differences
 
 
+def directory_exec(root, oracle, binary):
+    """Compare live directory caching with the same absolute source for both clients."""
+    project = root / "project"
+    source = root / "local tool"
+    project.mkdir(parents=True)
+    source.mkdir()
+    (project / "package.json").write_text('{"name":"app","version":"1.0.0"}')
+    (source / "package.json").write_text(json.dumps({
+        "name": "@scope/tool", "version": "1.0.0", "bin": {"say": "one.js"}
+    }))
+    entry = source / "one.js"
+    entry.write_text("#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n")
+    entry.chmod(0o755)
+    cases = [
+        (["--", "file:../local tool", "one two"], ["one two"]),
+        (["--package=../local tool", "--", "say", "--json"], ["--json"]),
+        (["--package", str(source), "--call", "say hello"], ["hello"]),
+    ]
+    results = {}
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        home = root / label
+        home.mkdir()
+        cache = home / "cache"
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_audit="false", npm_config_update_notifier="false",
+                   npm_config_offline="true", npm_config_registry="http://127.0.0.1:9/")
+        results[label] = {}
+        for index, (args, expected) in enumerate(cases):
+            proc = subprocess.run(command + ["exec", "--yes", "--cache", str(cache), *args],
+                                  cwd=project, env=env, timeout=20, capture_output=True, text=True)
+            assert proc.returncode == 0 and json.loads(proc.stdout) == expected, proc
+            results[label][index] = (proc.stdout, proc.stderr.replace("npm notice run ", "mod notice run "))
+            assert not (project / "node_modules").exists() and not (project / "package-lock.json").exists()
+            assert not (source / "node_modules").exists()
+        dirs = list((cache / "_npx").iterdir())
+        assert len(dirs) == 1, dirs
+        install, = dirs
+        results[label]["hash"] = install.name
+        for rel in ("package.json", "package-lock.json", "node_modules/.package-lock.json",
+                    "node_modules/@scope/tool", "node_modules/.bin/say"):
+            file = install / rel
+            if file.is_symlink():
+                results[label][rel] = ("link", os.readlink(file))
+            elif file.is_file():
+                results[label][rel] = file.read_bytes()
+    expected, actual = results["npm"], results["mod"]
+    differences = [(key, expected.get(key), actual.get(key))
+                   for key in expected.keys() | actual.keys() if expected.get(key) != actual.get(key)]
+    assert not differences, differences
+
+
 def unknown_cli_options(root, oracle, binary):
     """Compare unknown flag routing without contacting a public registry."""
     root.mkdir()
@@ -766,6 +817,8 @@ if sys.argv[3:] == ["--options-only"]:
             finally:
                 srv.shutdown()
         print("Fresh and offline registry exec matched npm", flush=True)
+        if os.name != "nt":
+            directory_exec(root / "exec-dir", oracle, binary)
         unknown_cli_options(root / "cli-options", oracle, binary)
     print("Unknown option matrix matched npm")
     sys.exit(0)
@@ -1745,6 +1798,8 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     assert found == expected
     print("Matched offline run and exec command operands and forwarded arguments")
     registry_exec(Path(d) / "registry-exec", registry)
+    if os.name != "nt":
+        directory_exec(Path(d) / "exec-dir", oracle, binary)
     command_help(Path(d) / "usage", oracle, binary)
     print("Matched npm command help and verified native support guidance")
     expected = config_scope(Path(d) / "npm-config-scope", oracle)
