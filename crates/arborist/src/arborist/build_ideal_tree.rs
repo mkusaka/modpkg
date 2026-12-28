@@ -445,8 +445,7 @@ impl Arborist {
                     && update_names.contains(&name)
                     && (selected
                         || self.named_update
-                            && (!edge.peer()
-                                || !peer_only && tree.named_peer_leaf(&edge, lock))
+                            && (!edge.peer() || !peer_only && tree.named_peer_leaf(&edge, lock))
                         || (peer_only
                             && self.overlays.is_empty()
                             && edge.kind == crate::EdgeType::PeerOptional

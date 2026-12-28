@@ -6,6 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -38,7 +40,10 @@ multi = {version: archive("multi", version) for version in ("1.0.0", "2.0.0")}
 
 
 class Registry(BaseHTTPRequestHandler):
+    requests = []
+
     def do_POST(self):
+        self.requests.append(self.path)
         if self.path != "/-/npm/v1/security/advisories/bulk":
             self.send_error(404)
             return
@@ -58,6 +63,7 @@ class Registry(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self):
+        self.requests.append(self.path)
         if self.path == "/multi":
             versions = {v: {"name": "multi", "version": v, "dist": {
                 "tarball": f"{url.rsplit('/', 1)[0]}/multi-{v}.tgz",
@@ -95,6 +101,87 @@ class Registry(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(blob)))
         self.end_headers()
         self.wfile.write(blob)
+
+
+def offline_cache_interop(base, registry):
+    """Replay independent npm and mod caches against clean project directories."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    manifest = json.dumps({"name": "application", "version": "1.0.0",
+                           "dependencies": {"demo": "^1.0.0", "multi": "^1.0.0"}}).encode()
+
+    def inventory(cache):
+        return {file.relative_to(cache): (file.stat().st_mode, hashlib.sha256(file.read_bytes()).digest())
+                for file in cache.rglob("*") if file.is_file()}
+
+    def install(label, cmd, clone=None, lock=None, content_only=False, stale=False, miss=False):
+        home = base / label
+        app = home / "application"
+        app.mkdir(parents=True)
+        (app / "package.json").write_bytes(manifest)
+        cache = home / "cache"
+        if clone is not None:
+            if content_only:
+                content = Path("_cacache/content-v2")
+                shutil.copytree(clone / content, cache / content)
+            else:
+                shutil.copytree(clone, cache)
+            if stale:
+                # The npm cache has the requested metadata, but a stale mod
+                # pointer still names the digest of a previously removed body.
+                folder = cache / "_cacache/mod-packuments-v1"
+                folder.mkdir(exist_ok=True)
+                key = hashlib.sha256((registry + "multi").encode()).hexdigest()
+                digest = hashlib.sha512(b"pruned response").digest()
+                (folder / key).write_text("sha512-" + base64.b64encode(digest).decode())
+        if lock is not None:
+            (app / "package-lock.json").write_bytes(lock)
+        else:
+            assert not (app / "package-lock.json").exists()
+        assert not (app / "node_modules").exists()
+        for rc in ("user.npmrc", "global.npmrc"):
+            (home / rc).write_text("")
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_userconfig=str(home / "user.npmrc"),
+                   npm_config_globalconfig=str(home / "global.npmrc"),
+                   NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", npm_config_update_notifier="false")
+        flags = ["ci" if lock is not None else "install", "--ignore-scripts", "--no-audit",
+                 "--no-fund", "--registry", registry, "--cache", str(cache)]
+        if clone is not None:
+            flags.append("--offline")
+        result = subprocess.run(cmd + flags, cwd=app, env=env, capture_output=True,
+                                text=True, timeout=40)
+        if miss:
+            assert result.returncode != 0 and "ENOTCACHED" in result.stderr, (label, result.stderr)
+            return
+        assert result.returncode == 0, (label, result.stderr)
+        record = (app / "package-lock.json").read_bytes()
+        if lock is not None:
+            assert record == lock, label
+        assert json.loads(record)["packages"]["node_modules/multi"]["version"] == "1.0.0"
+        return cache, record, snapshot(app)
+
+    npm_cache, npm_lock, expected = install("npm-seed", oracle)
+    mod_cache, mod_lock, actual = install("mod-seed", [binary])
+    assert expected == actual and npm_lock == mod_lock, (expected, actual)
+    before = inventory(npm_cache), inventory(mod_cache)
+    requests = len(Registry.requests)
+    for label, cmd, clone, lock, stale in [
+        ("npm-unlocked", oracle, npm_cache, None, False),
+        ("mod-unlocked", [binary], npm_cache, None, False),
+        ("mod-pruned", [binary], npm_cache, None, True),
+        ("mod-locked", [binary], npm_cache, npm_lock, False),
+        ("npm-locked", oracle, mod_cache, mod_lock, False),
+    ]:
+        _, _, contents = install(label, cmd, clone, lock, stale=stale)
+        assert contents == expected, (label, expected, contents)
+
+    # A content digest alone is enough for ci. Resolving ranges without a
+    # lock requires metadata. Do not require npm to understand private indexes.
+    _, _, contents = install("npm-digests", oracle, mod_cache, mod_lock, content_only=True)
+    assert contents == expected, (expected, contents)
+    install("npm-no-index", oracle, mod_cache, content_only=True, miss=True)
+    assert Registry.requests[requests:] == [], Registry.requests[requests:]
+    assert (inventory(npm_cache), inventory(mod_cache)) == before, "seed cache modified"
 
 
 def exercise(root, command, url):
@@ -533,6 +620,8 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):
         assert actual == wanted, (i, actual, wanted)
     registry = url.rsplit("/", 1)[0] + "/"
+    offline_cache_interop(Path(d) / "cache-replay", registry)
+    print("Matched offline trees from independent cache copies with and without lockfiles")
     expected = run_workspace_scripts(Path(d) / "npm-run", oracle, registry)
     found = run_workspace_scripts(Path(d) / "mod-run", [binary], registry)
     for actual, wanted in zip(found, expected, strict=True):

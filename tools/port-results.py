@@ -36,22 +36,27 @@ def status(tests, crate, selector):
     matches = tests.get(("modpkg-" + crate, kind, name), set())
     if not matches:
         return "unobserved"
-    if len(matches) != 1:
-        return "ambiguous"
     # Functions compiled via include! or #[path] can live in a different
     # module. Do not attribute them to a similarly named test automatically.
-    _, full = next(iter(matches))
     module = parts[1:] if kind == "src" else parts[2:]
     if module and module[-1] in {"lib", "main", "mod"}:
         module = module[:-1]
-    # The CLI library mounts src/utils/error_report.rs as error_report.
-    if crate == "cli" and module[:2] == ("utils", "error_report"):
-        module = module[1:]
-    if crate == "cli" and path == "src/commands/ci/registry_resolved.rs":
-        module = ("commands", "ci", "registry_tests")
-    if module and not full.startswith("::".join(module) + "::"):
-        return "module mismatch"
-    return "passed"
+    if crate == "cli":
+        if module[:2] == ("utils", "error_report"):
+            module = module[1:]
+        module = {
+            "src/cli/npm.rs": ("npm",),
+            "src/utils/cli_only_flag.rs": ("cli_only_flag",),
+            "src/commands/ci/registry_resolved.rs": ("commands", "ci", "registry_tests"),
+            "src/commands/doctor/checks_upstream.rs": ("commands", "doctor", "checks", "upstream"),
+            "src/commands/patch_diff.rs": ("commands", "patch", "patch_diff"),
+        }.get(path, module)
+    if module:
+        prefix = "::".join(module) + "::"
+        matches = {(binary, full) for binary, full in matches if full.startswith(prefix)}
+        if not matches:
+            return "module mismatch"
+    return "passed" if len(matches) == 1 else "ambiguous"
 
 
 def report(tests, label, groups):

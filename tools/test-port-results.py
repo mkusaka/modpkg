@@ -32,6 +32,13 @@ class PortResults(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertEqual(module["status"](self.tests, "cli", selector), outcome)
 
+    def test_same_name_in_separate_modules(self):
+        tests = module["results"](LOG.replace("error_report::tests::local", "commands::prune::fields"))
+        for command in ("view", "prune"):
+            selector = f"src/commands/{command}.rs::fields"
+            self.assertEqual(module["status"](tests, "cli", selector), "passed")
+        self.assertEqual(module["status"](tests, "cli", "src/main.rs::fields"), "ambiguous")
+
     def test_partial_group_does_not_count(self):
         groups = [
             ("cli", ["src/commands/view.rs::fields"], 2),

@@ -351,6 +351,35 @@ pub fn command_usage(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+// npm/cli lib/utils/error-message.js handles EUNKNOWNCOMMAND on stdout.
+// Suggest local scripts and executables without running them or editing the manifest.
+pub fn unknown_command(name: &str, json: bool) {
+    let pkg = super::prefix::local_prefix()
+        .and_then(|root| modpkg_package_json::PackageJson::load(&root))
+        .and_then(|mut pkg| {
+            pkg.normalize_steps(&["scripts", "bin"], None)?;
+            for field in ["scripts", "bin"] {
+                let entries = pkg.content.get_mut(field);
+                if let Some(names) = entries.and_then(serde_json::Value::as_object_mut) {
+                    names.retain(|key, _| !key.contains(['/', '@', '=']));
+                }
+            }
+            Ok(pkg.content)
+        })
+        .unwrap_or_default();
+    let suggestions = super::run_script::did_you_mean::suggest(&pkg, name);
+    println!(
+        "Unknown command: \"{}\"",
+        crate::utils::error_message::terminal(name)
+    );
+    println!("{}", crate::utils::error_message::redact(&suggestions));
+    println!("To see a list of supported mod commands, run:\n  mod help");
+    if json {
+        let error = crate::utils::exit_handler::merge_error([], Some("EUNKNOWNCOMMAND"), "", "");
+        println!("{}", serde_json::to_string_pretty(&error).unwrap());
+    }
+}
+
 pub fn help(args: &[String]) -> Result<(), String> {
     let mut viewer = std::env::var("npm_config_viewer").ok();
     let mut long = std::env::var("npm_config_long").is_ok_and(|s| s == "true");

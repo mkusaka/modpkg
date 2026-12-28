@@ -68,6 +68,22 @@ mod utils {
     pub use modpkg_cli::error_message;
 }
 
+fn non_ascii_dash(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}'
+    )
+}
+
+// Only echo ordinary command words. terminal() escapes C0/C1 controls,
+// except spacing and SGR sequences, so exclude spacing and '[' here.
+fn command_character(c: char) -> bool {
+    c.is_alphanumeric()
+        || "-_:".contains(c)
+        || non_ascii_dash(c)
+        || (c.is_control() && !matches!(c, '\t' | '\n' | '\x0b' | '\r'))
+}
+
 fn warn_non_ascii_dash(args: &[String]) {
     use modpkg_cli::display::Display;
 
@@ -77,11 +93,7 @@ fn warn_non_ascii_dash(args: &[String]) {
             continue;
         }
         let arg = pair[1].as_str();
-        let first = arg.chars().next();
-        if matches!(
-            first,
-            Some('\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{fe58}' | '\u{fe63}' | '\u{ff0d}')
-        ) {
+        if arg.starts_with(non_ascii_dash) {
             invalid.push(arg);
         }
     }
@@ -121,6 +133,17 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [] => {
             exit.status = 1;
             return commands::help::help(&[]);
+        }
+        [cmd, ..]
+            if !cmd.is_empty()
+                && !cmd.starts_with('-')
+                && cmd.chars().all(command_character)
+                && cmd != "homepage"
+                && utils::cmd_list::deref(cmd).is_none() =>
+        {
+            exit.status = 1;
+            commands::help::unknown_command(cmd, exit.json);
+            return Ok(());
         }
         [cmd, rest @ ..] if cmd == "stage" && usage.is_some() => {
             if let Some(action) = utils::cmd_list::stage_action(rest) {
