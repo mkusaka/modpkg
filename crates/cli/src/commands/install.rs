@@ -389,44 +389,7 @@ pub(super) fn install_with_config(
             continue;
         }
         match a.as_str() {
-            "--lockfile-version"
-            | "--loglevel"
-            | "--save-prefix"
-            | "--os"
-            | "--cpu"
-            | "--libc"
-            | "--tag"
-            | "--script-shell"
-            | "--node-gyp"
-            | "--install-strategy"
-            | "--fetch-timeout"
-            | "--fetch-retries"
-            | "--fetch-retry-factor"
-            | "--fetch-retry-mintimeout"
-            | "--fetch-retry-maxtimeout"
-            | "--cafile"
-            | "--proxy"
-            | "--https-proxy"
-            | "--noproxy"
-            | "--cache-min"
-            | "--cache-max"
-            | "--maxsockets"
-            | "--allow-remote"
-            | "--allow-git"
-            | "--allow-directory"
-            | "--allow-file"
-            | "--allow-scripts"
-            | "--only"
-            | "--also"
-            | "--omit"
-            | "--include"
-            | "--registry"
-            | "--replace-registry-host"
-            | "--cache"
-            | "--min-release-age"
-            | "--min-release-age-exclude"
-            | "--depth"
-            | "--before" => {
+            flag if super::ci::takes_value(flag) => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
             }

@@ -465,7 +465,81 @@ fn reload_hoisted_edges() {
     }
 }
 
+// Pack and validate separately to count only the production extraction
+// path. Each archive contains the same payloads and number of leaves.
+fn extraction_paths() {
+    use modpkg_pacote::{dir::Options, DirFetcher};
+    use std::fs;
+
+    const COUNT: usize = 1_024;
+    let archive = |nested: bool| {
+        let source = tempfile::tempdir().unwrap();
+        let root = source.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"paths","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut files = vec!["package.json".to_owned()];
+        for index in 0..COUNT {
+            let leaf = format!("file-{index:04}.js");
+            let name = if nested {
+                format!(
+                    "lib/group-{:02}/generated/client/feature/types/{leaf}",
+                    index % 64
+                )
+            } else {
+                leaf
+            };
+            let path = root.join(&name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, index.to_le_bytes()).unwrap();
+            files.push(name);
+        }
+        let list = |_: &std::path::Path, _: &serde_json::Value, _: Option<&std::path::Path>| {
+            Ok(files.clone())
+        };
+        let options = Options {
+            ignore_scripts: true,
+            packlist: Some(&list),
+            ..Options::default()
+        };
+        let bytes = DirFetcher::open(root, "file:.", options)
+            .unwrap()
+            .tarball()
+            .unwrap();
+        (bytes, files)
+    };
+    let fixtures = [
+        ("extract_flat", archive(false)),
+        ("extract_nested", archive(true)),
+    ];
+    for round in 0..=4 {
+        for offset in 0..2 {
+            let (case, (bytes, files)) = &fixtures[(round + offset) % 2];
+            let dest = tempfile::tempdir().unwrap();
+            let run = || modpkg_pacote::extract(bytes, dest.path()).unwrap();
+            if round == 0 {
+                run();
+            } else {
+                measure(case, files.len(), files.len(), run);
+            }
+            assert_eq!(
+                fs::read_to_string(dest.path().join("package.json")).unwrap(),
+                r#"{"name":"paths","version":"1.0.0"}"#
+            );
+            for (index, name) in files.iter().skip(1).enumerate() {
+                assert_eq!(fs::read(dest.path().join(name)).unwrap(), index.to_le_bytes());
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--extract") {
+        extraction_paths();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--workspace-rss") {
         workspace_flags(10_000, true);
         return;

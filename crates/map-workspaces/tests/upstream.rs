@@ -239,3 +239,49 @@ fn unexpected_read_package_errors() {
             .unwrap();
     assert_eq!(ignored["b"], tmp.path().join("b"));
 }
+
+#[test]
+fn workspace_manifest_consumes_one_leading_byte_order_mark() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path();
+    let member = cwd.join("member");
+    let manifest = member.join("package.json");
+    let pkg = json!({"workspaces":["member"]});
+    fs::create_dir(&member).unwrap();
+    fs::write(&manifest, "\u{feff}{\"name\":\"actual\"}").unwrap();
+    let members = map_workspaces(&pkg, cwd, &[]).unwrap();
+    assert_eq!(members["actual"], member);
+    for invalid in ["\u{feff}{", "\u{feff}\u{feff}{}", " \u{feff}{}"] {
+        fs::write(&manifest, invalid).unwrap();
+        let err = map_workspaces(&pkg, cwd, &[]).unwrap_err();
+        assert_eq!(err.code, "EJSONPARSE");
+        assert!(err.message.contains(&manifest.display().to_string()));
+    }
+}
+
+#[test]
+fn readding_a_workspace_preserves_the_exclusion_after_a_splice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path();
+    for name in ["a", "b"] {
+        let member = cwd.join("packages").join(name);
+        fs::create_dir_all(&member).unwrap();
+        fs::write(member.join("package.json"), "{}").unwrap();
+    }
+    for (gap, expected) in [
+        (false, json!([["b","packages/b"]])),
+        (true, json!([["a","packages/a"],["b","packages/b"]])),
+    ] {
+        let mut patterns = vec!["packages/*", "!packages/a"];
+        if gap {
+            patterns.push("!packages/other");
+        }
+        patterns.extend(["!packages/a", "packages/a"]);
+        let root = json!({"workspaces":patterns});
+        let lock = json!({"packages":{"":root,"packages/a":{},"packages/b":{}}});
+        let disk = map_workspaces(&root, cwd, &[]).unwrap();
+        let virtual_map = map_virtual(&lock, cwd).unwrap();
+        snapshot("discovery", disk, &expected, cwd);
+        snapshot("lockfile", virtual_map, &expected, cwd);
+    }
+}

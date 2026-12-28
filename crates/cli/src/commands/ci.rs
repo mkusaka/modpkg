@@ -6,6 +6,54 @@ mod interrupt;
 mod interrupt;
 use modpkg_arborist::{Arborist, Error};
 use std::{collections::BTreeMap, path::Path};
+// Split separate operands before collecting package specifications. Both
+// install strategies and ci must agree about which flags consume a value.
+pub(super) fn takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--save-prefix"
+            | "--lockfile-version"
+            | "--userconfig"
+            | "--globalconfig"
+            | "--loglevel"
+            | "--os"
+            | "--cpu"
+            | "--libc"
+            | "--tag"
+            | "--depth"
+            | "--script-shell"
+            | "--node-gyp"
+            | "--install-strategy"
+            | "--fetch-timeout"
+            | "--fetch-retries"
+            | "--fetch-retry-factor"
+            | "--fetch-retry-mintimeout"
+            | "--fetch-retry-maxtimeout"
+            | "--cafile"
+            | "--proxy"
+            | "--https-proxy"
+            | "--noproxy"
+            | "--cache-min"
+            | "--cache-max"
+            | "--maxsockets"
+            | "--allow-remote"
+            | "--allow-git"
+            | "--allow-directory"
+            | "--allow-file"
+            | "--allow-scripts"
+            | "--only"
+            | "--also"
+            | "--omit"
+            | "--include"
+            | "--cache"
+            | "--registry"
+            | "--replace-registry-host"
+            | "--min-release-age"
+            | "--min-release-age-exclude"
+            | "--before"
+    )
+}
+
 pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
     config_at(args, Path::new("."))
 }
@@ -108,45 +156,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                 .ok_or("EUSAGE: missing value")?,
             "--location" if value == Some("user") => "user",
             "--location" if value == Some("project") => "project",
-            "--lockfile-version"
-            | "--userconfig"
-            | "--globalconfig"
-            | "--loglevel"
-            | "--os"
-            | "--cpu"
-            | "--libc"
-            | "--tag"
-            | "--depth"
-            | "--script-shell"
-            | "--node-gyp"
-            | "--install-strategy"
-            | "--fetch-timeout"
-            | "--fetch-retries"
-            | "--fetch-retry-factor"
-            | "--fetch-retry-mintimeout"
-            | "--fetch-retry-maxtimeout"
-            | "--cafile"
-            | "--proxy"
-            | "--https-proxy"
-            | "--noproxy"
-            | "--cache-min"
-            | "--cache-max"
-            | "--maxsockets"
-            | "--allow-remote"
-            | "--allow-git"
-            | "--allow-directory"
-            | "--allow-file"
-            | "--allow-scripts"
-            | "--only"
-            | "--also"
-            | "--omit"
-            | "--include"
-            | "--cache"
-            | "--registry"
-            | "--replace-registry-host"
-            | "--min-release-age"
-            | "--min-release-age-exclude"
-            | "--before" => value
+            _ if takes_value(key) => value
                 .or_else(|| iter.next().map(String::as_str))
                 .filter(|v| !v.is_empty())
                 .ok_or("EUSAGE: missing value")?,

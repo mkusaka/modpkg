@@ -1,6 +1,7 @@
 //! JSON subset of Node's util.inspect for npm pkg get.
 use super::inspect_string;
 use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
 
 fn property(key: &str) -> String {
     if key == "__proto__" {
@@ -51,8 +52,25 @@ fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut
 
     *current = depth + 1;
     let mut child = |item: &Value| format_value(item, limit, depth + 1, current);
+    let mut grouped = false;
     let entries: Vec<String> = match value {
-        Value::Array(items) => items.iter().map(child).collect(),
+        Value::Array(items) => {
+            let count = if limit == Some(2) {
+                items.len().min(100)
+            } else {
+                items.len()
+            };
+            let mut lines = items[..count].iter().map(child).collect::<Vec<_>>();
+            if limit.is_some() && count > 6 {
+                grouped = group_array(&mut lines, items, indent);
+            }
+            if count < items.len() {
+                let more = items.len() - count;
+                let suffix = if more == 1 { "" } else { "s" };
+                lines.push(format!("... {more} more item{suffix}"));
+            }
+            lines
+        }
         Value::Object(fields) => fields
             .iter()
             .map(|(key, item)| format!("{}: {}", property(key), child(item)))
@@ -63,7 +81,8 @@ fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut
     // reduceToSingleString reserves two separators per field, indentation,
     // the opening delimiter and ten more UTF-16 units of headroom.
     let size: usize = entries.iter().map(|s| s.encode_utf16().count()).sum();
-    let compact = *current - depth <= 3
+    let compact = !grouped
+        && *current - depth <= 3
         && entries.iter().all(|entry| !entry.contains('\n'))
         && size + 2 * entries.len() + indent + 11 <= 80;
     if limit.is_none() || compact {
@@ -72,5 +91,67 @@ fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut
         let pad = " ".repeat(indent);
         let lines = entries.join(&format!(",\n{pad}  "));
         format!("{open}\n{pad}  {lines}\n{pad}{close}")
+    }
+}
+
+// Node's groupArrayElements chooses a roughly square grid with a bias
+// toward shorter entries. Numeric lists align on their right edges.
+fn group_array(lines: &mut Vec<String>, items: &[Value], indent: usize) -> bool {
+    // Grouping aligns displayed columns. The wrapping calculation above
+    // uses JavaScript string length, which counts UTF-16 code units.
+    let widths = lines.iter().map(|s| s.width()).collect::<Vec<_>>();
+    let cell = widths.iter().max().copied().unwrap_or_default() + 2;
+    let total = widths.iter().sum::<usize>() + 2 * widths.len();
+    if cell * 3 + indent >= 80 || (cell > 8 && total <= 5 * cell) {
+        return false;
+    }
+    // The trailing count is included in the divisor, not in column widths.
+    let entries = lines.len() + usize::from(lines.len() < items.len());
+    let bias = (cell as f64 - total as f64 / entries as f64).sqrt();
+    let width = (cell as f64 - 3.0 - bias).max(1.0);
+    let columns = ((2.5 * width * lines.len() as f64).sqrt() / width).round() as usize;
+    let columns = columns.min((80 - indent) / cell).min(12);
+    if columns <= 1 {
+        return false;
+    }
+    let mut sizes = vec![0; columns];
+    for (i, &size) in widths.iter().enumerate() {
+        sizes[i % columns] = sizes[i % columns].max(size);
+    }
+    let numeric = items.iter().take(entries).all(Value::is_number);
+    let mut rows = Vec::with_capacity(lines.len().div_ceil(columns));
+    for (row, cells) in lines.chunks(columns).enumerate() {
+        let mut line = String::new();
+        for (col, item) in cells.iter().enumerate() {
+            let spaces = sizes[col] - widths[row * columns + col];
+            if numeric {
+                line.extend(std::iter::repeat_n(' ', spaces));
+            }
+            line.push_str(item);
+            if col + 1 < cells.len() {
+                line.push_str(", ");
+                if !numeric {
+                    line.extend(std::iter::repeat_n(' ', spaces));
+                }
+            }
+        }
+        rows.push(line);
+    }
+    *lines = rows;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn group_numbers_and_limit_only_the_single_projection() {
+        let values = json!([1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(render(&values, Some(2)), "[\n  1, 2, 3, 4,\n  5, 6, 7\n]");
+        let values = json!(vec![42; 101]);
+        assert!(render(&values, Some(2)).ends_with("... 1 more item\n]"));
+        assert_eq!(render(&values, Some(5)).matches("42").count(), 101);
     }
 }

@@ -50,12 +50,16 @@ def check(binary, oracle, root):
     original = manifest.read_bytes()
     manifest.write_text(json.dumps({
         "name": "usage-fixture", "scripts": {"build": "x" * 70, "test": "node test.js"},
+        "keywords": ["one", "two", "red", "test", "abc", "dev", "x", "four", "six"],
+        "wide": ["雪", "rust", "e\u0301", "a", "猫", "東京", "abc", "🦀", "end"],
+        "numbers": [100, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "many": list(range(102)),
         "meta": {"a": {"b": {"c": {"d": 1}}}}, "labels": {"$custom": True, "a-b": False},
         "contributors": [{"name": f"Contributor {i}", "url": "https://example.test/"} for i in range(3)],
         "short": {"a": "🦀" * 31}, "long": {"a": "🦀" * 32},
     }))
     try:
         for fields in (["scripts"], ["meta"], ["labels"], ["contributors"], ["short", "long"],
+                       ["keywords"], ["wide"], ["numbers"], ["many"], ["many", "numbers"],
                        ["meta", "labels"], ["scripts", "contributors"], []):
             args = ["pkg", "get", *fields]
             npm = run(["node", oracle, *args])

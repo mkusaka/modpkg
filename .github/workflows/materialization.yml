@@ -12,6 +12,7 @@ on:
       - 'tools/bench-cpu.py'
       - 'tools/test-bench-cpu.py'
       - 'tools/bench-syscalls.py'
+      - 'crates/arborist/examples/inventory-alloc.rs'
       - 'crates/arborist/src/arborist/load_actual.rs'
       - 'crates/arborist/src/arborist/reify/partial.rs'
       - 'crates/arborist/src/arborist/reify/scheduler.rs'
@@ -71,6 +72,8 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: Measure flat and nested archive extraction allocations
+        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
       - name: Measure temporary writes for a compressed file above the extraction cache budget

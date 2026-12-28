@@ -819,3 +819,35 @@ fn current_global_parent_refreshes_bare_install_as_a_project_link() {
         }
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_separate_option_operands() {
+    let check = |oracle: Option<&Path>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(modules(root)).unwrap();
+        let registry = json!([{"name":"abbrev","version":"1.1.1"}]);
+        let args = [
+            "install",
+            "abbrev",
+            "--tag",
+            "latest",
+            "--userconfig",
+            "./user.npmrc",
+            "--fetch-timeout",
+            "5000",
+            "--json",
+        ];
+        let out = invoke(root, &registry, &args, true, oracle);
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], 1, "{report}");
+        assert_eq!(report["add"][0]["name"], "abbrev");
+        assert_eq!(version(&modules(root).join("abbrev")), "1.1.1");
+        assert_eq!(fs::read_dir(modules(root)).unwrap().count(), 1);
+    };
+    check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        check(Some(Path::new(&oracle)));
+    }
+}

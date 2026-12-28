@@ -235,7 +235,14 @@ fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
         if negate {
             negated.push(Pattern::new(&pattern)?);
         } else {
-            negated.retain(|n| !n.lock_match(&pattern));
+            // appendNegatedPatterns advances its index after splicing a
+            // matching exclusion. Keep the next entry unconditionally,
+            // without repeatedly shifting the remaining vector.
+            let mut skip = false;
+            negated.retain(|n| {
+                skip = !skip && n.lock_match(&pattern);
+                !skip
+            });
             positive.push(pattern);
         }
     }
@@ -448,7 +455,10 @@ fn map_with_reader(
             }
             Err(e) => return Err(error("EIO", format!("{}: {e}", manifest.display()))),
         };
-        let pkg = serde_json::from_slice(&bytes)
+        // @npmcli/package-json parses through json-parse-even-better-errors,
+        // which consumes a single leading UTF-8 byte order mark.
+        let source = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let pkg = serde_json::from_slice(source)
             .map_err(|e| error("EJSONPARSE", format!("{}: {e}", manifest.display())))?;
         seen.entry(get_package_name(&pkg, path))
             .or_default()

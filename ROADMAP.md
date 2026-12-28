@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux at 089e49e8](https://github.com/mkusaka/modpkg/actions/runs/52289850675)
+again matched all 87 projects in all 261 conditions with the same
+per-project summaries as eefc6bbf. [The command job](https://github.com/mkusaka/modpkg/actions/runs/52289850725/job/161712815498)
+passed the nested named update comparison and 12 shared preference
+checks. Its missing-prefix install preview still hit the earlier ENOENT
+difference, before the separate preview fix.
+
 [Cross-platform reconciliation at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570555/job/161711845310)
 matched 4,719 literal entries to passing Nextest cases and two to
 compile-fail doctests. It also matched 3,255 dynamic cases, 214 parent

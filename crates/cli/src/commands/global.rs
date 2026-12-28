@@ -959,8 +959,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             "--no-package-lock-only" | "--package-lock-only=false" => lock_only = Some(false),
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
-            "--depth" | "--registry" | "--cache" | "--omit" | "--include" | "--allow-file"
-            | "--cafile" | "--allow-scripts" | "--install-strategy" => {
+            flag if super::ci::takes_value(flag) => {
                 flags.push(arg.clone());
                 flags.push(it.next().ok_or("Missing value")?.clone());
             }

@@ -811,3 +811,47 @@ fn same_named_member_replaces_the_root_without_running_a_second_edit() {
         assert_eq!(manifest["description"], expected);
     }
 }
+
+#[test]
+fn pkg_get_selects_a_bom_prefixed_workspace_manifest_by_package_name() {
+    let temp = fixture();
+    let root = temp.path();
+    let path = root.join("packages/a/package.json");
+    let source = "\u{feff}{\"name\":\"renamed\",\"version\":\"1.0.0\"}\n";
+    fs::write(&path, source).unwrap();
+    let args = ["pkg", "get", "name", "--workspace=renamed"];
+    let actual = listing(root, Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+    assert_eq!(actual, json!({"renamed":{"name":"renamed"}}));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(oracle);
+        assert_eq!(actual, listing(root, npm, &args));
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn overlapping_workspace_exclusions_do_not_broaden_command_scope() {
+    let temp = fixture();
+    let root = temp.path();
+    let args = ["pkg", "get", "name", "--workspaces"];
+    for (gap, expected) in [
+        (false, json!({"b":{"name":"b"}})),
+        (true, json!({"a":{"name":"a"},"b":{"name":"b"}})),
+    ] {
+        let mut patterns = vec!["packages/*", "!packages/a"];
+        if gap {
+            patterns.push("!packages/other");
+        }
+        patterns.extend(["!packages/a", "packages/a"]);
+        let pkg = json!({"name":"team","workspaces":patterns});
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let actual = listing(root, Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+        assert_eq!(actual, expected);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, listing(root, npm, &args));
+        }
+    }
+}
