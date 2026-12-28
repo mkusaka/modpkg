@@ -13,12 +13,20 @@ pub(super) fn execute(
     if url.scheme() != "https"
         || cfg.get("cafile").is_some() && cfg.source("cafile") != Some(Source::User)
         || !stdout().is_terminal()
-        || !modpkg_npm_registry_fetch::get_auth(url.as_str(), cfg)
-            .map_err(|_| "Invalid registry authorization")?
-            .is_some_and(|value| value.as_bytes().starts_with(b"Bearer "))
+        || !std::io::stdin().is_terminal()
     {
         return Err("ENOTSUP: interactive two-factor changes require a terminal, trusted HTTPS registry and bearer login".into());
     }
+    let auth = modpkg_npm_registry_fetch::get_auth(url.as_str(), cfg)
+        .map_err(|_| "Invalid registry authorization")?
+        .ok_or("ENEEDAUTH: profile login required")?;
+    let upgraded;
+    let cfg = if auth.as_bytes().starts_with(b"Basic ") && mode.is_some() {
+        upgraded = migrate(cfg, url)?;
+        &upgraded
+    } else {
+        cfg
+    };
     update(
         mode,
         pending,
@@ -49,6 +57,49 @@ pub(super) fn execute(
             Ok(())
         },
     )
+}
+
+// Migration is restricted to the exact user-level login. Ask for a fresh
+// confirmation rather than copying the stored password into a JSON request.
+fn migrate(cfg: &Config, profile: &Url) -> Result<Config, String> {
+    use modpkg_config::{RegistryCredentials, nerf_dart};
+    let (registry, _) = super::super::logout::registry(cfg)?;
+    let raw = registry.as_str();
+    let prefix = nerf_dart(raw).map_err(|_| "Invalid registry")?;
+    let user = |name| {
+        let key = format!("{prefix}:{name}");
+        cfg.source(&key) == Some(Source::User) && !cfg.interpolated(&key)
+    };
+    if !(user("_auth") || user("username") && user("_password")) {
+        return Err("ENEEDAUTH: expected a user login for this registry".into());
+    }
+    let target = super::super::ping::endpoint(raw, "-/npm/v1/tokens")?;
+    super::super::stage::checked_write(cfg, &target)?;
+    let auth = |url: &Url| modpkg_npm_registry_fetch::get_auth(url.as_str(), cfg)
+        .map_err(|_| "Invalid registry authorization");
+    if auth(&target)? != auth(profile)? || auth(&registry)? != auth(profile)? {
+        return Err("ENEEDAUTH: conflicting registry credentials".into());
+    }
+    let password = super::super::login::secret("Confirm password to switch to bearer login: ")?;
+    let payload = json!({"password":password, "readonly":false, "cidr_whitelist":[]});
+    let response = modpkg_npm_registry_fetch::post_json(
+        target.as_str(), cfg, payload.to_string().as_bytes(),
+    ).map_err(|_| "Unable to upgrade the registry login")?;
+    let result: Value = serde_json::from_slice(&response).map_err(|_| "Invalid registry response")?;
+    let token = result["token"].as_str().filter(|s| !s.is_empty() && result.get("error").is_none())
+        .ok_or_else(|| format!("Your registry {raw} does not seem to support bearer tokens. Bearer tokens are required for two-factor authentication."))?;
+    let mut next = cfg.clone();
+    next.set_user_credentials(raw, &RegistryCredentials {
+        token: Some(token.into()),
+        ..Default::default()
+    }).map_err(|_| "Invalid registry response")?;
+    let actual = modpkg_npm_registry_fetch::get_auth(profile.as_str(), &next)
+        .map_err(|_| "Invalid registry authorization")?;
+    if !actual.is_some_and(|v| v.as_bytes() == format!("Bearer {token}").as_bytes()) {
+        return Err("ENEEDAUTH: conflicting profile authorization".into());
+    }
+    super::super::login::save_login(cfg, &registry, None, token.into())?;
+    Ok(next)
 }
 
 fn render_qr(uri: &str) -> Result<String, String> {

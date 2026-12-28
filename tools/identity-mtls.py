@@ -75,6 +75,20 @@ class Identity(BaseHTTPRequestHandler):
         self.wfile.write(b'{}')
 
     def do_POST(self):
+        if self.server.migrate and self.path == "/team/-/npm/v1/tokens":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            valid = (self.authorized() and body == {
+                "password": "bar", "readonly": False, "cidr_whitelist": []})
+            self.server.events.append(("UPGRADE", valid))
+            self.send_response(201 if valid else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if sys.argv[2] == "profile-basic-upgrade":
+                self.server.expected = "Bearer fixture-upgrade"
+                self.wfile.write(b'{"token":"fixture-upgrade"}')
+            else:
+                self.wfile.write(b'{}')
+            return
         if self.server.create_token:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             valid = (self.path == "/team/-/npm/v1/tokens" and self.authorized()
@@ -92,7 +106,7 @@ class Identity(BaseHTTPRequestHandler):
                      and body == {"email": "person@example.invalid",
                                   "password": {"old": "fixture-old", "new": "fixture-new"}})
             if self.server.challenge:
-                first = len(self.server.events) == 1
+                first = not any(verb == "POST" for verb, _ in self.server.events)
                 valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
                          and self.headers.get_all("npm-otp") == (None if first else ["123456"])
                          and body == {"tfa": {"mode": "auth-only", "password": "fixture-old"}})
@@ -183,6 +197,14 @@ def login_case(binary, project, env, user, scope, trust, server):
     if server.factor:
         action = "disable-2fa" if mode == "profile-disable" else "enable-2fa"
         args = [binary, "profile", action, "--otp=123456", "--registry", registry]
+    if server.migrate:
+        encoded = base64.b64encode(b"foo:bar").decode()
+        server.expected = "Basic " + encoded
+        settings = f"cafile={trust}\n"
+        if mode == "profile-basic-fields":
+            settings += f"{scope}:username=foo\n{scope}:_password=YmFy\n"
+        else:
+            settings += f"{scope}:_auth={encoded}\n"
     if server.challenge:
         args = [binary, "profile", "enable-2fa", "auth-only", "--registry", registry]
     if server.create_token:
@@ -215,6 +237,16 @@ def login_case(binary, project, env, user, scope, trust, server):
                     assert server.events == [("POST", True)]
                     return
                 if server.factor:
+                    if server.migrate:
+                        wait_for(b"Confirm password to switch to bearer login: ")
+                        assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                        os.write(master, b"bar\n")
+                        if mode != "profile-basic-upgrade":
+                            wait_for(b"Bearer tokens are required for two-factor authentication")
+                            assert proc.wait(timeout=5) != 0
+                            assert user.read_text() == settings
+                            assert server.events == [("GET", True), ("UPGRADE", True)]
+                            return
                     if server.challenge:
                         wait_for(b"Password: ")
                         assert not termios.tcgetattr(slave)[3] & termios.ECHO
@@ -223,7 +255,10 @@ def login_case(binary, project, env, user, scope, trust, server):
                         assert not termios.tcgetattr(slave)[3] & termios.ECHO
                         os.write(master, b"123456\n")
                         wait_for(b"Two factor authentication mode changed to: auth-only")
-                        assert server.events == [("GET", True), ("POST", True), ("POST", True)]
+                        expected = [("GET", True)]
+                        if server.migrate:
+                            expected.append(("UPGRADE", True))
+                        assert server.events == expected + [("POST", True), ("POST", True)]
                     elif mode == "profile-disable":
                         wait_for(b"Password: ")
                         assert not termios.tcgetattr(slave)[3] & termios.ECHO
@@ -235,7 +270,11 @@ def login_case(binary, project, env, user, scope, trust, server):
                         assert server.events == [("GET", True)]
                     assert proc.wait(timeout=5) == 0
                     assert b"fixture-" not in transcript and b"123456" not in transcript
-                    assert user.read_text() == settings
+                    if server.migrate:
+                        assert f"{scope}:_authToken=fixture-upgrade" in user.read_text()
+                        assert ":_auth=" not in user.read_text()
+                    else:
+                        assert user.read_text() == settings
                     return
                 if server.profile:
                     for label, value in [(b"Current password: ", b"fixture-old"),
@@ -371,7 +410,8 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.expected = None
     server.login = len(sys.argv) > 2 and sys.argv[2].startswith("login-")
     server.create_token = sys.argv[2:] == ["token-create"]
-    server.challenge = sys.argv[2:] == ["profile-otp"]
+    server.migrate = bool(sys.argv[2:] and sys.argv[2].startswith("profile-basic-"))
+    server.challenge = server.migrate or sys.argv[2:] == ["profile-otp"]
     server.factor = server.challenge or sys.argv[2:] in (["profile-disable"], ["profile-active"])
     server.profile = server.factor or sys.argv[2:] == ["profile-password"]
     if server.profile or server.create_token:

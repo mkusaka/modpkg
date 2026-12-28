@@ -540,7 +540,27 @@ def offline_argv(root, command, registry):
         assert actual == child, (args, actual)
         stderr = result.stderr.replace("npm notice run ", "mod notice run ")
         outputs.append((actual, stderr))
-    return outputs
+    boundaries = {}
+    for options in (("-p",), ("--parseable",), ("--offline", "false"),
+                    ("--offline=true",), ("--no-offline", "false"),
+                    ("--ignore-scripts", "false"), ("--json", "false"),
+                    ("--dry-run", "false"), ("--no-save", "false"),
+                    ("--prefer-offline", "false"), ("--no-yes", "false")):
+        args = ["x", *options, "--", "argv-probe", "--offline", "false", "--", "-p"]
+        result = subprocess.run(command + args, cwd=root, env=env,
+                                timeout=20, text=True, capture_output=True)
+        if command == oracle:
+            assert result.returncode == 0 and json.loads(result.stdout) == args[-4:], result
+        boundaries[options] = (result.returncode, result.stdout,
+                               result.stderr.replace("npm notice run ", "mod notice run "))
+    return outputs, boundaries
+
+
+def compare_offline_argv(expected, found):
+    assert expected[0] == found[0], (found[0], expected[0])
+    differences = [(args, expected[1][args], found[1][args]) for args in expected[1]
+                   if expected[1][args] != found[1][args]]
+    assert not differences, differences
 
 
 def registry_exec(root, registry):
@@ -786,6 +806,35 @@ def unknown_cli_options(root, oracle, binary):
     assert not failures, failures
 
 
+def npx_boundaries():
+    """Capture only the pinned npx argument rewrite, before npm dispatch."""
+    fixture = Path(__file__).resolve().parents[1] / "crates/cli/tests/fixtures/npx-boundaries.json"
+    cases = json.loads(fixture.read_text())
+    script = """
+        const npx = process.argv[1]
+        const cli = require.resolve(require('path').resolve(npx, '../../lib/cli.js'))
+        const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'))
+        const results = []
+        for (const {input} of cases) {
+          const warnings = []
+          console.error = message => warnings.push(message)
+          process.argv = [process.execPath, npx, ...input]
+          require.cache[cli] = { loaded: true, exports: p => {
+            results.push({input, argv: p.argv.slice(2), warnings})
+          }}
+          delete require.cache[npx]
+          require(npx)
+        }
+        process.stdout.write(JSON.stringify(results))
+    """
+    adapter = Path(oracle[1]).resolve().with_name("npx-cli.js")
+    result = subprocess.run(["node", "-e", script, str(adapter)], input=json.dumps(cases),
+                            check=True, timeout=10, capture_output=True, text=True)
+    actual = json.loads(result.stdout)
+    assert actual == cases, (actual, cases)
+
+
+npx_boundaries()
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -808,7 +857,7 @@ if sys.argv[3:] == ["--options-only"]:
             registry = "http://127.0.0.1:9/"
             expected = offline_argv(root / "npm-argv", oracle, registry)
             found = offline_argv(root / "mod-argv", [binary], registry)
-            assert found == expected, (found, expected)
+            compare_offline_argv(expected, found)
             print("Forwarded run and exec arguments matched npm", flush=True)
         with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
             threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -1795,7 +1844,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     print("Matched npm run missing scripts, workspace order and forwarded arguments")
     expected = offline_argv(Path(d) / "npm-argv", oracle, registry)
     found = offline_argv(Path(d) / "mod-argv", [binary], registry)
-    assert found == expected
+    compare_offline_argv(expected, found)
     print("Matched offline run and exec command operands and forwarded arguments")
     registry_exec(Path(d) / "registry-exec", registry)
     if os.name != "nt":

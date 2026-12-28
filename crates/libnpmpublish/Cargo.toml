@@ -25,3 +25,10 @@ url = "2"
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+sigstore-tuf = ["dep:sigstore-verify"]
+
+[dependencies.sigstore-verify]
+version = "=0.18.0"
+optional = true

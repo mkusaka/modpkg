@@ -113,7 +113,7 @@ fn login_with(
     save_login(cfg, &registry, scope, token)
 }
 
-fn save_login(
+pub(super) fn save_login(
     cfg: &Config,
     registry: &Url,
     scope: Option<String>,

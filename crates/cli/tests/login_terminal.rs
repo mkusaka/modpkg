@@ -81,3 +81,18 @@ fn already_active_with_configured_otp() {
 fn profile_change_retries_the_same_request_once_after_otp_challenge() {
     check("profile-otp");
 }
+
+#[test]
+fn profile_registry_without_bearer_support() {
+    check("profile-basic-encoded");
+}
+
+#[test]
+fn profile_registry_without_bearer_support_separate_fields() {
+    check("profile-basic-fields");
+}
+
+#[test]
+fn profile_migrates_basic_login_and_confirms_new_mode() {
+    check("profile-basic-upgrade");
+}

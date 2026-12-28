@@ -94,7 +94,7 @@ rustix = { version = "1", features = ["fs", "process", "termios"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [features]
-sigstore-tuf = ["dep:tough", "dep:tokio"]
+sigstore-tuf = ["dep:tough", "dep:tokio", "dep:sigstore-verify", "modpkg-libnpmpublish/sigstore-tuf"]
 
 [dependencies.tough]
 version = "=0.24.1"
@@ -104,4 +104,8 @@ optional = true
 [dependencies.tokio]
 version = "1"
 features = ["rt", "time", "net"]
+optional = true
+
+[dependencies.sigstore-verify]
+version = "=0.18.0"
 optional = true

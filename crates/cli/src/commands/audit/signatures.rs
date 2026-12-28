@@ -17,6 +17,13 @@ mod key_source;
 mod tuf;
 use key_source::{TrustProvider, signing_keys};
 
+#[cfg(feature = "sigstore-tuf")]
+pub(super) fn trusted_root(offline: bool) -> Result<Vec<u8>, String> {
+    tuf::Provider::new(offline)
+        .target("trusted_root.json")?
+        .ok_or_else(|| "ETUF: Sigstore trusted root target is missing".into())
+}
+
 fn registry_keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
     let url = super::super::ping::endpoint(registry, "-/npm/v1/keys")?;
     if cfg.offline() {

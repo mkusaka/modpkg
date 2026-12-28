@@ -8,6 +8,13 @@ mod fix;
 mod signatures;
 mod transitive;
 
+/// Return only the Sigstore trust data authenticated by TUF.
+#[cfg(feature = "sigstore-tuf")]
+#[allow(dead_code)]
+pub(crate) fn sigstore_trusted_root(offline: bool) -> Result<Vec<u8>, String> {
+    signatures::trusted_root(offline)
+}
+
 pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let started = std::time::Instant::now();
     let selection = super::workspaces::select_implicit(args)?;

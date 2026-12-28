@@ -104,3 +104,19 @@ fn child_flags_never_enable_install() {
         assert!(result.warnings.is_empty());
     }
 }
+
+#[test]
+fn npx_boundaries_match_the_pinned_adapter() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/npx-boundaries.json")).unwrap();
+    for case in cases {
+        let args: Vec<String> = serde_json::from_value(case["input"].clone()).unwrap();
+        let result = normalize(&args);
+        assert_eq!(serde_json::json!(result.argv), case["argv"], "{args:?}");
+        assert_eq!(
+            serde_json::json!(result.warnings),
+            case["warnings"],
+            "{args:?}"
+        );
+    }
+}
