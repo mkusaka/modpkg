@@ -147,6 +147,21 @@ fn install_tree(
             (source.name, "file:source.tgz".to_string(), Some(bytes))
         }
         Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => {
+            // A registry preview skips mkdir. npm resolves the physical
+            // global root first and reports the first missing component.
+            if dry && !base.try_exists().map_err(io_error)? {
+                let mut missing = base;
+                while let Some(parent) = missing.parent() {
+                    if parent.try_exists().map_err(io_error)? {
+                        break;
+                    }
+                    missing = parent;
+                }
+                return Err(format!(
+                    "ENOENT: no such file or directory, lstat '{}'",
+                    missing.display()
+                ));
+            }
             let name = arg.name.ok_or("Missing package name")?;
             let request = if spec == name {
                 "latest".to_string()
@@ -959,7 +974,11 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     let mut local = None;
     let inferred;
-    if specs.is_empty() && cmd == "uninstall" {
+    if specs.is_empty() && cmd == "install" {
+        // npm install -g with no operands links the current project.
+        inferred = ".".to_owned();
+        specs.push(&inferred);
+    } else if specs.is_empty() && cmd == "uninstall" {
         let root = super::prefix::local_prefix()?;
         if root
             .join("package.json")

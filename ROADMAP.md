@@ -25,11 +25,30 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Cross-platform reconciliation at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570555/job/161711845310)
+matched 4,719 literal entries to passing Nextest cases and two to
+compile-fail doctests. It also matched 3,255 dynamic cases, 214 parent
+calls, 123 outside calls and 196 standalone calls. Nine known differences
+and five upstream skip sites have passing regression checks. These last
+two groups do not count as equivalent upstream behavior.
+
+[The scoped incremental baseline](https://github.com/mkusaka/modpkg/actions/runs/52289421155/job/161708999432)
+and [candidate](https://github.com/mkusaka/modpkg/actions/runs/52289850762/job/161710432087)
+used ext4 and XFS. Comparing a pinned descriptor with a no-follow
+directory-relative stat reduced selected calls from 564 to 510 with
+default workers and from 553 to 499 with one worker on both filesystems.
+Both retained four renameat2 calls. This measures syscall counts only.
+
+[macOS at 13ee86b0](https://github.com/mkusaka/modpkg/actions/runs/52288968582/job/161707479309)
+passed 4,614 Nextest cases including the nine-page Markdown search and
+linked removal tests. This run did not invoke the pinned search formatter.
+
 [The global comparison at 4fd97684](https://github.com/mkusaka/modpkg/actions/runs/52289421207/job/161710184213)
 confirmed that explicit unlinking preserved the linked package and its
 dependencies. npm rejected the install preview on a missing prefix with
 ENOENT. The report comparison now seeds the same empty global directory
-for both clients. Native previews can still plan a missing prefix.
+for both clients. A separate registry preview test compares the missing-prefix error,
+including the first absent component, exit status and both output streams.
 
 [The dedicated BOLT run](https://github.com/mkusaka/modpkg/actions/runs/52288968690/job/161707478372)
 measured six pairs with the same checkout input as the PGO experiment.

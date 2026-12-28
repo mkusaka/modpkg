@@ -1,4 +1,6 @@
 // Partial Rust port of npm/cli lib/commands/pkg.js.
+mod inspect;
+
 use super::workspaces::{Selection, select_implicit};
 use crate::utils::queryable;
 use modpkg_package_json::PackageJson;
@@ -147,34 +149,11 @@ fn inspect_string(value: &str) -> String {
     out
 }
 
+// The version report chooses its own line breaks.
 pub(super) fn inspect(v: &Value) -> String {
-    match v {
-        Value::String(s) => inspect_string(s),
-        Value::Array(a) if !a.is_empty() => format!(
-            "[ {} ]",
-            a.iter().map(inspect).collect::<Vec<_>>().join(", ")
-        ),
-        Value::Object(m) if !m.is_empty() => format!(
-            "{{ {} }}",
-            m.iter()
-                .map(|(k, v)| {
-                    let key = if !k.is_empty()
-                        && !k.starts_with(|c: char| c.is_ascii_digit())
-                        && k.chars()
-                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
-                    {
-                        k.clone()
-                    } else {
-                        inspect(&Value::String(k.clone()))
-                    };
-                    format!("{key}: {}", inspect(v))
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        _ => v.to_string(),
-    }
+    inspect::render(v, None)
 }
+
 pub fn get(args: &[String], json: bool) -> Result<(), String> {
     let Options {
         selection, json, ..
@@ -199,14 +178,16 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
             println!(
                 "{prefix}{}",
                 if prefix.is_empty() {
-                    v.as_str().map(str::to_owned).unwrap_or_else(|| inspect(v))
+                    v.as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| inspect::render(v, Some(2)))
                 } else {
                     workspace_value(v)
                 }
             )
         } else if let Some(m) = result.as_object() {
             for (k, v) in m {
-                println!("{prefix}{k} = {}", inspect(v))
+                println!("{prefix}{k} = {}", inspect::render(v, Some(5)))
             }
         }
     }

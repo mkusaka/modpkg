@@ -205,7 +205,14 @@ impl Tree {
         options: ReifyOptions,
         inert: &IndexSet<String>,
     ) -> Result<IsolatedTree, Error> {
-        self.isolated_layout(base, options.omit, inert, options.ignore_scripts, None, None)
+        self.isolated_layout(
+            base,
+            options.omit,
+            inert,
+            options.ignore_scripts,
+            None,
+            None,
+        )
     }
 
     /// Inspect normalized linked paths and any original name errors.

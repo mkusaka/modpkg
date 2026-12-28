@@ -46,7 +46,19 @@ pub fn redact(input: &str) -> Cow<'_, str> {
     Cow::Owned(clean)
 }
 
+pub fn missing_lstat(message: &str) -> Option<&str> {
+    message
+        .strip_prefix("ENOENT: no such file or directory, lstat '")?
+        .strip_suffix('\'')
+}
+
 pub fn describe(message: &str) -> (&str, String) {
+    if missing_lstat(message).is_some() {
+        return (
+            message,
+            "This is related to mod not being able to find a file.".into(),
+        );
+    }
     let (code, summary) = message.split_once(": ").unwrap_or(("", message));
     if code == "EOTP" || (code == "E401" && summary.contains("one-time pass")) {
         return (

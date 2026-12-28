@@ -46,6 +46,28 @@ def check(binary, oracle, root):
                 raise AssertionError((args, expected, actual))
     print("Matched 12 local commands with shared offline, script and report options")
 
+    manifest = root / "package.json"
+    original = manifest.read_bytes()
+    manifest.write_text(json.dumps({
+        "name": "usage-fixture", "scripts": {"build": "x" * 70, "test": "node test.js"},
+        "meta": {"a": {"b": {"c": {"d": 1}}}}, "labels": {"$custom": True, "a-b": False},
+        "contributors": [{"name": f"Contributor {i}", "url": "https://example.test/"} for i in range(3)],
+        "short": {"a": "🦀" * 31}, "long": {"a": "🦀" * 32},
+    }))
+    try:
+        for fields in (["scripts"], ["meta"], ["labels"], ["contributors"], ["short", "long"],
+                       ["meta", "labels"], ["scripts", "contributors"], []):
+            args = ["pkg", "get", *fields]
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr
+            actual = native.returncode, native.stdout, native.stderr
+            if actual != expected or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
+    finally:
+        manifest.write_bytes(original)
+    print("Matched npm pkg get object layout, field quoting and depth")
+
     for version in ("1.0.0", "2.0.0"):
         package = root / version
         package.mkdir()

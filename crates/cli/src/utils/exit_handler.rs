@@ -6,6 +6,11 @@ use modpkg_cli::update_notifier::Notification;
 use serde_json::{Value, json};
 use std::sync::mpsc::Receiver;
 
+// libuv uses UV_ENOENT on Windows and the negated system errno on Unix.
+fn missing_errno() -> i32 {
+    if cfg!(windows) { -4058 } else { -2 }
+}
+
 pub fn merge_error(
     buffers: impl IntoIterator<Item = Value>,
     code: Option<&str>,
@@ -69,8 +74,9 @@ impl ExitHandler {
         let error = result.err();
         let code = if let Some(message) = &error {
             self.report(message);
-            // npm forwards zlib's signed errno through process.exit.
+            // npm forwards signed system and zlib errors through process.exit.
             match message.split_once(": ") {
+                _ if error_message::missing_lstat(message).is_some() => missing_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
                 _ => 1,
@@ -150,6 +156,17 @@ impl ExitHandler {
         }
         if !self.silent {
             let text = error_message::terminal(message);
+            if let Some(path) = error_message::missing_lstat(&text) {
+                let (_, detail) = error_message::describe(&text);
+                eprintln!("mod error code ENOENT");
+                eprintln!("mod error syscall lstat");
+                eprintln!("mod error path {path}");
+                eprintln!("mod error errno {}", missing_errno());
+                eprintln!("mod error enoent {text}");
+                eprintln!("mod error enoent {detail}");
+                eprintln!("mod error enoent");
+                return;
+            }
             let coded = text.split_once(": ").filter(|(code, _)| {
                 matches!(*code, "ENOWORKSPACES" | "EUNKNOWNCONFIG" | "EPKGGLOBAL")
             });

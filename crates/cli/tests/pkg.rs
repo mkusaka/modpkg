@@ -312,3 +312,37 @@ fn global_pkg_checks_follow_usage_and_diagnostic_options() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     }
 }
+
+#[test]
+fn projected_object_layout_and_depth() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "name": "example",
+        "scripts": {"build": "x".repeat(70), "test": "node test.js"},
+        "meta": {"a": {"b": {"c": {"d": 1}}}},
+        "labels": {"$custom": true, "a-b": false}
+    });
+    std::fs::write(dir.path().join("package.json"), pkg.to_string()).unwrap();
+    let output = |fields: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["pkg", "get"])
+            .args(fields)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(
+        output(&["scripts"]),
+        format!(
+            "{{\n  build: '{}',\n  test: 'node test.js'\n}}\n",
+            "x".repeat(70)
+        )
+    );
+    assert_eq!(output(&["meta"]), "{ a: { b: { c: [Object] } } }\n");
+    assert_eq!(
+        output(&["meta", "labels"]),
+        "meta = {\n  a: { b: { c: { d: 1 } } }\n}\nlabels = { '$custom': true, 'a-b': false }\n"
+    );
+}

@@ -83,7 +83,12 @@ pub(super) fn place(
         }
     }
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&source, &dest).map_err(|e| e.to_string())?;
+    {
+        let parent = dest.parent().ok_or("Invalid link target")?;
+        let dir = parent.canonicalize().map_err(|e| e.to_string())?;
+        let target = modpkg_npm_package_arg::relative(&dir, &source);
+        std::os::unix::fs::symlink(target, &dest).map_err(|e| e.to_string())?;
+    }
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(&source, &dest).map_err(|e| e.to_string())?;
     if bins

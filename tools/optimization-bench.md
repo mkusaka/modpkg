@@ -263,6 +263,26 @@ Across 31 paired launches the median version time moved from 0.927 to
 install results, 30.5% larger binary and architecture-specific tooling
 favor keeping the unmodified release.
 
+[Held-out replay on 13ee86b0](https://github.com/mkusaka/modpkg/actions/runs/52288968690/job/161707478372)
+used Ubuntu 24.04 and BOLT 20.1.2. The regular build was 25,316,296
+bytes. The relocation input was 43,776,288 bytes. Two synthetic training
+profiles merged into 5,134,675 bytes. The rewritten binary was 31,639,856
+bytes, 25.0% larger than the regular release.
+
+| Evaluation workload | Trials | Base ms | BOLT ms | Base KiB | BOLT KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Scoped fixture, cold | 5 | 51.34 | 53.40 | 17,240 | 15,832 |
+| Scoped fixture, offline | 5 | 27.93 | 26.91 | 14,660 | 14,016 |
+| actions/checkout, offline | 6 | 591.04 | 584.75 | 30,776 | 33,374 |
+
+The columns show separate medians. The six alternating checkout pairs
+all matched the same 16,734-entry npm tree, including both locks.
+Pairwise differences in elapsed time were −13.58, −16.22, −16.16,
++4.62, −0.96 and −10.74 ms. The median was −12.16 ms. The median
+paired RSS difference was +2,628 KiB. Keep the ordinary binary given
+the growth in size, higher peak RSS on checkout and slower cold installs.
+The PGO and BOLT comparisons used different hosts and revisions.
+
 ### Earlier development profile
 
 Prepare and validate an ELF input on Linux using a linker that supports
@@ -608,6 +628,31 @@ The fixture favors request coalescing and includes startup time. Use these
 numbers to compare modes on each host. They cannot predict registry
 latency, large dependency graphs or a Bun comparison.
 
+#### Pinned project replay on three platforms
+
+[Run 52287570638 on eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570638)
+replayed pinned inputs with npm 12.2.3 and the regular release binary.
+Each client started in a fresh project directory with scripts disabled.
+The first mode used a seeded offline cache. The second used an empty
+cache and allowed registry requests. All three measured pairs per mode
+matched the offline npm reference, including both locks. Tree and
+hidden lock hashes agreed between modes on every host. Each timing
+cell shows the offline / empty-cache median in milliseconds.
+
+| Platform | Project | Entries | npm ms | mod ms |
+| --- | --- | ---: | ---: | ---: |
+| [Linux x64](https://github.com/mkusaka/modpkg/actions/runs/52287570638/job/161702795982) | lowdb | 819 | 844.28 / 1,268.56 | 238.27 / 320.49 |
+| Linux x64 | checkout | 16,734 | 3,885.88 / 5,507.21 | 587.47 / 1,627.63 |
+| [macOS arm64](https://github.com/mkusaka/modpkg/actions/runs/52287570638/job/161702796147) | lowdb | 818 | 1,207.65 / 1,581.34 | 372.89 / 451.54 |
+| macOS arm64 | checkout | 16,741 | 4,533.25 / 6,670.97 | 2,119.64 / 3,647.54 |
+| [Windows x64](https://github.com/mkusaka/modpkg/actions/runs/52287570638/job/161702795535) | lowdb | 826 | 6,724.67 / 8,473.26 | 457.44 / 1,137.23 |
+| Windows x64 | checkout | 16,818 | 94,340.72 / 106,147.95 | 7,490.15 / 9,309.75 |
+
+Compare clients within each job. Each platform has its own installation
+layout and host filesystem. Empty-cache trials include network latency.
+The long Windows checkout times are observations on that runner. These
+trials do not isolate the cause.
+
 ### TLS and scoped registry pools
 
 Use Python 3.12+, OpenSSL 3 and the pinned npm CLI. The test creates a
@@ -840,6 +885,32 @@ data for recovery and reports the directory. Tests cover a redirected
 scope, an unexpected staged child, and identical package names under
 two scopes and the root. The replay also checks promotion, mixed edits
 and recovery after a failed integrity check.
+
+#### Scoped metadata probes (PERF-009)
+
+When Linux strace is available, `tools/bench-incremental.py` traces the
+final untimed scoped promotion and omission with the same npm tree and
+lock checks. It counts `%%stat`, `openat`, `close` and `renameat2` across
+all threads, including startup. This differs from the pathname-only
+probe because descriptor operations are part of this comparison.
+
+The [4fd97684 baseline](https://github.com/mkusaka/modpkg/actions/runs/52289421155/job/161708999432)
+and [089e49e8 candidate](https://github.com/mkusaka/modpkg/actions/runs/52289850762/job/161710432087)
+each ran once per mode on ext4 and XFS. Both filesystems gave identical
+counts for each mode. Each cell shows baseline / candidate.
+
+| Mode | Stat families | Open | Close | Rename | Selected total | Failed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 321 / 299 | 120 / 104 | 119 / 103 | 4 / 4 | 564 / 510 | 22 / 22 |
+| Serial | 317 / 295 | 116 / 100 | 116 / 100 | 4 / 4 | 553 / 499 | 21 / 21 |
+
+The original descriptors keep their inodes pinned. Comparing each
+descriptor against its single-component name with `AT_SYMLINK_NOFOLLOW`
+removed 16 temporary opens and closes per install. The planner also
+reused metadata from validation when recording initial change stamps.
+The four moves completed without errors in every trial. Failed probes
+include ordinary lookups of absent files. These counters measure selected
+system calls only and exclude the cost of tracing from timing results.
 
 ### Release rollback and retry accounting (PERF-005 and PERF-008)
 

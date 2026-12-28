@@ -755,3 +755,67 @@ fn current_global_parent_refreshes_missing_nested_leaf_by_name() {
         check(Some(Path::new(&oracle)));
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_missing_prefix_diagnostic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let packages = json!([{"name":"abbrev","version":"1.1.1"}]);
+    let args = ["install", "abbrev", "--dry-run", "--json", "--logs-max=0"];
+    let check = |oracle: Option<&Path>| {
+        let out = invoke(root, &packages, &args, true, oracle);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(!root.join("prefix").exists());
+        let error: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(error["error"]["code"], "ENOENT");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("syscall lstat"));
+        out
+    };
+    let actual = check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let expected = check(Some(Path::new(&oracle)));
+        let brand = |bytes| {
+            String::from_utf8(bytes)
+                .unwrap()
+                .replace("npm error", "mod error")
+                .replace("to npm not being", "to mod not being")
+        };
+        assert_eq!(actual.status.code(), expected.status.code());
+        assert_eq!(brand(actual.stdout), brand(expected.stdout));
+        assert_eq!(brand(actual.stderr), brand(expected.stderr));
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_bare_install_as_a_project_link() {
+    let check = |oracle: Option<&Path>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = modules(root).join("@org/tool");
+        fs::create_dir_all(modules(root)).unwrap();
+        write_package(root, &json!({"name":"@org/tool","version":"1.0.0"}));
+        let before = fs::read(root.join("package.json")).unwrap();
+        for preview in [true, false] {
+            let mut args = vec!["install", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &json!([]), &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(path.is_symlink(), !preview);
+            assert_eq!(fs::read(root.join("package.json")).unwrap(), before);
+            assert!(!root.join("package-lock.json").exists());
+        }
+        assert_eq!(path.canonicalize().unwrap(), root.canonicalize().unwrap());
+        fs::read_link(path).unwrap()
+    };
+    let target = check(None);
+    #[cfg(unix)]
+    assert!(target.is_relative());
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let expected = check(Some(Path::new(&oracle)));
+        if cfg!(unix) {
+            assert_eq!(expected, target);
+        }
+    }
+}
