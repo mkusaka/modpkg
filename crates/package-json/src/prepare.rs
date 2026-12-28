@@ -41,7 +41,7 @@ fn read(root: &Path, path: &str) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-fn relative(value: &str) -> String {
+pub(super) fn relative(value: &str) -> String {
     let mut parts = Vec::new();
     for part in value.split(['/', '\\', ':']) {
         match part {

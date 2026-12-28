@@ -16,7 +16,6 @@ url = "2"
 serde = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
-modpkg-bin-links = { path = "../bin-links" }
 modpkg-hosted-git-info = { path = "../hosted-git-info" }
 modpkg-node-semver = { path = "../node-semver" }
 walkdir = "2"

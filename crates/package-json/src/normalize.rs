@@ -40,7 +40,7 @@ pub(crate) use normalize_data::{description, normalize_keywords, normalize_peopl
 fn normalize_bin(
     data: &mut Value,
     root: Option<&Path>,
-    mut changes: Option<&mut Vec<String>>,
+    changes: Option<&mut Vec<String>>,
 ) -> Result<(), String> {
     if let Some(root) = root
         && data["bin"].is_null()
@@ -80,56 +80,87 @@ fn normalize_bin(
         }
         data["bin"] = result.into();
     } else if data.get("bin").is_some() {
-        if data["bin"].is_array() || data["bin"].is_string() && data["name"].is_string() {
-            change!(changes, r#""bin" was converted to an object"#);
-        }
-        let bins: Map<_, _> = modpkg_bin_links::bins(data)
-            .into_iter()
-            .map(|(k, p)| (k, Value::String(p.to_string_lossy().replace('\\', "/"))))
-            .collect();
-        if let Some(log) = changes.as_deref_mut() {
-            let mut entry = |key: &str, value: &Value| {
-                let base = key
-                    .trim_end_matches(['/', '\\', ':'])
-                    .rsplit(['/', '\\', ':'])
-                    .next()
-                    .unwrap_or_default();
-                let Some(target) = bins.get(base).filter(|_| value.is_string()) else {
-                    log.push(format!(r#"removed invalid "bin[{key}]""#));
-                    return;
-                };
-                if base != key {
-                    log.push(format!(r#""bin[{key}]" was renamed to "bin[{base}]""#));
-                }
-                if base != key || target != value {
-                    let target = target.as_str().unwrap_or_default();
-                    log.push(format!(
-                        r#""bin[{base}]" script name {target} was invalid and removed"#
-                    ));
-                }
-            };
-            match &data["bin"] {
-                Value::Object(map) => {
-                    for (key, value) in map {
-                        entry(key, value)
-                    }
-                }
-                value if value.is_string() && data["name"].is_string() => {
-                    entry(data["name"].as_str().unwrap(), value)
-                }
-                _ => (),
-            }
-        }
-        if bins.is_empty() {
-            if data["bin"].is_object() || data["bin"].is_array() {
-                change!(changes, r#"empty "bin" was removed"#);
-            }
-            data.as_object_mut().unwrap().shift_remove("bin");
-        } else {
-            data["bin"] = bins.into();
-        }
+        normalize_bin_field(data, changes);
     }
     Ok(())
+}
+
+// lib/normalize.js mutates the bin object as it enumerates the original
+// keys. A renamed entry may replace a value that has not been visited yet.
+fn bin_index(key: &str) -> u32 {
+    if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
+        return u32::MAX;
+    }
+    key.parse().unwrap_or(u32::MAX)
+}
+
+fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
+    use crate::prepare::relative;
+
+    let raw = data["bin"].take();
+    let name = data["name"].as_str().filter(|s| !s.is_empty());
+    let mut bins = match (raw, name) {
+        (Value::Object(map), _) => map,
+        (Value::String(path), Some(name)) if !path.is_empty() => {
+            change!(changes, r#""bin" was converted to an object"#);
+            let mut map = Map::new();
+            map.insert(name.to_owned(), path.into());
+            map
+        }
+        (Value::Array(paths), _) => {
+            change!(changes, r#""bin" was converted to an object"#);
+            let mut map = Map::new();
+            for path in paths.iter().filter_map(Value::as_str) {
+                let sep = |c| c == '/' || (cfg!(windows) && c == '\\');
+                let key = path.trim_end_matches(sep).rsplit(sep).next().unwrap_or("");
+                map.insert(key.into(), path.into());
+            }
+            map
+        }
+        _ => {
+            data.as_object_mut().unwrap().shift_remove("bin");
+            return;
+        }
+    };
+    let mut keys: Vec<_> = bins.keys().cloned().collect();
+    keys.sort_by_key(|k| bin_index(k));
+    for key in keys {
+        let clean = relative(&key);
+        let base = clean.rsplit('/').next().unwrap_or("");
+        let raw = bins[key.as_str()].as_str().unwrap_or("");
+        let mut target = relative(raw);
+        if matches!(base, "" | "__proto__") || target.is_empty() {
+            bins.shift_remove(&key);
+            change!(changes, r#"removed invalid "bin[{key}]""#);
+            continue;
+        }
+        if raw.ends_with(['/', '\\', ':']) {
+            target.push('/');
+        }
+        let changed = target != raw;
+        if base != key {
+            bins.shift_remove(&key);
+            change!(changes, r#""bin[{key}]" was renamed to "bin[{base}]""#);
+        }
+        if base != key || changed {
+            change!(
+                changes,
+                r#""bin[{base}]" script name {target} was invalid and removed"#
+            );
+            bins.insert(base.into(), target.into());
+        }
+    }
+    if bins.is_empty() {
+        change!(changes, r#"empty "bin" was removed"#);
+        data.as_object_mut().unwrap().shift_remove("bin");
+    } else {
+        if !bins.keys().is_sorted_by_key(|k| bin_index(k)) {
+            let mut entries: Vec<_> = bins.into_iter().collect();
+            entries.sort_by_key(|(key, _)| bin_index(key));
+            bins = entries.into_iter().collect();
+        }
+        data["bin"] = Value::Object(bins);
+    }
 }
 
 fn bundles(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>) {

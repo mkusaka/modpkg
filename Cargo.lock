@@ -1564,7 +1564,6 @@ dependencies = [
 name = "modpkg-package-json"
 version = "0.1.0"
 dependencies = [
- "modpkg-bin-links",
  "modpkg-hosted-git-info",
  "modpkg-node-semver",
  "serde",

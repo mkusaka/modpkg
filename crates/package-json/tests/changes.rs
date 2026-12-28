@@ -433,3 +433,46 @@ fn fix_errors() {
         }
     }
 }
+
+// npm/cli 7acc3775 node_modules/@npmcli/package-json/lib/normalize.js.
+// These extend the cleanup bins cases in @npmcli/package-json test/normalize.js.
+#[test]
+fn bin_edits_revisit_renamed_targets_in_key_order() {
+    let source = include_str!("fixtures/bin-changes.json");
+    let cases: Vec<(Value, Value, Vec<String>)> = serde_json::from_str(source).unwrap();
+    assert_eq!(cases.len(), 9);
+    for (input, expected, log) in cases {
+        let mut pkg = PackageJson::from_content(input.clone()).unwrap();
+        let mut changes = Vec::new();
+        pkg.normalize_steps(&["bin"], Some(&mut changes)).unwrap();
+        assert_eq!(pkg.content.to_string(), expected.to_string(), "{input}");
+        assert_eq!(changes, log, "{input}");
+        let mut untracked = PackageJson::from_content(input).unwrap();
+        untracked.normalize_steps(&["bin"], None).unwrap();
+        assert_eq!(untracked.content.to_string(), expected.to_string());
+    }
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let script = r#"
+const Pkg = require('node:module').createRequire(process.argv[1])('@npmcli/package-json')
+const assert = require('node:assert/strict')
+async function check () {
+  for (const [input, expected, log] of JSON.parse(process.argv[2])) {
+    const changes = []
+    const pkg = new Pkg().fromContent(input)
+    await pkg.normalize({ steps: ['bin'], changes })
+    assert.equal(JSON.stringify(pkg.content), JSON.stringify(expected))
+    assert.deepEqual(changes, log)
+  }
+}
+check().catch(err => { console.error(err); process.exitCode = 1 })
+"#;
+        let status = std::process::Command::new("node")
+            .arg("-e")
+            .arg(script)
+            .arg(oracle)
+            .arg(source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}

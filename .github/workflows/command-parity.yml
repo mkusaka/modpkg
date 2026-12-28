@@ -53,6 +53,7 @@ on:
       - 'crates/cli/tests/cache_file_policy.rs'
       - 'crates/npm-pick-manifest/**'
       - 'crates/npm-normalize-package-bin/**'
+      - 'crates/package-json/**'
       - 'crates/bin-links/src/normalize.rs'
       - 'crates/cli/src/commands/pkg.rs'
       - 'crates/cli/src/commands/pkg/**'
@@ -125,7 +126,8 @@ jobs:
           cargo test --locked -p modpkg-libnpmpublish --lib provenance::signing
           cargo test --locked -p modpkg-git --test index
           cargo test --locked -p modpkg-config --test nerf_dart --test type_defs
-          cargo test --locked -p modpkg-package-json --test normalize_data --test changes
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-package-json --test normalize_data --test changes
           cargo test --locked -p modpkg-node-semver --test integration --test ranges --lib
           cargo test --locked -p modpkg-npm-registry-fetch --lib default_registry_has_trailing_slash
       - name: Check registry account selection and transport isolation
