@@ -18,8 +18,8 @@ fn git_origin(spec: &PackageSpec) -> Option<String> {
 impl Edge {
     /// Arbitrary remote tarballs require an explicit project declaration;
     /// registry-generated tarball URLs are handled by the registry client.
-    pub(crate) fn check_remote(&self) -> Result<(), crate::Error> {
-        if (!self.from.is_empty() || self.spec != self.raw_spec)
+    pub(crate) fn check_remote(&self, workspace: bool) -> Result<(), crate::Error> {
+        if ((!workspace && !self.from.is_empty()) || self.spec != self.raw_spec)
             && resolve(Some(&self.name), &self.spec, Path::new("."))
                 .is_ok_and(|spec| spec.kind == Kind::Remote)
         {

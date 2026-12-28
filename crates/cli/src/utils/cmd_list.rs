@@ -666,6 +666,8 @@ fn project_boolean(flag: &str) -> bool {
                     | "package-lock"
                     | "strict-peer-deps"
                     | "legacy-peer-deps"
+                    | "legacy-bundling"
+                    | "global-style"
                     | "prefer-offline"
                     | "prefer-online"
                     | "engine-strict"
@@ -1447,9 +1449,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
+            let composite = command == "install-test";
+            if composite {
+                end += inherit_install_test_scope(args);
+            }
             let keep_local =
                 local_only || inspect || matches!(command.as_str(), "ci" | "install-ci-test");
-            end = normalize_global_scope(args, end, pkg, run, keep_local)?;
+            end = normalize_global_scope(args, end, pkg, run || composite, keep_local)?;
             prefixes.clear();
             i = 0;
         }
@@ -1586,6 +1592,39 @@ pub fn global_requested(args: &[String]) -> bool {
         }
     }
     false
+}
+
+// Decide whether --prefix selects cwd or the global store before changing
+// directories. Only trusted process settings can request global writes.
+// Insert defaults before CLI flags so each key can be overridden separately.
+fn inherit_install_test_scope(args: &mut Vec<String>) -> usize {
+    let mut scope = std::collections::BTreeMap::new();
+    for (name, value) in std::env::vars_os() {
+        let Some(name) = name.to_str() else { continue };
+        if !value.is_empty()
+            && (name.eq_ignore_ascii_case("npm_config_global")
+                || name.eq_ignore_ascii_case("npm_config_location"))
+        {
+            scope.insert(name.to_owned(), value);
+        }
+    }
+    // Use the same key ordering as Config when spellings differ by case.
+    let mut global = false;
+    let mut location = false;
+    for (name, value) in scope {
+        if name.eq_ignore_ascii_case("npm_config_global") {
+            global = value == "true";
+        } else {
+            location = value == "global";
+        }
+    }
+    if global {
+        args.insert(0, "--global=true".into());
+    }
+    if location {
+        args.insert(0, "--location=global".into());
+    }
+    usize::from(global) + usize::from(location)
 }
 
 // npm.global combines the last value of global with location=global.

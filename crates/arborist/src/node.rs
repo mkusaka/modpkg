@@ -23,6 +23,10 @@ pub struct Node {
     pub edges_out: IndexMap<String, Edge>,
     /// Registry identities derived from incoming requests before extraction.
     pub registry_names: Vec<String>,
+    // Set by reify from a validated incoming edge, never from lock metadata.
+    // Keep one pointer per node. Only explicit workspace sources need
+    // storage and their store proxies can share the immutable request.
+    pub(crate) workspace_source: Option<std::sync::Arc<String>>,
     /// Only pins loaded from disk need comparison with the recorded ref.
     pub(crate) locked_git: bool,
     /// A named update selected this provider for an optional peer.
@@ -83,6 +87,7 @@ impl Node {
             target,
             edges_out: IndexMap::new(),
             registry_names: Vec::new(),
+            workspace_source: None,
             locked_git: false,
             requested_optional_peer: false,
             failed_optional: false,

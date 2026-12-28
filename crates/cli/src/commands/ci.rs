@@ -65,8 +65,8 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
 pub(super) fn global_test_config(
     args: &[String],
     prefix: Option<&str>,
+    mut cli: BTreeMap<String, String>,
 ) -> Result<modpkg_config::Config, String> {
-    let mut cli = BTreeMap::from([("global".into(), "true".into())]);
     if let Some(path) = prefix {
         cli.insert("prefix".into(), path.to_owned());
     }
@@ -80,14 +80,23 @@ fn config_from_flags(
 ) -> Result<modpkg_config::Config, String> {
     let mut unknown = vec![];
     let mut save_flag = None;
+    let mut first_strategy_alias = None;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let (key, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
-        if super::install::checked_save_type(key, &mut save_flag)?.is_some() {
+        if let Some((name, _)) = super::install::checked_save_type(key, &mut save_flag)? {
+            let enabled = (value != Some("false")) != key.starts_with("--no-");
+            cli.insert(name.into(), enabled.to_string());
             continue;
         }
+        let key = match key {
+            "-S" => "--save",
+            "-E" => "--save-exact",
+            "-B" => "--save-bundle",
+            _ => key,
+        };
         if arg == "--no-update-notifier" {
             continue;
         }
@@ -111,23 +120,13 @@ fn config_from_flags(
             cli.insert("fund".into(), "false".into());
             continue;
         }
-        if matches!(key, "--legacy-bundling" | "--global-style") && value.is_none() {
-            cli.insert(
-                "install-strategy".into(),
-                if key == "--legacy-bundling" {
-                    "nested"
-                } else {
-                    "shallow"
-                }
-                .into(),
-            );
-            continue;
-        }
         if let Some(flag) = key.strip_prefix("--") {
             let positive = flag.strip_prefix("no-").unwrap_or(flag);
             if matches!(
                 positive,
                 "legacy-peer-deps"
+                    | "legacy-bundling"
+                    | "global-style"
                     | "strict-peer-deps"
                     | "strict-npmrc"
                     | "dry-run"
@@ -138,6 +137,7 @@ fn config_from_flags(
                     | "package-lock-only"
                     | "save"
                     | "save-exact"
+                    | "save-bundle"
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
                     | "dangerously-allow-all-scripts"
@@ -165,6 +165,9 @@ fn config_from_flags(
                     Some("false") => false,
                     _ => return Err(format!("EUSAGE: invalid boolean for {key}")),
                 };
+                if matches!(positive, "global-style" | "legacy-bundling") {
+                    first_strategy_alias.get_or_insert(positive);
+                }
                 cli.insert(positive.into(), (value == (positive == flag)).to_string());
                 continue;
             }
@@ -204,7 +207,26 @@ fn config_from_flags(
             cli.insert(key.to_owned(), value.to_owned());
         }
     }
-    let mut cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| e.to_string())?;
+    // nopt keeps the first insertion order and final value for each key.
+    // If both aliases are enabled, the last flattener wins.
+    if let Some(first) = first_strategy_alias
+        && ["global-style", "legacy-bundling"]
+            .iter()
+            .all(|key| cli.get(*key).is_some_and(|value| value == "true"))
+    {
+        cli.remove(first);
+    }
+    let mut cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| {
+        let message = e.to_string();
+        if e.kind() == std::io::ErrorKind::InvalidInput
+            && message.starts_with("--")
+            && message.contains(" cannot be provided when using --")
+        {
+            format!("Exit prior to config file resolving\ncause\n{message}")
+        } else {
+            message
+        }
+    })?;
     cfg.arborist_defaults(root.join("package.json").is_file(), |msg| {
         eprintln!("mod warn {msg}");
     });
@@ -221,20 +243,69 @@ fn config_from_flags(
 pub(super) fn strategy(
     cfg: &modpkg_config::Config,
 ) -> Result<modpkg_arborist::InstallStrategy, String> {
-    let fallback = if cfg.get("legacy-bundling") == Some("true") {
-        "nested"
-    } else if cfg.get("global-style") == Some("true") {
-        "shallow"
-    } else {
-        "hoisted"
-    };
-    cfg.get("install-strategy")
-        .unwrap_or(fallback)
-        .parse()
-        .map_err(|e: Error| e.to_string())
+    use modpkg_config::Source::{Builtin, Cli, Default, Environment, Global, Project, User};
+
+    // npm derives installStrategy while flattening each layer, after
+    // constructing the lifecycle environment. A false alias does not
+    // reset a strategy selected by an earlier layer.
+    for source in [Cli, Environment, Project, User, Global, Builtin, Default] {
+        let last = |key| cfg.get_all_at(source, key).last().map(String::as_str);
+        let strategy = match (last("legacy-bundling"), last("global-style")) {
+            (Some("true"), Some("true")) => {
+                let alias = cfg
+                    .file_keys(source)
+                    .filter(|key| matches!(*key, "legacy-bundling" | "global-style"))
+                    .last();
+                Some(if alias == Some("global-style") {
+                    "shallow"
+                } else {
+                    "nested"
+                })
+            }
+            (Some("true"), _) => Some("nested"),
+            (_, Some("true")) => Some("shallow"),
+            _ => last("install-strategy"),
+        };
+        if let Some(value) = strategy {
+            return value.parse().map_err(|e: Error| e.to_string());
+        }
+    }
+    "hoisted".parse().map_err(|e: Error| e.to_string())
 }
+
+#[test]
+fn strategy_aliases_flatten_in_layer_order_without_exporting_an_explicit_strategy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join(".npmrc"), "install-strategy=hoisted\n").unwrap();
+    for (flags, expected) in [
+        (&["--legacy-bundling=true"][..], "nested"),
+        (&["--global-style=true"], "shallow"),
+        (&["--no-global-style=false"], "shallow"),
+        (&["--legacy-bundling", "--no-legacy-bundling"], "hoisted"),
+        (&["--global-style", "--legacy-bundling"], "nested"),
+        (&["--legacy-bundling", "--global-style"], "shallow"),
+    ] {
+        let args: Vec<_> = flags.iter().map(|s| (*s).to_owned()).collect();
+        let cfg = config_at(&args, root).unwrap();
+        assert_eq!(cfg.get("install-strategy"), Some("hoisted"));
+        assert_eq!(
+            strategy(&cfg).unwrap(),
+            expected
+                .parse::<modpkg_arborist::InstallStrategy>()
+                .unwrap()
+        );
+    }
+}
+
 pub fn ci(args: &[String]) -> Result<(), String> {
-    ci_with_config(args).map(drop)
+    ci_with_config(clean_options(args)).map(drop)
+}
+
+// CI.exec() takes no positional arguments. Neither the install nor the
+// composite test receives options from the literal tail.
+pub(super) fn clean_options(args: &[String]) -> &[String] {
+    args.split(|arg| arg == "--").next().unwrap_or_default()
 }
 
 pub(super) const GLOBAL_ERROR: &str = "ECIGLOBAL: `mod ci` does not work for global packages";
@@ -245,21 +316,17 @@ pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, S
         super::workspaces::global_args(args)?;
         return Err(GLOBAL_ERROR.into());
     }
-    for arg in args {
-        let key = arg.split('=').next().unwrap_or_default();
-        if matches!(
-            key,
-            "--allow-unused-patches"
-                | "--ignore-patch-failures"
-                | "--no-allow-unused-patches"
-                | "--no-ignore-patch-failures"
-        ) {
-            return Err(format!(
-                "ECIPATCHFLAG: The {key} flag is not allowed with `mod ci`."
-            ));
+    let mut selection = super::workspaces::select_implicit(args)?;
+    // Keep separate operands of typed options, but never resolve bare
+    // package names or forward them to test as script arguments.
+    let mut operand = false;
+    selection.args.retain(|arg| {
+        if std::mem::take(&mut operand) {
+            return true;
         }
-    }
-    let selection = super::workspaces::select_implicit(args)?;
+        operand = takes_value(arg);
+        arg.starts_with('-') && arg != "-"
+    });
     if let Some(root) = &selection.workspace_prefix {
         crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
@@ -269,6 +336,15 @@ pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, S
     // switch. Never clean a local node_modules tree for a global invocation.
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
         return Err(GLOBAL_ERROR.into());
+    }
+    // npm checks the CLI source, even for negated or explicit false values,
+    // in a fixed order. An option's operand is not a separate patch flag.
+    for flag in ["allow-unused-patches", "ignore-patch-failures"] {
+        if cfg.source(flag) == Some(modpkg_config::Source::Cli) {
+            return Err(format!(
+                "ECIPATCHFLAG: The --{flag} flag is not allowed with `mod ci`."
+            ));
+        }
     }
     reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(|_| cfg)
 }
@@ -414,6 +490,9 @@ fn extract_with_cache(
             pack_directory(Path::new(&source)).map_err(|e| Error::new("EPACK", e.to_string()))?;
         return modpkg_pacote::extract(&data, dest).map_err(archive_error);
     }
+    let workspace = node
+        .workspace_source()
+        .and_then(|s| modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new(".")).ok());
     if url.starts_with("git+") {
         if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
             return Err(Error::new("EALLOWGIT", &node.name));
@@ -425,7 +504,11 @@ fn extract_with_cache(
                 modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new("."))
                     .is_ok_and(|spec| modpkg_pacote::git::matches_origin(&spec, url))
             });
-        if !declared || node.location != format!("node_modules/{}", node.name) {
+        if !(declared && node.location == format!("node_modules/{}", node.name))
+            && !workspace
+                .as_ref()
+                .is_some_and(|s| modpkg_pacote::git::matches_origin(s, url))
+        {
             return Err(Error::new(
                 "EALLOWGIT",
                 "Only directly declared Git sources are supported",
@@ -443,11 +526,18 @@ fn extract_with_cache(
         .filter_map(|k| root[*k][&node.name].as_str())
         .filter_map(|s| modpkg_npm_package_arg::resolve(Some(&node.name), s, Path::new(".")).ok())
         .find(|spec| spec.kind == modpkg_npm_package_arg::Kind::Remote);
-    let data = if let Some(spec) =
-        remote.filter(|_| node.location == format!("node_modules/{}", node.name))
+    let data = if let Some(spec) = workspace
+        .filter(|s| s.kind == modpkg_npm_package_arg::Kind::Remote)
+        .or_else(|| remote.filter(|_| node.location == format!("node_modules/{}", node.name)))
     {
         if !modpkg_pacote::remote::matches_origin(&spec, url) {
             return Err(Error::new("EALLOWREMOTE", "Remote source mismatch"));
+        }
+        if !matches!(cfg.get("allow-remote"), Some("root" | "all")) {
+            return Err(Error::new(
+                "EALLOWREMOTE",
+                "Direct remote dependencies are disabled",
+            ));
         }
         modpkg_pacote::remote::verified_remote(cfg, url, sri)
     } else if url.starts_with("file:") {

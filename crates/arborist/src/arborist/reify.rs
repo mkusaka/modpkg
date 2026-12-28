@@ -710,14 +710,40 @@ impl Arborist {
                     return Err(Error::new("EINVALIDGIT", location));
                 }
                 if local {
-                    let declared = location
-                        .strip_prefix("node_modules/")
-                        .and_then(|name| root.edges_out.get(name));
-                    if !declared.is_some_and(|edge| {
-                        edge.raw_spec.starts_with("git+file:///")
-                            && Node::new(location, meta.clone())
+                    let candidate = std::cell::OnceCell::new();
+                    let matches = |edge: &crate::Edge| {
+                        edge.raw_spec == edge.spec
+                            && edge.raw_spec.starts_with("git+file:///")
+                            && candidate
+                                .get_or_init(|| Node::new(location, meta.clone()))
+                                .as_ref()
                                 .is_ok_and(|node| node.dep_valid(&edge.raw_spec))
-                    }) {
+                    };
+                    let top = location.strip_prefix("node_modules/");
+                    let declared = top
+                        .and_then(|name| root.edges_out.get(name))
+                        .is_some_and(matches);
+                    if !declared
+                        && !workspaces.iter().any(|member| {
+                            let Some(owner) = locals.get(member) else {
+                                return false;
+                            };
+                            let Some(name) = top.or_else(|| {
+                                location
+                                    .strip_prefix(member.as_str())?
+                                    .strip_prefix("/node_modules/")
+                            }) else {
+                                return false;
+                            };
+                            // A member's own installed copy shadows a root slot.
+                            // The resolved graph checks the exact incoming edge again.
+                            owner.edges_out.get(name).is_some_and(matches)
+                                && (top.is_none()
+                                    || !lock
+                                        .packages
+                                        .contains_key(&format!("{member}/node_modules/{name}")))
+                        })
+                    {
                         return Err(Error::new("EINVALIDGIT", location));
                     }
                 }
@@ -877,7 +903,7 @@ impl Arborist {
                 ));
             }
             for edge in node.edges_out.values() {
-                edge.check_remote()?;
+                edge.check_remote(node.is_top() && tree.is_workspace(node))?;
                 if tree.local_bundle_edge(edge)
                     || deferred.contains(location) && node.bundles(&edge.name)
                 {

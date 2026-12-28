@@ -41,7 +41,7 @@ impl PeerSet {
         let mut seen = HashSet::from([entry.name.clone()]);
         while let Some(request) = queue.pop_front() {
             let peer = &request.edge;
-            peer.check_remote()?;
+            peer.check_remote(false)?;
             if seen.insert(peer.name.clone())
                 && !peer.optional()
                 && Range::parse(&peer.spec).is_ok()

@@ -408,9 +408,14 @@ impl Arborist {
                 {
                     continue;
                 }
-                edge.check_remote()?;
+                let workspace = !from.is_empty()
+                    && tree
+                        .inventory
+                        .get(&from)
+                        .is_some_and(|owner| owner.is_top() && tree.is_workspace(owner));
+                edge.check_remote(workspace)?;
                 if edge.spec.to_ascii_lowercase().starts_with("git+file:")
-                    && (!from.is_empty()
+                    && ((!from.is_empty() && !workspace)
                         || !edge.spec.starts_with("git+file:///")
                         || edge.raw_spec != edge.spec)
                 {

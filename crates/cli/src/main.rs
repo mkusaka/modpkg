@@ -266,7 +266,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         args[0].as_str(),
         "pack" | "view" | "cache" | "rebuild" | "search" | "outdated"
     ) {
+        let mut literal = false;
         args.retain(|arg| {
+            literal |= arg == "--";
+            if literal {
+                return true;
+            }
             !matches!(
                 arg.as_str(),
                 "--json"

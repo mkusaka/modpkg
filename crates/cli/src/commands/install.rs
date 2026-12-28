@@ -57,22 +57,73 @@ fn save_section<'a>(root: &Value, name: &str, requested: Option<&'a str>) -> &'a
     requested.unwrap_or_else(|| modpkg_arborist::add_rm_pkg_deps::infer(root, name).section())
 }
 
+const SAVE_TYPES: [(&str, &str); 4] = [
+    ("save-dev", "devDependencies"),
+    ("save-optional", "optionalDependencies"),
+    ("save-peer", "peerDependencies"),
+    ("save-prod", "dependencies"),
+];
+
 fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
-    match flag {
-        "-D" | "--save-dev" | "--no-save-dev" => Some(("save-dev", "devDependencies")),
-        "-P" | "--save-prod" | "--no-save-prod" => Some(("save-prod", "dependencies")),
-        "-O" | "--save-optional" | "--no-save-optional" => {
-            Some(("save-optional", "optionalDependencies"))
+    let key = match flag {
+        "-D" => "save-dev",
+        "-P" => "save-prod",
+        "-O" => "save-optional",
+        _ => flag
+            .strip_prefix("--no-")
+            .or_else(|| flag.strip_prefix("--"))?,
+    };
+    SAVE_TYPES.into_iter().find(|(name, _)| *name == key)
+}
+
+fn save_conflict(key: &str, previous: &str) -> String {
+    format!(
+        "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{previous}"
+    )
+}
+
+// npm checks exclusivity in load order, including explicit false values.
+// Only the environment may defer to a different CLI save type.
+fn configured_save_type(
+    cfg: &modpkg_config::Config,
+    cli: Option<&'static str>,
+    mut requested: Option<&'static str>,
+) -> Result<Option<&'static str>, String> {
+    use modpkg_config::Source::{Builtin, Environment, Global, Project, User};
+
+    let mut selected = cli;
+    let mut apply = |source, name: &str| {
+        let Some((key, section)) = SAVE_TYPES.into_iter().find(|(key, _)| *key == name) else {
+            return Ok(());
+        };
+        let Some(value) = cfg.get_all_at(source, key).last() else {
+            return Ok(());
+        };
+        if let Some(previous) = selected {
+            if key != previous && !(source == Environment && cli.is_some()) {
+                return Err(save_conflict(key, previous));
+            }
+        } else {
+            selected = Some(key);
+            requested = (value == "true").then_some(section);
         }
-        "--save-peer" | "--no-save-peer" => Some(("save-peer", "peerDependencies")),
-        _ => None,
+        Ok(())
+    };
+    for (key, _) in SAVE_TYPES {
+        apply(Environment, key)?;
     }
+    for source in [Project, User, Global, Builtin] {
+        for key in cfg.file_keys(source) {
+            apply(source, key)?;
+        }
+    }
+    Ok(requested)
 }
 
 pub(super) fn checked_save_type(
     flag: &str,
     selected: &mut Option<&'static str>,
-) -> Result<Option<&'static str>, String> {
+) -> Result<Option<(&'static str, &'static str)>, String> {
     let Some((key, section)) = save_type(flag) else {
         return Ok(None);
     };
@@ -80,12 +131,10 @@ pub(super) fn checked_save_type(
     if let Some(previous) = *selected
         && key != previous
     {
-        return Err(format!(
-            "EUSAGE: --{key} cannot be provided when using --{previous}"
-        ));
+        return Err(save_conflict(key, previous));
     }
     *selected = Some(key);
-    Ok(Some(section))
+    Ok(Some((key, section)))
 }
 
 pub(super) fn save_dep(
@@ -354,6 +403,10 @@ pub(super) fn install_with_config(
     }
     let mut it = selection.args.iter().peekable();
     while let Some(a) = it.next() {
+        if a == "--" {
+            specs.extend(it.cloned());
+            break;
+        }
         let (flag, value) = a
             .split_once('=')
             .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
@@ -370,8 +423,10 @@ pub(super) fn install_with_config(
             bundle = Some(save_boolean(&mut it));
             continue;
         }
-        if let Some(section) = checked_save_type(flag, &mut save_flag)? {
-            requested = save_boolean(&mut it).then_some(section);
+        if let Some((key, section)) = checked_save_type(flag, &mut save_flag)? {
+            let enabled = save_boolean(&mut it);
+            flags.push(format!("--{key}={enabled}"));
+            requested = enabled.then_some(section);
             continue;
         }
         // nopt accepts both --flag=false and --flag false. Apply the
@@ -400,12 +455,19 @@ pub(super) fn install_with_config(
     if cmd == "uninstall" && specs.is_empty() {
         return Err("Must provide a package name to remove".into());
     }
-    // Pass the explicit boolean through the same configuration layer as
-    // save-prefix so a lower source can supply the inherited prefix.
-    if let Some(exact) = exact {
-        flags.push(format!("--save-exact={exact}"));
+    // Retain explicit values for lifecycle children and for config
+    // flattening alongside a save-prefix supplied by a lower layer.
+    for (key, value) in [
+        ("save", save),
+        ("save-exact", exact),
+        ("save-bundle", bundle),
+    ] {
+        if let Some(enabled) = value {
+            flags.push(format!("--{key}={enabled}"));
+        }
     }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
+    let requested = configured_save_type(&cfg, save_flag, requested)?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
     warn_update_depth(cmd, &cfg);
@@ -427,6 +489,15 @@ pub(super) fn install_with_config(
     let save_prefix = cfg.flat_save_prefix();
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let use_lock = lock_only || cfg.get("package-lock") != Some("false");
+    // npm compares path.resolve(arg) to the installation prefix before
+    // deciding whether to run root scripts. Keep the original cwd as the
+    // operand base after workspace discovery or an explicit --prefix.
+    if cmd == "install" && !specs.is_empty() {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let base = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
+        let prefix = missing.unwrap_or(&cwd);
+        specs.retain(|arg| super::workspaces::resolved_filter(base, arg) != prefix);
+    }
     let run_root = cmd == "install" && specs.is_empty();
     if let Some(prefix) = missing {
         if lock_only || cfg.get("dry-run") == Some("true") {
@@ -620,13 +691,38 @@ pub(super) fn install_with_config(
         }
         for spec in specs.iter().cloned() {
             let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
-            if !location.is_empty()
-                && cmd == "install"
-                && matches!(arg.kind, Kind::Git | Kind::Remote)
-            {
-                return Err("ENOTSUP: workspace edits do not support Git or remote URLs".into());
-            }
             if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
+                // Arborist #add looks up an unnamed package before buildDeps
+                // places the workspace links. Named requests skip that lookup.
+                let (policy, code, source) = if arg.kind == Kind::Git {
+                    ("allow-git", "EALLOWGIT", "git")
+                } else {
+                    ("allow-remote", "EALLOWREMOTE", "remote")
+                };
+                if !location.is_empty()
+                    && arg.name.is_none()
+                    && cfg.get(policy) == Some("root")
+                    && cfg.get("install-strategy") != Some("linked")
+                    && !lock.as_ref().map_or_else(
+                        || {
+                            member.as_deref().is_some_and(|name| {
+                                let link = project.join("node_modules").join(name);
+                                members.get(name).is_some_and(|target| target == &dir)
+                                    && link.is_symlink()
+                                    && link.canonicalize().is_ok_and(|target| target == dir)
+                            })
+                        },
+                        |tree| {
+                            tree.inventory
+                                .get(&location)
+                                .is_some_and(|owner| tree.is_workspace(owner))
+                        },
+                    )
+                {
+                    return Err(format!(
+                        r#"{code}: Fetching non-root packages of type "{source}" have been disabled"#
+                    ));
+                }
                 let manifest = if arg.kind == Kind::Remote {
                     modpkg_pacote::remote::manifest(&cfg, &arg)?
                 } else {

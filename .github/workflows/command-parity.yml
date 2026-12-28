@@ -7,6 +7,8 @@ on:
       - '.github/workflows/command-parity.yml'
       - 'tools/compatibility.py'
       - 'tools/install-test-parity.py'
+      - 'tools/workspace-remote.py'
+      - 'tools/workspace-git.py'
       - 'tools/usage-parity.py'
       - 'tools/installed-help.py'
       - 'tools/cache-url-parity.py'
@@ -151,6 +153,11 @@ jobs:
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only
       - name: Compare composite install and test commands
         run: python3 tools/install-test-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Compare direct workspace sources and frozen installs
+        run: |
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          python3 tools/workspace-remote.py target/debug/mod "$oracle"
+          python3 tools/workspace-git.py target/debug/mod "$oracle"
       - name: Compare installed manual viewer diagnostics
         if: ${{ !cancelled() }}
         run: python3 tools/installed-help.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

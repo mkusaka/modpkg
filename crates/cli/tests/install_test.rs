@@ -263,7 +263,8 @@ fn global_clean_install_rejects_before_deleting_files_or_running_scripts() {
         match setting {
             "global" => command.env("npm_config_global", "true"),
             "location" => command.env("npm_config_location", "global"),
-            _ => command.arg("-g"),
+            "cli" => command.arg("-g"),
+            _ => &mut command,
         };
         command.output().unwrap()
     };
@@ -294,6 +295,48 @@ fn global_clean_install_rejects_before_deleting_files_or_running_scripts() {
             );
             assert!(!root.join("tested").exists());
         }
+    }
+    for (cmd, flags, canonical) in [
+        (
+            "ci",
+            &["--no-allow-unused-patches"][..],
+            "allow-unused-patches",
+        ),
+        (
+            "cit",
+            &["--ignore-patch-failures=false"],
+            "ignore-patch-failures",
+        ),
+        (
+            "clean-install-test",
+            &["--ignore-patch-failures", "--no-allow-unused-patches"],
+            "allow-unused-patches",
+        ),
+    ] {
+        let out = invoke(cmd, "patch", flags);
+        assert_eq!(out.status.code(), Some(1), "{cmd} {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!({"error":{
+                "code":"ECIPATCHFLAG",
+                "summary":format!("The --{canonical} flag is not allowed with `mod ci`."),
+                "detail":""
+            }})
+        );
+        assert_eq!(
+            fs::read_to_string(modules.join("keep")).unwrap(),
+            "untouched"
+        );
+        assert_eq!(
+            fs::read_to_string(modules.join(".package-lock.json")).unwrap(),
+            hidden
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            lock
+        );
+        assert!(!root.join("tested").exists());
     }
     for (source, flag) in [
         ("global", "--no-global"),
@@ -368,5 +411,392 @@ console.log(JSON.stringify([e.npm_command, e.npm_config_global, e.npm_package_na
         assert!(!fallback.exists());
         assert!(!project.join("node_modules").exists());
         assert!(!project.join("package-lock.json").exists());
+    }
+}
+
+#[test]
+fn install_test_global_environment_allows_per_key_local_overrides() {
+    for (key, value, local) in [
+        ("npm_config_global", "true", "--no-global"),
+        ("NPM_CONFIG_LOCATION", "global", "--location=project"),
+    ] {
+        for override_scope in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("project");
+            let prefix = tmp.path().join("prefix");
+            fs::create_dir(&root).unwrap();
+            fs::create_dir(&prefix).unwrap();
+            fs::write(
+                root.join("package.json"),
+                r#"{"name":"fixture","version":"1.0.0","scripts":{"test":"node probe.cjs"}}"#,
+            )
+            .unwrap();
+            fs::write(
+                root.join("probe.cjs"),
+                "console.log(process.env.npm_command)",
+            )
+            .unwrap();
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(&root)
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path())
+                .env("PREFIX", &prefix)
+                .env("npm_config_prefix", &prefix)
+                .env_remove("NPM_CONFIG_GLOBAL")
+                .env_remove("NPM_CONFIG_LOCATION")
+                .env_remove("npm_config_global")
+                .env_remove("npm_config_location")
+                .env(key, value)
+                .args([
+                    "it",
+                    "--offline",
+                    "--silent",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                ]);
+            if override_scope {
+                cmd.arg(local);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{key} {override_scope} {out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "install-test");
+            assert_eq!(root.join("package-lock.json").exists(), override_scope);
+            let modules = if cfg!(windows) {
+                prefix.join("node_modules")
+            } else {
+                prefix.join("lib/node_modules")
+            };
+            if override_scope {
+                assert!(!modules.exists());
+            } else {
+                assert_eq!(
+                    fs::canonicalize(modules.join("fixture")).unwrap(),
+                    fs::canonicalize(&root).unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clean_install_discards_package_operands_and_literal_script_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("store");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"project"}}}"#;
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_command, e.npm_config_dry_run, process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for cmd in ["ci", "cit"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", &prefix)
+            .env("npm_config_prefix", &prefix)
+            .args([
+                cmd,
+                "ignored-package",
+                "--silent",
+                "--offline",
+                "--dry-run",
+                "--no-audit",
+                "--no-fund",
+                "--fetch-retries",
+                "0",
+                "--",
+                "--global",
+                "--workspace",
+                "missing",
+                "--allow-unused-patches",
+                "--no-dry-run",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{cmd} {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        if cmd == "ci" {
+            assert!(out.stdout.is_empty());
+        } else {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+                serde_json::json!(["install-ci-test", "true", []])
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            lock
+        );
+        assert!(!root.join("node_modules").exists());
+        assert!(!prefix.exists());
+    }
+}
+
+#[test]
+fn uninstall_validates_literal_switches_as_packages_before_editing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    let prefix = tmp.path().join("prefix");
+    let local = root.join("local");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+    let package = r#"{"name":"demo","version":"1.0.0"}"#;
+    fs::write(local.join("package.json"), package).unwrap();
+    let invoke = |cmd: &str, global: bool, spec: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(&root)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .env("PREFIX", &prefix)
+            .env("npm_config_prefix", &prefix)
+            .args([
+                cmd,
+                "--silent",
+                "--offline",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+            ]);
+        if global {
+            command.arg("-g").arg("--prefix").arg(&prefix);
+        }
+        if cmd != "install" {
+            command.arg("--json");
+        }
+        command.args(["--", spec]).output().unwrap()
+    };
+    let out = invoke("install", false, "./local");
+    assert!(out.status.success(), "{out:?}");
+    let snapshot = || {
+        [
+            "package.json",
+            "package-lock.json",
+            "node_modules/.package-lock.json",
+        ]
+        .map(|path| fs::read(root.join(path)).unwrap())
+    };
+    let expected = snapshot();
+    let sibling = if cfg!(windows) {
+        prefix.join("node_modules/unrelated")
+    } else {
+        prefix.join("lib/node_modules/unrelated")
+    };
+    fs::create_dir_all(&sibling).unwrap();
+    fs::write(
+        sibling.join("package.json"),
+        r#"{"name":"unrelated","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (alias, global) in [("uninstall", false), ("rm", true)] {
+        let out = invoke(alias, global, "--save");
+        assert_eq!(out.status.code(), Some(1), "{alias} {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!({"error":{
+                "code":"ERMARGS",
+                "summary":"Remove arguments must only contain package names, eg:\n    mod rm <pkg>",
+                "detail":""
+            }})
+        );
+        assert_eq!(snapshot(), expected);
+        assert_eq!(
+            fs::canonicalize(root.join("node_modules/demo")).unwrap(),
+            fs::canonicalize(&local).unwrap()
+        );
+        assert!(sibling.join("package.json").is_file());
+    }
+}
+
+#[test]
+fn configured_save_types_respect_explicit_false_and_environment_precedence() {
+    for (project, env, flag, section) in [
+        (true, false, None, "devDependencies"),
+        (false, true, None, "devDependencies"),
+        (true, false, Some("--no-save-dev"), "dependencies"),
+        (false, true, Some("--save-prod"), "dependencies"),
+        (true, false, Some("--save-prod"), ""),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("local")).unwrap();
+        fs::write(
+            root.join("local/package.json"),
+            r#"{"name":"demo","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let manifest = r#"{"name":"project"}"#;
+        fs::write(root.join("package.json"), manifest).unwrap();
+        if project {
+            fs::write(root.join(".npmrc"), "save-dev=true\n").unwrap();
+        }
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .env_remove("npm_config_save_dev")
+            .args([
+                "install",
+                "./local",
+                "--offline",
+                "--silent",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+            ]);
+        if env {
+            cmd.env("npm_config_save_dev", "true");
+        }
+        if let Some(flag) = flag {
+            cmd.arg(flag);
+        }
+        if section.is_empty() {
+            cmd.arg("--json");
+        }
+        let out = cmd.output().unwrap();
+        let saved = fs::read_to_string(root.join("package.json")).unwrap();
+        if section.is_empty() {
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert!(out.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stderr),
+                "Exit prior to config file resolving\ncause\n--save-dev cannot be provided when using --save-prod\n"
+            );
+            assert_eq!(saved, manifest);
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!root.join("node_modules").exists());
+        } else {
+            assert!(out.status.success(), "{out:?}");
+            let pkg: serde_json::Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(pkg[section]["demo"], "file:local", "{pkg}");
+        }
+    }
+}
+
+#[test]
+fn self_install_arguments_are_filtered_before_root_lifecycle_selection() {
+    for extra in [None, Some("--ignore-scripts"), Some("./local")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","version":"1.0.0","scripts":{"preinstall":"node probe.cjs","install":"node probe.cjs"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("probe.cjs"),
+            r#"require('fs').appendFileSync('events', process.env.npm_lifecycle_event + '\n')"#,
+        )
+        .unwrap();
+        fs::create_dir(root.join("local")).unwrap();
+        fs::write(
+            root.join("local/package.json"),
+            r#"{"name":"demo","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args([
+                "i",
+                "--offline",
+                "--silent",
+                "--no-audit",
+                "--no-fund",
+                ".",
+                "./",
+                "missing/..",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{extra:?} {out:?}");
+        if extra.is_none() {
+            assert_eq!(
+                fs::read_to_string(root.join("events")).unwrap(),
+                "preinstall\ninstall\n"
+            );
+        } else {
+            assert!(!root.join("events").exists());
+        }
+        let lock: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+        assert!(lock["packages"].get("node_modules/project").is_none());
+        assert_eq!(
+            lock["packages"].get("node_modules/demo").is_some(),
+            extra == Some("./local")
+        );
+        assert!(!root.join("node_modules/project").exists());
+        assert!(!root.join("missing").exists());
+    }
+}
+
+#[test]
+fn composite_lifecycle_exports_explicit_save_flags() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"project"}}}"#;
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_save_dev, e.npm_config_save_bundle,
+    e.npm_config_save, e.npm_config_save_exact]))"#,
+    )
+    .unwrap();
+    for alias in ["it", "cit"] {
+        for flags in [
+            ["--save-dev", "--save-bundle", "--no-save"],
+            ["-D", "-B", "--save=false"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("PREFIX", root.join("prefix"))
+                .env("npm_config_prefix", root.join("prefix"))
+                .args([
+                    alias,
+                    "--dry-run",
+                    "--offline",
+                    "--silent",
+                    "--no-audit",
+                    "--no-fund",
+                ])
+                .args(flags)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{alias} {flags:?} {out:?}");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+                serde_json::json!(["true", "true", "", null])
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("package-lock.json")).unwrap(),
+                lock
+            );
+            assert!(!root.join("node_modules").exists());
+        }
     }
 }

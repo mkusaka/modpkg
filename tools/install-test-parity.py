@@ -49,6 +49,145 @@ def exercise(root, command):
         assert not (plain / "node_modules").exists()
         results.append(observed)
 
+    for alias in ("ci", "cit"):
+        prefix = root / "isolated-store"
+        out = subprocess.run(
+            [*command, alias, "ignored-package", "--silent", "--offline", "--dry-run",
+             "--no-fund", "--no-audit", "--fetch-retries", "0", "--", "--global", "--workspace",
+             "missing", "--allow-unused-patches", "--no-dry-run"],
+            cwd=plain, env=dict(env, PREFIX=str(prefix), npm_config_prefix=str(prefix)),
+            capture_output=True, timeout=20)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        if alias == "ci":
+            assert not (plain / "events").exists()
+        else:
+            observed = events(plain)
+            assert observed == [["project", "install-ci-test", event, "true", [], ""]
+                                for event in scripts], observed
+            results.append(observed)
+        assert (plain / "package-lock.json").read_bytes() == lock
+        assert not (plain / "node_modules").exists() and not prefix.exists()
+
+    for index, (source, flags, section) in enumerate((
+        ("project", [], "devDependencies"),
+        ("env", [], "devDependencies"),
+        ("project", ["--no-save-dev"], "dependencies"),
+        ("env", ["--save-prod"], "dependencies"),
+        ("project", ["--save-prod", "--json"], None),
+    )):
+        case = root / f"save-type-{index}"
+        (case / "local").mkdir(parents=True)
+        raw = json.dumps(manifest, indent=2) + "\n"
+        (case / "package.json").write_text(raw)
+        (case / "local/package.json").write_text(json.dumps(dict(manifest, name="demo")))
+        settings = dict(env)
+        if source == "project":
+            (case / ".npmrc").write_text("save-dev=true\n")
+        else:
+            settings["npm_config_save_dev"] = "true"
+        out = subprocess.run(
+            [*command, "install", "./local", "--silent", "--offline", "--ignore-scripts",
+             "--no-audit", "--no-fund", *flags], cwd=case, env=settings,
+            capture_output=True, timeout=20)
+        if section is None:
+            assert out.returncode == 1 and not out.stdout and out.stderr == (
+                b"Exit prior to config file resolving\ncause\n"
+                b"--save-dev cannot be provided when using --save-prod\n"), out
+            assert (case / "package.json").read_text() == raw
+            assert not (case / "package-lock.json").exists() and not (case / "node_modules").exists()
+        else:
+            assert out.returncode == 0 and not out.stdout and not out.stderr, out
+            assert json.loads((case / "package.json").read_bytes())[section]["demo"] == "file:local"
+            results.append(tuple((case / path).read_bytes() for path in
+                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    for index, extra in enumerate(([], ["--ignore-scripts"], ["./local"])):
+        case = root / f"self-{index}"
+        (case / "local").mkdir(parents=True)
+        hooks = {"preinstall": "node probe.cjs", "install": "node probe.cjs"}
+        (case / "package.json").write_text(json.dumps(dict(manifest, scripts=hooks), indent=2) + "\n")
+        (case / "probe.cjs").write_text(probe)
+        (case / "local/package.json").write_text(json.dumps(dict(manifest, name="demo")))
+        invoke(case, "i", ".", "./", "missing/..", str(case.resolve()), *extra)
+        if extra:
+            assert not (case / "events").exists()
+        else:
+            assert events(case) == [["project", "install", event, None, [], ""] for event in hooks]
+        assert not (case / "node_modules/project").exists() and not (case / "missing").exists()
+        assert (case / "node_modules/demo").exists() == (extra == ["./local"])
+        results.append(tuple((case / path).read_bytes() if (case / path).exists() else None
+                             for path in ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    strategy = root / "strategy"
+    strategy.mkdir()
+    (strategy / "package.json").write_text(json.dumps(dict(manifest, scripts={"test": "node probe.cjs"})))
+    (strategy / "package-lock.json").write_bytes(lock)
+    (strategy / "probe.cjs").write_text("""
+        const e = process.env
+        const row = [e.npm_command, e.npm_config_legacy_bundling,
+                     e.npm_config_global_style, e.npm_config_install_strategy]
+        require("fs").writeFileSync("events", JSON.stringify(row))
+    """)
+    for alias, name in (("it", "install-test"), ("cit", "install-ci-test")):
+        for flags in (["--legacy-bundling", "true"], ["--global-style=true"],
+                      ["--legacy-bundling=false"], ["--global-style", "false"]):
+            invoke(strategy, alias, "--dry-run", *flags)
+            observed = events(strategy)
+            assert observed == [[name, None, None, None]], (flags, observed)
+            assert (strategy / "package-lock.json").read_bytes() == lock
+            assert not (strategy / "node_modules").exists()
+            results.append(observed)
+
+    (strategy / "probe.cjs").write_text("""
+        const e = process.env
+        const row = [e.npm_config_save_dev, e.npm_config_save_bundle,
+                     e.npm_config_save, e.npm_config_save_exact]
+        require("fs").writeFileSync("events", JSON.stringify(row))
+    """)
+    for alias in ("it", "cit"):
+        for flags in (["--save-dev", "--save-bundle", "--no-save"], ["-D", "-B", "--save=false"]):
+            invoke(strategy, alias, "--dry-run", *flags)
+            observed = events(strategy)
+            assert observed == [["true", "true", "", None]], (flags, observed)
+            assert (strategy / "package-lock.json").read_bytes() == lock
+            assert not (strategy / "node_modules").exists()
+            results.append(observed)
+
+    literal = root / "literal"
+    local = literal / "local"
+    local.mkdir(parents=True)
+    (literal / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (local / "package.json").write_text(json.dumps(dict(manifest, name="demo")))
+    prefix = root / "literal-store"
+    modules = (prefix if os.name == "nt" else prefix / "lib") / "node_modules"
+    sibling = modules / "unrelated/package.json"
+    sibling.parent.mkdir(parents=True)
+    sibling.write_text(json.dumps(dict(manifest, name="unrelated")))
+    for alias, spec in (("install", "./local"), ("uninstall", "--save"), ("rm", "--save")):
+        opts = ["-g", "--prefix", str(prefix)] if alias == "rm" else []
+        if alias != "install":
+            opts.append("--json")
+        out = subprocess.run(
+            [*command, alias, *opts, "--silent", "--offline", "--ignore-scripts",
+             "--no-audit", "--no-fund", "--", spec],
+            cwd=literal, env=dict(env, PREFIX=str(prefix), npm_config_prefix=str(prefix)),
+            capture_output=True, timeout=20)
+        current = tuple((literal / path).read_bytes() for path in
+                        ("package.json", "package-lock.json", "node_modules/.package-lock.json"))
+        if alias == "install":
+            assert out.returncode == 0 and not out.stdout and not out.stderr, out
+            snapshot = current
+            results.append(snapshot)
+        else:
+            assert out.returncode == 1 and not out.stderr, out
+            label = "npm" if len(command) == 2 else "mod"
+            assert json.loads(out.stdout) == {"error": {
+                "code": "ERMARGS", "summary": "Remove arguments must only contain package names, "
+                f"eg:\n    {label} rm <pkg>", "detail": "",
+            }}, out
+            assert current == snapshot
+        assert (literal / "node_modules/demo").samefile(local) and sibling.exists()
+
     project = root / "monorepo"
     member = project / "member"
     member.mkdir(parents=True)
@@ -72,24 +211,31 @@ def exercise(root, command):
     marker.write_bytes(b"kept")
     hidden = modules / ".package-lock.json"
     hidden.write_bytes(b'{"lockfileVersion":3,"packages":{}}')
-    for alias, override, flags in (
-        ("ci", {"npm_config_global": "true"}, []),
-        ("cit", {"npm_config_location": "global"}, []),
-        ("clean-install-test", {}, ["-g"]),
+    for alias, override, flags, patch in (
+        ("ci", {"npm_config_global": "true"}, [], None),
+        ("cit", {"npm_config_location": "global"}, ["--allow-unused-patches"], None),
+        ("clean-install-test", {}, ["-g"], None),
+        ("ci", {}, ["--no-allow-unused-patches"], "allow-unused-patches"),
+        ("cit", {}, ["--ignore-patch-failures=false"], "ignore-patch-failures"),
+        ("clean-install-test", {}, ["--ignore-patch-failures", "--no-allow-unused-patches"],
+         "allow-unused-patches"),
     ):
         out = subprocess.run([*command, alias, "--silent", "--json", "--no-audit", *flags],
                              cwd=plain, env={**env, **override}, capture_output=True, timeout=20)
         assert out.returncode == 1 and not out.stderr, out
         label = "npm" if len(command) == 2 else "mod"
         assert json.loads(out.stdout) == {"error": {
-            "code": "ECIGLOBAL", "summary": f"`{label} ci` does not work for global packages",
+            "code": "ECIPATCHFLAG" if patch else "ECIGLOBAL",
+            "summary": (f"The --{patch} flag is not allowed with `{label} ci`." if patch else
+                        f"`{label} ci` does not work for global packages"),
             "detail": "",
         }}, out
         assert marker.read_bytes() == b"kept" and not (plain / "events").exists()
         assert hidden.read_bytes() == b'{"lockfileVersion":3,"packages":{}}'
         assert (plain / "package-lock.json").read_bytes() == lock
-    for explicit in (False, True):
-        case = root / ("explicit" if explicit else "inherited")
+    for source, explicit in (("cli", False), ("cli", True), ("global", False),
+                             ("location", False), ("global", True)):
+        case = root / f"{source}-{'explicit' if explicit else 'inherited'}"
         prefix, cwd = case / "prefix", case / "project"
         for directory, name in ((prefix, "store"), (cwd, "local-project")):
             directory.mkdir(parents=True)
@@ -97,14 +243,20 @@ def exercise(root, command):
                 json.dumps(dict(manifest, name=name, scripts=scripts)))
             (directory / "probe.cjs").write_text("""
                 const e = process.env
-                const row = [e.npm_command, e.npm_config_global, e.npm_package_name,
+                const row = [e.npm_command, e.npm_config_global, e.npm_config_location, e.npm_package_name,
                              require('path').relative(e.npm_config_global_prefix, e.EXPECTED_PREFIX)]
                 require('fs').writeFileSync('global-event', JSON.stringify(row))
             """)
         inherited = case / "unused" if explicit else prefix
         settings = dict(env, npm_config_prefix=str(inherited), PREFIX=str(inherited),
                         EXPECTED_PREFIX=str(prefix))
-        args = ["it", "-g", "--offline", "--ignore-scripts", "--silent", "--no-audit", "--no-fund"]
+        args = ["it", "--offline", "--ignore-scripts", "--silent", "--no-audit", "--no-fund"]
+        if source == "cli":
+            args.append("-g")
+        elif source == "global":
+            settings["npm_config_global"] = "true"
+        else:
+            settings["npm_config_location"] = "global"
         if explicit:
             args.extend(["--prefix", str(prefix)])
         out = subprocess.run([*command, *args], cwd=cwd, env=settings,
@@ -112,7 +264,11 @@ def exercise(root, command):
         assert out.returncode == 0 and not out.stdout and not out.stderr, out
         chosen, other = (prefix, cwd) if explicit else (cwd, prefix)
         row = json.loads((chosen / "global-event").read_text())
-        assert row == ["install-test", "true", "store" if explicit else "local-project", ""], row
+        assert row[0] == "install-test" and row[3:] == ["store" if explicit else "local-project", ""], row
+        if source == "location":
+            assert row[2] == "global", row
+        else:
+            assert row[1] == "true", row
         assert not (other / "global-event").exists() and not (case / "unused").exists()
         modules = (prefix if os.name == "nt" else prefix / "lib") / "node_modules"
         assert (modules / "local-project").samefile(cwd)

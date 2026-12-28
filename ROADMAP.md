@@ -25,6 +25,27 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+On e9c0f263, local Nextest passed 4,929 cases without skips and rustdoc
+passed 13 tests. On 8a566704, [all 87 Linux projects](https://github.com/mkusaka/modpkg/actions/runs/52344567091)
+matched over 261 installations and 2,880,906 entries. All public locks
+matched. Both tools produced 256 identical hidden locks and omitted
+the other five. [Real project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52344566973)
+and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52344566974)
+passed. Some other workflows for that revision were cancelled.
+
+The [direct URL](tools/workspace-remote.py) and [local Git](tools/workspace-git.py)
+checks compare member and root manifests, both locks and complete trees
+against npm 12.2.3. They exercise an anonymous addition with explicit
+permission followed by a frozen root-permission install. The Git check
+advances the repository after installation. The remote check forbids
+any network request during the replay. Each matched 11 entries at both
+steps on Linux. A pristine anonymous request needs broader permission
+during name discovery than a named request. The Rust fixtures also check
+existing links without locks, virtual links and linked installation.
+Separate native regressions reject a URL supplied only by a lock and
+a local Git commit that differs from the declared pin. These stricter
+checks are not counted as npm parity.
+
 The checks following 8a566704 run npm 12.2.3 and the native binary in
 separate prefixes. Both composite commands keep the original invocation
 directory inside a member. Clean installs reject global mode before
@@ -48,6 +69,11 @@ cover implicit members, explicit prefixes, layered config files, relative
 destinations and the lifecycle environment. Direct symbolic links used as
 manifest or tarball inputs are still rejected. This stricter policy is
 covered separately from npm parity.
+
+The [lifecycle environment comparison](tools/optimization-bench.md#lifecycle-numbers-and-search-paths)
+matched npm 12.2.3 on Linux for 40,001 numeric values and 1,638 supplied
+PATH combinations. CI covers 18 numeric tokens and six PATH combinations.
+The probe builds commands without executing scripts.
 
 The [archive replay](tools/tarball-parity.py) accepts gzip names and comments
 of 66,000 bytes with a valid header CRC. The decoder discards these fields

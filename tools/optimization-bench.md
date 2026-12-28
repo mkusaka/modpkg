@@ -136,6 +136,38 @@ filesystem pages. They do not measure a cold system boot.
 | `help install` | 1.393 | 1.595 |
 | `install --offline --ignore-scripts --json` | 1.864 | 2.043 |
 
+### Lifecycle numbers and search paths
+
+```sh
+cargo build --locked -p modpkg-run-script --example lifecycle-env
+node tools/lifecycle-env.cjs target/debug/examples/lifecycle-env "$ORACLE"
+node tools/lifecycle-env.cjs target/debug/examples/lifecycle-env "$ORACLE" --full
+```
+
+On Linux, set `ORACLE` to the installed npm 12.2.3 `bin/npm-cli.js`.
+The native probe constructs a command without executing scripts. It
+exports only the fixture's `npm_package_config_*` and PATH variables.
+The comparison loads npm's bundled `@npmcli/run-script` helpers. It
+removes the reference node-gyp shim entry because the direct Rust
+`make_spawn_args` API has no runtime shim. All other entries, including
+project and ancestor bin directories, must match exactly.
+
+The CI subset checks 18 numeric tokens and six PATH combinations.
+Both parsers receive the original JSON decimal tokens so rounding cannot
+be hidden by an intervening JavaScript serialization. Cases cover
+subnormal values, large integers, equal-length decimal alternatives,
+exponent thresholds and signed zero. The full run adds quarter fractions
+and finite binary64 values from a deterministic sequence seeded at 913441.
+It exercises literal path entries, quotes, duplicate and empty components,
+Unicode and trailing slashes in the supplied key order `PATH`, `Path`,
+`path`. It does not test arbitrary key insertion order, inherited
+mixed-case host variables or Windows command execution.
+
+The local Linux full run matched 40,001 numeric values and 1,638 PATH
+combinations. Reverting number formatting reproduced a mismatch for
+`-91179136796924.62`. Restoring the old PATH merge separately reproduced
+the host path leak for an explicitly empty `PATH`.
+
 ### Installed launcher overhead
 
 [Linux job 161735553675 on 9987f27f](https://github.com/mkusaka/modpkg/actions/runs/52297407822/job/161735553675)

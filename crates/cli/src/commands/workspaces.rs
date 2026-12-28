@@ -156,7 +156,7 @@ pub(super) fn global_args(args: &[String]) -> Result<Vec<String>, String> {
 }
 
 // Resolve lexically, without requiring a path or a symlink target to exist.
-fn resolved_filter(base: &Path, filter: &str) -> PathBuf {
+pub(super) fn resolved_filter(base: &Path, filter: &str) -> PathBuf {
     let mut target = PathBuf::new();
     for part in base.join(filter).components() {
         if part == std::path::Component::ParentDir {

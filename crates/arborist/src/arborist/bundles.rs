@@ -198,6 +198,7 @@ impl Tree {
         let tmp = tempfile::tempdir().map_err(|e| Error::new("EIO", e.to_string()))?;
         let mut source = node.clone();
         source.registry_names = self.registry_package_names(node);
+        source.workspace_source = self.workspace_source(node);
         extract(&source, tmp.path())?;
         let mut pending = vec![(location.to_owned(), tmp.path().to_owned())];
         let mut extracted = Vec::new();
@@ -690,4 +691,37 @@ mod tests {
             assert_eq!(member.package["inBundle"], true);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn early_bundle_extraction_checks_direct_workspace_sources() {
+    let url = "https://workspace.invalid/demo.tgz";
+    let data = serde_json::json!({"lockfileVersion":3,"packages":{
+        "":{"name":"app","workspaces":["packages/*"]},
+        "node_modules/member":{"resolved":"packages/member","link":true},
+        "packages/member":{"name":"member","version":"1.0.0","dependencies":{"demo":url}},
+        "node_modules/demo":{
+            "version":"1.0.0","resolved":url,
+            "bundleDependencies":["child"],"dependencies":{"child":"1"}
+        }
+    }});
+    let lock = crate::Shrinkwrap::from_json(data).unwrap();
+    let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    // This callback runs before the ordinary extraction pass has populated
+    // the inventory's request identities. No actual fetch is necessary.
+    let error = tree
+        .load_bundle(
+            "node_modules/demo",
+            &mut |node, _| {
+                assert_eq!(node.workspace_source(), Some(url));
+                assert!(node.registry_names.is_empty());
+                Err(crate::Error::new("EPROBE", "stop before extraction"))
+            },
+            false,
+            None,
+            &mut None,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, "EPROBE");
 }

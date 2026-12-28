@@ -3,6 +3,7 @@ use modpkg_config::Config;
 use modpkg_libnpmsearch::Options;
 use regex_automata::meta::Regex;
 use serde_json::Value;
+use std::io::IsTerminal;
 fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut chars = s.chars().peekable();
@@ -54,6 +55,32 @@ fn words(pkg: &Value) -> (String, Vec<String>) {
     };
     (maintainers, keywords)
 }
+// format-search-stream filters the original metadata before formatting
+// string keywords into individual display tokens.
+fn exclusion_text(pkg: &Value) -> String {
+    let maintainers = pkg["maintainers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["username"].as_str());
+    let keywords = pkg["keywords"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    pkg["name"]
+        .as_str()
+        .into_iter()
+        .chain(maintainers)
+        .chain(keywords)
+        .chain(pkg["keywords"].as_str())
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 fn paint(text: &str, color: u8, enabled: bool) -> String {
     if enabled && !text.is_empty() {
         format!("\x1b[{color}m{text}\x1b[39m")
@@ -109,7 +136,11 @@ fn highlight(input: &str, terms: &[&str], blue: bool) -> String {
 }
 
 pub fn search(args: &[String], json: bool) -> Result<(), String> {
-    let args = args
+    // nopt treats every operand after the first separator as query text.
+    let mut parts = args.splitn(2, |arg| arg == "--");
+    let args = parts
+        .next()
+        .unwrap_or_default()
         .iter()
         .map(|s| match s.as_str() {
             "-p" => "--parseable".into(),
@@ -117,7 +148,10 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
             _ => s.clone(),
         })
         .collect::<Vec<_>>();
-    let (cfg, terms) = super::config::parse_options(&args)?;
+    let (cfg, mut terms) = super::config::parse_options(&args)?;
+    if let Some(literal) = parts.next() {
+        terms.extend_from_slice(literal);
+    }
     search_with(&cfg, &terms, json, modpkg_libnpmsearch::search)
 }
 
@@ -153,7 +187,7 @@ fn search_with(
     let data = fetch(cfg, &query, &options)?;
     let mut packages = vec![];
     let parseable = cfg.get("parseable") == Some("true");
-    let color = matches!(cfg.get("color"), Some("true" | "always"));
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let mut highlights = query.iter().map(String::as_str).collect::<Vec<_>>();
     highlights.sort_by_key(|s| s.len());
     for obj in &data {
@@ -163,17 +197,19 @@ fn search_with(
             obj
         };
         let name = plain(p["name"].as_str().ok_or("missing search package name")?);
-        let (maintainers, keywords) = words(p);
-        let haystack = format!("{name} {maintainers} {}", keywords.join(" ")).to_lowercase();
-        if literals.iter().any(|s| haystack.contains(s))
-            || expressions.iter().any(|re| re.is_match(&haystack))
-        {
-            continue;
+        if !exclude.is_empty() {
+            let haystack = exclusion_text(p);
+            if literals.iter().any(|s| haystack.contains(s))
+                || expressions.iter().any(|re| re.is_match(&haystack))
+            {
+                continue;
+            }
         }
         packages.push(obj);
         if json {
             continue;
         }
+        let (maintainers, keywords) = words(p);
         let description = plain(p["description"].as_str().unwrap_or(""));
         let version = plain(p["version"].as_str().unwrap_or(""));
         let date = plain(

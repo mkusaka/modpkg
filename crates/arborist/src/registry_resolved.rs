@@ -19,6 +19,10 @@ impl Arborist {
 }
 
 impl Node {
+    pub fn workspace_source(&self) -> Option<&str> {
+        self.workspace_source.as_deref().map(String::as_str)
+    }
+
     /// Dispatch npm's extractOrLink request for a non-link dependency.
     /// The caller selects the registry from validated dependency edges.
     /// The transport must independently enforce origin and integrity policy.
@@ -123,23 +127,79 @@ impl Tree {
         chosen.extend(aliases);
         chosen.into_iter().collect()
     }
+    // npm reify.js uses valid incoming edges, not a hoisted node's parent,
+    // when deciding whether a workspace supplied the source directly.
+    pub(crate) fn workspace_source(&self, node: &Node) -> Option<std::sync::Arc<String>> {
+        let resolved = node.package["resolved"].as_str()?;
+        if !(resolved.starts_with("http") || resolved.starts_with("git+")) {
+            return None;
+        }
+        node.edges_in.iter().find_map(|(from, name)| {
+            if from.is_empty() || name != &node.name {
+                return None;
+            }
+            let owner = self.inventory.get(from)?;
+            if !owner.is_top() || !self.is_workspace(owner) {
+                return None;
+            }
+            let edge = owner.edges_out.get(name)?;
+            if edge.raw_spec != edge.spec
+                || edge.to.as_deref() != Some(node.location.as_str())
+                || ![
+                    "dependencies",
+                    "devDependencies",
+                    "optionalDependencies",
+                    "peerDependencies",
+                ]
+                .iter()
+                .any(|field| {
+                    (*field != "peerDependencies" || edge.peer())
+                        && owner.package[*field][name.as_str()].as_str()
+                            == Some(edge.raw_spec.as_str())
+                })
+            {
+                return None;
+            }
+            let request = resolve(Some(name), &edge.spec, Path::new(".")).ok()?;
+            if !matches!(request.kind, Kind::Git | Kind::Remote)
+                || !node.dep_valid(&edge.spec)
+                || !self.edge_valid(edge)
+            {
+                return None;
+            }
+            Some(std::sync::Arc::new(edge.spec.clone()))
+        })
+    }
+
     pub(crate) fn carry_registry_names(&mut self) {
-        let trusted: Vec<_> = self
-            .inventory
-            .iter()
-            .filter(|(_, n)| {
-                n.package["resolved"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("http"))
-                    || (!n.is_top()
-                        && n.target.is_none()
-                        && n.package.get("resolved").is_none()
-                        && !self.is_archive_member(n))
-            })
-            .map(|(location, node)| (location.to_owned(), self.registry_package_names(node)))
-            .collect();
-        for (location, names) in trusted {
-            self.inventory.nodes[&location].registry_names = names;
+        let workspaces = self
+            .root()
+            .is_some_and(|root| root.edges_out.values().any(|edge| edge.workspace()));
+        // Only derived request identities change. No nodes or edges are
+        // inserted, removed or reordered, and validation never reads these
+        // fields. Keep one node's results live instead of copying every key.
+        for index in 0..self.inventory.nodes.len() {
+            let node = &self.inventory.nodes[index];
+            let request = if workspaces {
+                self.workspace_source(node)
+            } else {
+                None
+            };
+            let registry = node.package["resolved"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("http"))
+                || (!node.is_top()
+                    && node.target.is_none()
+                    && node.package.get("resolved").is_none()
+                    && !self.is_archive_member(node));
+            let names = if registry {
+                self.registry_package_names(node)
+            } else {
+                Vec::new()
+            };
+            let node = &mut self.inventory.nodes[index];
+            node.workspace_source = request;
+            node.registry_names = names;
         }
     }
 }
@@ -149,6 +209,7 @@ impl Node {
     /// The destination's own package metadata cannot nominate a registry.
     pub fn carry_registry_names_to(&self, store: &mut Node) {
         store.registry_names.clone_from(&self.registry_names);
+        store.workspace_source.clone_from(&self.workspace_source);
     }
 }
 
@@ -173,5 +234,40 @@ fn bundle_lookup_once() {
         });
         assert_eq!(names, ["example"]);
         assert_eq!(lookups, expected);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_source_follows_the_resolved_edge_and_clears_stale_authority() {
+    let url = "https://workspace.invalid/demo.tgz";
+    let mut data = serde_json::json!({"lockfileVersion":3,"packages":{
+        "":{"name":"app","workspaces":["packages/*"]},
+        "node_modules/member":{"resolved":"packages/member","link":true},
+        "packages/member":{"name":"member","version":"1.0.0","dependencies":{"demo":url}},
+        "node_modules/demo":{"version":"1.0.0","resolved":url},
+        "packages/member/node_modules/demo":{"version":"1.0.0","resolved":url}
+    }});
+    let outer = "node_modules/demo";
+    let inner = "packages/member/node_modules/demo";
+    for nested in [true, false] {
+        if !nested {
+            data["packages"]
+                .as_object_mut()
+                .unwrap()
+                .shift_remove(inner);
+        }
+        let lock = crate::Shrinkwrap::from_json(data.clone()).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.carry_registry_names();
+        let selected = if nested { inner } else { outer };
+        assert_eq!(tree.inventory.nodes[selected].workspace_source(), Some(url));
+        if nested {
+            assert_eq!(tree.inventory.nodes[outer].workspace_source(), None);
+        }
+        // A previously authorized node can outlive its workspace edge.
+        tree.inventory.nodes[""].edges_out.clear();
+        tree.carry_registry_names();
+        assert_eq!(tree.inventory.nodes[selected].workspace_source(), None);
     }
 }

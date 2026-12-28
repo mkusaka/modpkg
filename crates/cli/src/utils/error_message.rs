@@ -75,6 +75,7 @@ pub fn separate_code(code: &str) -> bool {
         code,
         "EUNKNOWNCONFIG"
             | "ECIGLOBAL"
+            | "ECIPATCHFLAG"
             | "ENOWORKSPACES"
             | "EPKGGLOBAL"
             | "EINVALIDCIDR"

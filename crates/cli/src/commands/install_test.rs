@@ -21,6 +21,11 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
     }
     // Both install paths can change cwd to the workspace root. Capture
     // implicit member selection before that change, but only run on success.
+    let args = if clean {
+        super::ci::clean_options(args)
+    } else {
+        args
+    };
     let selection = super::workspaces::select_for_scripts(args)?;
     let cfg = if clean {
         super::ci::ci_with_config(args)?

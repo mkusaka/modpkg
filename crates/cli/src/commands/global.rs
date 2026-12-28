@@ -1104,12 +1104,22 @@ pub(super) fn run_with_config(
     }
     let mut specs = Vec::new();
     let mut flags = Vec::new();
+    let mut scope = std::collections::BTreeMap::new();
     let mut prefix = None;
     let mut lock_only = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "-g" | "--global" | "--location=global" => {}
+            "--" => {
+                specs.extend(it);
+                break;
+            }
+            "-g" | "--global" => {
+                scope.insert("global".into(), "true".into());
+            }
+            "--location=global" => {
+                scope.insert("location".into(), "global".into());
+            }
             "--package-lock-only" | "--package-lock-only=true" => lock_only = Some(true),
             "--no-package-lock-only" | "--package-lock-only=false" => lock_only = Some(false),
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -1123,7 +1133,7 @@ pub(super) fn run_with_config(
         }
     }
     let cfg = if composite {
-        super::ci::global_test_config(&flags, prefix)?
+        super::ci::global_test_config(&flags, prefix, scope)?
     } else {
         super::ci::config(&flags)?
     };
