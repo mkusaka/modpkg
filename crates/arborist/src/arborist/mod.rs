@@ -8,6 +8,7 @@ mod workspace_modules;
 pub use rebuild::RebuildReport;
 mod actual_snapshot;
 pub use actual_snapshot::ActualSnapshot;
+mod audit;
 mod build_ideal_tree;
 pub use build_ideal_tree::IdealPreview;
 mod dedupe;

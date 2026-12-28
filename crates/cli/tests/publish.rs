@@ -9,12 +9,81 @@ fn write(dir: &Path, pkg: Value) {
 fn invoke(dir: &Path, args: &[&str], ok: bool) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(dir)
+        .env_remove("npm_config_registry")
+        .env_remove("NPM_CONFIG_REGISTRY")
         .arg("publish")
         .args(args)
         .output()
         .unwrap();
     assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
     String::from_utf8(if ok { out.stdout } else { out.stderr }).unwrap()
+}
+
+// npm/cli test/lib/commands/{publish,stage/index}.js. Run without any user config.
+fn implicit_destination(args: &[&str], name: &str, npmrc: &str) -> String {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    write(
+        dir,
+        json!({"name":name,"description":"npm test package","version":"1.0.0"}),
+    );
+    fs::write(dir.join(".npmrc"), npmrc).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    cmd.env_clear();
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let out = cmd
+        .current_dir(dir)
+        .env("HOME", dir)
+        .env("USERPROFILE", dir)
+        .env("npm_config_globalconfig", dir.join("global.npmrc"))
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn stage_publish_requires_login() {
+    let err = implicit_destination(&["stage", "publish"], "@npmcli/test-package", "");
+    assert!(err.contains("ENEEDAUTH"), "{err}");
+}
+
+#[test]
+fn publish_requires_login_to_default_registry() {
+    let err = implicit_destination(&["publish"], "@npmcli/test-package", "");
+    assert!(err.contains("ENEEDAUTH"), "{err}");
+    assert!(
+        err.contains("This command requires you to be logged in to https://registry.npmjs.org/"),
+        "{err}"
+    );
+}
+
+fn configured_registry(name: &str, scope: &str) {
+    let npmrc = format!(
+        "{scope}registry=https://other.registry.npmjs.org\n//registry.npmjs.org/:_authToken=test-auth-token\n"
+    );
+    let err = implicit_destination(&["publish"], name, &npmrc);
+    assert!(err.contains("ENEEDAUTH"), "{err}");
+    let expected = "This command requires you to be logged in to https://other.registry.npmjs.org";
+    assert!(err.contains(expected), "{err}");
+    assert!(!err.contains("test-auth-token"));
+}
+
+#[test]
+fn publish_requires_login_to_configured_registry() {
+    configured_registry("@npmcli/test-package", "");
+}
+
+#[test]
+fn publish_requires_login_to_scope_configured_registry() {
+    configured_registry("@npm/test-package", "scope=@npm\n");
 }
 
 #[test]
@@ -58,7 +127,13 @@ fn hooks_and_mandatory_dry_run() {
         pkg["scripts"][event] = format!("echo {event}>>trace").into();
     }
     write(dir, pkg);
+    fs::write(
+        dir.join(".npmrc"),
+        "registry=http://127.0.0.1:1/\n//127.0.0.1:1/:_authToken=test-auth-token\n",
+    )
+    .unwrap();
     assert!(invoke(dir, &[], false).contains("ENOTSUP"));
+    fs::remove_file(dir.join(".npmrc")).unwrap();
     invoke(dir, &["--dry-run", "--ignore-scripts"], true);
     assert!(!dir.join("trace").exists());
     invoke(dir, &["--dry-run"], true);

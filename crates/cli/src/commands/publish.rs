@@ -1,10 +1,32 @@
 //! Local directory and tarball subset of npm/cli lib/commands/publish.js.
 use modpkg_libnpmpublish::Options;
 use serde_json::Map;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn publish(args: &[String], json: bool) -> Result<(), String> {
     execute(args, json, false)
+}
+
+// Diagnose a missing login before requiring an explicit upload destination.
+// Never run lifecycle hooks or contact a registry to determine this error.
+fn missing_login(root: &Path, config: &modpkg_config::Config) -> Option<String> {
+    if !root.is_dir() || root.join("package.json").is_symlink() {
+        return None;
+    }
+    let manifest = modpkg_package_json::PackageJson::load(root).ok()?.content;
+    let name = manifest["name"].as_str()?;
+    let raw = manifest["publishConfig"]["registry"]
+        .as_str()
+        .unwrap_or_else(|| config.registry_for(name));
+    if !modpkg_npm_registry_fetch::public_metadata(raw, config).ok()? {
+        return None;
+    }
+    // Keep userinfo, paths and query parameters out of diagnostics.
+    let origin = url::Url::parse(raw).ok()?.origin().ascii_serialization();
+    let slash = if raw.ends_with('/') { "/" } else { "" };
+    Some(format!(
+        "ENEEDAUTH: This command requires you to be logged in to {origin}{slash}"
+    ))
 }
 
 pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), String> {
@@ -175,6 +197,11 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     }
     if !preview {
         if registry.is_none() {
+            if !selection.targets.iter().any(|(name, _)| name.is_some())
+                && let Some(error) = missing_login(Path::new(dir.unwrap_or(".")), &config)
+            {
+                return Err(error);
+            }
             return Err("ENOTSUP: use --dry-run or specify --registry explicitly".into());
         }
         if offline

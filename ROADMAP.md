@@ -25,6 +25,30 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Cross-platform mapping evidence on 612971e
+
+[Stable Cargo and Nextest](https://github.com/mkusaka/modpkg/actions/runs/52224348622)
+passed 4,024 tests on Linux, 4,022 on macOS and 3,903 on Windows.
+The combined job found a passing selector on at least one platform for
+4,544 literal cases, 3,107 generated cases and 187 parent assertions.
+Two more literal cases use compile-fail doctests. A selector can cover
+multiple inputs. It does not report individual loop iterations.
+
+[Linux corpus on 87e2022](https://github.com/mkusaka/modpkg/actions/runs/52222637096)
+matched 2,880,906 entries across 87 projects and three scripts-disabled
+commands per project. All 261 public locks and 256 present hidden locks
+matched byte for byte. Both tools omitted the hidden lock on the other
+five production runs. These comparisons cover paths, entry types, modes,
+file contents and link targets, excluding ownership and timestamps.
+
+### Local archive cache boundaries
+
+Local cache additions use an npm index key after validating the archive.
+Only in-project regular files without symlink components are supported.
+Unlike npm, a malformed archive cannot replace a previous valid entry.
+Registry aliases use the target name for both the packument and tarball.
+
+
 ### Workspace dedupe and missing lock recovery on 84e14f9
 
 [Linux](https://github.com/mkusaka/modpkg/actions/runs/52221501836/job/161488259651)
@@ -437,6 +461,14 @@ verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency |
 | PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles |
 
+### PERF-005 overlap and failure probe
+
+[The pipeline probe](tools/test-pipeline.py) holds the first response until
+another package manifest is readable in Arborist's staging tree. With two
+workers, a required 404 must prevent the second batch of eight packages
+from starting and leave the public lock intact. The probe checks cleanup
+separately from the timed trials. It does not measure peak buffering.
+
 ### PERF-006 experiment
 
 Mixed integrity strings now share the same in-flight lock for their strongest
@@ -668,7 +700,7 @@ Compare times within each platform. File counts vary across platforms.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,546 of 4,730, leaving 184 unmapped.
+literal count is 4,553 of 4,730, leaving 177 unmapped.
 291 dynamic sites have 3,107 reviewed cases tracked separately.
 Of 310 dynamic sites, 19 are unreviewed and 2 are partial with 8 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 55 test

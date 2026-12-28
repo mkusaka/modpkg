@@ -1,0 +1,9 @@
+[
+  ["arborist", "test/arborist/audit.js", 62, "audit does not do globals", "src/arborist/audit.rs::audit_does_not_do_globals"],
+  ["pacote", "test/util/npm.js", 21, "do the things", "tests/npm.rs::do_the_things"],
+  ["pacote", "test/util/add-git-sha.js", 49, "strips committish from a malicious rawSpec without catastrophic backtracking (CVE-2026-9496)", "tests/git.rs::strip_long_committish_at_first_fragment"],
+  ["cli", "test/lib/commands/publish.js", 356, "no auth default registry", "tests/publish.rs::publish_requires_login_to_default_registry"],
+  ["cli", "test/lib/commands/publish.js", 386, "no auth for configured registry", "tests/publish.rs::publish_requires_login_to_configured_registry"],
+  ["cli", "test/lib/commands/publish.js", 405, "no auth for scope configured registry", "tests/publish.rs::publish_requires_login_to_scope_configured_registry"],
+  ["cli", "test/lib/commands/stage/index.js", 136, "throws ENEEDAUTH with no credentials", "tests/publish.rs::stage_publish_requires_login"]
+]

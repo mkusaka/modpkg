@@ -44,17 +44,13 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
             "EUSAGE: mod audit [fix|signatures] [--dry-run] [--json] [--audit-level level]".into(),
         );
     }
-    if cfg.get("global") == Some("true") {
-        return Err("EAUDITGLOBAL: audit does not support testing globals".into());
-    }
-    let level = threshold(cfg.get("audit-level").unwrap_or("info")).map_err(|e| e.to_string())?;
-    let arborist = Arborist::new(".");
-    let mut tree = if fixing && !preview {
-        arborist.load_virtual_for_install()
+    let arborist = if cfg.get("global") == Some("true") {
+        Arborist::new_global(".", &[]).map_err(|e| e.to_string())?
     } else {
-        arborist.load_virtual()
-    }
-    .map_err(|e| {
+        Arborist::new(".")
+    };
+    let level = threshold(cfg.get("audit-level").unwrap_or("info")).map_err(|e| e.to_string())?;
+    let mut tree = arborist.load_audit_tree(fixing && !preview).map_err(|e| {
         if e.code == "ENOLOCK" {
             "ENOLOCK: This command requires an existing lockfile.".into()
         } else {

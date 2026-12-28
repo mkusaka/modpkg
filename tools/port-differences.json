@@ -125,5 +125,17 @@
       "tests/timing.rs::build_reports_only_dispatched_scripts_and_bins"
     ],
     "difference": "The installation and lock assertions include peer omission. The set of completed native timer events still differs from the JS snapshot."
+  },
+  {
+    "crate": "pacote",
+    "file": "test/registry.js",
+    "line": 487,
+    "name": "manifest identity is not checked without verification",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "kind": "test",
+    "rust": [
+      "tests/registry.rs::identity_is_required_without_signature_verification"
+    ],
+    "difference": "RegistryFetcher rejects mismatched manifest identities even when no signature verification keys were supplied."
   }
 ]

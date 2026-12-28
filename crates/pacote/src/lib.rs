@@ -7,6 +7,7 @@ pub mod fetcher;
 pub mod file;
 pub mod git;
 mod inflight;
+pub mod npm;
 pub mod registry;
 pub mod remote;
 mod replace;

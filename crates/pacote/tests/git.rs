@@ -355,6 +355,19 @@ fn replace_committish() {
 }
 
 #[test]
+fn strip_long_committish_at_first_fragment() {
+    use std::time::{Duration, Instant};
+
+    let base = "git+ssh://git@some-host/user/repo";
+    let raw = format!("{base}{}\nx", "#".repeat(100_000));
+    let start = Instant::now();
+    let result = modpkg_pacote::git::add_git_sha(&raw, "sha");
+    let elapsed = start.elapsed();
+    assert_eq!(result, format!("{base}#sha"));
+    assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
+}
+
+#[test]
 fn pinned_ssh_display_is_separate_from_transport() {
     let cfg = Config::default();
     let sha = "0".repeat(40);
