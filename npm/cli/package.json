@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "description": "Native npm-compatible package manager under development",
   "bin": { "mod": "bin/mod.cjs" },
-  "files": ["bin/mod.cjs", "bin/node-gyp-bin"],
+  "engines": { "node": ">=12.17.0" },
+  "files": ["bin/mod.cjs", "bin/validate-engines.cjs", "bin/launch.cjs", "bin/node-gyp-bin"],
   "license": "MIT",
   "optionalDependencies": {
     "@modpkg/cli-darwin-arm64": "0.1.0",

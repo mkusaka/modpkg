@@ -1,6 +1,7 @@
 //! Executable behavior from npm/cli test/bin/{windows-shims,npm-shim}.js.
 //! @modpkg/cli has one entry point. Its companion is a platform-specific
 //! native package, never another npm or npx installation.
+mod launcher_fixture;
 use modpkg_bin_links::BinLinks;
 use serde_json::Value;
 use std::{
@@ -35,6 +36,7 @@ impl Fixture {
         let launcher = package.join(manifest["bin"]["mod"].as_str().unwrap());
         fs::create_dir_all(launcher.parent().unwrap()).unwrap();
         fs::write(package.join("package.json"), MANIFEST).unwrap();
+        launcher_fixture::install_helpers(&package);
         fs::write(&launcher, LAUNCHER).unwrap();
         BinLinks::default()
             .link(&package, &manifest, true, true, false)

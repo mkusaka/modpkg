@@ -110,25 +110,28 @@ jobs:
       - name: Compare shared dependency flags and lifecycle order under omission
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/omit-lifecycle.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" target/debug/mod
-      - name: Compare native CLI with npm 12.2.3
+      - name: Measure worker saturation against npm
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           python3 tools/bench.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --compare-workers --count 24 --runs 1 --delay-ms 10 --extra-files 4 --file-bytes 8192 --resources
+      - name: Compare native CLI with npm 12.2.3
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
+        run: |
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Check alias downloads and offline cache reuse against npm
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           python3 tools/test-pipeline.py target/debug/mod
           python3 tools/bench.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             --count 16 --unique 2 --runs 1 --delay-ms 25 --compare-serial --resources --keep-alive
       - name: Check comparison harness and lifecycle scripts
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         timeout-minutes: 10
         run: |
           python3 tools/test-tree-parity.py
           python3 tools/lifecycle-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Check linked layouts
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         timeout-minutes: 10
         run: python3 tools/linked-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       # Reuse only the revision-checked source archives within this job.

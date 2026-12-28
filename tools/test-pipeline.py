@@ -39,9 +39,13 @@ class Registry(BaseHTTPRequestHandler):
                 if server.sibling:
                     break
                 time.sleep(0.01)
-            self.send_error(404)
-            return
+            if server.failure == "404":
+                self.send_error(404)
+                return
         body = server.data[self.path]
+        if first:
+            # Preserve the advertised length. Only the pinned SRI should reject it.
+            body = bytes([body[0] ^ 1]) + body[1:]
         self.send_response(200)
         if not self.path.endswith(".tgz"):
             self.send_header("Content-Type", "application/json")
@@ -66,10 +70,14 @@ def probe(binary, root, server):
     (root / "package.json").write_text(json.dumps(package))
     (root / "package-lock.json").write_bytes(lock)
     env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", npm_config_registry=origin)
-    result = subprocess.run([binary, "ci", "--maxsockets=2", "--fetch-retries=0", "--ignore-scripts",
-                             "--no-audit", "--no-fund", "--cache", str(root / "cache")],
-                            cwd=root, env=env, capture_output=True, timeout=45)
-    if result.returncode == 0 or b"404" not in result.stderr:
+
+    def install(*flags):
+        return subprocess.run([binary, "ci", "--maxsockets=2", "--fetch-retries=0", "--ignore-scripts",
+                               "--no-audit", "--no-fund", "--cache", str(root / "cache"), *flags],
+                              cwd=root, env=env, capture_output=True, timeout=45)
+
+    result = install()
+    if result.returncode == 0 or server.failure.encode() not in result.stderr:
         raise RuntimeError(result)
     if not server.sibling or server.paths[0] == f"/{server.sibling}.tgz":
         raise RuntimeError(f"No sibling extracted while the first request was held: {server.paths}")
@@ -82,8 +90,26 @@ def probe(binary, root, server):
         raise RuntimeError("Failed stage leaked or was published")
     if (root / "package-lock.json").read_bytes() != lock:
         raise RuntimeError("Failed install changed the public lock")
-    print(json.dumps(dict(workers=2, held=server.paths[0], extracted=server.sibling,
-                          requests=len(server.paths), packages=len(names), rollback=True)))
+    failed_paths = server.paths
+    server.hold = False
+    server.paths = []
+    result = install()
+    if result.returncode:
+        raise RuntimeError(result)
+    # Only the failed request and jobs never started may need a new GET.
+    expected = server.hold_paths.difference(failed_paths) | {server.held}
+    if sorted(server.paths) != sorted(expected):
+        raise RuntimeError(f"Incorrect retry requests: {server.paths}, expected {expected}")
+    if (root / "package-lock.json").read_bytes() != lock:
+        raise RuntimeError("Retry changed the public lock")
+    before = snapshot(root / "node_modules")
+    server.paths = []
+    offline = install("--offline")
+    if offline.returncode or server.paths or before != snapshot(root / "node_modules"):
+        raise RuntimeError(f"Offline replay changed the recovered tree: {offline}, {server.paths}")
+    print(json.dumps(dict(workers=2, held=server.held, extracted=server.sibling,
+                          requests=len(failed_paths), packages=len(names), rollback=True,
+                          failure=server.failure, retry_requests=len(expected), offline=True)))
 
 
 def snapshot(root):
@@ -170,8 +196,6 @@ def main(binary):
         server.sibling = None
         server.held = None
         server.hold = True
-        server.root = Path(tmp) / "clean"
-        server.root.mkdir()
         server.data = {}
         server.manifest = {}
         for i in range(24):
@@ -188,7 +212,15 @@ def main(binary):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            probe(binary, server.root, server)
+            for failure in ("404", "EINTEGRITY"):
+                server.failure = failure
+                server.hold = True
+                server.paths = []
+                server.sibling = server.held = None
+                server.root = Path(tmp) / failure
+                server.root.mkdir()
+                probe(binary, server.root, server)
+            server.failure = "404"
             incremental(binary, Path(tmp) / "project", server)
         finally:
             server.shutdown()

@@ -1,5 +1,6 @@
 //! npm/cli test/bin/npm-cli.js. The published mod launcher forwards argv and
 //! stdio to a host-specific executable rather than a JS implementation.
+mod launcher_fixture;
 use std::{fs, process::Command};
 
 const LAUNCHER: &str = include_str!("../../../npm/cli/bin/mod.cjs");
@@ -11,6 +12,7 @@ fn bin_calls_native_implementation() {
     let root = dir.path();
     fs::write(root.join("package.json"), METADATA).unwrap();
     fs::create_dir(root.join("bin")).unwrap();
+    launcher_fixture::install_helpers(root);
     fs::write(root.join("bin/mod.cjs"), LAUNCHER).unwrap();
     fs::write(
         root.join("fixture.cjs"),
@@ -79,6 +81,7 @@ fn index_loads_cli() {
     let root = dir.path();
     fs::write(root.join("package.json"), METADATA).unwrap();
     fs::create_dir(root.join("bin")).unwrap();
+    launcher_fixture::install_helpers(root);
     fs::write(root.join("bin/mod.cjs"), LAUNCHER).unwrap();
     let node = || {
         let mut command = Command::new("node");

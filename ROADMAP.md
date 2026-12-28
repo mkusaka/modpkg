@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux on 8f211f4](https://github.com/mkusaka/modpkg/actions/runs/52234769002)
+and [4b9f813](https://github.com/mkusaka/modpkg/actions/runs/52233998396)
+each matched all 261 conditions across 87 projects, including 2,880,906
+entries, 261 public locks, 256 hidden locks and five paired absences.
+The rows were identical to c07483d. Scripts were disabled for that matrix.
+[Project builds on 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236214040)
+passed for actions/checkout, lowdb and the Homebridge plugin template.
+
+[Linux on f5e7614](https://github.com/mkusaka/modpkg/actions/runs/52235515301/job/161532809962)
+passed 4,208 Nextest tests, 63 additional CLI oracle tests and the loopback
+mutual TLS check. The separate command comparison failed on funding selection.
+The engine listener test exercises the JavaScript bootstrap from Rust. Only
+the packaged Node entry point needs these listeners.
+
 ### Cross-platform mapping evidence on 612971e
 
 [Stable Cargo and Nextest](https://github.com/mkusaka/modpkg/actions/runs/52224348622)
@@ -766,7 +780,7 @@ always run together. The dedicated workflow also checks both full trees.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,588 of 4,730, leaving 142 unmapped.
+literal count is 4,589 of 4,730, leaving 141 unmapped.
 297 dynamic sites have 3,235 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test

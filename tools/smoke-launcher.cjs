@@ -37,13 +37,15 @@ try {
 // Keep this outside the smoke project's node_modules search hierarchy.
 const isolated = fs.mkdtempSync(path.join(os.tmpdir(), 'mod launcher '))
 try {
-  const copy = path.join(isolated, 'mod.cjs')
+  const copy = path.join(isolated, 'bin', 'mod.cjs')
   for (let dir = isolated; ; dir = path.dirname(dir)) {
     assert.equal(fs.existsSync(path.join(dir, 'node_modules', native.name)), false,
       'Temporary directory already has access to the native package')
     if (path.dirname(dir) === dir) break
   }
-  fs.copyFileSync(launcher, copy)
+  fs.cpSync(path.dirname(launcher), path.dirname(copy), { recursive: true })
+  fs.copyFileSync(path.resolve(path.dirname(launcher), '../package.json'),
+    path.join(isolated, 'package.json'))
   const result = spawnSync(process.execPath, ['--no-global-search-paths', copy, '--version'], {
     cwd: isolated,
     encoding: 'utf8',

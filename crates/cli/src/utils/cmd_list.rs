@@ -257,6 +257,27 @@ fn expand_prefix(args: &mut [String]) {
     }
 }
 
+// nopt's [null, Boolean, String] browser definition consumes a following
+// long fund option as a string. Keep --no-browser disabled and never
+// treat that string as an executable. Global transport flags stay intact.
+fn bind_fund_browser(args: &mut Vec<String>, index: usize) {
+    let negated = match args[index].as_str() {
+        "--browser" => false,
+        "--no-browser" => true,
+        _ => return,
+    };
+    let Some(value) = args.get(index + 1) else {
+        return;
+    };
+    let option = value.split('=').next().unwrap_or_default();
+    if matches!(value.as_str(), "true" | "false") {
+        args[index] = format!("--browser={}", (value == "true") != negated);
+    } else if !negated || !matches!(option, "--json" | "--which" | "--unicode") {
+        return;
+    }
+    args.remove(index + 1);
+}
+
 fn init_operand(arg: &str) -> bool {
     matches!(
         arg,
@@ -567,6 +588,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         match a.as_str() {
             "-q" | "--quiet" => i += 1,
+            "-d" | "--d" => {
+                *a = "--loglevel=info".into();
+                i += 1;
+            }
+            "--dd" | "--verbose" => {
+                *a = "--loglevel=verbose".into();
+                i += 1;
+            }
+            "--ddd" => {
+                *a = "--loglevel=silly".into();
+                i += 1;
+            }
             "-g" | "--global" | "--no-global" | "--local" => {
                 if matches!(a.as_str(), "--local" | "--no-global") {
                     leading_path.get_or_insert(i);
@@ -737,6 +770,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         // Never expand a group after that positional or a literal separator.
         let mut end = i;
         while end < args.len() && args[end] != "--" {
+            if command == "fund" {
+                bind_fund_browser(args, end);
+            }
             expand_group(args, end);
             // A bare save-prefix releases the next option before the
             // operand scan, so shorthands like --ws still get expanded.
@@ -1198,4 +1234,24 @@ fn grouped_shorthands_respect_exact_names_operands_and_child_argv() {
         normalize(&mut invalid).unwrap_err(),
         "EUNKNOWNCONFIG: -ws is not a valid single-hyphen cli flag. Did you mean --ws?"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn leading_log_levels_do_not_become_command_names() {
+    for (arg, level) in [
+        ("-d", "info"),
+        ("--d", "info"),
+        ("--dd", "verbose"),
+        ("--ddd", "silly"),
+        ("--verbose", "verbose"),
+    ] {
+        let mut args = Vec::from([arg, "c", "get", "loglevel"].map(String::from));
+        normalize(&mut args).unwrap();
+        let option = format!("--loglevel={level}");
+        assert_eq!(args, ["config", &option, "get", "loglevel"]);
+    }
+    let mut invalid = Vec::from(["-dd", "c", "get", "loglevel"].map(String::from));
+    let error = normalize(&mut invalid).unwrap_err();
+    assert!(error.contains("EUNKNOWNCONFIG"));
 }

@@ -268,6 +268,10 @@ def exercise(root, command, url):
     assert marker.read_bytes() == b"retained"
     for args in (["-q", "c", "get", "loglevel"],
                  ["-s", "config", "get", "loglevel"],
+                 ["-d", "c", "get", "loglevel"],
+                 ["--dd", "c", "get", "loglevel"],
+                 ["--ddd", "config", "get", "loglevel"],
+                 ["--verbose", "config", "get", "loglevel"],
                  ["config", "--verbose", "get", "loglevel"],
                  ["config", "-d", "get", "loglevel"],
                  ["config", "--ddd", "get", "loglevel"],
@@ -490,6 +494,12 @@ def funding_output(root, command):
         # Bind false explicitly so these cases exercise the selected source.
         result = subprocess.run(command + ["fund", ".", "--browser=false", *flags], cwd=root,
                                 env=env, timeout=30, capture_output=True, check=True)
+        outputs.append(result.stdout)
+    for flags in (["--no-browser", "--which=2", "--json"],
+                  ["--no-browser", "--which=3", "--json"],
+                  ["--browser", "false", "--which=2"]):
+        result = subprocess.run(command + ["fund", ".", *flags], cwd=root, env=env,
+                                timeout=30, capture_output=True, check=True)
         outputs.append(result.stdout)
     return outputs
 

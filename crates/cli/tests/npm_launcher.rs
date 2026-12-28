@@ -1,5 +1,6 @@
 //! Adapt npm/cli test/bin/npm-shim.js to @modpkg/cli's native entry point.
 //! This package has one executable and no dispatch to a global npm or npx.
+mod launcher_fixture;
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
@@ -9,6 +10,12 @@ fn packaged_launcher_uses_nearest_native_dependency_and_preserves_arguments() {
     let root = temp.path();
     let package = root.join("node_modules/@modpkg/cli");
     fs::create_dir_all(package.join("bin")).unwrap();
+    launcher_fixture::install_helpers(&package);
+    fs::write(
+        package.join("package.json"),
+        include_str!("../../../npm/cli/package.json"),
+    )
+    .unwrap();
     let launcher = package.join("bin/mod.cjs");
     fs::write(&launcher, include_bytes!("../../../npm/cli/bin/mod.cjs")).unwrap();
     let metadata: Value =

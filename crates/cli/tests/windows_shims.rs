@@ -3,6 +3,7 @@
 //! the shipped entry point and the shims produced by Rust BinLinks together.
 #![cfg(windows)]
 
+mod launcher_fixture;
 use modpkg_bin_links::BinLinks;
 use std::{
     env, fs,
@@ -27,6 +28,7 @@ fn fixture() -> tempfile::TempDir {
         include_bytes!("../../../npm/cli/bin/mod.cjs"),
     )
     .unwrap();
+    launcher_fixture::install_helpers(&cli);
     let pkg: serde_json::Value = serde_json::from_str(manifest).unwrap();
     let arch = Command::new("node")
         .args(["-p", "process.arch"])

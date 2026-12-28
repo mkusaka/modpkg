@@ -239,6 +239,14 @@ fn funding_json_only_buffers_a_selected_url() {
         "1: Funding available at the following URL: http://example.com/foo\n2: Lorem funding available at the following URL: http://example.com/bar\n{PICK}"
     );
     assert_eq!(run(d, &[".", "--json", "--browser=false"], true), choices);
+    for index in ["--which=2", "--which=3"] {
+        let args = [".", "--no-browser", index, "--json"];
+        assert_eq!(run(d, &args, true), choices);
+    }
+    assert_eq!(
+        run(d, &[".", "--browser", "false", "--which=2"], true),
+        "Lorem funding available at the following URL:\nhttp://example.com/bar"
+    );
     assert_eq!(
         run(d, &[".", "--json", "--browser=false", "--which=3"], true),
         format!("--which=3 is not a valid index\n{choices}")
