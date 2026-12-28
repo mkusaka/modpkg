@@ -272,6 +272,32 @@ fn known_integrity() {
     assert!(d.path().join("abbrev.js").is_file());
 }
 
+// Extend pacote/test/remote.js known-integrity extraction to raw V7
+// packages. The URL suffix alone must not decide the compression format.
+#[test]
+fn remote_v7_with_and_without_a_pin() {
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_old();
+    let body = br#"{"name":"sample","version":"1.0.0"}"#;
+    header.set_size(body.len() as u64);
+    header.set_mode(0o644);
+    archive
+        .append_data(&mut header, "package/package.json", &body[..])
+        .unwrap();
+    let data = archive.into_inner().unwrap();
+    let pin = modpkg_ssri::from_data(&data, "sha512").unwrap().to_string();
+    for expected in [None, Some(pin.as_str())] {
+        let d = tempfile::tempdir().unwrap();
+        let (url, server) = serve(data.clone(), "200 OK");
+        let cfg = config(d.path(), &url, "root", false);
+        let got = modpkg_pacote::remote::extract(&cfg, &url, expected, d.path()).unwrap();
+        server.join().unwrap();
+        assert_eq!(got.to_string(), pin);
+        let file = d.path().join("package.json");
+        assert_eq!(std::fs::read(file).unwrap(), body);
+    }
+}
+
 #[test]
 fn missing_tarball() {
     let d = tempfile::tempdir().unwrap();

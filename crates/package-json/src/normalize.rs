@@ -382,7 +382,12 @@ fn fix_name(
 ) -> Result<(), String> {
     let name = match &next["name"] {
         Value::String(s) if strict => s,
-        Value::String(s) => s.trim(),
+        // ECMAScript String.trim includes BOM but excludes NEXT LINE.
+        Value::String(s) => s.trim_matches(|c: char| match c {
+            '\u{feff}' => true,
+            '\u{85}' => false,
+            _ => c.is_whitespace(),
+        }),
         Value::Null | Value::Bool(false) if !strict => "",
         Value::Number(n) if !strict && n.as_f64() == Some(0.0) => "",
         _ => return Err("name field must be a string.".into()),

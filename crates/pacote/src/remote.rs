@@ -454,7 +454,7 @@ pub fn extract(
         }
         error
     })?;
-    if !bytes.starts_with(&[0x1f, 0x8b]) && bytes.get(257..262) != Some(b"ustar") {
+    if !bytes.starts_with(&[0x1f, 0x8b]) && !super::plain_tar(&bytes, false) {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "TAR_BAD_ARCHIVE: Unrecognized archive format",

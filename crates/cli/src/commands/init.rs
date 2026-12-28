@@ -21,7 +21,8 @@ fn ask(label: &str, current: &str) -> Result<String, String> {
     {
         return Err("Canceled".into());
     }
-    Ok(line.trim().into())
+    // read preserves the answer, including leading and trailing spaces.
+    Ok(line.trim_end_matches(['\r', '\n']).into())
 }
 
 fn template(dir: &Path, cfg: &Config, yes: bool) -> Result<bool, String> {

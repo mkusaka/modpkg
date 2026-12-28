@@ -1888,8 +1888,15 @@ unselected owners. An exact incoming pin protects only its own provider.
 
 ## Compatibility backlog
 
+[Linux at 05e0480f](https://github.com/mkusaka/modpkg/actions/runs/52399893916/job/162085369061)
+matched all four V7 cases with 34 entries each. The full archive step
+took 19.70 s there and 7.29 s [at 2cd36ee5](https://github.com/mkusaka/modpkg/actions/runs/52400864196/job/162088821042)
+with the invalid inputs running alongside successful installations.
+Both jobs passed all 16 format, compression and umask combinations.
+These are single observations on separate runners.
+
 The [tarball replay](tools/tarball-parity.py) constructs plain and gzip-compressed
-USTAR, GNU and PAX packages and compares npm and mod under umasks 022 and 077. It
+V7, USTAR, GNU and PAX packages and compares npm and mod under umasks 022 and 077. It
 checks binary bytes, Unicode and long paths, file and directory modes,
 empty directories, ignored links, repeated names, 512-byte boundaries,
 .gitignore and .npmignore ordering, and both lockfiles. Invalid gzip and

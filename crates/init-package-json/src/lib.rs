@@ -71,6 +71,8 @@ fn stringify_author(pkg: &mut Value) {
     pkg["author"] = author.into();
 }
 
+const NO_TEST: &str = "echo \"Error: no test specified\" && exit 1";
+
 fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String> {
     let basename = dir
         .file_name()
@@ -138,7 +140,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         pkg["directories"] = Value::Object(directories);
     }
     if pkg["scripts"].is_null() {
-        let mut command = "echo \"Error: no test specified\" && exit 1";
+        let mut command = NO_TEST;
         for (framework, cmd) in [
             ("tap", "tap test/*.js"),
             ("expresso", "expresso test"),
@@ -234,14 +236,20 @@ pub fn prepare(
                 continue;
             }
             let current = if key == "scripts" {
-                data[key]["test"].as_str()
+                // The fallback runs on a blank answer; only a detected
+                // framework supplies a visible prompt default.
+                data[key]["test"].as_str().filter(|cmd| *cmd != NO_TEST)
             } else {
                 data[key].as_str()
             }
             .unwrap_or_default();
             let value = loop {
-                let answer = ask(label, current)?;
+                let mut answer = ask(label, current)?;
+                // read substitutes the default before promzard validates it.
                 if answer.is_empty() {
+                    answer.push_str(current);
+                }
+                if answer.is_empty() && key != "name" {
                     break answer;
                 }
                 let valid = match key {
@@ -341,13 +349,12 @@ fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
     pkg.infer_init_metadata(dir)?;
     let data = &mut pkg.content;
     stringify_author(data);
-    if data["version"]
+    // normalizeData writes the canonical version after the prompt.
+    let version = data["version"]
         .as_str()
         .and_then(modpkg_node_semver::valid)
-        .is_none()
-    {
-        return Err("Invalid version".into());
-    }
+        .ok_or("Invalid version")?;
+    data["version"] = version.into();
     repository::normalize(dir, data)?;
     let obj = data.as_object_mut().unwrap();
     for field in ["_id", "gitHead", "readme", "readmeFilename"] {

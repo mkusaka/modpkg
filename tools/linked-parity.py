@@ -465,14 +465,48 @@ def optional_workspace_directory(base, commands):
     app = {"name": "app", "version": VERSION, "optionalDependencies": {"kit": "file:../../local"}}
     kit = {"name": "kit", "version": VERSION}
 
+    manifests = {"": project, "ws/app": app, "local": kit}
+
+    # #processDeps resolves an optional alias via the store, where a local
+    # target has no slot. Its ordinary alias must still link at its owner.
+    shared = [
+        ("root-both", "", ""),
+        ("app-both", "ws/app", "ws/app"),
+        ("root-prod", "", "ws/app"),
+        ("app-prod", "ws/app", ""),
+    ]
+    for name, prod, optional in shared:
+        folder = name + "-src"
+        manifests[folder] = {"name": name, "version": VERSION}
+        for owner, field, prefix in [(prod, "dependencies", "prod-"), (optional, "optionalDependencies", "opt-")]:
+            spec = ("file:../../" if owner else "file:") + folder
+            manifests[owner].setdefault(field, {})[prefix + name] = spec
+
     def check(public, hidden, omit):
         if (public.get("local") != {**kit, "optional": True}
                 or public.get("node_modules/kit") != {"resolved": "local", "link": True}
-                or hidden.get("local") != kit or set(hidden) != {"local", "ws/app", "node_modules/app"}):
+                or hidden.get("local") != kit):
             raise AssertionError(("optional directory metadata", omit, public, hidden))
-        return {"node_modules/app": "ws/app"}
+        links = {"node_modules/app": "ws/app"}
+        targets = {"local", "ws/app"}
+        for name, prod, _ in shared:
+            folder = name + "-src"
+            targets.add(folder)
+            if public.get(folder) != manifests[folder] or hidden.get(folder) != manifests[folder]:
+                raise AssertionError(("shared directory flags", omit, folder, public, hidden))
+            link = {"resolved": folder, "link": True}
+            for prefix in ("prod-", "opt-"):
+                if public.get("node_modules/" + prefix + name) != link:
+                    raise AssertionError(("logical alias", omit, prefix, name, public))
+            slot = (Path(prod) / "node_modules" / name).as_posix()
+            if hidden.get(slot) != link:
+                raise AssertionError(("shared directory link", omit, slot, hidden))
+            links[slot] = folder
+        if set(hidden) != targets | links.keys():
+            raise AssertionError(("unexpected directory metadata", omit, hidden))
+        return links
 
-    compare_local_directories(base, commands, {"": project, "ws/app": app, "local": kit}, "optional", check)
+    compare_local_directories(base, commands, manifests, "optional", check)
 
 
 def linked_directory_aliases(base, commands):

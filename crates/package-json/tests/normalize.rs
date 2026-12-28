@@ -173,6 +173,29 @@ fn fix_name_and_version() {
     }
 }
 
+// npm/package-json v8.0.0 lib/normalize.js syncSteps and test/fix-name.js.
+#[test]
+fn selected_name_fixes_use_ecmascript_whitespace() {
+    let padded = "\u{feff}\u{a0}@team/tool\u{2029}\u{feff}";
+    for step in ["fixName", "fixNameField"] {
+        for (name, expected) in [(padded, "@team/tool"), ("\u{feff}", "")] {
+            let mut pkg = fixture(json!({"name":name,"version":"v1.0.0"}));
+            let mut changes = Vec::new();
+            pkg.normalize_steps(&[step], Some(&mut changes)).unwrap();
+            assert_eq!(pkg.content, json!({"name":expected,"version":"v1.0.0"}));
+            assert_eq!(changes, [r#"Whitespace was trimmed from "name""#]);
+        }
+        for name in ["\u{85}name", "name\u{85}", "a\u{feff}b"] {
+            let mut pkg = fixture(json!({"name":name}));
+            let error = pkg.normalize_steps(&[step], None).unwrap_err();
+            assert!(error.starts_with("Invalid name:"), "{error}");
+        }
+    }
+    let mut strict = fixture(json!({"name":padded}));
+    let error = strict.fix_with(true, true).unwrap_err();
+    assert!(error.starts_with("Invalid name:"), "{error}");
+}
+
 #[test]
 fn fix_repository_and_dependencies() {
     for repo in ["npm/cli", "https://github.com/npm/cli"] {

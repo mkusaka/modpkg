@@ -288,6 +288,26 @@ impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
     }
 }
 
+// V7 stops after the link name. A zero tail alone also matches arbitrary
+// text padded with NULs, so require the first header's checksum as well.
+// The tar reader independently validates every entry during extraction.
+fn plain_tar(prefix: &[u8], checkout: bool) -> bool {
+    if prefix.get(257..262) == Some(b"ustar") {
+        return true;
+    }
+    let Some(block) = prefix.get(..512) else {
+        return false;
+    };
+    if checkout || block[0] == 0 || block[257..].iter().any(|&byte| byte != 0) {
+        return false;
+    }
+    let sum = block[..148]
+        .iter()
+        .chain(&block[156..])
+        .fold(8 * 32, |sum, &byte| sum + u32::from(byte));
+    tar::Header::from_byte_slice(block).cksum().ok() == Some(sum)
+}
+
 fn unpack(
     mut reader: impl io::BufRead,
     dest: &Path,
@@ -295,14 +315,7 @@ fn unpack(
 ) -> io::Result<ArchiveContents> {
     let prefix = reader.fill_buf()?;
     if !prefix.starts_with(&[0x1f, 0x8b]) {
-        // npm/cli 7acc3775 node-tar header.js validates checksums even
-        // without USTAR extensions. V7 headers end after the link name.
-        // The tar reader still validates each header before any write.
-        let legacy = !mode.is_checkout()
-            && prefix
-                .get(257..512)
-                .is_some_and(|tail| tail.iter().all(|&b| b == 0));
-        if legacy || prefix.get(257..262) == Some(b"ustar") {
+        if plain_tar(prefix, mode.is_checkout()) {
             return visit_archive(reader, dest, mode);
         }
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));

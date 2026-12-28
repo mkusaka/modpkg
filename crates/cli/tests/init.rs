@@ -950,3 +950,41 @@ fn init_preserves_explicit_null_private_while_repairing_falsy_metadata() {
     assert_eq!(pkg["keywords"], serde_json::json!([]));
     assert_eq!(pkg["license"], "MIT");
 }
+
+// npm/init-package-json test/license.js and lib/default-input.js. An empty
+// answer still validates an existing license before advancing to type.
+#[test]
+fn interactive_init_validates_defaults_and_normalizes_the_accepted_version() {
+    use std::{io::Write, process::Stdio};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"bad","license":"Apache"}"#,
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["init", "--offline"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"\nbad\nv1.2.3+meta\n  hello  \n\n\n\n\n\n\nMIT\n\nyes\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(text.matches("version: (1.0.0)").count(), 2);
+    assert_eq!(text.matches("license: (Apache)").count(), 2);
+    assert!(text.contains("test command: git repository: "));
+    let pkg = read(root);
+    assert_eq!(pkg["version"], "1.2.3");
+    assert_eq!(pkg["description"], "  hello  ");
+    assert_eq!(pkg["license"], "MIT");
+    assert_eq!(pkg["type"], "commonjs");
+}

@@ -430,6 +430,10 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
 
 
 def replay_errors(mod, npm, mask, valid, members, bad_header):
+    # V7 lacks USTAR magic. A damaged first header or padding after an
+    # ordinary string must not be enough to identify a package archive.
+    legacy = v7_archive(False)
+    bad_sum = bytes([legacy[0] ^ 1]) + legacy[1:512] + bytes(1024)
     damaged = bytearray(members)
     damaged[-8] ^= 1
     corrupt = bytearray(valid)
@@ -449,6 +453,9 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                    "excess-distances": "too many length or distance symbols",
                    "bad-gzip-size": "incorrect length check"}
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
+                          ("bad-v7-checksum", bad_sum),
+                          ("short-v7-header", legacy[:300]),
+                          ("nul-padded-text", b"not a package" + bytes(2048)),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
                           ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
                           ("reserved-gzip-flag", valid[:3] + bytes([32]) + valid[4:]),
@@ -467,7 +474,8 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("bad-final-member-crc", bytes(damaged)),
                           ("truncated-name", bytes([31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 65])),
                           ("truncated-gzip", valid[:-4])]:
-        if kind in ("not-tar", "empty-gzip", "end-blocks-only"):
+        if kind in ("not-tar", "bad-v7-checksum", "short-v7-header", "nul-padded-text",
+                    "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
         elif kind in ("truncated-name", "truncated-gzip", "truncated-stored", "truncated-counts"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
