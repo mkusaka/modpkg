@@ -16,6 +16,13 @@ fn manifest(path: &Path) -> bool {
 }
 
 impl Config {
+    /// Commands which have already selected a workspace root can report
+    /// the skipped member config without re-reading or parsing it.
+    pub fn ignored_workspace_config(member: &Path) -> Option<String> {
+        let npmrc = member.join(".npmrc");
+        manifest(&npmrc).then(|| format!("ignoring workspace config at {}", npmrc.display()))
+    }
+
     /// Discover the project npmrc without rebasing CLI paths or changing cwd.
     pub fn discover_with_cli(cwd: &Path, cli: &Env) -> io::Result<Self> {
         let (env, order) = super::loader::process_env();
@@ -115,10 +122,8 @@ impl Config {
         let Some((_, root)) = Self::workspace_parent(local, options.exclude)? else {
             return Ok(local.to_path_buf());
         };
-        let npmrc = local.join(".npmrc");
-        if manifest(&npmrc) {
-            self.discovery_messages
-                .push(format!("ignoring workspace config at {}", npmrc.display()));
+        if let Some(message) = Self::ignored_workspace_config(local) {
+            self.discovery_messages.push(message);
         }
         self.layers
             .entry(Source::Default)

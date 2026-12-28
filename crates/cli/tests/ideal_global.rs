@@ -1508,7 +1508,25 @@ fn current_global_parent_refreshes_a_named_executable_in_an_empty_bin_directory(
     complete_leaves_update(CompleteUpdate::NamedEmpty);
 }
 
+#[test]
+fn current_global_parent_refreshes_two_named_executables() {
+    complete_leaves_update(CompleteUpdate::Pair);
+}
+
+#[test]
+fn current_global_parent_refreshes_two_named_executables_in_an_empty_directory() {
+    complete_leaves_update(CompleteUpdate::PairEmpty);
+}
+
+#[test]
+fn current_global_parent_refreshes_two_named_executables_with_multiple_shims() {
+    complete_leaves_update(CompleteUpdate::PairMulti);
+}
+
 enum CompleteUpdate {
+    Pair,
+    PairEmpty,
+    PairMulti,
     NamedEmpty,
     Plain,
     Executable,
@@ -1518,14 +1536,12 @@ enum CompleteUpdate {
 
 fn complete_leaves_update(case: CompleteUpdate) {
     let executable = !matches!(case, CompleteUpdate::Plain);
-    let named = matches!(
+    let named = !matches!(case, CompleteUpdate::Plain | CompleteUpdate::Executable);
+    let pair = matches!(
         case,
-        CompleteUpdate::Named | CompleteUpdate::NamedWithSibling | CompleteUpdate::NamedEmpty
+        CompleteUpdate::Pair | CompleteUpdate::PairEmpty | CompleteUpdate::PairMulti
     );
-    let sibling = matches!(
-        case,
-        CompleteUpdate::NamedWithSibling | CompleteUpdate::NamedEmpty
-    );
+    let sibling = named && !matches!(case, CompleteUpdate::Named | CompleteUpdate::Pair);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
@@ -1538,7 +1554,17 @@ fn complete_leaves_update(case: CompleteUpdate) {
     if executable {
         tool["bin"] = json!({"tool":"bin.js"});
     }
-    let registry = json!([outer, keep, tool]);
+    let mut more = json!({"name":"more","version":"1.0.0","bin":{"more":"bin.js"}});
+    if pair {
+        outer["dependencies"]["more"] = json!("1");
+    }
+    if matches!(case, CompleteUpdate::PairMulti) {
+        more["bin"]["extra"] = json!("bin.js");
+    }
+    let mut registry = json!([outer, keep, tool]);
+    if pair {
+        registry.as_array_mut().unwrap().push(more.clone());
+    }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
         let nested = parent.join("node_modules");
@@ -1553,7 +1579,11 @@ fn complete_leaves_update(case: CompleteUpdate) {
             write_package(&dir, pkg);
             fs::write(dir.join("local"), "edit").unwrap();
         }
-        if matches!(case, CompleteUpdate::NamedEmpty) {
+        if pair {
+            write_package(&nested.join("more"), &more);
+            fs::write(nested.join("more/local"), "edit").unwrap();
+        }
+        if matches!(case, CompleteUpdate::NamedEmpty | CompleteUpdate::PairEmpty) {
             fs::create_dir(nested.join(".bin")).unwrap();
         }
     };
@@ -1577,7 +1607,11 @@ fn complete_leaves_update(case: CompleteUpdate) {
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(report["added"], 0, "{report}");
             assert_eq!(report["removed"], 0, "{report}");
-            assert_eq!(report["changed"], if named { 2 } else { 3 }, "{report}");
+            assert_eq!(
+                report["changed"],
+                if named && !pair { 2 } else { 3 },
+                "{report}"
+            );
             assert_eq!(report["change"][0]["to"]["name"], "outer");
             reports.push(report);
             if preview {
@@ -1594,6 +1628,19 @@ fn complete_leaves_update(case: CompleteUpdate) {
         }
         assert!(!parent.join("local").exists());
         assert!(!nested.join("tool/local").exists());
+        if pair {
+            assert!(!nested.join("more/local").exists());
+            for name in more["bin"].as_object().unwrap().keys() {
+                let bin = nested.join(".bin").join(name);
+                assert!(bin.is_file());
+                #[cfg(unix)]
+                assert_eq!(fs::read_link(&bin).unwrap(), Path::new("../more/bin.js"));
+                #[cfg(windows)]
+                for ext in ["cmd", "ps1"] {
+                    assert!(bin.with_extension(ext).is_file());
+                }
+            }
+        }
         if executable {
             let bin = nested.join(".bin/tool");
             assert!(bin.is_file());
@@ -1616,6 +1663,9 @@ fn complete_leaves_update(case: CompleteUpdate) {
         change("outer", &parent),
         change("tool", &parent.join("node_modules/tool")),
     ];
+    if pair {
+        changes.push(change("more", &parent.join("node_modules/more")));
+    }
     if !named {
         changes.push(change("keep", &parent.join("node_modules/keep")));
     }
@@ -1633,12 +1683,213 @@ fn complete_leaves_update(case: CompleteUpdate) {
             // npm can return its two independent siblings in opposite
             // orders between preview and publication. Keep the parent
             // first and compare every field of both child events.
-            if matches!(case, CompleteUpdate::Plain | CompleteUpdate::Executable) && report != npm {
+            if (!named || pair) && report != npm {
                 report["change"].as_array_mut().unwrap().swap(1, 2);
             }
             assert_eq!(report, npm);
         }
         compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
+fn named_binary_refresh_retains_an_executable_with_an_existing_command() {
+    owned_commands_update(OwnedCommands::One);
+}
+
+#[test]
+fn named_binary_refresh_retains_executable_and_plain_siblings_together() {
+    owned_commands_update(OwnedCommands::Sibling);
+}
+
+#[test]
+fn named_binary_refresh_replaces_a_package_missing_one_of_its_two_commands() {
+    owned_commands_update(OwnedCommands::Partial);
+}
+
+#[test]
+fn named_binary_refresh_replaces_only_the_parent_when_all_commands_are_present() {
+    owned_commands_update(OwnedCommands::All);
+}
+
+#[test]
+fn named_binary_refresh_rejects_an_untracked_file_beside_an_existing_command() {
+    owned_commands_update(OwnedCommands::Untracked);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_binary_refresh_rejects_a_link_to_a_different_command() {
+    owned_commands_update(OwnedCommands::Redirected);
+}
+
+enum OwnedCommands {
+    One,
+    Sibling,
+    Partial,
+    All,
+    Untracked,
+    #[cfg(unix)]
+    Redirected,
+}
+
+fn owned_commands_update(case: OwnedCommands) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let mut outer =
+        json!({"name":"outer","version":"1.0.0","dependencies":{"tool":"1","more":"1"}});
+    let tool = json!({"name":"tool","version":"1.0.0","bin":{"tool":"bin.js"}});
+    let mut more = json!({"name":"more","version":"1.0.0","bin":{"more":"bin.js"}});
+    if matches!(case, OwnedCommands::Partial) {
+        more["bin"]["extra"] = json!("bin.js");
+    }
+    let keep = json!({"name":"keep","version":"1.0.0"});
+    let sibling = !matches!(case, OwnedCommands::One);
+    if sibling {
+        outer["dependencies"]["keep"] = json!("1");
+    }
+    let registry = json!([outer, tool, more, keep]);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        let nested = parent.join("node_modules");
+        for (dir, pkg) in [
+            (parent, &outer),
+            (nested.join("tool"), &tool),
+            (nested.join("more"), &more),
+            (nested.join("keep"), &keep),
+        ] {
+            if pkg["name"] == "keep" && !sibling {
+                continue;
+            }
+            write_package(&dir, pkg);
+            fs::write(dir.join("local"), "edit").unwrap();
+        }
+        let mut links = modpkg_bin_links::BinLinks::default();
+        links
+            .link(&nested.join("tool"), &tool, false, false, false)
+            .unwrap();
+        if matches!(case, OwnedCommands::Partial | OwnedCommands::All) {
+            let mut installed = more.clone();
+            installed["bin"].as_object_mut().unwrap().remove("extra");
+            links
+                .link(&nested.join("more"), &installed, false, false, false)
+                .unwrap();
+        }
+        if matches!(case, OwnedCommands::Untracked) {
+            fs::write(nested.join(".bin/local"), "edit").unwrap();
+        }
+        #[cfg(unix)]
+        if matches!(case, OwnedCommands::Redirected) {
+            let path = nested.join(".bin/tool");
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink("../more/bin.js", path).unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let update = matches!(
+        case,
+        OwnedCommands::One | OwnedCommands::Sibling | OwnedCommands::Partial | OwnedCommands::All
+    );
+    let all = matches!(case, OwnedCommands::All);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let change = |name: &str, path: &Path| {
+            let entry = json!({"name":name,"version":"1.0.0","path":path});
+            json!({"from":entry,"to":entry})
+        };
+        let mut changes = Vec::new();
+        if update {
+            changes.push(change("outer", &parent));
+            if !all {
+                changes.push(change("more", &nested.join("more")));
+            }
+        }
+        let expected = json!({
+            "added":0,"add":[],"changed":changes.len(),"change":changes,
+            "removed":0,"remove":[],"funding":0,"audited":0
+        });
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--json", "--long"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            if preview || !update {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        if update {
+            assert!(!parent.join("local").exists());
+            assert_eq!(
+                fs::read_to_string(nested.join("tool/local")).unwrap(),
+                "edit"
+            );
+            if sibling {
+                assert_eq!(
+                    fs::read_to_string(nested.join("keep/local")).unwrap(),
+                    "edit"
+                );
+            }
+            assert_eq!(nested.join("more/local").exists(), all);
+            for name in more["bin"].as_object().unwrap().keys() {
+                assert!(nested.join(".bin").join(name).is_file());
+            }
+        }
+    };
+    exercise(None);
+    if update && let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
+fn named_binary_refresh_keeps_edits_when_two_commands_collide() {
+    let mut conflicts = vec!["tool", "TOOL"];
+    if cfg!(windows) {
+        conflicts.extend(["tool.cmd", "tool.ps1"]);
+    }
+    for key in conflicts {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let outer =
+            json!({"name":"outer","version":"1.0.0","dependencies":{"tool":"1","more":"1"}});
+        let tool = json!({"name":"tool","version":"1.0.0","bin":{"tool":"bin.js"}});
+        let more = json!({"name":"more","version":"1.0.0","bin":{(key):"bin.js"}});
+        let seed = |base: &Path| {
+            let parent = modules(base).join("outer");
+            let nested = parent.join("node_modules");
+            for (dir, pkg) in [
+                (parent, &outer),
+                (nested.join("tool"), &tool),
+                (nested.join("more"), &more),
+            ] {
+                write_package(&dir, pkg);
+                fs::write(dir.join("local"), "edit").unwrap();
+            }
+        };
+        let untouched = root.join("untouched");
+        seed(root);
+        seed(&untouched);
+        let result = run(
+            root,
+            &json!([outer, tool, more]),
+            &["update", "outer", "--json"],
+            true,
+        );
+        assert!(result.status.success(), "{result:?}");
+        let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["changed"], 0, "{report}");
+        compare_prefix(&root.join("prefix"), &untouched.join("prefix"));
     }
 }
 
@@ -1844,6 +2095,613 @@ fn multiple_conflicts(case: MissingChildren) {
             assert_eq!(version(&nested.join("another/node_modules/util")), "1.0.0");
         } else {
             assert!(!nested.join("another/node_modules").exists());
+        }
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_hoisted_fanout() {
+    grouped_update(
+        &["keep"],
+        &[("keep", &["util"]), ("util", &["alpha", "wrappy"])],
+        &["wrappy", "alpha", "util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_branch_shared_by_two_retained_owners() {
+    grouped_update(
+        &["keep", "another"],
+        &[
+            ("keep", &["util"]),
+            ("another", &["util"]),
+            ("util", &["alpha", "wrappy"]),
+        ],
+        &["wrappy", "alpha", "util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_hoisted_diamond_once() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("keep", &["zeta", "beta"]),
+            ("zeta", &["alpha"]),
+            ("beta", &["alpha"]),
+        ],
+        &["alpha", "zeta", "beta"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_four_package_hoisted_chain() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("keep", &["zeta"]),
+            ("zeta", &["beta"]),
+            ("beta", &["alpha"]),
+            ("alpha", &["gamma"]),
+        ],
+        &["gamma", "alpha", "beta", "zeta"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_concurrent_hoisted_requests_in_queue_order() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("keep", &["zeta", "beta"]),
+            ("zeta", &["alpha"]),
+            ("beta", &["gamma"]),
+        ],
+        &["alpha", "gamma", "zeta", "beta"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_two_independent_missing_hoisted_branches() {
+    grouped_update(
+        &["keep", "another"],
+        &[
+            ("keep", &["zeta"]),
+            ("another", &["beta"]),
+            ("zeta", &["alpha"]),
+            ("beta", &["gamma"]),
+        ],
+        &["alpha", "zeta", "gamma", "beta"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_branch_reusing_an_existing_hoisted_leaf() {
+    grouped_update(
+        &["keep", "alpha"],
+        &[("keep", &["util"]), ("util", &["alpha", "wrappy"])],
+        &["wrappy", "util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_missing_hoisted_cycle_once() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("keep", &["util"]),
+            ("util", &["alpha"]),
+            ("alpha", &["util"]),
+        ],
+        &["alpha", "util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_direct_and_transitive_branches_together() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("outer", &["keep", "once"]),
+            ("keep", &["util"]),
+            ("once", &["wrappy"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "wrappy", "util", "once"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_shared_branch_from_direct_and_retained_owners() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("outer", &["keep", "once"]),
+            ("keep", &["util"]),
+            ("once", &["util"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "util", "once"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_direct_branch_also_requested_by_a_sibling() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("outer", &["keep", "util"]),
+            ("keep", &["util"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_direct_branch_in_placement_order() {
+    grouped_update(
+        &["keep"],
+        &[("outer", &["keep", "once"]), ("once", &["alpha"])],
+        &["alpha", "once"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_direct_leaf_alongside_a_missing_branch() {
+    grouped_update(
+        &["keep"],
+        &[
+            ("outer", &["keep", "alpha"]),
+            ("keep", &["util"]),
+            ("util", &["wrappy"]),
+        ],
+        &["wrappy", "util", "alpha"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_with_a_conflicting_child() {
+    grouped_update(
+        &["keep", "util"],
+        &[("keep", &["once"]), ("once", &["util"])],
+        &["once", "once/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_with_both_placements() {
+    grouped_update(
+        &["keep", "util"],
+        &[("keep", &["once"]), ("once", &["util", "alpha"])],
+        &["alpha", "once", "once/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_with_a_hoisted_grandchild() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["once"]),
+            ("once", &["util"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "once", "once/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_with_a_shared_grandchild() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["once", "alpha"]),
+            ("once", &["util"]),
+            ("util", &["alpha"]),
+        ],
+        &["once", "once/node_modules/util", "alpha"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_in_physical_depth_order() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["once", "zeta"]),
+            ("once", &["util"]),
+            ("util", &["alpha"]),
+            ("zeta", &["wrappy"]),
+        ],
+        &["alpha", "wrappy", "zeta", "once", "once/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_with_a_hoisted_chain() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["once"]),
+            ("once", &["util"]),
+            ("util", &["alpha"]),
+            ("alpha", &["wrappy"]),
+        ],
+        &["wrappy", "alpha", "once", "once/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_with_a_cycle() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["once"]),
+            ("once", &["util"]),
+            ("util", &["once"]),
+        ],
+        &["once", "once/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_new_branch_and_its_independent_twin() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["once", "zeta"]),
+            ("once", &["util"]),
+            ("zeta", &["util"]),
+        ],
+        &[
+            "zeta",
+            "zeta/node_modules/util",
+            "once",
+            "once/node_modules/util",
+        ],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_retained_branch_with_a_hoisted_grandchild() {
+    grouped_update(
+        &["keep", "util"],
+        &[("keep", &["util"]), ("util", &["alpha"])],
+        &["alpha", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_retained_branch_with_a_hoisted_chain() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["util"]),
+            ("util", &["alpha"]),
+            ("alpha", &["wrappy"]),
+        ],
+        &["wrappy", "alpha", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_retained_branch_with_a_hoisted_diamond() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["util"]),
+            ("util", &["alpha", "zeta"]),
+            ("alpha", &["wrappy"]),
+            ("zeta", &["wrappy"]),
+        ],
+        &["wrappy", "zeta", "alpha", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_retained_branch_with_a_cycle_through_a_hoist() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["util"]),
+            ("util", &["alpha"]),
+            ("alpha", &["keep"]),
+        ],
+        &["alpha", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_retained_branch_with_a_cycle_to_its_owner() {
+    grouped_update(
+        &["keep", "util"],
+        &[("keep", &["util"]), ("util", &["keep"])],
+        &["keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_retained_branch_with_hoisted_fanout() {
+    grouped_update(
+        &["keep", "util"],
+        &[("keep", &["util"]), ("util", &["alpha", "zeta"])],
+        &["zeta", "alpha", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_conflict_alongside_a_direct_request() {
+    grouped_update(
+        &["keep", "util"],
+        &[("outer", &["util", "keep", "zeta"]), ("keep", &["util"])],
+        &["zeta", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_conflict_alongside_a_direct_chain() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("outer", &["util", "keep", "zeta"]),
+            ("keep", &["util"]),
+            ("zeta", &["wrappy"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "wrappy", "zeta", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_conflict_alongside_a_sibling_request() {
+    grouped_update(
+        &["keep", "util"],
+        &[("keep", &["util", "zeta"])],
+        &["zeta", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_conflict_alongside_a_sibling_chain() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["util", "zeta"]),
+            ("zeta", &["wrappy"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "wrappy", "zeta", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_conflict_alongside_a_shared_child() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("keep", &["util", "zeta"]),
+            ("zeta", &["alpha"]),
+            ("util", &["alpha"]),
+        ],
+        &["alpha", "zeta", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_conflict_alongside_both_direct_and_sibling_branches() {
+    grouped_update(
+        &["keep", "util"],
+        &[
+            ("outer", &["util", "keep", "once"]),
+            ("keep", &["util", "zeta"]),
+            ("zeta", &["alpha"]),
+            ("util", &["alpha"]),
+            ("once", &["wrappy"]),
+        ],
+        &["alpha", "wrappy", "zeta", "once", "keep/node_modules/util"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_a_standalone_package_by_name() {
+    standalone_update(true);
+}
+
+#[test]
+fn current_global_parent_refreshes_a_standalone_package_on_update_all() {
+    standalone_update(false);
+}
+
+fn standalone_update(named: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let parent = modules(root).join("outer");
+    let pkg = json!({"name":"outer","version":"1.0.0"});
+    let registry = json!([pkg]);
+    let seed = |base: &Path| {
+        let dir = modules(base).join("outer");
+        write_package(&dir, &pkg);
+        fs::write(dir.join("local"), "edit").unwrap();
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let entry = json!({"name":"outer","version":"1.0.0","path":parent});
+    let expected = json!({
+        "added":0,"add":[],"removed":0,"remove":[],"changed":1,
+        "change":[{"from":entry,"to":entry}],"funding":0,"audited":0
+    });
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        for preview in [true, false] {
+            let mut args = vec!["update", "--json", "--long"];
+            if named {
+                args.push("outer");
+            }
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            if preview {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert_eq!(version(&parent), "1.0.0");
+        assert!(!parent.join("local").exists());
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
+fn standalone_update_preserves_untracked_dependencies_and_source_markers() {
+    for field in ["node_modules", "_resolved", "_integrity"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"outer","version":"1.0.0"});
+        let seed = |base: &Path| {
+            let dir = modules(base).join("outer");
+            let mut installed = pkg.clone();
+            if field == "node_modules" {
+                fs::create_dir_all(dir.join("node_modules")).unwrap();
+                fs::write(dir.join("node_modules/.local"), "edit").unwrap();
+            } else {
+                installed[field] = json!("file:../local");
+            }
+            write_package(&dir, &installed);
+            fs::write(dir.join("local"), "edit").unwrap();
+        };
+        seed(root);
+        let untouched = root.join("untouched");
+        seed(&untouched);
+        let out = run(root, &json!([pkg]), &["update", "outer", "--json"], true);
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["changed"], 0, "{field}");
+        compare_prefix(&root.join("prefix"), &untouched.join("prefix"));
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_only_the_parent_of_a_satisfied_direct_child() {
+    grouped_update(&["keep"], &[], &[]);
+}
+
+#[test]
+fn current_global_parent_refreshes_only_the_parent_of_two_satisfied_siblings() {
+    grouped_update(&["keep", "tool"], &[], &[]);
+}
+
+#[test]
+fn current_global_parent_refreshes_only_the_parent_of_a_satisfied_hoist() {
+    grouped_update(&["keep", "tool"], &[("keep", &["tool"])], &[]);
+}
+
+fn grouped_update(installed: &[&str], edges: &[(&str, &[&str])], additions: &[&str]) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    // A retained direct util@2 forces a nested copy for util@1.
+    let conflict = additions
+        .iter()
+        .any(|path| path.ends_with("/node_modules/util"));
+    let manifest = |path: &str| {
+        if conflict && path == "util" {
+            return json!({"name":"util","version":"2.0.0"});
+        }
+        let name = path.rsplit('/').next().unwrap();
+        let mut pkg = json!({"name":name,"version":"1.0.0"});
+        let children = edges
+            .iter()
+            .find_map(|(owner, children)| (*owner == name).then_some(*children))
+            .unwrap_or(if name == "outer" { installed } else { &[] });
+        for child in children {
+            pkg["dependencies"][*child] = if conflict && name == "outer" && *child == "util" {
+                json!("2")
+            } else {
+                json!("1")
+            };
+        }
+        pkg
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let registry = Value::Array(
+        std::iter::once("outer")
+            .chain(installed.iter().copied())
+            .chain(additions.iter().copied())
+            .map(manifest)
+            .filter(|pkg| seen.insert((pkg["name"].to_string(), pkg["version"].to_string())))
+            .collect(),
+    );
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &manifest("outer"));
+        fs::write(parent.join("local"), "outer").unwrap();
+        for name in installed {
+            let dir = parent.join("node_modules").join(name);
+            write_package(&dir, &manifest(name));
+            fs::write(dir.join("local"), *name).unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let entries: Vec<_> = additions
+            .iter()
+            .map(|path| json!({"name":path.rsplit('/').next().unwrap(),"version":"1.0.0","path":nested.join(path)}))
+            .collect();
+        let outer = json!({"name":"outer","version":"1.0.0","path":parent});
+        let expected = json!({
+            "added":entries.len(),"add":entries, "removed":0,"remove":[],
+            "changed":1,"change":[{"from":outer,"to":outer}],"audited":0,"funding":0
+        });
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--long", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            if preview {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert!(!parent.join("local").exists());
+        for name in installed {
+            assert_eq!(version(&nested.join(name)), manifest(name)["version"]);
+            assert_eq!(
+                fs::read_to_string(nested.join(name).join("local")).unwrap(),
+                *name
+            );
+        }
+        for name in additions {
+            assert_eq!(version(&nested.join(name)), "1.0.0");
+            let children = format!("{name}/node_modules/");
+            assert_eq!(
+                nested.join(name).join("node_modules").exists(),
+                additions.iter().any(|path| path.starts_with(&children)),
+            );
         }
     };
     exercise(None);

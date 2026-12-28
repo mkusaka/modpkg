@@ -26,6 +26,11 @@ pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String
     {
         env.insert("npm_config_global_prefix".into(), p.into());
     }
+    // buildOmitList can set NODE_ENV in a lower layer before --include
+    // changes the final dependency plan. Keep this child-only for all hooks.
+    if cfg.lifecycle_production() {
+        env.insert("NODE_ENV".into(), "production".into());
+    }
     cfg.set_script_config(&mut env);
     if !cfg.interpolated("node-gyp")
         && cfg.source("node-gyp") != Some(Source::Default)
@@ -34,4 +39,45 @@ pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String
         env.insert("npm_config_node_gyp".into(), path.into());
     }
     env
+}
+
+// Match the CLI array representation consumed by Config::load_with_cli.
+pub(super) fn push_kind(cli: &mut BTreeMap<String, String>, key: &str, kind: &str) {
+    let list = cli.entry(key.into()).or_default();
+    if !list.is_empty() {
+        list.push_str("\n\n");
+    }
+    list.push_str(kind);
+}
+
+// Report each key once per config source, in the order it was supplied.
+// Install-test delegates to install and must not repeat diagnostics at test.
+pub(super) fn report_legacy(cfg: &Config, args: &[String]) {
+    if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        return;
+    }
+    let mut order = Vec::new();
+    for arg in args.iter().take_while(|s| *s != "--") {
+        let Some(flag) = arg.strip_prefix("--") else {
+            continue;
+        };
+        let name = flag.split_once('=').map_or(flag, |(name, _)| name);
+        let key = name.strip_prefix("no-").unwrap_or(name);
+        if matches!(
+            key,
+            "production"
+                | "dev"
+                | "optional"
+                | "only"
+                | "also"
+                | "global-style"
+                | "legacy-bundling"
+                | "cache-min"
+                | "cache-max"
+        ) && !order.iter().any(|seen| seen == key)
+        {
+            order.push(key.to_owned());
+        }
+    }
+    super::config::report_deprecated(cfg, &order);
 }

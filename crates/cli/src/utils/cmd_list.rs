@@ -196,7 +196,24 @@ fn command(name: &str) -> Result<&'static str, &'static str> {
     Ok(command)
 }
 
+pub(crate) fn fetch_number_option(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--cache-min"
+            | "--cache-max"
+            | "--fetch-retries"
+            | "--fetch-timeout"
+            | "--fetch-retry-factor"
+            | "--fetch-retry-mintimeout"
+            | "--fetch-retry-maxtimeout"
+            | "--maxsockets"
+    )
+}
+
 fn exec_takes_value(arg: &str) -> bool {
+    if fetch_number_option(arg) {
+        return true;
+    }
     matches!(
         arg,
         "--registry"
@@ -205,12 +222,14 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--logs-dir"
             | "--logs-max"
             | "--loglevel"
-            | "--fetch-retries"
-            | "--fetch-timeout"
             | "--min-release-age"
             | "--allow-git"
             | "--allow-directory"
             | "--allow-scripts"
+            | "--omit"
+            | "--include"
+            | "--only"
+            | "--also"
             | "--workspace"
             | "-w"
             | "--package"
@@ -258,7 +277,12 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
             | "fund"
             | "foreground-scripts"
             | "if-present"
+            | "global-style"
+            | "legacy-bundling"
             | "workspaces-update"
+            | "production"
+            | "dev"
+            | "optional"
             | "update-notifier"
             | "json"
             | "parseable"
@@ -647,6 +671,13 @@ fn color_operand(value: &str) -> bool {
 
 // nopt consumes only literal true and false after a boolean. Count
 // those values during command discovery so neither becomes the command.
+fn nullable_install_boolean(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--production" | "--no-production" | "--optional" | "--no-optional"
+    )
+}
+
 fn project_boolean(flag: &str) -> bool {
     matches!(flag, "-S" | "-E" | "-B" | "-O" | "-P" | "-D" | "-p" | "-f")
         || matches!(
@@ -813,6 +844,7 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, command: &s
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
+        let nullable = nullable_install_boolean(flag);
         let color = (run || inspect || command == "pkg" || registry)
             && matches!(flag.as_str(), "--color" | "--no-color");
         let boolean = (registry && registry_flag(flag))
@@ -827,7 +859,7 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, command: &s
                 if color {
                     color_operand(s)
                 } else {
-                    matches!(s.as_str(), "true" | "false")
+                    matches!(s.as_str(), "true" | "false") || nullable && s == "null"
                 }
             });
         if write != read {
@@ -1064,6 +1096,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_read = None;
     let mut leading_script_config = None;
     let mut fetch_numbers_only = true;
+    let mut leading_fetch = None;
+    let mut valid_fetch = true;
     let mut leading_shell_reset = false;
     let mut config_ahead = None;
     let mut leading_yes = None;
@@ -1125,10 +1159,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         let a = &mut args[i];
         if project_boolean(a) || inspection_boolean(a) {
+            let nullable = nullable_install_boolean(a);
             i += 1;
             if args
                 .get(i)
-                .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
+                .is_some_and(|v| matches!(v.as_str(), "true" | "false") || nullable && v == "null")
             {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
@@ -1222,6 +1257,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             // Diagnostics accepts logs-max before every command.
             "--logs-max" => i += 2,
+            s if fetch_number_option(s) && !matches!(s, "--fetch-retries" | "--fetch-timeout") => {
+                leading_fetch.get_or_insert(i);
+                valid_fetch &= args.get(i + 1).is_some_and(|value| {
+                    !value.trim().is_empty() && modpkg_config::typed_field::number(value).is_some()
+                });
+                i += 2;
+            }
             s if s == "--audit-level"
                 || s.strip_prefix("--")
                     .is_some_and(modpkg_config::Config::script_number) =>
@@ -1236,6 +1278,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     });
                 i += 2;
             }
+            "--no-only" | "--no-also" => i += 1,
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
@@ -1338,10 +1381,19 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let read = matches!(family, Some("config" | "get"));
+    let install = matches!(
+        family,
+        Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
+    );
     if let Some(index) = leading_script_config
         && !read
         && !run
-        && !(fetch_numbers_only && matches!(family, Some("ping" | "view" | "search" | "outdated")))
+        && !(fetch_numbers_only
+            && (install
+                || matches!(
+                    family,
+                    Some("exec" | "ping" | "view" | "search" | "outdated")
+                )))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -1380,10 +1432,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let install = matches!(
-        family,
-        Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
-    );
+    if let Some(index) = leading_fetch
+        && !read
+        && !run
+        && !(valid_fetch && (install || family == Some("exec")))
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     let local_only = matches!(family, Some("dedupe" | "find-dupes" | "fund" | "link"));
     let path_command = install
         || run
@@ -1531,6 +1586,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
+                if nullable_install_boolean(&args[end])
+                    && args.get(end + 1).is_some_and(|value| value == "null")
+                {
+                    let flag = args[end].replace("--no-", "--");
+                    args[end] = format!("{flag}=null");
+                    args.remove(end + 1);
+                }
                 if let Some(("json", enabled, 2)) = exec_switch(&args[end..]) {
                     args[end] = format!("--json={enabled}");
                     args.remove(end + 1);
@@ -1560,8 +1622,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
             let composite = command == "install-test";
-            if composite {
-                end += inherit_install_test_scope(args);
+            if composite || matches!(command.as_str(), "ls" | "ll" | "query" | "explain") {
+                end += inherit_global_scope(args);
             }
             let keep_local =
                 local_only || inspect || matches!(command.as_str(), "ci" | "install-ci-test");
@@ -1659,7 +1721,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // These commands resolve --location from layered configuration.
             // Fold global aliases independently and keep both CLI overrides.
             let options_end = args.iter().position(|s| s == "--").unwrap_or(args.len());
-            normalize_global_scope(args, options_end, true, false, true)?;
+            normalize_global_scope(args, options_end, false, true, true)?;
         }
         if run || search || install || pkg || inspect || package || command == "ping" {
             project_options(args, run || search, inspect, &command);
@@ -1720,7 +1782,7 @@ pub fn global_requested(args: &[String]) -> bool {
 // Decide whether --prefix selects cwd or the global store before changing
 // directories. Only trusted process settings can request global writes.
 // Insert defaults before CLI flags so each key can be overridden separately.
-fn inherit_install_test_scope(args: &mut Vec<String>) -> usize {
+fn inherit_global_scope(args: &mut Vec<String>) -> usize {
     let mut scope = std::collections::BTreeMap::new();
     for (name, value) in std::env::vars_os() {
         let Some(name) = name.to_str() else { continue };
@@ -1757,7 +1819,7 @@ fn normalize_global_scope(
     args: &mut Vec<String>,
     mut end: usize,
     keep_location: bool,
-    run: bool,
+    separate_location: bool,
     keep_local: bool,
 ) -> Result<usize, String> {
     let mut first = None;
@@ -1801,9 +1863,9 @@ fn normalize_global_scope(
         end -= width;
     }
     if let Some(index) = first {
-        // Lifecycle environments expose global and location separately. Fold
+        // Registry reads and lifecycle environments use both keys. Fold
         // repeated locations before workspace validation sees the final one.
-        if run && let Some(value) = location.take() {
+        if separate_location && let Some(value) = location.take() {
             args.insert(index, format!("--location={value}"));
             end += 1;
         }
@@ -1813,7 +1875,7 @@ fn normalize_global_scope(
         } else {
             // Local defaults and explicit local CLI values differ if a
             // configuration layer already selected global operation.
-            if (keep_location || run || keep_local) && global == Some(false) {
+            if (keep_location || separate_location || keep_local) && global == Some(false) {
                 args.insert(index, "--global=false".into());
                 end += 1;
             }
@@ -1974,6 +2036,32 @@ mod tests {
         assert_eq!(deref(""), None);
     }
     #[test]
+    fn fetch_settings_preceding_owner_aliases_keep_their_operands() {
+        for command in ["install", "ci", "exec"] {
+            let mut args = ["--fetch-retry-factor", "test", command]
+                .map(String::from)
+                .to_vec();
+            normalize(&mut args).unwrap();
+            assert_eq!(args, ["--fetch-retry-factor", "test", command]);
+        }
+        for (alias, command) in [
+            ("i", "install"),
+            ("ci", "ci"),
+            ("it", "install-test"),
+            ("cit", "install-ci-test"),
+            ("x", "exec"),
+        ] {
+            let mut args = ["--fetch-retries", "0", "--fetch-timeout", "12000", alias]
+                .map(String::from)
+                .to_vec();
+            normalize(&mut args).unwrap();
+            assert_eq!(
+                args,
+                [command, "--fetch-retries", "0", "--fetch-timeout", "12000"]
+            );
+        }
+    }
+    #[test]
     fn logs_directory_is_not_a_subcommand() {
         let mut args = ["--logs-dir", "set", "pkg", "get", "name"]
             .map(String::from)
@@ -1985,6 +2073,19 @@ mod tests {
     }
     #[test]
     fn exec_switches_stop_before_the_command() {
+        for flag in [
+            "--maxsockets",
+            "--fetch-retry-factor",
+            "--fetch-retry-mintimeout",
+            "--fetch-retry-maxtimeout",
+        ] {
+            let args = [flag, "7", "-c", "echo ok"].map(String::from);
+            assert_eq!(exec_options_end(&args), args.len());
+        }
+        for flag in ["--omit", "--include"] {
+            let args = [flag, "dev", "-c", "echo ok"].map(String::from);
+            assert_eq!(exec_options_end(&args), args.len());
+        }
         for (flag, key, value) in [
             ("-p", "parseable", false),
             ("--no-yes", "yes", true),

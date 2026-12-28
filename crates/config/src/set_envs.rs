@@ -106,16 +106,26 @@ fn registry_origin(value: &str) -> bool {
 
 impl Config {
     /// Boolean options a lifecycle command can consume. The export allowlist
-    /// excludes credentials, command strings and unhandled npm options. The
-    /// four local switches affect lifecycle policy without a child variable.
+    /// excludes credentials, command strings and unhandled npm options. Some
+    /// local switches affect policy or diagnostics without a child variable.
     pub fn script_boolean(key: &str) -> bool {
         crate::typed_field::npm_boolean(key)
-            && (exportable(key) || matches!(key, "production" | "dev" | "optional" | "if-present"))
+            && (exportable(key)
+                || matches!(
+                    key,
+                    "production"
+                        | "dev"
+                        | "optional"
+                        | "if-present"
+                        | "global-style"
+                        | "legacy-bundling"
+                ))
     }
 
-    /// Permit only numeric settings that the script environment can export.
+    /// Parse obsolete cache limits for diagnostics without exporting them.
     pub fn script_number(key: &str) -> bool {
-        crate::typed_field::npm_number(key) && exportable(key)
+        crate::typed_field::npm_number(key)
+            && (exportable(key) || matches!(key, "cache-min" | "cache-max"))
     }
 
     /// The implicit restart script invokes start without the caller's CLI

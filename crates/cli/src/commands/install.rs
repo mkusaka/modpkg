@@ -471,6 +471,8 @@ pub(super) fn install_with_config(
         }
     }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
+    selection.warn_ignored_config(&cfg);
+    super::script_env::report_legacy(&cfg, &flags);
     let requested = configured_save_type(&cfg, save_flag, requested)?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));

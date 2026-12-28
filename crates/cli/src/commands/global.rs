@@ -91,8 +91,9 @@ pub(super) fn install_for(
 enum Refresh {
     None,
     Upgrade(modpkg_node_semver::SemVer),
+    Standalone,
     All,
-    NamedBinary,
+    NamedComplete,
     Named(std::collections::BTreeSet<(String, String)>),
 }
 
@@ -291,12 +292,30 @@ fn install_tree(
         super::run_script::engines::check(&pkg.package, cfg, false, name == "npm")?;
     }
     let options = super::ci::options(cfg, false);
+    if matches!(refresh, Refresh::Standalone) {
+        let Some(old) = previous.as_ref() else {
+            return Ok((name, false));
+        };
+        let Some(node) = ideal.inventory.get(&format!("node_modules/{name}")) else {
+            return Ok((name, false));
+        };
+        if !options.ignore_scripts
+            || !retained::standalone(&target, old)
+            || node.target.is_some()
+            || !node.edges_out.is_empty()
+            || !node.package["integrity"].is_string()
+            || node.package["version"] != old["version"]
+            || !retained::no_runtime_entries(&node.package)
+        {
+            return Ok((name, false));
+        }
+    }
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
     let mut preserve = None;
     let refresh_nested = matches!(
         refresh,
-        Refresh::All | Refresh::Named(_) | Refresh::NamedBinary
+        Refresh::All | Refresh::Named(_) | Refresh::NamedComplete
     );
     if refresh_nested {
         let actual = Arborist::new_global(base, &[])
@@ -304,6 +323,7 @@ fn install_tree(
             .map_err(|e| e.to_string())?;
         let top = format!("node_modules/{name}");
         let prefix = format!("{top}/node_modules/");
+        let mut placement = retained::Placement::new();
         // npm's global update-all starts from a fresh ideal tree. diff.js
         // considers an installed package without integrity changed when
         // the newly resolved node has integrity, even at the same version.
@@ -332,16 +352,21 @@ fn install_tree(
                         .and_then(|node| node.edges_out.get(key))
                         .is_some_and(|edge| actual.edge_error(edge) == Some("MISSING"))
             })
+            && let Some((leaves, order)) = retained::plan(&target, &prefix, &actual, &ideal)
         {
-            preserve = retained::plan(&target, &prefix, &actual, &ideal);
+            preserve = Some(leaves);
+            placement = order;
         }
         if preserve.is_none()
             && options.ignore_scripts
             && name != "npm"
             && let Refresh::Named(repairs) = &refresh
             && !repairs.is_empty()
+            && let Some((leaves, order)) =
+                retained::plan_conflict(&target, &top, &actual, &ideal, repairs)
         {
-            preserve = retained::plan_conflict(&target, &top, &actual, &ideal, repairs);
+            preserve = Some(leaves);
+            placement = order;
         }
         let fresh_branch = (preserve.is_some()
             || target
@@ -354,8 +379,8 @@ fn install_tree(
                         && old["dependencies"] == next.package["dependencies"]
                 })
             });
-        let named_bin = matches!(refresh, Refresh::NamedBinary);
-        refresh_parent = (matches!(refresh, Refresh::All) || named_bin || fresh_branch)
+        let named_complete = matches!(refresh, Refresh::NamedComplete);
+        refresh_parent = (matches!(refresh, Refresh::All) || named_complete || fresh_branch)
             && options.ignore_scripts
             && previous
                 .as_ref()
@@ -383,12 +408,15 @@ fn install_tree(
         // A fresh global update can replace installed leaves at the
         // same version. Use Arborist's source and executable comparison.
         let compare_sources = refresh_parent
-            && (matches!(refresh, Refresh::All) || named_bin)
+            && (matches!(refresh, Refresh::All) || named_complete)
             && !options.no_bin_links
-            && retained::complete_leaves(&target, &top, &actual, &ideal, named_bin);
-        if named_bin {
-            preserve = retained::missing_bins(&target, &top, &actual);
-            if !compare_sources || preserve.is_none() {
+            && retained::complete_leaves(&target, &top, &actual, &ideal, named_complete);
+        if named_complete {
+            if !compare_sources {
+                return Ok((name, false));
+            }
+            preserve = retained::complete_siblings(&target, &top, &actual);
+            if preserve.is_none() {
                 return Ok((name, false));
             }
         }
@@ -495,12 +523,13 @@ fn install_tree(
         if (fresh_branch || compare_sources) && refresh_parent {
             // treeverse.depth visits each parent before its descendants,
             // with siblings popped from the end of the children list.
-            // The resolver places the missing owner before its hoisted
-            // dependency. The diff visitor pops that dependency first.
-            let terminal = preserve.as_ref().and_then(retained::terminal);
             replacements.sort_by(|a, b| {
-                if let Some(name) = terminal {
-                    return (b.path == name).cmp(&(a.path == name));
+                if !placement.is_empty() {
+                    let rank = |path: &str| placement.get(path.split("/node_modules/").next()?);
+                    let order = rank(&b.path).cmp(&rank(&a.path));
+                    if !order.is_eq() {
+                        return order;
+                    }
                 }
                 a.path
                     .split("/node_modules/")
@@ -508,7 +537,7 @@ fn install_tree(
                     .cmp(b.path.split("/node_modules/").map(std::cmp::Reverse))
             });
         }
-        if replacements.is_empty() {
+        if replacements.is_empty() && !named_complete {
             return Ok((name, false));
         }
     }
@@ -662,6 +691,13 @@ fn install_tree(
             return Err(format!("EEXIST: {}", target.display()));
         }
         if manifest["name"] != expected_name {
+            return Err("EMANIFESTMISMATCH".into());
+        }
+        if matches!(refresh, Refresh::Standalone)
+            && (manifest["version"] != old["version"]
+                || !retained::standalone(&source, &manifest)
+                || !retained::standalone(&target, &old))
+        {
             return Err("EMANIFESTMISMATCH".into());
         }
         if let Refresh::Upgrade(expected) = refresh {
@@ -972,13 +1008,11 @@ fn update_one(
                 .map_err(|e| e.to_string())?;
             let top = format!("node_modules/{name}");
             let mut repairs = std::collections::BTreeSet::new();
-            let mut seen = std::collections::HashSet::new();
+            // Queue each location once even in a shared or cyclic graph.
+            let mut seen = std::collections::HashSet::from([top.as_str()]);
             let prefix = format!("{top}/node_modules/");
             let mut pending = vec![top.as_str()];
             while let Some(location) = pending.pop() {
-                if !seen.insert(location) {
-                    continue;
-                }
                 let Some(node) = tree.inventory.get(location) else {
                     continue;
                 };
@@ -993,6 +1027,7 @@ fn update_one(
                         None => {
                             if let Some(to) = edge.to.as_deref()
                                 && to.starts_with(&prefix)
+                                && seen.insert(to)
                             {
                                 pending.push(to);
                             }
@@ -1006,11 +1041,13 @@ fn update_one(
                 if !options.ignore_scripts
                     || options.no_bin_links
                     || name == "npm"
-                    || retained::missing_bins(&target, &top, &tree).is_none()
+                    || !old["_integrity"].is_null()
+                    || !old["bin"].is_null()
+                    || retained::complete_siblings(&target, &top, &tree).is_none()
                 {
                     return Ok(false);
                 }
-                Refresh::NamedBinary
+                Refresh::NamedComplete
             } else {
                 Refresh::Named(repairs)
             }
@@ -1026,18 +1063,29 @@ fn update_one(
         )
         .map(|(_, changed)| changed);
     }
-    if wanted <= installed {
+    let spec = format!("{name}@{wanted}");
+    let refresh = if wanted > installed {
+        Refresh::Upgrade(wanted)
+    } else if wanted == installed
+        && name != "npm"
+        && super::ci::options(cfg, false).ignore_scripts
+        && next["integrity"].is_string()
+        && retained::no_runtime_entries(&next)
+        && retained::standalone(&target, &old)
+    {
+        Refresh::Standalone
+    } else {
         return Ok(false);
-    }
+    };
     // Share the staged installation and its ideal inventory with dry runs.
     // The prefix remains untouched until the extracted manifest is verified.
     install_tree(
         cfg,
         base,
-        &format!("{name}@{wanted}"),
+        &spec,
         cfg.get("dry-run") == Some("true"),
         None,
-        Refresh::Upgrade(wanted),
+        refresh,
         Some(report),
     )
     .map(|(_, changed)| changed)

@@ -209,6 +209,21 @@ impl Config {
         };
         Self::load_inner(root, input, cli, None, None)
     }
+    /// Preserve the declaration order of order-sensitive CLI fields. The
+    /// map still supplies the final value when an option occurs repeatedly.
+    pub fn load_with_cli_order(root: &Path, cli: &Env, keys: &[&str]) -> Result<Self, Error> {
+        let mut cfg = Self::load_with_cli(root, cli)?;
+        if !keys.is_empty() {
+            let order = cfg.file_key_order.entry(Source::Cli).or_default();
+            for &key in keys {
+                if cli.contains_key(key) && !order.iter().any(|name| name == key) {
+                    order.push(key.to_owned());
+                }
+            }
+        }
+        Ok(cfg)
+    }
+
     pub fn load_from(
         root: &Path,
         env: &Env,

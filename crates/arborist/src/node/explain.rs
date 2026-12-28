@@ -83,7 +83,7 @@ impl<'a> Explainer<'a> {
         self.visit(node, &mut HashSet::new(), Some((origin, edge)), true)
     }
 
-    /// The command adds its own flags and omits internal errors and packages.
+    /// The command adds its own flags and serializes ordinary JS errors as {}.
     /// Avoid caching another copy of every selected result.
     pub fn command_node(&self, location: &str) -> Result<Value, String> {
         self.visit(self.node(location)?, &mut HashSet::new(), None, false)
@@ -116,8 +116,14 @@ impl<'a> Explainer<'a> {
         if let Some(version) = &node.version {
             result["version"] = json!(version);
         }
+        let invalid = node.package_name().is_empty() || node.version().is_empty();
+        if !details && invalid && node.errors.is_empty() {
+            // Node._explain creates an ordinary Error for an incomplete
+            // manifest. Its message is not enumerable in JSON.stringify.
+            result["errors"] = json!([{}]);
+            result["package"] = node.package.clone();
+        }
         if details {
-            let invalid = node.package_name().is_empty() || node.version().is_empty();
             if !node.errors.is_empty() || invalid {
                 result["package"] = node.package.clone();
                 result["errors"] = if node.errors.is_empty() {
@@ -181,6 +187,10 @@ impl<'a> Explainer<'a> {
                 let mut why = parent.explain_edge(edge, Some(from), error);
                 if edge.workspace() {
                     if let Some(path) = edge.spec.strip_prefix("file:") {
+                        // map-workspaces supplies a native absolute path to
+                        // npm's workspace edge, not a lockfile location.
+                        #[cfg(windows)]
+                        let path = path.replace('/', "\\");
                         why["spec"] = json!(format!("file:{}", self.base.join(path).display()));
                     }
                 }

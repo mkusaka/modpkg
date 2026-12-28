@@ -215,7 +215,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let long = long.unwrap_or_else(|| cfg.get("long") == Some("true"));
     let parseable = parseable.unwrap_or_else(|| cfg.get("parseable") == Some("true"));
     let all = all.unwrap_or_else(|| cfg.get("all") == Some("true"));
-    let scope = selection.configured_scope(args, &cfg)?;
+    let scope = selection.inspection_scope(args, &cfg)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let omit = ["dev", "optional", "peer", "prod"]

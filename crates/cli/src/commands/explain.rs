@@ -45,8 +45,11 @@ fn explain_location(
     tree.inventory.get(&location).map(|_| location)
 }
 
-pub fn explain(input: &[String], json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select_implicit(input)?;
+pub fn explain(
+    input: &[String],
+    exit: &mut crate::utils::exit_handler::ExitHandler,
+) -> Result<(), String> {
+    let selection = super::workspaces::select_inspection(input)?;
     let mut args = Vec::new();
     let mut prefix = None;
     let mut strategy = None;
@@ -75,7 +78,6 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
                 args.extend(iter.map(String::as_str));
                 break;
             }
-            "--silent" | "-s" => continue,
             _ => {}
         }
         if arg == "--install-strategy" {
@@ -100,8 +102,13 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&local, &cli).map_err(|e| e.to_string())?;
-    let json = config.get("json").map_or(json, |value| value == "true");
-    let scope = selection.effective_scope(input, &config)?;
+    let json = config
+        .get("json")
+        .map_or(exit.json, |value| value == "true");
+    exit.json = json;
+    exit.silent = config.get("loglevel") == Some("silent");
+    selection.warn_ignored_config(&config);
+    let scope = selection.inspection_scope(input, &config)?;
     let global = config.get("global") == Some("true") || config.get("location") == Some("global");
     // npm explain passes npm.prefix directly to Arborist, even on Unix
     // where query instead resolves the parent of npm.dir.
@@ -189,13 +196,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
             "{}",
             results
                 .iter()
-                .map(|v| {
-                    if v["name"].is_null() {
-                        "the root project".to_owned()
-                    } else {
-                        explain_node(v, color, usize::MAX)
-                    }
-                })
+                .map(|v| explain_node(v, color, usize::MAX))
                 .collect::<Vec<_>>()
                 .join("\n\n")
         );

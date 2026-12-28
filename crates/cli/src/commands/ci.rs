@@ -80,7 +80,7 @@ pub(super) fn config_from_flags(
 ) -> Result<modpkg_config::Config, String> {
     let mut unknown = vec![];
     let mut save_flag = None;
-    let mut first_strategy_alias = None;
+    let mut strategy_aliases = Vec::new();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let (key, value) = arg
@@ -97,8 +97,11 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if arg == "--no-script-shell" {
-            cli.insert("script-shell".into(), "null".into());
+        if matches!(
+            arg.as_str(),
+            "--no-script-shell" | "--no-only" | "--no-also"
+        ) {
+            cli.insert(arg[5..].into(), "null".into());
             continue;
         }
         if matches!(arg.as_str(), "-s" | "--silent") {
@@ -163,13 +166,17 @@ pub(super) fn config_from_flags(
                     | "fund"
                     | "audit"
             ) {
+                if value == Some("null") && matches!(positive, "production" | "optional") {
+                    cli.insert(positive.into(), "null".into());
+                    continue;
+                }
                 let value = match value {
                     None | Some("true") => true,
                     Some("false") => false,
                     _ => return Err(format!("EUSAGE: invalid boolean for {key}")),
                 };
                 if matches!(positive, "global-style" | "legacy-bundling") {
-                    first_strategy_alias.get_or_insert(positive);
+                    strategy_aliases.push(positive);
                 }
                 cli.insert(positive.into(), (value == (positive == flag)).to_string());
                 continue;
@@ -206,35 +213,31 @@ pub(super) fn config_from_flags(
             {
                 return Err(format!("Invalid dependency type: {value}"));
             }
-            let list = cli.entry(key.to_string()).or_default();
-            if !list.is_empty() {
-                list.push(',')
+            if matches!(key, "omit" | "include") {
+                super::script_env::push_kind(&mut cli, key, value);
+            } else {
+                let list = cli.entry(key.to_string()).or_default();
+                if !list.is_empty() {
+                    list.push(',');
+                }
+                list.push_str(value);
             }
-            list.push_str(value);
         } else {
             cli.insert(key.to_owned(), value.to_owned());
         }
     }
-    // nopt keeps the first insertion order and final value for each key.
-    // If both aliases are enabled, the last flattener wins.
-    if let Some(first) = first_strategy_alias
-        && ["global-style", "legacy-bundling"]
-            .iter()
-            .all(|key| cli.get(*key).is_some_and(|value| value == "true"))
-    {
-        cli.remove(first);
-    }
-    let mut cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| {
-        let message = e.to_string();
-        if e.kind() == std::io::ErrorKind::InvalidInput
-            && message.starts_with("--")
-            && message.contains(" cannot be provided when using --")
-        {
-            format!("Exit prior to config file resolving\ncause\n{message}")
-        } else {
-            message
-        }
-    })?;
+    let mut cfg = modpkg_config::Config::load_with_cli_order(root, &cli, &strategy_aliases)
+        .map_err(|e| {
+            let message = e.to_string();
+            if e.kind() == std::io::ErrorKind::InvalidInput
+                && message.starts_with("--")
+                && message.contains(" cannot be provided when using --")
+            {
+                format!("Exit prior to config file resolving\ncause\n{message}")
+            } else {
+                message
+            }
+        })?;
     cfg.arborist_defaults(root.join("package.json").is_file(), |msg| {
         eprintln!("mod warn {msg}");
     });
@@ -258,22 +261,9 @@ pub(super) fn strategy(
     // reset a strategy selected by an earlier layer.
     for source in [Cli, Environment, Project, User, Global, Builtin, Default] {
         let last = |key| cfg.get_all_at(source, key).last().map(String::as_str);
-        let strategy = match (last("legacy-bundling"), last("global-style")) {
-            (Some("true"), Some("true")) => {
-                let alias = cfg
-                    .file_keys(source)
-                    .filter(|key| matches!(*key, "legacy-bundling" | "global-style"))
-                    .last();
-                Some(if alias == Some("global-style") {
-                    "shallow"
-                } else {
-                    "nested"
-                })
-            }
-            (Some("true"), _) => Some("nested"),
-            (_, Some("true")) => Some("shallow"),
-            _ => last("install-strategy"),
-        };
+        let strategy = cfg
+            .install_strategy_alias(source)
+            .or_else(|| last("install-strategy"));
         if let Some(value) = strategy {
             return value.parse().map_err(|e: Error| e.to_string());
         }
@@ -297,6 +287,11 @@ fn strategy_aliases_flatten_in_layer_order_without_exporting_an_explicit_strateg
         let args: Vec<_> = flags.iter().map(|s| (*s).to_owned()).collect();
         let cfg = config_at(&args, root).unwrap();
         assert_eq!(cfg.get("install-strategy"), Some("hoisted"));
+        assert_eq!(cfg.flat_at(0)["installStrategy"], expected);
+        if flags.len() == 2 && flags[1] != "--no-legacy-bundling" {
+            assert_eq!(cfg.get("global-style"), Some("true"));
+            assert_eq!(cfg.get("legacy-bundling"), Some("true"));
+        }
         assert_eq!(
             strategy(&cfg).unwrap(),
             expected
@@ -343,6 +338,8 @@ pub(super) fn ci_with_config(
         crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
     let cfg = config(&selection.args)?;
+    selection.warn_ignored_config(&cfg);
+    super::script_env::report_legacy(&cfg, &selection.args);
     let scope = selection.effective_scope(args, &cfg)?;
     // Environment and npmrc layers can select global mode without any CLI
     // switch. Never clean a local node_modules tree for a global invocation.
@@ -1287,6 +1284,7 @@ pub fn options(
 ) -> modpkg_arborist::ReifyOptions<'_> {
     let host = modpkg_npm_install_checks::Environment::current();
     let os = cfg.get("os").unwrap_or(host.os);
+    let omitted = cfg.omitted_dependencies();
     modpkg_arborist::ReifyOptions {
         platform: Some(modpkg_npm_install_checks::Environment {
             os,
@@ -1306,9 +1304,9 @@ pub fn options(
         }),
         strict_allow_scripts: cfg.get("strict-allow-scripts") == Some("true"),
         omit: modpkg_arborist::Flags {
-            dev: cfg.dependency_omitted("dev"),
-            peer: cfg.dependency_omitted("peer"),
-            optional: cfg.dependency_omitted("optional"),
+            dev: omitted.contains(&"dev"),
+            peer: omitted.contains(&"peer"),
+            optional: omitted.contains(&"optional"),
             ..Default::default()
         },
         ignore_scripts: cfg.get("ignore-scripts") == Some("true"),

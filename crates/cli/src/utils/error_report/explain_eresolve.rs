@@ -27,7 +27,14 @@ fn style(value: &str, kind: &str, color: bool) -> String {
 }
 
 fn print_node(node: &Value, color: bool) -> String {
-    let mut out = format!("{}@{}", field(node, "name"), field(node, "version"));
+    // npm interpolates these fields directly. Only explainFrom substitutes
+    // "the root project" when rendering a dependency's origin.
+    let part = |key: &str| match node.get(key) {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(value) => value.as_str().unwrap_or_default(),
+    };
+    let mut out = format!("{}@{}", part("name"), part("version"));
     if node["isWorkspace"] == true {
         out = style(&out, "workspace", color);
     }

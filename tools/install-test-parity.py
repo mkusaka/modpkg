@@ -122,6 +122,151 @@ def exercise(root, command):
         rows = events(switches)
         assert rows == [[event, *values] for event in hooks], (args, rows)
         results.append(rows)
+    layers = root / "omit-layers"
+    layers.mkdir()
+    (layers / "package.json").write_text(json.dumps(dict(
+        manifest, scripts={"preinstall": "node log.cjs", "test": "node log.cjs"})))
+    (layers / "log.cjs").write_text("""
+        const e = process.env
+        const row = [e.npm_lifecycle_event, e.NODE_ENV, e.npm_config_omit, e.npm_config_include]
+        require("fs").appendFileSync("events", JSON.stringify(row) + "\\n")
+    """)
+    (layers / ".npmrc").write_text("omit[]=dev\n")
+    for alias in ("it", "cit"):
+        invoke(layers, alias, "--include=dev")
+        rows = events(layers)
+        assert rows == [[e, "production", "dev", "dev"] for e in ("preinstall", "test")], rows
+        results.append(rows)
+    (layers / ".npmrc").unlink()
+    for action in ("exec", "install", "ci"):
+        extra = ["-c", "node log.cjs"] if action == "exec" else []
+        invoke(layers, action, "--omit=dev", "--omit", "optional", *extra)
+        rows = events(layers)
+        event = "npx" if action == "exec" else "preinstall"
+        assert rows == [[event, "production", "dev\n\noptional", None]], rows
+        results.append(rows)
+    # The owner environment is selected while flattening every layer. A
+    # later --include may change the tree without resetting NODE_ENV.
+    for npmrc, flags, expected in (
+        ("only=prod", ["--also=dev"], ["production", None, None]),
+        ("production=false", ["--omit=dev"], [None, "dev", None]),
+        ("omit[]=dev\ninclude[]=dev", ["--only=prod"], [None, "dev", "dev"]),
+        ("production=true", ["--no-production"], ["production", None, None]),
+        ("also=dev", ["--only=production", "--production"], [None, None, None]),
+        ("omit[]=dev\nomit[]=optional", ["--omit=peer", "--omit=peer", "--include=optional"],
+         ["production", "peer\n\npeer", "optional"]),
+        ("only=prod", ["--no-only"], ["production", None, None]),
+        ("production=false", ["--only=prod"], [None, None, None]),
+        ("production=false", ["--production"], [None, None, None]),
+        ("also=dev", ["--no-also", "--only=prod"], [None, None, None]),
+        ("dev=true", ["--no-dev", "--production"], [None, None, None]),
+        ("", ["--omit", "dev", "--include", "dev"], [None, "dev", "dev"]),
+        ("production=true", ["--production=null", "--omit=peer"], ["production", "peer", None]),
+        ("production=true", ["--production", "null", "--omit=peer"], ["production", "peer", None]),
+        ("only=prod", ["--only=null", "--omit=peer"], ["production", "peer", None]),
+    ):
+        (layers / ".npmrc").write_text(npmrc + "\n")
+        invoke(layers, "run", "preinstall", *flags)
+        rows = events(layers)
+        assert rows == [["preinstall", *expected]], (npmrc, flags, rows)
+        results.append(rows)
+    for section, npmrc, legacy, include in (
+        ("devDependencies", "production=false", "--only=prod", "--include=optional"),
+        ("optionalDependencies", "optional=true", "--no-optional", "--include=peer"),
+    ):
+        for replace in (False, True):
+            case = root / f"{section}-{replace}"
+            local = case / "dep"
+            local.mkdir(parents=True)
+            (local / "package.json").write_text(json.dumps(dict(manifest, name="dep")))
+            (case / "package.json").write_text(json.dumps(dict(
+                manifest, **{section: {"dep": "file:dep"}})))
+            (case / ".npmrc").write_text(npmrc + "\n")
+            flags = [include] if replace else []
+            invoke(case, "install", legacy, *flags)
+            installed = case / "node_modules/dep"
+            assert installed.exists() != replace, (replace, installed)
+            if not replace:
+                assert installed.samefile(local)
+            hidden = case / "node_modules/.package-lock.json"
+            results.append((installed.exists(), installed.parent.exists(),
+                            (case / "package-lock.json").read_bytes(),
+                            hidden.read_bytes() if hidden.exists() else None))
+    for key, npmrc, flags in (
+        ("only", "only=prod", ["--no-only"]),
+        ("production", "production=true", ["--production=null"]),
+    ):
+        case = root / f"reset-{key}"
+        local = case / "dep"
+        local.mkdir(parents=True)
+        (local / "package.json").write_text(json.dumps(dict(manifest, name="dep")))
+        (case / "package.json").write_text(json.dumps(dict(
+            manifest, devDependencies={"dep": "file:dep"})))
+        (case / ".npmrc").write_text(npmrc + "\n")
+        invoke(case, "install", *flags, "--omit=peer")
+        assert (case / "node_modules/dep").samefile(local)
+        results.append(tuple((case / path).read_bytes() for path in
+                             ("package-lock.json", "node_modules/.package-lock.json")))
+    legacy = root / "legacy-warnings"
+    legacy.mkdir()
+    (legacy / "package.json").write_text(json.dumps(dict(manifest, scripts={"test": "echo ok"})))
+    (legacy / ".npmrc").write_text("production=false\n")
+    for action in ("install", "ci", "it", "cit", "exec"):
+        extra = ["-c", "echo ok"] if action == "exec" else []
+        for flags, names in ((["--also=dev", "--only=prod"], ["also", "only", "production"]),
+                             (["--production=true"], ["production", "production"])):
+            args = [action, "--loglevel=warn", "--offline", "--no-fund", "--no-audit", *flags, *extra]
+            out = subprocess.run([*command, *args], cwd=legacy, env=env,
+                                 capture_output=True, timeout=30)
+            warnings = out.stderr.decode().splitlines()
+            assert out.returncode == 0 and len(warnings) == len(names), (args, out)
+            assert all(line.startswith(f"{label} warn config {name} ") for line, name in zip(warnings, names)), out
+            results.append(out.stderr.replace(f"{label} warn config ".encode(), b"npm warn config "))
+    (legacy / ".npmrc").unlink()
+    for flags, names in (
+        (["--global-style", "--legacy-bundling"], ["global-style", "legacy-bundling"]),
+        (["--legacy-bundling", "--global-style"], ["legacy-bundling", "global-style"]),
+        (["--cache-min=2", "--cache-max=20"], ["cache-min", "cache-max"]),
+    ):
+        args = ["install", "--loglevel=warn", "--offline", "--no-fund", "--no-audit", *flags]
+        out = subprocess.run([*command, *args], cwd=legacy, env=env, capture_output=True, timeout=30)
+        warnings = out.stderr.decode().splitlines()
+        assert out.returncode == 0 and len(warnings) == len(names), (args, out)
+        assert all(line.startswith(f"{label} warn config {name} ") for line, name in zip(warnings, names)), out
+        results.append(out.stderr.replace(f"{label} warn config ".encode(), b"npm warn config "))
+    (legacy / "package.json").write_text(json.dumps(dict(manifest, scripts={"check": "node probe.cjs"})))
+    (legacy / "probe.cjs").write_text("""
+        const names = ['global_style', 'legacy_bundling', 'cache_min', 'cache_max',
+                       'install_strategy', 'prefer_online', 'prefer_offline']
+        require('fs').writeFileSync('aliases', JSON.stringify(names.map(k => process.env['npm_config_' + k])))
+    """)
+    for action, tail in (("run", ["check"]), ("exec", ["-c", "node probe.cjs"])):
+        args = [action, "--loglevel=warn", "--offline", "--global-style", "--legacy-bundling",
+                "--cache-min=2", "--cache-max", "20", *tail]
+        out = subprocess.run([*command, *args], cwd=legacy, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stdout, (args, out)
+        assert json.loads((legacy / "aliases").read_text()) == [None] * 7, args
+        (legacy / "aliases").unlink()
+        assert len(out.stderr.splitlines()) == 4, out
+        results.append(out.stderr.replace(f"{label} warn config ".encode(), b"npm warn config "))
+    fetch = root / "leading-fetch-options"
+    fetch.mkdir()
+    (fetch / "package.json").write_text(json.dumps(dict(manifest, scripts={"preinstall": "node probe.cjs"})))
+    (fetch / "probe.cjs").write_text("""
+        const e = process.env
+        const keys = ['fetch_retries', 'fetch_timeout', 'fetch_retry_factor', 'fetch_retry_mintimeout',
+                      'fetch_retry_maxtimeout', 'maxsockets']
+        require('fs').writeFileSync('settings', JSON.stringify(keys.map(k => e['npm_config_' + k])))
+    """)
+    for action in ("install", "ci", "exec"):
+        tail = ["-c", "node probe.cjs"] if action == "exec" else []
+        invoke(fetch, "--fetch-retries", "0", "--fetch-timeout", "12000",
+               "--fetch-retry-factor", "3", "--fetch-retry-mintimeout", "250",
+               "--fetch-retry-maxtimeout", "1250", "--maxsockets", "7", action, *tail)
+        values = (fetch / "settings").read_bytes()
+        assert json.loads(values) == ["0", "12000", "3", "250", "1250", "7"], (action, values)
+        (fetch / "settings").unlink()
+        results.append(values)
     banners = root / "banners"
     banners.mkdir()
     hooks = {event: f"echo {event}" for event in ("preinstall", "install", "postinstall")}
@@ -548,6 +693,37 @@ def exercise(root, command):
             assert observed == [["member", name, "test", None, [], relative]], observed
             results.append((observed, (project / "package-lock.json").read_bytes(),
                             (project / "node_modules/.package-lock.json").read_bytes()))
+    (member / "identity.cjs").write_text("""
+        const e = process.env
+        const relative = require("path").relative
+        const identity = [e.npm_package_name, relative(process.cwd(), e.npm_package_json),
+                          relative(e.npm_config_local_prefix, process.cwd())]
+        console.log(JSON.stringify(identity))
+    """)
+    for cwd, flags, expected in (
+        (project, ["-w", "member"], ["project", "package.json", "member"]),
+        (member, [], ["project", "package.json", "member"]),
+        (member, ["--no-workspaces"], ["member", "package.json", ""]),
+    ):
+        out = subprocess.run([*command, "exec", "--offline", "--silent", *flags, "-c", "node identity.cjs"],
+                             cwd=cwd, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stderr and json.loads(out.stdout) == expected, out
+        results.append(out.stdout)
+    (member / ".npmrc").write_text("ignore-scripts=true\n")
+    for action, extra in (("test", []), ("exec", ["-c", "echo ok"]),
+                          ("it", ["--no-audit", "--no-fund"]), ("cit", ["--no-audit", "--no-fund"])):
+        variants = [(member, ["--loglevel=warn"], True), (member, ["--silent"], False),
+                    (project, ["-w", "member", "--loglevel=warn"], False)]
+        if action in ("test", "exec"):
+            variants.append((member, ["--no-workspaces", "--loglevel=warn"], False))
+        for cwd, flags, warn in variants:
+            args = [*command, action, "--offline", *flags, *extra]
+            out = subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=30)
+            expected = f"{label} warn config ignoring workspace config at {member.resolve() / '.npmrc'}\n" if warn else ""
+            assert out.returncode == 0 and out.stderr.decode() == expected, (args, cwd, expected, out)
+            if action != "exec":
+                (member / "events").unlink()
+    (member / ".npmrc").unlink()
     modules = plain / "node_modules"
     modules.mkdir(exist_ok=True)
     marker = modules / "marker"

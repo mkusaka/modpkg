@@ -37,6 +37,24 @@ pub fn select_implicit(args: &[String]) -> Result<Selection, String> {
     select_inner(args, true)
 }
 
+/// Like Config.loadLocalPrefix, global reads stop at the local package
+/// without inferring a workspace. Explicit workspace conflicts still go
+/// through the normal selector validation.
+pub(super) fn select_inspection(args: &[String]) -> Result<Selection, String> {
+    inspection_lookup(args, Lookup::Inspection)
+}
+
+fn inspection_lookup(args: &[String], lookup: Lookup) -> Result<Selection, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    select_at_inner(
+        args,
+        !crate::utils::cmd_list::global_requested(args),
+        super::prefix::local_prefix()?,
+        crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd),
+        lookup,
+    )
+}
+
 fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     select_at(
         args,
@@ -222,8 +240,16 @@ pub(super) fn select_for_scripts(args: &[String]) -> Result<Selection, String> {
     )
 }
 
+// Query can include the root through project configuration, even when
+// an explicit member filter matches no packages. Resolve it after npmrc.
+pub(super) fn select_query(args: &[String]) -> Result<Selection, String> {
+    inspection_lookup(args, Lookup::Query)
+}
+
 enum Lookup {
     Parents,
+    Inspection,
+    Query,
     Scripts,
     ConfiguredRoot,
 }
@@ -329,7 +355,12 @@ fn select_at_inner(
         PackageJson::load(&root)?
     };
     let mut pkg = manifest.content;
-    if !matches!(lookup, Lookup::ConfiguredRoot) && pkg.get("workspaces").is_none() {
+    // Config.loadLocalPrefix stops at an explicit --prefix. Applying it to a
+    // member must not enable selectors for siblings in the parent project.
+    let fixed_root = matches!(lookup, Lookup::ConfiguredRoot)
+        || (matches!(lookup, Lookup::Inspection | Lookup::Query)
+            && crate::utils::cmd_list::invocation_directory().is_some());
+    if !fixed_root && pkg.get("workspaces").is_none() {
         for parent in prefix.ancestors().skip(1) {
             if !parent.join("package.json").is_file() {
                 continue;
@@ -395,7 +426,7 @@ fn select_at_inner(
             }
         }
     }
-    if selected.is_empty() && !scripts {
+    if selected.is_empty() && matches!(lookup, Lookup::Parents | Lookup::ConfiguredRoot) {
         return Err(no_matches(&filters));
     }
     Ok(Selection {
@@ -418,15 +449,45 @@ pub struct Scope {
 }
 
 impl Selection {
+    /// Config loading starts at the chosen root. Warn about the member
+    /// npmrc only for an invocation inside it, never for a root selector.
+    pub(super) fn warn_ignored_config(&self, cfg: &modpkg_config::Config) {
+        let Some(root) = &self.workspace_prefix else {
+            return;
+        };
+        if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            return;
+        }
+        let cwd = std::env::current_dir().ok();
+        let Some(start) = crate::utils::cmd_list::invocation_directory().or(cwd.as_deref()) else {
+            return;
+        };
+        if let Some((_, member)) = self
+            .targets
+            .iter()
+            .filter(|(_, path)| path != root && start.starts_with(path))
+            .max_by_key(|(_, path)| path.components().count())
+            && let Some(message) = modpkg_config::Config::ignored_workspace_config(member)
+        {
+            let safe = crate::utils::error_message::terminal(&message);
+            eprintln!("mod warn config {safe}");
+        }
+    }
+
+    pub(super) fn require_targets(&self, args: &[String]) -> Result<(), String> {
+        if self.targets.is_empty() {
+            return Err(no_matches(&options(args, false)?.filters));
+        }
+        Ok(())
+    }
+
     pub(super) fn script_targets(
         self,
         args: &[String],
         cfg: &modpkg_config::Config,
     ) -> Result<Self, String> {
         let selected = self.configured_targets(args, cfg)?.unwrap_or(self);
-        if selected.targets.is_empty() {
-            return Err(no_matches(&options(args, false)?.filters));
-        }
+        selected.require_targets(args)?;
         Ok(selected)
     }
 
@@ -501,6 +562,44 @@ impl Selection {
         Ok(Some(selected))
     }
 
+    pub(super) fn inspection_targets(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<Option<Self>, String> {
+        // Configured selectors must use the same fixed project and original
+        // working directory as explicit selectors.
+        if crate::utils::cmd_list::invocation_directory().is_some()
+            && self.workspace_prefix.is_none()
+        {
+            return select_for_package(args, cfg);
+        }
+        self.configured_targets(args, cfg)
+    }
+
+    // BaseCommand.setWorkspaces never counts the project root as an
+    // Arborist command's workspace match. Root dependencies are included
+    // only after a member has matched. Otherwise an empty name set would
+    // accidentally remove all filtering from ls, explain and outdated.
+    pub(super) fn inspection_scope(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<Scope, String> {
+        let configured = self.inspection_targets(args, cfg)?;
+        let selected = configured.as_ref().unwrap_or(self);
+        if let Some(root) = &selected.workspace_prefix
+            && selected.targets.iter().all(|(_, path)| path == root)
+        {
+            let mut filters = options(args, false)?.filters;
+            if filters.is_empty() {
+                filters.extend(cfg.get_all("workspace").iter().map(String::as_str));
+            }
+            return Err(no_matches(&filters));
+        }
+        selected.configured_scope(args, cfg)
+    }
+
     pub(super) fn effective_scope(
         &self,
         args: &[String],
@@ -541,8 +640,12 @@ impl Scope {
         self.include_root
     }
 
+    pub(super) fn selects_members(&self) -> bool {
+        !self.names.is_empty()
+    }
+
     pub fn filtered(&self) -> bool {
-        !self.enabled || !self.names.is_empty()
+        !self.enabled || self.selects_members()
     }
 
     pub fn accepts(&self, edge: &modpkg_arborist::Edge) -> bool {

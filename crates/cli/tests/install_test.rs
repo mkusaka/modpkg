@@ -1550,3 +1550,256 @@ require('fs').appendFileSync('flags', JSON.stringify(row) + '\n')"#,
         serde_json::json!([["preinstall", null, null, null, null]]),
     );
 }
+
+#[test]
+fn include_dev_keeps_the_earlier_omit_layers_production_environment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","scripts":{"preinstall":"node probe.cjs","test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+const row = [e.npm_lifecycle_event, e.NODE_ENV, e.npm_config_omit, e.npm_config_include]
+require('fs').appendFileSync('envs', JSON.stringify(row) + '\n')"#,
+    )
+    .unwrap();
+    let check = |args: &[&str], expected: serde_json::Value| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("NODE_ENV")
+            .env_remove("npm_config_omit")
+            .env_remove("npm_config_include")
+            .args(args)
+            .args(["--silent", "--offline", "--no-audit", "--no-fund"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let file = root.join("envs");
+        let rows = fs::read_to_string(&file)
+            .unwrap()
+            .lines()
+            .map(|row| serde_json::from_str::<serde_json::Value>(row).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(serde_json::Value::Array(rows), expected);
+        fs::remove_file(file).unwrap();
+    };
+    fs::write(root.join(".npmrc"), "omit[]=dev\n").unwrap();
+    for action in ["it", "cit"] {
+        check(
+            &[action, "--include=dev"],
+            serde_json::json!([
+                ["preinstall", "production", "dev", "dev"],
+                ["test", "production", "dev", "dev"]
+            ]),
+        );
+    }
+    fs::remove_file(root.join(".npmrc")).unwrap();
+    check(
+        &[
+            "exec",
+            "--omit=dev",
+            "--omit",
+            "optional",
+            "-c",
+            "node probe.cjs",
+        ],
+        serde_json::json!([["npx", "production", "dev\n\noptional", null]]),
+    );
+    check(
+        &["install", "--omit=dev", "--omit", "optional"],
+        serde_json::json!([["preinstall", "production", "dev\n\noptional", null]]),
+    );
+}
+
+#[test]
+fn member_config_is_reported_once_only_when_discovery_ignores_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"member","version":"1.0.0","scripts":{"test":"echo ok"}}"#,
+    )
+    .unwrap();
+    fs::write(member.join(".npmrc"), "ignore-scripts=true\n").unwrap();
+    for action in ["test", "exec", "it", "cit"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(&member)
+            .args([action, "--offline", "--loglevel=warn"]);
+        if action == "exec" {
+            command.args(["-c", "echo ok"]);
+        } else if matches!(action, "it" | "cit") {
+            command.args(["--no-audit", "--no-fund"]);
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{action} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.lines().count(), 1, "{action} {out:?}");
+        assert!(err.starts_with("mod warn config ignoring workspace config at "));
+        assert!(err.trim_end().ends_with(".npmrc"));
+    }
+    for (cwd, args) in [
+        (member.as_path(), &["--silent"][..]),
+        (
+            member.as_path(),
+            &["--no-workspaces", "--loglevel=warn"][..],
+        ),
+        (root, &["-w", "member", "--loglevel=warn"][..]),
+    ] {
+        let out = run(cwd, "test", args);
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?} {out:?}");
+    }
+}
+
+#[test]
+fn nullable_legacy_overrides_do_not_reapply_dev_omission_after_list_replacement() {
+    for (setting, flags) in [
+        ("only=prod", &["--no-only"][..]),
+        ("production=true", &["--production=null"][..]),
+        ("production=true", &["--production", "null"][..]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dep = root.join("dep");
+        fs::create_dir(&dep).unwrap();
+        fs::write(
+            dep.join("package.json"),
+            r#"{"name":"dep","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","devDependencies":{"dep":"file:dep"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".npmrc"), setting).unwrap();
+        for command in ["install", "ci"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args(flags)
+                .args([
+                    command,
+                    "--offline",
+                    "--silent",
+                    "--omit=peer",
+                    "--no-audit",
+                    "--no-fund",
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{command} {flags:?} {out:?}");
+            assert_eq!(
+                root.join("node_modules/dep").canonicalize().unwrap(),
+                dep.canonicalize().unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_options_warn_once_per_source_and_not_again_during_composite_tests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","scripts":{"test":"echo ok"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".npmrc"), "production=false\n").unwrap();
+    let project = "mod warn config production Use `--omit=dev` instead.\n";
+    for action in ["install", "ci", "it", "cit", "exec"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command.current_dir(root).args([
+            action,
+            "--offline",
+            "--loglevel=warn",
+            "--no-fund",
+            "--no-audit",
+            "--also=dev",
+            "--only=prod",
+        ]);
+        if action == "exec" {
+            command.args(["-c", "echo ok"]);
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{action} {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "mod warn config also Please use --include=dev instead.\n\
+                 mod warn config only Use `--omit=dev` to omit dev dependencies from the install.\n\
+                 {project}"
+            )
+        );
+    }
+    let out = run(
+        root,
+        "install",
+        &[
+            "--loglevel=warn",
+            "--no-fund",
+            "--no-audit",
+            "--production=true",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), project.repeat(2));
+}
+
+#[test]
+fn run_and_exec_parse_legacy_cache_limits_without_exposing_aliases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","scripts":{"check":"echo ok"}}"#,
+    )
+    .unwrap();
+    for action in ["run", "exec"] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command.current_dir(root).args([
+            "--cache-min",
+            "2",
+            action,
+            "--loglevel=warn",
+            "--offline",
+            "--legacy-bundling",
+            "--cache-max=20",
+            "--global-style",
+        ]);
+        if action == "exec" {
+            command.args(["-c", "echo ok"]);
+        } else {
+            command.arg("check");
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{action} {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let keys = stderr
+            .lines()
+            .map(|line| {
+                line.strip_prefix("mod warn config ")
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            ["cache-min", "legacy-bundling", "cache-max", "global-style"]
+        );
+    }
+}

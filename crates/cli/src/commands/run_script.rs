@@ -223,7 +223,6 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         .unwrap_or_else(|| &selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::<String, String>::new();
     let mut invalid_types = Vec::new();
-    let mut deprecated = Vec::new();
     let mut pos = vec![];
     let mut it = args.iter().peekable();
     while let Some(s) = it.next() {
@@ -270,12 +269,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     invalid_types.push((key, kind));
                     continue;
                 };
-                // Preserve repeated entries in npm's array environment format.
-                let list = cli.entry(key.into()).or_default();
-                if !list.is_empty() {
-                    list.push_str("\n\n");
-                }
-                list.push_str(kind);
+                super::script_env::push_kind(&mut cli, key, kind);
             }
             "--tag" | "--save-prefix" => {
                 let value = it
@@ -342,11 +336,6 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
-                if matches!(key, "only" | "also" | "production" | "dev" | "optional")
-                    && !cli.contains_key(key)
-                {
-                    deprecated.push(key.to_owned());
-                }
                 if matches!(key, "only" | "also") {
                     if flag != key {
                         cli.insert(key.into(), "null".into());
@@ -356,6 +345,9 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                         .or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
                         .map(str::trim);
                     match (key, value) {
+                        (_, Some("null" | "false")) => {
+                            cli.insert(key.into(), "null".into());
+                        }
                         ("only", Some(kind @ ("prod" | "production")))
                         | ("also", Some(kind @ ("dev" | "development"))) => {
                             cli.insert(key.into(), kind.into());
@@ -373,6 +365,10 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                     it.next_if(|next| matches!(next.as_str(), "true" | "false"))
                         .map(String::as_str)
                 });
+                if value == Some("null") && matches!(key, "production" | "optional") {
+                    cli.insert(key.into(), "null".into());
+                    continue;
+                }
                 let enabled = match value {
                     Some("false") => false,
                     None | Some("true") => true,
@@ -388,6 +384,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         }
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    selection.warn_ignored_config(&cfg);
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         for (key, value) in invalid_types {
             // As in config set, never echo arbitrary invalid configuration.
@@ -414,7 +411,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             eprintln!("mod warn invalid config Must be {quantity} of: {choices}");
         }
     }
-    super::config::report_deprecated(&cfg, &deprecated);
+    super::script_env::report_legacy(&cfg, args);
     run_selected(input, command, selection, &pos, cfg, None)
 }
 
@@ -437,12 +434,7 @@ pub(super) fn run_selected(
         .unwrap_or(&selection.targets[0].1);
     let json = cfg.get("json") == Some("true");
     let parseable = cfg.get("parseable") == Some("true");
-    let mut env = super::script_env::script_env(&cfg, prefix, command);
-    // npm's buildOmitList sets NODE_ENV for all lifecycle stages. Keep the
-    // change in this command's child environment, never the parent process.
-    if cfg.lifecycle_production() {
-        env.insert("NODE_ENV".into(), "production".into());
-    }
+    let env = super::script_env::script_env(&cfg, prefix, command);
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let flags = Flags {
         config: &cfg,

@@ -12,8 +12,9 @@ class Reports(unittest.TestCase):
     def test_incremental_requires_each_trial_and_control(self):
         rows = []
         for phase in ("unchanged", "version", "omit-one", "restore-one",
-                      "alias-omit-one", "alias-restore-one", "shared-omit-one", "shared-restore-one"):
-            control = "mod-restage" if phase.startswith(("alias-", "shared-")) else "mod-serial"
+                      "alias-omit-one", "alias-restore-one", "shared-omit-one", "shared-restore-one",
+                      "hoisted-omit-one", "hoisted-restore-one"):
+            control = "mod-restage" if phase.startswith(("alias-", "shared-", "hoisted-")) else "mod-serial"
             for cli in ("npm", "mod", control):
                 replaced = 8 if cli == "mod-restage" else 0
                 sample = dict(changed_files=replaced, changed_bytes=replaced * 12,

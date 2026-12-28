@@ -97,7 +97,9 @@ fn invoke(mut program: Command, args: &[&str], status: i32, cwd: &str) -> String
         assert!(requests[0].0.starts_with(path), "{:?}", requests[0].0);
     }
     if status != 0 {
-        let diagnostic = if args.contains(&".") {
+        let diagnostic = if args.contains(&"--workspace=lib") && args.contains(&"global") {
+            "Workspaces not supported for global packages"
+        } else if args.contains(&".") {
             "Cannot use view command in global mode."
         } else if args.contains(&"--workspace=lib") {
             "ENOWORKSPACES"
@@ -287,4 +289,44 @@ fn local_overrides_restore_project_json_after_global_aliases() {
     assert_eq!(output, "[\n  \"demo\"\n]\n");
     let output = compare(&["find", "-g", "--no-global", "demo"], 0);
     assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), json!([]));
+}
+
+#[test]
+fn separate_global_location_is_resolved_before_workspace_dispatch() {
+    for name in ["view", "ping", "search", "outdated"] {
+        let output = compare(
+            &[
+                name,
+                "--location",
+                "global",
+                "--workspace=lib",
+                "--offline",
+                "--json",
+            ],
+            1,
+        );
+        let error: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(
+            error["error"]["summary"],
+            "Workspaces not supported for global packages"
+        );
+    }
+}
+
+#[test]
+fn replaced_location_cannot_trigger_a_stale_global_conflict() {
+    let output = compare(
+        &[
+            "ping",
+            "--location=global",
+            "--location",
+            "project",
+            "--workspace=lib",
+            "--offline",
+            "--json",
+        ],
+        1,
+    );
+    let error: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(error["error"]["code"], "ENOWORKSPACES");
 }

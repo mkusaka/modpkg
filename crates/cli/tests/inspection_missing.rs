@@ -84,7 +84,7 @@ fn compare(root: &tempfile::TempDir) {
         );
         if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
             let mut npm = Command::new("node");
-            npm.arg(fs::canonicalize(oracle).unwrap());
+            npm.arg(std::path::absolute(oracle).unwrap());
             check(npm, root.path(), args, "npm");
         }
     }

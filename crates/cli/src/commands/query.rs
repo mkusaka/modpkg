@@ -40,7 +40,7 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
 }
 
 pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
-    let selection = super::workspaces::select_implicit(input)?;
+    let selection = super::workspaces::select_query(input)?;
     let mut frozen = None;
     let mut strategy = None;
     let mut global = false;
@@ -91,7 +91,10 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             s if s.starts_with("--install-strategy=") => {
                 strategy = s.split_once('=').map(|(_, v)| v)
             }
-            "--global" | "-g" | "--location=global" => global = true,
+            "--global" | "-g" | "--location=global" => {
+                global = true;
+                bind("global", "true".into())?;
+            }
             "--global=false" | "--location=user" | "--location=project" => {
                 registry_flags.push(arg.clone());
             }
@@ -166,8 +169,9 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
         .get("expect-result-count")
         .and_then(modpkg_config::typed_field::number)
         .and_then(|number| number.as_f64());
-    let configured = selection.configured_targets(input, &config)?;
+    let configured = selection.inspection_targets(input, &config)?;
     let selection = configured.as_ref().unwrap_or(&selection);
+    selection.require_targets(input)?;
     let mut releases = outdated::Releases::default();
     global |= config.get("global") == Some("true") || config.get("location") == Some("global");
     let root = if global {
@@ -182,10 +186,10 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
         }
     } else if let Some(root) = &selection.workspace_prefix {
         root.clone()
-    } else if frozen && cwd.join("package-lock.json").is_file() {
-        cwd
     } else {
-        super::prefix::local_prefix()?
+        // Lockfiles do not establish an npm prefix. Use the same package
+        // selected for configuration, including --prefix and nested cwd.
+        project.to_owned()
     };
     let global_tree = global || config.flat_global();
     let mut tree = if frozen {
@@ -260,20 +264,17 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                 .and_then(|t| tree.inventory.get(t))
                 .unwrap_or(node);
             let real = &n.location;
-            let mut item = if frozen || result.missing {
+            let mut item = if result.missing {
                 n.package.clone()
             } else {
-                let mut pkg = PackageJson::create(&root);
-                pkg.content = n.package.clone();
-                pkg.normalize_steps(&["funding", "bin"], None)?;
-                pkg.content
+                super::ls::inspection_manifest(n, &root, frozen)?
             };
             let id = format!(
                 "{}@{}",
                 n.package_name(),
                 n.version.as_deref().unwrap_or_default()
             );
-            if n.version.is_some() && !n.package_name().is_empty() {
+            if result.missing && n.version.is_some() && !n.package_name().is_empty() {
                 item["_id"] = json!(id);
             }
             if n.errors.iter().any(|e| e.code == "ENOENT") {

@@ -223,7 +223,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return commands::help::help_search(tail);
         }
         if matches!(cmd.as_str(), "ls" | "list" | "ll") {
-            exit.status = commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written)?;
+            exit.status = commands::ls::ls(tail, exit, cmd == "ll")?;
             return Ok(());
         }
         // Let project-aware reads resolve json from the same configuration as
@@ -241,13 +241,15 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return commands::outdated::outdated(tail, &mut exit.json);
         }
         if cmd == "query" {
+            // Query sets JSON unconditionally before workspace validation.
+            exit.json = true;
             exit.status = commands::query::query(tail, exit.json)?;
             return Ok(());
         }
         if matches!(cmd.as_str(), "explain" | "why") {
             // Keep the raw operands, including literals after --, and share
             // the exit handler's last-option-wins JSON selection.
-            return commands::explain::explain(tail, exit.json);
+            return commands::explain::explain(tail, exit);
         }
         if cmd == "explore" {
             let code = commands::explore::explore(tail)?;

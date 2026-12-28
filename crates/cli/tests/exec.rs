@@ -159,7 +159,13 @@ fn workspace_self_bin_and_forwarded_flags() {
         r#"{"name":"demo","bin":{"tool":"tool.cjs"}}"#,
     )
     .unwrap();
-    fs::write(child.join("tool.cjs"),r#"console.log(JSON.stringify([process.env.npm_command,process.env.npm_package_name,...process.argv.slice(2)]))"#).unwrap();
+    fs::write(
+        child.join("tool.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_command, e.npm_package_name,
+    require('path').relative(process.cwd(), e.npm_package_json), ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
     for args in [
         vec!["-w", "demo", "--", "tool", "-w", "another", "--workspaces"],
         vec!["--workspace=demo", "tool", "-w", "another", "--workspaces"],
@@ -168,7 +174,14 @@ fn workspace_self_bin_and_forwarded_flags() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
-            serde_json::json!(["exec", "demo", "-w", "another", "--workspaces"])
+            serde_json::json!([
+                "exec",
+                "root",
+                "package.json",
+                "-w",
+                "another",
+                "--workspaces"
+            ])
         );
     }
 }

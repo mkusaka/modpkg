@@ -152,7 +152,7 @@ fn compare_scope(
     );
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let mut npm = Command::new("node");
-        npm.arg(fs::canonicalize(oracle).unwrap());
+        npm.arg(std::path::absolute(oracle).unwrap());
         assert_eq!(
             output,
             run(npm, root, args, requests, status, inherited),

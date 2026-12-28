@@ -56,9 +56,9 @@ fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<
     Some(())
 }
 
-// Partial publication requires a distinct direct request for every
-// non-root location. Counting both sections gives an upper bound even
-// when a manifest repeats a name. Keep the exact checks in prepare.
+// Keep the constant-time inventory bound for large mismatches. One extra
+// location can be a hoisted production leaf. Confirm its shape in memory
+// before scanning node_modules. prepare checks every direct request.
 fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
     let nodes = tree.inventory.iter().len();
     let requests: usize = ["dependencies", "devDependencies"]
@@ -66,7 +66,14 @@ fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
         .filter_map(|field| root[field].as_object())
         .map(|requests| requests.len())
         .sum();
-    nodes >= 3 && nodes - 1 <= requests
+    if nodes < 3 || nodes - 2 > requests {
+        return false;
+    }
+    nodes - 1 <= requests
+        || tree
+            .inventory
+            .iter()
+            .any(|(_, node)| hoisted_leaf(tree, node))
 }
 
 fn top_level(name: &str) -> bool {
@@ -150,21 +157,56 @@ fn production_dependencies(pkg: &Value) -> Option<&serde_json::Map<String, Value
 
 // The existing direct-request check still applies to every node. An additional
 // production edge is safe only when neither endpoint changes during publication.
+// A hoisted leaf can be kept only when every incoming request belongs to
+// an unchanged direct production dependency. The parent's retained_edges
+// check separately validates the raw request, resolved version and target.
+fn hoisted_leaf(tree: &Tree, node: &Node) -> bool {
+    let Some(root) = tree.root() else {
+        return false;
+    };
+    let name = &node.name;
+    root.package["dependencies"][name].is_null()
+        && root.package["devDependencies"][name].is_null()
+        && node.package_name() == *name
+        && node.location == format!("node_modules/{name}")
+        && node.edges_out.is_empty()
+        && production_dependencies(&node.package).is_none()
+        && !node.edges_in.is_empty()
+        && node.edges_in.iter().all(|(from, key)| {
+            let Some(parent) = tree.inventory.get(from) else {
+                return false;
+            };
+            key == name
+                && from == &format!("node_modules/{}", parent.name)
+                && root.package["dependencies"][&parent.name]
+                    .as_str()
+                    .is_some_and(|spec| !spec.starts_with("npm:"))
+                && production_dependencies(&parent.package)
+                    .is_some_and(|deps| deps.contains_key(name))
+                && parent.edges_out.get(name).is_some_and(|edge| {
+                    edge.kind == crate::EdgeType::Prod
+                        && edge.to.as_deref() == Some(node.location.as_str())
+                })
+        })
+}
+
 // Never follow a changed request, alias, override or nested resolution here.
 fn retained_edges(
     tree: &Tree,
     node: &Node,
     absent: &IndexSet<String>,
     omitted: &IndexSet<String>,
+    hoisted: &BTreeSet<&str>,
 ) -> Option<()> {
     let root = &tree.root()?.package;
     let stable = |n: &Node| {
         !absent.contains(&n.location)
             && !omitted.contains(&n.location)
             && n.package_name() == n.name
-            && root["dependencies"][&n.name]
+            && (root["dependencies"][&n.name]
                 .as_str()
                 .is_some_and(|s| !s.starts_with("npm:"))
+                || hoisted.contains(n.location.as_str()))
     };
     let deps = production_dependencies(&node.package)?;
     if !stable(node) || deps.len() != node.edges_out.len() {
@@ -547,6 +589,7 @@ impl Plan {
         let mut retained = Vec::new();
         let mut edits = BTreeMap::new();
         let mut removed = 0;
+        let mut hoisted = BTreeSet::new();
         for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
             let name = &node.name;
             let dev = &root["devDependencies"][name];
@@ -554,6 +597,14 @@ impl Plan {
             let version = node.package["version"].as_str()?;
             let request = match (dev, prod) {
                 (Value::String(spec), Value::Null) | (Value::Null, Value::String(spec)) => spec,
+                (Value::Null, Value::Null)
+                    if entries.contains(name)
+                        && !inert.contains(loc)
+                        && hoisted_leaf(tree, node) =>
+                {
+                    hoisted.insert(node.location.as_str());
+                    version
+                }
                 _ => return None,
             };
             if !top_level(name)
@@ -615,7 +666,7 @@ impl Plan {
         }
         for (node, path) in &retained {
             if production_dependencies(&node.package).is_some() {
-                retained_edges(tree, node, &previous, inert)?;
+                retained_edges(tree, node, &previous, inert, &hoisted)?;
             }
             record_payload(path, &mut stamps)?;
         }
@@ -948,15 +999,42 @@ mod tests {
     }
 
     #[test]
+    fn only_hoisted_leaves_with_direct_production_parents_are_retained() {
+        let tree = shared_tree("^1", "1", "other");
+        let parent = tree.inventory.get("node_modules/parent").unwrap();
+        let leaf = tree.inventory.get("node_modules/leaf").unwrap();
+        assert!(hoisted_leaf(&tree, leaf));
+        assert!(fits_direct_requests(&tree, &tree.root().unwrap().package));
+        let allowed = BTreeSet::from([leaf.location.as_str()]);
+        let none = IndexSet::new();
+        assert!(retained_edges(&tree, parent, &none, &none, &allowed).is_some());
+        for name in ["parent", "leaf"] {
+            let changed = IndexSet::from([format!("node_modules/{name}")]);
+            assert!(retained_edges(&tree, parent, &changed, &none, &allowed).is_none());
+            assert!(retained_edges(&tree, parent, &none, &changed, &allowed).is_none());
+        }
+        let mut invalid = leaf.clone();
+        invalid
+            .edges_in
+            .push(("node_modules/orphan".into(), "leaf".into()));
+        assert!(!hoisted_leaf(&tree, &invalid));
+        invalid.edges_in.clear();
+        assert!(!hoisted_leaf(&tree, &invalid));
+        let mut nested = leaf.clone();
+        nested.location = "node_modules/parent/node_modules/leaf".into();
+        assert!(!hoisted_leaf(&tree, &nested));
+    }
+
+    #[test]
     fn retained_production_edges_require_two_unchanged_direct_endpoints() {
         let tree = shared_tree("^1", "1", "dependencies");
         let node = tree.inventory.get("node_modules/parent").unwrap();
         let none = IndexSet::new();
-        assert!(retained_edges(&tree, node, &none, &none).is_some());
+        assert!(retained_edges(&tree, node, &none, &none, &BTreeSet::new()).is_some());
         for name in ["parent", "leaf"] {
             let changed = IndexSet::from([format!("node_modules/{name}")]);
-            assert!(retained_edges(&tree, node, &changed, &none).is_none());
-            assert!(retained_edges(&tree, node, &none, &changed).is_none());
+            assert!(retained_edges(&tree, node, &changed, &none, &BTreeSet::new()).is_none());
+            assert!(retained_edges(&tree, node, &none, &changed, &BTreeSet::new()).is_none());
         }
         let mut manifest =
             serde_json::json!({"name":"parent", "version":"1.0.0","dependencies":{"leaf":"^1"}});
@@ -982,7 +1060,14 @@ mod tests {
             let tree = shared_tree(spec, target, section);
             let node = tree.inventory.get("node_modules/parent").unwrap();
             assert!(
-                retained_edges(&tree, node, &IndexSet::new(), &IndexSet::new()).is_none(),
+                retained_edges(
+                    &tree,
+                    node,
+                    &IndexSet::new(),
+                    &IndexSet::new(),
+                    &BTreeSet::new()
+                )
+                .is_none(),
                 "{spec} {target} {section}"
             );
         }
@@ -994,7 +1079,14 @@ mod tests {
             Some("node_modules/parent/node_modules/leaf".into()),
         ] {
             parent.edges_out["leaf"].to = destination;
-            assert!(retained_edges(&tree, &parent, &IndexSet::new(), &IndexSet::new()).is_none());
+            assert!(retained_edges(
+                &tree,
+                &parent,
+                &IndexSet::new(),
+                &IndexSet::new(),
+                &BTreeSet::new()
+            )
+            .is_none());
         }
     }
 

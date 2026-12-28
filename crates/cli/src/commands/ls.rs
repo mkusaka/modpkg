@@ -144,6 +144,14 @@ pub(super) fn inspection_option(
         return true;
     }
     let (field, value) = match arg {
+        "--silent" | "-s" => ("loglevel", "silent"),
+        "--loglevel" => {
+            let Some(value) = iter.next_if(|value| !value.starts_with('-')) else {
+                return false;
+            };
+            ("loglevel", value.as_str())
+        }
+        _ if arg.starts_with("--loglevel=") => ("loglevel", &arg["--loglevel=".len()..]),
         "--json" | "--json=true" | "--no-json=false" => ("json", "true"),
         "--no-json" | "--json=false" | "--no-json=true" => ("json", "false"),
         "--color=always" => ("color", "always"),
@@ -161,42 +169,66 @@ fn parse_depth(value: &str) -> Result<f64, String> {
         .ok_or_else(|| "EUSAGE: invalid depth".into())
 }
 
-fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
+pub(super) fn inspection_manifest(
+    node: &Node,
+    cwd: &std::path::Path,
+    lock_only: bool,
+) -> Result<Value, String> {
+    // loadActual reads normalized manifests. loadVirtual uses the lock
+    // record for registry nodes, then Node.syncNormalize in both cases.
+    // This display pass must not scan bin directories or mutate the tree.
+    let mut package = modpkg_package_json::PackageJson::create(cwd);
+    package.content = node.package.clone();
+    if !lock_only || node.location.is_empty() {
+        package.normalize_steps(&["_attributes", "bin"], None)?;
+    }
+    package.sync_normalize()?;
+    Ok(package.content)
+}
+
+fn details(
+    output: &mut Value,
+    node: &Node,
+    cwd: &std::path::Path,
+    lock_only: bool,
+) -> Result<(), String> {
+    let Value::Object(mut fields) = inspection_manifest(node, cwd, lock_only)? else {
+        return Err("EINVALIDPACKAGEDATA: invalid package metadata".into());
+    };
+    let mut deps = match fields.shift_remove("dependencies") {
+        Some(Value::Object(deps)) => deps,
+        _ => serde_json::Map::new(),
+    };
+    if let Some(extra) = fields
+        .get("optionalDependencies")
+        .and_then(Value::as_object)
+    {
+        deps.extend(extra.clone());
+    }
     // npm writes the install name before assigning packageInfo. The
     // manifest can replace its value without changing the key position.
     output["name"] = json!(node.name);
-    for (key, value) in node.package.as_object().into_iter().flatten() {
-        if key != "dependencies" {
-            output[key] = value.clone();
-        }
-    }
-    if let Some(version) = &node.version {
-        output["_id"] = json!(format!("{}@{version}", node.package_name()));
+    for (key, value) in fields {
+        output[key] = value;
     }
     output["extraneous"] = json!(false);
     output["path"] = json!(node_path(cwd, &node.location));
-    let mut deps = json!({});
-    for field in ["dependencies", "optionalDependencies"] {
-        if let Some(map) = node.package[field].as_object() {
-            deps.as_object_mut().unwrap().extend(map.clone());
-        }
-    }
-    output["_dependencies"] = deps;
+    output["_dependencies"] = Value::Object(deps);
     for field in ["devDependencies", "peerDependencies"] {
         if output[field].is_null() {
             output[field] = json!({});
         }
     }
     super::pkg::normalize_projection(output);
+    Ok(())
 }
 
 pub fn ls(
     input: &[String],
-    json: bool,
+    exit: &mut crate::utils::exit_handler::ExitHandler,
     force_long: bool,
-    written: &mut bool,
 ) -> Result<i32, String> {
-    let selection = super::workspaces::select_implicit(input)?;
+    let selection = super::workspaces::select_inspection(input)?;
     let args = &selection.args;
     let mut cli = BTreeMap::new();
     let mut global = false;
@@ -216,7 +248,6 @@ pub fn ls(
                 filters.extend(iter.map(String::as_str));
                 break;
             }
-            "--silent" | "-s" => (),
             "-l" | "-p" | "-a" => {
                 let key = match arg.as_str() {
                     "-l" => "long",
@@ -225,7 +256,10 @@ pub fn ls(
                 };
                 cli.insert(key.into(), "true".into());
             }
-            "--global" | "-g" | "--location=global" => global = true,
+            "--global" | "-g" | "--location=global" => {
+                global = true;
+                cli.insert("global".into(), "true".into());
+            }
             "--prefix" => global_prefix = Some(iter.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => global_prefix = Some(&s[9..]),
             "--install-strategy" => {
@@ -263,8 +297,13 @@ pub fn ls(
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&cwd, &cli).map_err(|e| e.to_string())?;
-    let json = config.get("json").map_or(json, |value| value == "true");
-    let scope = selection.effective_scope(input, &config)?;
+    let json = config
+        .get("json")
+        .map_or(exit.json, |value| value == "true");
+    exit.json = json;
+    exit.silent = config.get("loglevel") == Some("silent");
+    selection.warn_ignored_config(&config);
+    let scope = selection.inspection_scope(input, &config)?;
     // ll.js sets long after config loading, including an explicit --no-long.
     let long = force_long || config.get("long") == Some("true");
     let all = config.get("all") == Some("true");
@@ -357,7 +396,7 @@ pub fn ls(
         output["name"] = json!(root_name);
     }
     if long && json {
-        details(&mut output, root, &cwd);
+        details(&mut output, root, &cwd, lock_only)?;
     }
     let mut items = vec![Item {
         node: Some(root),
@@ -404,9 +443,7 @@ pub fn ls(
             }
             let child = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc));
             if level == 0
-                && (parent.location.is_empty()
-                    && selection.workspace_prefix.is_some()
-                    && child.is_none()
+                && (parent.location.is_empty() && scope.selects_members() && child.is_none()
                     || edge.kind == EdgeType::Prod && omit.contains("prod")
                     || edge.kind == EdgeType::Dev && omit.contains("dev")
                     || edge.optional() && omit.contains("optional")
@@ -477,7 +514,7 @@ pub fn ls(
                     output["overridden"] = json!(tree.overridden(n));
                 }
                 if long && json {
-                    details(&mut output, n, &cwd);
+                    details(&mut output, n, &cwd, lock_only)?;
                 }
                 let path = node_path(&cwd, &n.location);
                 if let Some(e) = edge
@@ -537,7 +574,10 @@ pub fn ls(
                     }
                 }
                 if let Some(target) = &n.target {
-                    label.push_str(&format!(" -> ./{target}"));
+                    // Like npm's relativePrefix + path.relative, links use
+                    // native separators in human output only.
+                    let relative = node_path(std::path::Path::new("."), target);
+                    label.push_str(&format!(" -> {}", relative.display()));
                 }
             } else if let Some(e) = edge {
                 let first_missing = !std::mem::replace(&mut seen_missing, true);
@@ -680,7 +720,7 @@ pub fn ls(
             "{}",
             serde_json::to_string_pretty(&items[0].output).map_err(|e| e.to_string())?
         );
-        *written = true;
+        exit.written = true;
     } else if parseable {
         let mut printed = false;
         for item in items.iter().filter(|i| i.include) {
@@ -711,6 +751,7 @@ pub fn ls(
             println!();
         }
     } else {
+        let bar = if display.ascii { "|" } else { "│" };
         if root_name.is_empty() || global {
             display.line(&cwd.display().to_string());
         } else {
@@ -721,11 +762,16 @@ pub fn ls(
             );
             if long {
                 display.line(&id);
-                let bar = if display.ascii { "|" } else { "│" };
                 display.line(&format!("{bar} {}", cwd.display()));
-                display.line(&format!("{bar} {}", items[0].description));
             } else {
                 display.line(&format!("{id} {}", cwd.display()));
+            }
+        }
+        // ls appends the description even to a path-only root. Archy
+        // prefixes every line, including an empty description.
+        if long {
+            for line in items[0].description.split('\n') {
+                display.line(&format!("{bar} {line}"));
             }
         }
         display.human(&items, 0, "");

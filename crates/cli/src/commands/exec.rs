@@ -1,6 +1,20 @@
 //! Local and opt-in registry and Git npm exec, from npm/cli lib/commands/exec.js.
 use std::borrow::Cow;
 
+fn value_option(flag: &str) -> bool {
+    crate::utils::cmd_list::fetch_number_option(flag)
+        || matches!(
+            flag,
+            "--loglevel"
+                | "--registry"
+                | "--cache"
+                | "--min-release-age"
+                | "--allow-scripts"
+                | "--allow-git"
+                | "--allow-directory"
+        )
+}
+
 // Child argv is opaque. If it looks like it carries credentials, suppress
 // the entire line so quoting, whitespace and separate values stay private.
 pub(super) fn notice_script(script: &str) -> &str {
@@ -36,16 +50,26 @@ pub(super) fn npx_notices<'a>(
     prefix: &std::path::Path,
     cfg: &'a modpkg_config::Config,
 ) -> impl FnMut(&str) + use<'a> {
-    let mut notice = super::run_script::run_notices(cfg);
-    // libnpmexec reads the package at localPrefix even when runPath is a
-    // workspace. Display deduplicates identical notices unless verbose.
-    let title = modpkg_package_json::PackageJson::load(prefix)
+    project_notices(&project_manifest(prefix), cfg)
+}
+
+fn project_manifest(prefix: &std::path::Path) -> serde_json::Value {
+    modpkg_package_json::PackageJson::load(prefix)
         .and_then(|mut pkg| {
             pkg.normalize_steps(&["_id"], None)?;
             Ok(pkg.content)
         })
-        .ok()
-        .and_then(|pkg| pkg["_id"].as_str().map(|id| format!("{id} npx")))
+        .unwrap_or_default()
+}
+
+fn project_notices<'a>(
+    project: &serde_json::Value,
+    cfg: &'a modpkg_config::Config,
+) -> impl FnMut(&str) + use<'a> {
+    let mut notice = super::run_script::run_notices(cfg);
+    let title = project["_id"]
+        .as_str()
+        .map(|id| format!("{id} npx"))
         .unwrap_or_else(|| "npx".into());
     move |script: &str| {
         notice(&title);
@@ -103,6 +127,45 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         match arg.as_str() {
             "--" => break,
             "--no-install" => yes = Some(false),
+            "--no-only" | "--no-also" => {
+                cli.insert(arg[5..].into(), "null".into());
+            }
+            "--production=null" | "--optional=null" => {
+                let (key, _) = arg[2..].split_once('=').unwrap();
+                cli.insert(key.into(), "null".into());
+            }
+            s if matches!(
+                s.split('=').next(),
+                Some("--omit" | "--include" | "--only" | "--also")
+            ) =>
+            {
+                let (key, kind) = if let Some((key, value)) = s[2..].split_once('=') {
+                    (key, value)
+                } else {
+                    let (value, tail) = rest
+                        .split_first()
+                        .ok_or("EUSAGE: missing dependency type")?;
+                    rest = tail;
+                    (&s[2..], value.as_str())
+                };
+                let kind = kind.trim();
+                if matches!(key, "only" | "also") {
+                    let choice = if kind == "false" { "null" } else { kind };
+                    if !modpkg_config::typed_field::npm_choices(key)
+                        .is_some_and(|choices| choices.contains(&choice))
+                    {
+                        return Err("EUSAGE: invalid dependency type".into());
+                    }
+                    cli.insert(key.into(), choice.into());
+                    continue;
+                }
+                if !(matches!(kind, "dev" | "optional" | "peer")
+                    || key == "include" && kind == "prod")
+                {
+                    return Err("EUSAGE: invalid dependency type".into());
+                }
+                super::script_env::push_kind(&mut cli, key, kind);
+            }
             "--save-prefix" => {
                 let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
                 cli.insert("save-prefix".into(), prefix.clone());
@@ -114,8 +177,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             "--quiet" | "-q" => {
                 cli.insert("loglevel".into(), "warn".into());
             }
-            "--loglevel" | "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
-            | "--min-release-age" | "--allow-scripts" | "--allow-git" | "--allow-directory" => {
+            s if value_option(s) => {
                 let (value, tail) = rest
                     .split_first()
                     .filter(|(value, _)| !value.starts_with('-'))
@@ -123,21 +185,9 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 rest = tail;
                 cli.insert(arg[2..].into(), value.clone());
             }
-            s if s.split_once('=').is_some_and(|(key, _)| {
-                matches!(
-                    key,
-                    "--loglevel"
-                        | "--registry"
-                        | "--cache"
-                        | "--fetch-retries"
-                        | "--fetch-timeout"
-                        | "--min-release-age"
-                        | "--save-prefix"
-                        | "--allow-scripts"
-                        | "--allow-git"
-                        | "--allow-directory"
-                )
-            }) =>
+            s if s
+                .split_once('=')
+                .is_some_and(|(key, _)| value_option(key) || key == "--save-prefix") =>
             {
                 let (key, value) = s[2..].split_once('=').unwrap();
                 cli.insert(key.into(), value.into());
@@ -182,8 +232,12 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         return Err("EUSAGE: expected a command or --call".into());
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    selection.warn_ignored_config(&cfg);
+    super::script_env::report_legacy(&cfg, args);
     let env = super::script_env::script_env(&cfg, prefix, "exec");
-    let mut banner = npx_notices(prefix, &cfg);
+    // libnpmexec takes metadata from localPrefix but runs in the member.
+    let project = project_manifest(prefix);
+    let mut banner = project_notices(&project, &cfg);
     let mut fetched = None;
     let targets = selection
         .configured_targets(&cli_args, &cfg)?
@@ -240,7 +294,8 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         if let Some(script) = call {
             banner(script);
         }
-        let display = modpkg_libnpmexec::ExecDisplay {
+        let context = modpkg_libnpmexec::ExecContext {
+            project: Some(&project),
             notice: Some(&mut banner),
             missing_shell: if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
                 && !cfg.interpolated("script-shell")
@@ -273,14 +328,14 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                         selected[0] = name;
                         selected
                     });
-                    modpkg_libnpmexec::exec_installed_with_display(
+                    modpkg_libnpmexec::exec_installed_with_context(
                         &path,
                         opts,
                         dir,
                         names,
                         implicit && args.is_none(),
                         (call, args.as_deref().unwrap_or(rest)),
-                        display,
+                        context,
                     )
                 })?
             } else {
@@ -288,26 +343,26 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     fetched = Some(install(&cfg, specs)?);
                 }
                 let (dir, names) = fetched.as_ref().unwrap();
-                modpkg_libnpmexec::exec_installed_with_display(
+                modpkg_libnpmexec::exec_installed_with_context(
                     &path,
                     opts,
                     dir.path(),
                     names,
                     implicit,
                     (call, rest),
-                    display,
+                    context,
                 )?
             }
         } else {
             let cache = cfg.cache().with_file_name("_npx");
-            modpkg_libnpmexec::exec_local_with_display(
+            modpkg_libnpmexec::exec_local_with_context(
                 &path,
                 opts,
                 local_packages,
                 call,
                 local_args,
                 Some(&cache),
-                display,
+                context,
             )?
         };
         if code != 0 {

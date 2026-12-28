@@ -61,26 +61,49 @@ fn dev_omission(
     }
 }
 
+#[derive(Default)]
+struct OmitLists<'a> {
+    include: Vec<&'a str>,
+    omit: Vec<&'a str>,
+    production: bool,
+}
+
+impl OmitLists<'_> {
+    // buildOmitList adds legacy flags to the arrays before deduplicating
+    // and filtering. A higher layer inherits the resulting lists.
+    fn apply(&mut self, dev: Option<bool>, optional: Option<bool>) {
+        for (kind, decision) in [("dev", dev), ("optional", optional)] {
+            match decision {
+                Some(true) => self.omit.push(kind),
+                Some(false) => self.include.push(kind),
+                None => {}
+            }
+        }
+        if self.include.len() > 1 {
+            unique(&mut self.include);
+        }
+        if self.omit.len() > 1 {
+            unique(&mut self.omit);
+        }
+        self.omit.retain(|kind| !self.include.contains(kind));
+        self.production |= self.omit.contains(&"dev");
+    }
+}
+
 fn build_omit(obj: &mut Options, flat: &mut Options) {
-    let mut omit = obj.get("omit").map(list).unwrap_or_default();
-    let mut include = obj.get("include").map(list).unwrap_or_default();
+    let mut lists = OmitLists {
+        omit: obj.get("omit").map(list).unwrap_or_default(),
+        include: obj.get("include").map(list).unwrap_or_default(),
+        production: false,
+    };
     let flag = |key: &str| obj.get(key).and_then(Value::as_bool);
     let only = obj.get("only").and_then(Value::as_str);
     let also = obj.get("also").and_then(Value::as_str);
-    match dev_omission(only, also, flag("production"), flag("dev")) {
-        Some(true) => omit.push("dev"),
-        Some(false) => include.push("dev"),
-        None => {}
-    }
-    match flag("optional") {
-        Some(false) => omit.push("optional"),
-        Some(true) => include.push("optional"),
-        _ => {}
-    }
-    unique(&mut include);
-    unique(&mut omit);
-    omit.retain(|v| !include.contains(v));
-    let (include, omit) = (json!(include), json!(omit));
+    lists.apply(
+        dev_omission(only, also, flag("production"), flag("dev")),
+        flag("optional").map(|enabled| !enabled),
+    );
+    let (include, omit) = (json!(lists.include), json!(lists.omit));
     obj.insert("include".into(), include);
     obj.insert("omit".into(), omit.clone());
     flat.insert("omit".into(), omit);
@@ -146,64 +169,92 @@ fn flatten_at(obj: &mut Options, flat: &mut Options, now: i64) {
 }
 
 impl crate::Config {
-    /// buildOmitList runs while npm flattens each layer. Once a layer
-    /// sets NODE_ENV, later --include flags can change the install plan
-    /// but do not restore the caller's original environment.
-    pub fn lifecycle_production(&self) -> bool {
-        self.layers.iter().any(|(&source, layer)| {
-            let keys = ["omit", "include", "only", "also", "production", "dev"];
-            if !keys.iter().any(|key| layer.contains_key(*key)) {
-                return false;
+    /// npm flattens aliases in first-declaration order. A false value
+    /// does not reset a strategy selected by an earlier layer.
+    pub fn install_strategy_alias(&self, source: crate::Source) -> Option<&'static str> {
+        let enabled = |key| {
+            self.get_all_at(source, key)
+                .last()
+                .is_some_and(|v| v == "true")
+        };
+        match (enabled("legacy-bundling"), enabled("global-style")) {
+            (true, true) => {
+                let last = self
+                    .file_keys(source)
+                    .filter(|key| matches!(*key, "legacy-bundling" | "global-style"))
+                    .last();
+                Some(if last == Some("global-style") {
+                    "shallow"
+                } else {
+                    "nested"
+                })
             }
-            let values = |key: &str| {
+            (true, false) => Some("nested"),
+            (false, true) => Some("shallow"),
+            (false, false) => None,
+        }
+    }
+
+    fn omission_plan(&self) -> OmitLists<'_> {
+        let mut lists = OmitLists::default();
+        if self
+            .display_env
+            .get("NODE_ENV")
+            .is_some_and(|v| v == "production")
+        {
+            lists.apply(Some(true), None);
+        }
+        for (&source, layer) in &self.layers {
+            const KEYS: [&str; 7] = [
+                "omit",
+                "include",
+                "only",
+                "also",
+                "production",
+                "dev",
+                "optional",
+            ];
+            if !KEYS.iter().any(|key| layer.contains_key(*key)) {
+                continue;
+            }
+            // Each explicitly assigned list replaces only that list. The
+            // sibling list can contain entries derived from earlier flags.
+            if let Some(values) = layer.get("include") {
+                lists.include = split_entries(values.iter().map(String::as_str));
+            }
+            if let Some(values) = layer.get("omit") {
+                lists.omit = split_entries(values.iter().map(String::as_str));
+            }
+            let last = |key: &str| {
                 self.layers
                     .range(..=source)
                     .rev()
                     .find_map(|(_, values)| values.get(key))
-                    .map(Vec::as_slice)
-                    .unwrap_or_default()
+                    .and_then(|values| values.last())
+                    .map(String::as_str)
             };
-            let has_dev = |key| values(key).iter().any(|value| value == "dev");
-            let last = |key| values(key).last().map(String::as_str);
-            !has_dev("include")
-                && dev_omission(
-                    last("only"),
-                    last("also"),
-                    last("production").and_then(|v| v.parse().ok()),
-                    last("dev").and_then(|v| v.parse().ok()),
-                )
-                .unwrap_or_else(|| has_dev("omit"))
-        })
+            let flag = |key| last(key).and_then(|value| value.parse::<bool>().ok());
+            lists.apply(
+                dev_omission(last("only"), last("also"), flag("production"), flag("dev")),
+                flag("optional").map(|enabled| !enabled),
+            );
+        }
+        lists
     }
 
-    /// Query merged install flags without flattening unrelated registry settings.
+    /// Once a layer sets NODE_ENV, later --include flags can change the
+    /// install plan but do not restore the original environment.
+    pub fn lifecycle_production(&self) -> bool {
+        self.omission_plan().production
+    }
+
+    /// Read all install flags in one pass without flattening registry settings.
+    pub fn omitted_dependencies(&self) -> Vec<&str> {
+        self.omission_plan().omit
+    }
+
     pub fn dependency_omitted(&self, kind: &str) -> bool {
-        let contains = |key: &str| {
-            self.get_all(key)
-                .iter()
-                .flat_map(|s| s.split(','))
-                .any(|item| item.trim() == kind)
-        };
-        if contains("include") {
-            return false;
-        }
-        let flag = |key: &str| self.get(key).and_then(|s| s.parse::<bool>().ok());
-        let legacy = match kind {
-            "dev" => dev_omission(
-                self.get("only"),
-                self.get("also"),
-                flag("production"),
-                flag("dev"),
-            ),
-            "optional" => flag("optional").map(|enabled| !enabled),
-            _ => None,
-        };
-        legacy.unwrap_or_else(|| {
-            contains("omit")
-                || (kind == "dev"
-                    && self.get_all("omit").is_empty()
-                    && std::env::var("NODE_ENV").is_ok_and(|s| s == "production"))
-        })
+        self.omitted_dependencies().contains(&kind)
     }
 
     /// Compile the highest priority repeated flag or npmrc list into unique
@@ -266,7 +317,7 @@ impl crate::Config {
     pub fn flat_at(&self, now_millis: i64) -> Options {
         let mut flat = Options::new();
         let mut exact = false;
-        for mut layer in self.display_layers().into_values() {
+        for (source, mut layer) in self.display_layers() {
             // The save-prefix flattener reads save-exact from the same
             // object, including settings on its prototype chain.
             if let Some(value) = layer.get("save-exact") {
@@ -276,7 +327,12 @@ impl crate::Config {
             }
             let mut obj = layer.into_iter().collect();
             flatten_at(&mut obj, &mut flat, now_millis);
+            if let Some(strategy) = self.install_strategy_alias(source) {
+                flat.insert("installStrategy".into(), json!(strategy));
+            }
         }
+        // Individual layers above do not contain their prototype arrays.
+        flat.insert("omit".into(), json!(self.omitted_dependencies()));
         flat
     }
 }
@@ -599,6 +655,82 @@ mod tests {
         cfg.insert_layer(Source::Cli, omit).unwrap();
         assert!(!cfg.lifecycle_production());
         assert!(!cfg.dependency_omitted("dev"));
+    }
+
+    #[test]
+    fn derived_includes_survive_higher_legacy_flags_until_replaced() {
+        use crate::{Config, Layer, Source};
+        for (key, value, override_key) in [
+            ("production", "false", "only"),
+            ("production", "false", "production"),
+            ("also", "dev", "only"),
+            ("dev", "true", "production"),
+        ] {
+            for replace in [false, true] {
+                let mut cfg = Config::default();
+                let project = Layer::from([(key.into(), vec![value.into()])]);
+                let higher = if override_key == "only" {
+                    "prod"
+                } else {
+                    "true"
+                };
+                let mut cli = Layer::from([(override_key.into(), vec![higher.into()])]);
+                if key == "also" {
+                    cli.insert("also".into(), vec!["null".into()]);
+                } else if key == "dev" {
+                    cli.insert("dev".into(), vec!["false".into()]);
+                }
+                if replace {
+                    cli.insert("include".into(), vec!["optional".into()]);
+                }
+                cfg.insert_layer(Source::Project, project).unwrap();
+                cfg.insert_layer(Source::Cli, cli).unwrap();
+                assert_eq!(cfg.lifecycle_production(), replace, "{key} {override_key}");
+                assert_eq!(cfg.dependency_omitted("dev"), replace);
+                let expected = if replace { json!(["dev"]) } else { json!([]) };
+                assert_eq!(cfg.flat_at(0)["omit"], expected);
+            }
+        }
+    }
+
+    #[test]
+    fn inherited_optional_inclusion_is_replaced_only_by_a_new_include_list() {
+        use crate::{Config, Layer, Source};
+        for replace in [false, true] {
+            let mut cfg = Config::default();
+            let project = Layer::from([("optional".into(), vec!["true".into()])]);
+            let mut cli = Layer::from([("optional".into(), vec!["false".into()])]);
+            if replace {
+                cli.insert("include".into(), vec!["peer".into()]);
+            }
+            cfg.insert_layer(Source::Project, project).unwrap();
+            cfg.insert_layer(Source::Cli, cli).unwrap();
+            assert_eq!(cfg.dependency_omitted("optional"), replace);
+            assert!(!cfg.lifecycle_production());
+            let expected = if replace {
+                json!(["optional"])
+            } else {
+                json!([])
+            };
+            assert_eq!(cfg.flat_at(0)["omit"], expected);
+        }
+    }
+
+    #[test]
+    fn omit_order_and_original_array_exports_are_independent() {
+        use crate::{Config, Layer, Source};
+        let mut cfg = Config::default();
+        let project = Layer::from([("omit".into(), vec!["dev".into(), "optional".into()])]);
+        let cli = Layer::from([
+            ("omit".into(), vec!["peer".into(), "peer".into()]),
+            ("include".into(), vec!["optional".into()]),
+        ]);
+        cfg.insert_layer(Source::Project, project).unwrap();
+        cfg.insert_layer(Source::Cli, cli).unwrap();
+        assert!(cfg.lifecycle_production());
+        assert_eq!(cfg.omitted_dependencies(), ["peer"]);
+        assert_eq!(cfg.flat_at(0)["omit"], json!(["peer"]));
+        assert_eq!(cfg.get_all("omit"), ["peer", "peer"]);
     }
 
     #[test]

@@ -40,6 +40,22 @@ on the shared production graph took 9.32–9.65 ms for partial publication
 and 14.00–14.53 ms for restaging (range of three-run medians across
 both operations and filesystems). These timings cover the flat layout.
 
+The [Linux comparison for 167ed787](https://github.com/mkusaka/modpkg/actions/runs/52366481892)
+matched 2,880,906 entries over 261 installations of 87 projects, including
+261 public locks, 256 hidden locks and five paired hidden-lock absences.
+[Real builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52366482054)
+passed for that revision. Its command comparison failed on an obsolete
+ETAR expectation. A direct invalid-file comparison with npm 12.2.3 gave
+TAR_BAD_ARCHIVE and the same error message as mod. All three local cache
+file policy tests passed with the corrected assertion in bbf330ce.
+
+Local Linux checks of the lifecycle, global update and workspace changes
+passed 221 CLI integration tests with the npm oracle enabled, 341 CLI
+unit tests, 54 config tests and 33 partial publication tests. The 101
+global tests include current parents, missing branches, cycles, conflicts,
+sibling edits and executable ownership. These counts describe overlapping
+subsets of the workspace suite. They are not extra upstream mappings.
+
 The [dependency flag step on 4a08a519](https://github.com/mkusaka/modpkg/actions/runs/52365772646/job/161968925116)
 compared 1,200 graphs against npm 12.2.3. Each of the 400 pairs of
 converging paths used three layouts for the cycle's last package:
@@ -1500,6 +1516,31 @@ worker limit (1, 2, 4, 16 and 32). The 32-worker request is capped at
 - Archive corpus SHA-256 `3b712ebee816a188b988dcfb934bcc64cbeb5192518d46ef2c7bea2825397822`
 - [Reproduction commands](.github/workflows/release-bench.yml)
 
+### PERF-008 hoisted production leaves
+
+The incremental probe also removes the shared leaf from the project's
+direct dependencies. npm must place it at the top level for three direct
+production parents. The fast path checks each incoming edge, the stable
+parent, the leaf's registry identity, and the verified payload. A missing,
+omitted, nested or unreferenced leaf cannot qualify through this rule.
+
+A local Linux debug run used four packages with 4,096-byte assets and
+three trials of each operation. npm 12.2.3 and mod retained all eight
+production files in all trials. The forced restage replaced eight files
+(16,685 bytes) per operation. No warm trial contacted the registry.
+The probe compared snapshots and both lockfiles, then exercised payload
+corruption and failed integrity checks.
+
+| Operation | mod median | Forced restage median |
+| --- | ---: | ---: |
+| Omit one dev dependency | 59.04 ms | 83.68 ms |
+| Restore it | 100.09 ms | 61.32 ms |
+
+These measurements were taken alongside other builds. They show reduced
+file replacement and do not establish a latency improvement. Run
+`tools/bench-incremental.py` with `--count 4 --bytes 4096 --runs 3` and
+inspect the six `hoisted-` rows to repeat the comparison.
+
 ### PERF-008 macOS volume and incremental checks
 
 [The native macOS job on 26e82e22](https://github.com/mkusaka/modpkg/actions/runs/52352819127/job/161924598983)
@@ -2221,9 +2262,15 @@ checks dry-run output, a missing two-package branch, local edits and an
 older satisfying hoisted dependency. Missing hoisted production leaves
 can be restored together or alongside a missing direct branch. The
 comparison checks the order of multiple additions in JSON output.
-A missing hoisted dependency can also bring its own missing production
-leaf when neither package is shared. The two packages are staged together,
-and the report lists the leaf before its owner regardless of name order.
+Missing hoisted production branches use the same physical-depth and
+English path ordering as Arborist's dependency queue. Each new location
+is staged once, even if requests share a target or form a cycle. The
+comparison checks eight graph shapes, including fan-out, a diamond,
+two independent branches, an existing satisfier and a four-package
+chain. Five additional cases combine a missing direct package with
+retained siblings and their transitive requests. The direct parent
+is processed ahead of siblings, including shared branches. Tests check
+exact addition order, preserved edits and full prefixes.
 If a direct version is missing while a conflicting version is physically
 nested under a retained sibling, that sibling can move with its single
 terminal child, even when the registry offers a newer version in range.

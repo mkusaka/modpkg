@@ -138,10 +138,12 @@ pub fn exec_with_directory_cache(
     exec_local_with_notice(root, opts, packages, call, args, cache, None)
 }
 
-/// Presentation callbacks for the final script launch only. A missing
-/// shell renderer is opt-in because a configured executable may be private.
+/// Metadata and diagnostics for the final script launch. Bin lookup
+/// still uses the workspace package. The optional shell renderer should
+/// only be enabled for trusted, explicitly selected executable paths.
 #[derive(Default)]
-pub struct ExecDisplay<'a> {
+pub struct ExecContext<'a> {
+    pub project: Option<&'a Value>,
     pub notice: Option<&'a mut dyn FnMut(&str)>,
     pub missing_shell: Option<fn(&Path, &Path) -> String>,
 }
@@ -174,33 +176,34 @@ pub fn exec_local_with_notice(
     cache: Option<&Path>,
     notice: Option<&mut dyn FnMut(&str)>,
 ) -> Result<i32, String> {
-    exec_local_with_display(
+    exec_local_with_context(
         root,
         opts,
         packages,
         call,
         args,
         cache,
-        ExecDisplay {
+        ExecContext {
             notice,
             ..Default::default()
         },
     )
 }
 
-pub fn exec_local_with_display(
+pub fn exec_local_with_context(
     root: &Path,
     mut opts: RunOptions,
     packages: &[String],
     call: Option<&str>,
     args: &[String],
     cache: Option<&Path>,
-    display: ExecDisplay<'_>,
+    context: ExecContext<'_>,
 ) -> Result<i32, String> {
-    let ExecDisplay {
+    let ExecContext {
+        project,
         notice,
         missing_shell,
-    } = display;
+    } = context;
     let pkg = local::manifest(root).unwrap_or_default();
     run_script::defaults(&mut opts);
     let mut directories = vec![];
@@ -282,7 +285,7 @@ pub fn exec_local_with_display(
             );
         }
     });
-    launch(&opts, &pkg, missing_shell)
+    launch(&opts, project.unwrap_or(&pkg), missing_shell)
 }
 
 /// Resolve locally first. Once a local command is launched, never retry it
@@ -328,33 +331,34 @@ pub fn exec_installed_with_notice(
     (call, args): (Option<&str>, &[String]),
     notice: Option<&mut dyn FnMut(&str)>,
 ) -> Result<i32, String> {
-    exec_installed_with_display(
+    exec_installed_with_context(
         root,
         opts,
         prefix,
         names,
         implicit,
         (call, args),
-        ExecDisplay {
+        ExecContext {
             notice,
             ..Default::default()
         },
     )
 }
 
-pub fn exec_installed_with_display(
+pub fn exec_installed_with_context(
     root: &Path,
     mut opts: RunOptions,
     prefix: &Path,
     names: &[String],
     implicit: bool,
     (call, args): (Option<&str>, &[String]),
-    display: ExecDisplay<'_>,
+    context: ExecContext<'_>,
 ) -> Result<i32, String> {
-    let ExecDisplay {
+    let ExecContext {
+        project,
         notice,
         missing_shell,
-    } = display;
+    } = context;
     run_script::defaults(&mut opts);
     let modules = prefix.join("node_modules");
     opts.bin_paths.insert(0, modules.join(".bin"));
@@ -401,9 +405,7 @@ pub fn exec_installed_with_display(
                         if !script.starts_with(&base) || !script.is_file() {
                             return Err("EINVALIDCOMMAND: unexpected executable target".into());
                         }
-                        let project = PackageJson::load(root)
-                            .map(|p| p.content)
-                            .unwrap_or_default();
+                        let project = project_manifest(root, project);
                         if let Some(notice) = notice {
                             notice(&run_script::notice_line(&opts, &bin, tail)?);
                         }
@@ -425,10 +427,18 @@ pub fn exec_installed_with_display(
         }
         _ => return Err("EUSAGE: expected command or --call".into()),
     });
-    let pkg = PackageJson::load(root)
-        .map(|p| p.content)
-        .unwrap_or_default();
-    launch(&opts, &pkg, missing_shell)
+    launch(&opts, &project_manifest(root, project), missing_shell)
+}
+
+fn project_manifest<'a>(root: &Path, project: Option<&'a Value>) -> std::borrow::Cow<'a, Value> {
+    match project {
+        Some(pkg) => std::borrow::Cow::Borrowed(pkg),
+        None => std::borrow::Cow::Owned(
+            PackageJson::load(root)
+                .map(|p| p.content)
+                .unwrap_or_default(),
+        ),
+    }
 }
 
 #[cfg(test)]
