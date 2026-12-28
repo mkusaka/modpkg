@@ -343,6 +343,42 @@ def run_workspace_scripts(root, command, registry):
     return results
 
 
+def offline_argv(root, command, registry):
+    """Command-like operands must not consume or rewrite the child's arguments."""
+    member = root / "member"
+    member.mkdir(parents=True)
+    (root / "package.json").write_text(json.dumps({
+        "name": "argv-root", "workspaces": ["member"], "dependencies": {"run": "1.0.0"},
+    }))
+    (member / "package.json").write_text(json.dumps({
+        "name": "exec", "version": "1.0.0", "scripts": {"check": "argv-probe"},
+    }))
+    package = root / "node_modules/run"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text(json.dumps({
+        "name": "run", "version": "1.0.0", "bin": {"argv-probe": "probe.cjs"},
+    }))
+    probe = package / "probe.cjs"
+    probe.write_text("#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n")
+    probe.chmod(0o755)
+    shim = root / "node_modules/.bin/argv-probe"
+    shim.parent.mkdir()
+    shim.symlink_to("../run/probe.cjs")
+    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_registry=registry, npm_config_update_notifier="false")
+    child = ["--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
+    outputs = []
+    for args in (["--workspace", "exec", "run", "--silent", "check", "--"],
+                 ["--package", "run", "x", "--", "argv-probe"]):
+        result = subprocess.run(command + args + child, cwd=root, env=env,
+                                timeout=30, text=True, capture_output=True)
+        assert result.returncode == 0, result
+        actual = json.loads(result.stdout)
+        assert actual == child, (args, actual)
+        outputs.append(actual)
+    return outputs
+
+
 def pkg_edits(root, command, registry):
     """Exercise pkg with scoped members and preserve byte-for-byte manifest style."""
     root.mkdir()
@@ -879,6 +915,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for actual, wanted in zip(found, expected, strict=True):
         assert actual == wanted, (actual, wanted)
     print("Matched npm run missing scripts, workspace order and forwarded arguments")
+    expected = offline_argv(Path(d) / "npm-argv", oracle, registry)
+    found = offline_argv(Path(d) / "mod-argv", [binary], registry)
+    assert found == expected
+    print("Matched offline run and exec command operands and forwarded arguments")
     expected = pkg_edits(Path(d) / "npm-pkg", oracle, registry)
     found = pkg_edits(Path(d) / "mod-pkg", [binary], registry)
     for key, wanted in expected.items():

@@ -24,13 +24,14 @@ impl Tree {
         let edge = owner.edges_out.get(&entry.name).ok_or_else(conflict)?;
         let slot = child_location("", &edge.name);
         let dep = group.inventory.get(&slot).ok_or_else(conflict)?;
-        let direct = root
-            .edges_out
-            .values()
-            .any(|e| e.to.as_ref() == Some(&edge.from));
+        let direct = edge.peer()
+            && self
+                .peer_entry_sets(&edge.from)
+                .iter()
+                .any(|(request, _)| request.from.is_empty());
         if edge != entry
             || edge.to.as_deref() != Some(slot.as_str())
-            || !(edge.prod() && edge.from.is_empty() || edge.peer() && direct)
+            || !(edge.prod() && edge.from.is_empty() || direct)
             || !self.flat_registry_set()
             || !group.flat_registry_set()
             || !self.satisfied_by(edge, dep)

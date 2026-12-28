@@ -376,6 +376,10 @@ in both checkouts, so these runs do not verify Git hook installation.
 
 ## CLI backlog
 
+The seven auth callback tests cover one interactive retry, unchanged
+caller options, web challenge selection and the non-TTY guard. These use
+in-memory inputs. They do not prove end-to-end login or browser behavior.
+
 Verify each command against the pinned npm CLI with success and failure
 fixtures. Compare exit status, stdout, stderr, JSON, side effects, aliases,
 options and workspace behavior. Use isolated registries for writes.
@@ -707,14 +711,14 @@ Compare times within each platform. File counts vary across platforms.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,556 of 4,730, leaving 174 unmapped.
-292 dynamic sites have 3,176 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 34 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 79 test
-inputs across 16 active sites, including 34 in partial groups.
+literal count is 4,563 of 4,730, leaving 167 unmapped.
+292 dynamic sites have 3,179 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 31 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 76 test
+inputs across 16 active sites, including 31 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-43 have mapped cases. The 32 pending entries include source lines for the
+46 have mapped cases. The 29 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
 The lockfile matrix checks 29 snapshot names. External packages require

@@ -123,7 +123,7 @@ fn exercise(shell: Interpreter, program: &Path) {
     let system = PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32");
     let path = env::join_paths([bin, node, system]).unwrap();
     let version = env!("CARGO_PKG_VERSION");
-    let run = |args: &[&str], full: bool| {
+    let run = |args: &[&str], alternate: bool| {
         // Only fixed test literals enter the command. Resolve mod inside
         // the temp package and never interpolate the temporary directory.
         let mut command = Command::new(&program);
@@ -131,18 +131,20 @@ fn exercise(shell: Interpreter, program: &Path) {
             Interpreter::Cmd => {
                 let words = args.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>();
                 command.args(["/d", "/s", "/c"]);
-                command.raw_arg(format!("mod.cmd {}", words.join(" ")));
+                let entry = if alternate { "mod" } else { "mod.cmd" };
+                command.raw_arg(format!("{entry} {}", words.join(" ")));
             }
             Interpreter::PowerShell => {
                 let words = args.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>();
                 command.args(["-NoProfile", "-NonInteractive", "-Command"]);
+                let entry = if alternate { "mod" } else { "mod.ps1" };
                 command.arg(format!(
-                    "& 'mod.ps1' {}; exit $LASTEXITCODE",
+                    "& '{entry}' {}; exit $LASTEXITCODE",
                     words.join(" ")
                 ));
             }
             Interpreter::Bash => {
-                let entry = if full {
+                let entry = if alternate {
                     r#""$PWD/node_modules/.bin/mod""#
                 } else {
                     "mod"
@@ -211,10 +213,10 @@ fn exercise(shell: Interpreter, program: &Path) {
     assert_eq!(run(&["test", "--", csv], false), csv);
     assert_eq!(run(&["test", "--silent", "--", csv], false), csv);
     assert_eq!(run(&["exec", "--offline", "--", ".", csv], false), csv);
-    if matches!(shell, Interpreter::Bash) {
-        assert_eq!(run(&["help"], true), help);
-        assert_eq!(run(&["--version"], true), version);
-    }
+    // Bash also supports absolute paths. On Windows shells, verify that
+    // entering the extensionless command finds the same installed launcher.
+    assert_eq!(run(&["help"], true), help);
+    assert_eq!(run(&["--version"], true), version);
 }
 
 #[test]

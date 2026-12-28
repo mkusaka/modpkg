@@ -1,6 +1,8 @@
 //! Shared CLI rendering and diagnostic utilities.
 #[path = "utils/audit_error.rs"]
 pub mod audit_error;
+#[path = "utils/auth.rs"]
+pub mod auth;
 #[path = "base_cmd/command.rs"]
 pub mod base_cmd;
 #[path = "utils/cli_only_flag.rs"]

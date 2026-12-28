@@ -278,12 +278,9 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "existing peer set cannot be pushed deeper, neither can new set, replacement satisfies",
-      "peer all the way down, conflict but not ours",
       "prod dep directly on conflicted peer, newer",
       "prod dep directly on conflicted peer, newer, force",
       "prod dep directly on conflicted peer, newer, legacyPeerDeps",
-      "prod dep directly on conflicted peer, force, end of first step",
       "prod dep directly on conflicted peer, older",
       "prod dep directly on conflicted peer, older, force",
       "prod dep directly on conflicted peer, older, legacyPeerDeps",
@@ -313,12 +310,6 @@
     ],
     "sources": [
       [
-        1180
-      ],
-      [
-        1228
-      ],
-      [
         1289
       ],
       [
@@ -328,9 +319,6 @@
       [
         1289,
         107
-      ],
-      [
-        1314
       ],
       [
         1342

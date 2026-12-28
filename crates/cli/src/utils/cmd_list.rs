@@ -226,6 +226,19 @@ fn expand_prefix(arg: &mut String) {
     }
 }
 
+fn init_operand(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--scope"
+            | "--init-version"
+            | "--init-author-name"
+            | "--init-author-email"
+            | "--init-author-url"
+            | "--init-license"
+            | "--init-type"
+    )
+}
+
 fn install_operand(arg: &str) -> bool {
     matches!(
         arg,
@@ -235,6 +248,7 @@ fn install_operand(arg: &str) -> bool {
 
 fn takes_value(arg: &str) -> bool {
     exec_takes_value(arg)
+        || init_operand(arg)
         || install_operand(arg)
         || matches!(
             arg,
@@ -250,7 +264,6 @@ fn takes_value(arg: &str) -> bool {
                 | "--include"
                 | "--save-prefix"
                 | "--lockfile-version"
-                | "--scope"
                 | "--viewer"
         )
 }
@@ -491,6 +504,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     i += 1;
                 }
             }
+            // Values can themselves be commands (e.g. --package run x).
+            // Consume the pair before looking up aliases or exec's child boundary.
+            "--package" | "--call" | "-c" => i += 2,
+            s if init_operand(s) => i += 2,
             s if install_operand(s) => {
                 leading_install.get_or_insert(i);
                 i += 2;
@@ -940,11 +957,36 @@ fn leading_install_options_bind_before_alias_resolution() {
             ("--install-strategy", "--install-strategy", "nested"),
             ("--enjoy-by", "--before", "2025-01-01"),
             ("--min-release-age", "--min-release-age", "30"),
-            ("--min-release-age-exclude", "--min-release-age-exclude", "run"),
+            (
+                "--min-release-age-exclude",
+                "--min-release-age-exclude",
+                "run",
+            ),
         ] {
             let mut args = Vec::from([flag, value, alias, "--offline"].map(String::from));
             normalize(&mut args).unwrap();
             assert_eq!(args, [command, normalized, value, "--offline"]);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn leading_command_names_are_values_and_child_argv_is_opaque() {
+    for (flag, operand, alias, command) in [
+        ("--workspace", "exec", "rum", "run"),
+        ("--script-shell", "run", "run-script", "run"),
+        ("--package", "run", "x", "exec"),
+        ("--call", "init", "x", "exec"),
+        ("-c", "run", "exec", "exec"),
+        ("--scope", "exec", "create", "init"),
+        ("--init-author-name", "run", "innit", "init"),
+    ] {
+        let child = ["--", "run", "--ws", "-C", "--usage", "--"];
+        let mut args = Vec::from([flag, operand, alias].map(String::from));
+        args.extend(child.map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args[..3], [command, flag, operand]);
+        assert_eq!(args[3..], child);
     }
 }

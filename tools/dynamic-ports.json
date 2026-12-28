@@ -309,6 +309,27 @@
           1036
         ],
         "rust": "tests/place_blocked_group.rs::existing_and_incoming_peers_are_fixed_at_root"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, force, end of first step",
+        "inputs": [
+          1314
+        ],
+        "rust": "tests/place_peer_walk.rs::peer_cycle_stops_at_project_constraint"
+      },
+      {
+        "name": "peer all the way down, conflict but not ours",
+        "inputs": [
+          1228
+        ],
+        "rust": "tests/place_peer_walk.rs::peer_conflict_outside_project_ownership"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, neither can new set, replacement satisfies",
+        "inputs": [
+          1180
+        ],
+        "rust": "tests/place_peer_walk.rs::replacement_preserves_satisfying_provider"
       }
     ],
     "expectedCases": 75

@@ -8,5 +8,12 @@
   ["cli", "test/lib/commands/stage/index.js", 136, "throws ENEEDAUTH with no credentials", "tests/publish.rs::stage_publish_requires_login"],
   ["cli", "test/lib/commands/login.js", 132, "proxy registry whose doneUrl points at the canonical registry", "src/commands/login.rs::proxy_registry_keeps_canonical_poll_on_proxy"],
   ["cli", "test/lib/commands/trust/revoke.js", 154, "revoke with special characters in id", "tests/trust.rs::revoke_with_special_characters_in_id"],
-  ["arborist", "test/audit-report.js", 249, "audit returns an error", "tests/audit_report.rs::audit_returns_an_error"]
+  ["arborist", "test/audit-report.js", 249, "audit returns an error", "tests/audit_report.rs::audit_returns_an_error"],
+  ["cli", "test/lib/utils/auth.js", 24, "returns function results on success", "tests/auth_callbacks.rs::returns_function_results_on_success"],
+  ["cli", "test/lib/utils/auth.js", 29, "returns function results on otp success", "tests/auth_callbacks.rs::returns_function_results_on_otp_success"],
+  ["cli", "test/lib/utils/auth.js", 47, "prompts for otp for EOTP", "tests/auth_callbacks.rs::prompts_for_otp_for_eotp"],
+  ["cli", "test/lib/utils/auth.js", 69, "returns function results on webauth success", "tests/auth_callbacks.rs::returns_function_results_on_webauth_success"],
+  ["cli", "test/lib/utils/auth.js", 94, "prompts for otp for 401", "tests/auth_callbacks.rs::prompts_for_otp_for_401"],
+  ["cli", "test/lib/utils/auth.js", 119, "does not prompt for non-otp errors", "tests/auth_callbacks.rs::does_not_prompt_for_non_otp_errors"],
+  ["cli", "test/lib/utils/auth.js", 132, "does not prompt if stdin or stdout is not a tty", "tests/auth_callbacks.rs::does_not_prompt_if_stdin_or_stdout_is_not_a_tty"]
 ]
