@@ -970,20 +970,21 @@ fs.appendFileSync('events', event + ' ' + fs.existsSync('package-lock.json') + '
 
 #[test]
 fn preinstall_can_generate_a_direct_dependency_before_resolution() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    fs::write(
-        root.join("package.json"),
-        serde_json::json!({
-            "name":"project","version":"1.0.0","dependencies":{"demo":"file:vendor"},
-            "scripts":{"preinstall":"node probe.cjs","install":"node probe.cjs"}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    fs::write(
-        root.join("probe.cjs"),
-        r#"const fs = require('fs')
+    for dry in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            serde_json::json!({
+                "name":"project","version":"1.0.0","dependencies":{"demo":"file:vendor"},
+                "scripts":{"preinstall":"node probe.cjs","install":"node probe.cjs"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("probe.cjs"),
+            r#"const fs = require('fs')
 const event = process.env.npm_lifecycle_event
 if (event === 'preinstall') {
   fs.mkdirSync('vendor')
@@ -992,32 +993,44 @@ if (event === 'preinstall') {
 const lock = fs.existsSync('package-lock.json')
 const installed = fs.existsSync('node_modules/demo/package.json')
 fs.appendFileSync('events', [event, lock, installed].join(' ') + '\n')"#,
-    )
-    .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(root)
-        .env("HOME", root)
-        .env("USERPROFILE", root)
-        .env("PREFIX", root.join("prefix"))
-        .env("npm_config_prefix", root.join("prefix"))
-        .args([
-            "install",
-            "--offline",
-            "--silent",
-            "--no-audit",
-            "--no-fund",
-        ])
-        .output()
+        )
         .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        fs::read_to_string(root.join("events")).unwrap(),
-        "preinstall false false\ninstall true true\n"
-    );
-    let lock: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
-    assert_eq!(lock["packages"]["node_modules/demo"]["link"], true);
-    assert_eq!(lock["packages"]["vendor"]["version"], "1.0.0");
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args([
+                "install",
+                "--offline",
+                "--silent",
+                "--no-audit",
+                "--no-fund",
+            ])
+            .arg(format!("--dry-run={dry}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if dry {
+            assert_eq!(
+                fs::read_to_string(root.join("events")).unwrap(),
+                "preinstall false false\ninstall false false\n"
+            );
+            assert!(root.join("vendor/package.json").is_file());
+            assert!(!root.join("node_modules").exists());
+            assert!(!root.join("package-lock.json").exists());
+            continue;
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("events")).unwrap(),
+            "preinstall false false\ninstall true true\n"
+        );
+        let lock: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+        assert_eq!(lock["packages"]["node_modules/demo"]["link"], true);
+        assert_eq!(lock["packages"]["vendor"]["version"], "1.0.0");
+    }
 }
 
 #[test]
@@ -1215,4 +1228,90 @@ fn ci_propagates_owner_termination_after_cleaning_without_printing_json() {
         fs::read_to_string(root.join("package-lock.json")).unwrap(),
         lock
     );
+}
+
+#[test]
+fn owner_install_failure_replaces_the_success_report_in_all_install_modes() {
+    for flags in [&[][..], &["--dry-run"], &["--package-lock-only"]] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","version":"1.0.0","scripts":{"postinstall":"exit 7"}}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args(["install", "--json", "--offline", "--no-audit", "--no-fund"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(7), "{flags:?} {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], 7);
+        assert_eq!(report["error"]["summary"], "command failed");
+        assert!(report.get("added").is_none());
+        assert_eq!(
+            root.join("package-lock.json").exists(),
+            !flags.contains(&"--dry-run")
+        );
+    }
+}
+
+#[test]
+fn owner_bootstrap_can_declare_a_dependency_but_cannot_bypass_source_policy() {
+    for allowed in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","version":"1.0.0","scripts":{"preinstall":"node declare.cjs"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("declare.cjs"),
+            r#"const fs = require('fs')
+const pkg = JSON.parse(fs.readFileSync('package.json'))
+fs.mkdirSync('vendor')
+fs.writeFileSync('vendor/package.json', JSON.stringify({name: 'demo', version: '1.0.0'}))
+pkg.dependencies = {demo: 'file:vendor'}
+fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
+        )
+        .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args(["install", "--offline", "--no-audit", "--no-fund"]);
+        if !allowed {
+            cmd.arg("--allow-directory=none");
+        }
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.success(), allowed, "{out:?}");
+        assert!(root.join("vendor/package.json").is_file());
+        if allowed {
+            for file in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let lock: serde_json::Value =
+                    serde_json::from_slice(&fs::read(root.join(file)).unwrap()).unwrap();
+                assert_eq!(lock["packages"]["node_modules/demo"]["link"], true);
+            }
+            assert_eq!(
+                fs::canonicalize(root.join("node_modules/demo")).unwrap(),
+                fs::canonicalize(root.join("vendor")).unwrap()
+            );
+        } else {
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("EALLOWDIRECTORY"),
+                "{out:?}"
+            );
+            assert!(!root.join("package-lock.json").exists());
+            assert!(!root.join("node_modules/demo").exists());
+        }
+    }
 }

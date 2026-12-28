@@ -25,6 +25,11 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+On 26e82e22, stable Linux Nextest passed 4,993 tests without skips,
+including the linked owner rebuild under explicit script permission.
+Clippy passed with warnings denied. The native install tests verify the
+owner command and status on failure, including signal termination on Unix.
+
 The [install lifecycle comparison](tools/install-test-parity.py) runs the pinned
 CLI and the native binary offline in different directories. It checks the
 outer command in composite hooks, dry runs with and without scripts,
@@ -41,8 +46,22 @@ debug rotations with 24 retained packages, both locks and all installed
 entries matched npm 12.2.3. Omit and restore each preserved all 48
 retained files. Block outputs fell from 3,280 to 16 on omit and 3,416
 to 152 on restore versus forced restaging. A staged mode mismatch
-triggers the restaging control. Release and other filesystem results
-must be checked separately.
+triggers the restaging control.
+
+The [26e82e22 Linux release job](https://github.com/mkusaka/modpkg/actions/runs/52352819227/job/161924597953)
+verified the shared edit benchmark on both filesystems. Each median
+covers three offline runs. All 48 retained files survived each native
+incremental run unchanged. The control restages those files.
+
+| Filesystem | Edit | npm ms | mod restage ms | mod incremental ms | Block outputs, restage to incremental |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ext4 | Omit | 258.51 | 12.44 | 8.37 | 3,280 to 16 |
+| ext4 | Restore | 269.46 | 12.48 | 8.70 | 3,416 to 152 |
+| XFS | Omit | 259.84 | 12.74 | 8.32 | 3,280 to 16 |
+| XFS | Restore | 272.21 | 13.10 | 8.50 | 3,416 to 152 |
+
+These measurements describe a flat, script-free installation with
+retained production edges. They do not predict cold installation time.
 
 On d969c37f, local Nextest passed 4,961 cases without skips and rustdoc
 passed 13 tests. On that revision, [all 87 Linux projects](https://github.com/mkusaka/modpkg/actions/runs/52350363828)
@@ -51,7 +70,14 @@ matched. Both tools produced 256 identical hidden locks and omitted
 the other five. [Real project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52350357687)
 and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52350357780)
 passed. [Command comparisons](https://github.com/mkusaka/modpkg/actions/runs/52350357949)
-also passed. The Linux and macOS Rust test jobs were cancelled.
+also passed. The [macOS and Windows comparisons](https://github.com/mkusaka/modpkg/actions/runs/52350357836)
+added 18 installations and 165,546 entries. Public locks matched in
+all 18 and both clients omitted the same four hidden locks. The remaining
+14 hidden locks matched byte for byte. The Linux and macOS Rust test jobs
+were cancelled. The [Windows suite](https://github.com/mkusaka/modpkg/actions/runs/52350357721/job/161916155617)
+passed 4,701 of 4,702 tests. Its only failure was a nonblocking fixture
+socket in pack_remote. Revision 11c1e404 restores blocking reads after
+accept. The installation totals above are for d969c37f only.
 
 The [direct URL](tools/workspace-remote.py) and [local Git](tools/workspace-git.py)
 checks compare member and root manifests, both locks and complete trees
@@ -1343,13 +1369,13 @@ to locate the controls and platform limits.
 | PERF-012 | PERF-P1 | String interning | Allocation counts and memory savings | [Measured](tools/optimization-bench.md#ordered-inventory-groups-perf-011-and-perf-012). Allocation savings apply to repeated names. Keep the distinct-name control. |
 | PERF-013 | PERF-P1 | JSON parsing | Parse cost, ordering and round trips | [Measured](tools/optimization-bench.md#lock-parsing-and-validated-reuse-perf-013-and-perf-015). Keep byte-order checks for both lock versions and the hidden projection. |
 | PERF-014 | PERF-P1 | Streaming integrity verification | Large archives, truncation and corruption | [Measured](tools/optimization-bench.md#declared-archive-length-perf-011-and-perf-014). Combine declared-size, short-read and corruption tests with the large snapshot probe. |
-| PERF-015 | PERF-P1 | Lockfile cache | Invalidation, stale inputs and warm startup | [Restricted](tools/optimization-bench.md#lock-parsing-and-validated-reuse-perf-013-and-perf-015). Matching and stale references are tested within one invocation. No parsed state crosses processes. |
+| PERF-015 | PERF-P1 | Lockfile cache | Invalidation, stale inputs and warm startup | [Restricted](tools/optimization-bench.md#lock-parsing-and-validated-reuse-perf-013-and-perf-015). Matching and stale public references are tested within one invocation. [Installed cache validation](tools/optimization-bench.md#installed-lock-cache-validation) reuses npm's hidden lock across runs. No parsed state crosses processes. |
 | PERF-016 | PERF-P1 | Startup latency | Repeated no-op and command startup | [Measured](tools/optimization-bench.md#installed-launcher-overhead). Report the installed launcher separately from direct native startup. |
 | PERF-017 | PERF-P2 | Allocator comparison | Throughput and peak RSS | [Decision measured](tools/optimization-bench.md#perf-017-allocator). Keep the system allocator given higher jemalloc RSS and mixed elapsed times. |
 | PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets | [Decision measured](tools/optimization-bench.md#perf-018-profile-guided-optimization). Keep PGO opt-in. The two release evaluations held out the same checkout project. |
 | PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size | [Decision measured](tools/optimization-bench.md#perf-019-bolt). Keep BOLT opt-in given binary growth and higher checkout RSS. |
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency | [Decision measured](tools/optimization-bench.md#native-loopback-transport-comparison). Keep HTTP/3 experimental given the release results and UDP failure cost. |
-| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. The verified-copy optimization is Linux-specific. |
+| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. Native macOS and Windows probe results are pending. |
 
 ### Linux release checks for PERF-006 and PERF-010
 

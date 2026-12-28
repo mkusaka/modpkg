@@ -13,7 +13,9 @@ pub use make_spawn_args::make_spawn_args;
 #[cfg(windows)]
 pub use make_spawn_args::node_bin;
 pub use package_envs::package_envs;
-pub use run_script_pkg::{run_foreground_pkg, run_script_pkg, script_banner, script_command};
+pub use run_script_pkg::{
+    package_script, run_foreground_pkg, run_script_pkg, script_banner, script_command,
+};
 
 use std::{
     collections::BTreeMap,

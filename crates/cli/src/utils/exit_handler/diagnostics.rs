@@ -96,11 +96,13 @@ impl Diagnostics {
                         .ok_or("EUSAGE: invalid logs-max")?;
                     self.retention = Some(limit);
                     // Apply retention while keeping the CLI value visible
-                    // to the config reader that reports its source.
-                    if args.first().is_some_and(|cmd| cmd == "get")
-                        || (args.first().is_some_and(|cmd| cmd == "config")
-                            && (args.get(1).is_some_and(|arg| arg == "get")
-                                || args.get(i).is_some_and(|arg| arg == "get")))
+                    // to config get and the lifecycle environment.
+                    if matches!(
+                        args.first().map(String::as_str),
+                        Some("get" | "run" | "test" | "start" | "stop" | "restart")
+                    ) || (args.first().is_some_and(|cmd| cmd == "config")
+                        && (args.get(1).is_some_and(|arg| arg == "get")
+                            || args.get(i).is_some_and(|arg| arg == "get")))
                     {
                         continue;
                     }

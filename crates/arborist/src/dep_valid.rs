@@ -359,7 +359,7 @@ impl Tree {
                     && base.join(real) == Path::new(spec);
             }
             if self.root().is_some_and(|root| {
-                root.directories.as_ref().is_some_and(|dirs| {
+                root.directories().is_some_and(|dirs| {
                     dirs.matches(edge, source, target)
                         || dirs.workspace_sibling(root, edge).is_some_and(|key| {
                             target.target.as_deref() == Some(key)

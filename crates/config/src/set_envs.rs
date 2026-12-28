@@ -60,6 +60,7 @@ fn exportable(key: &str) -> bool {
             | "legacy-peer-deps"
             | "location"
             | "loglevel"
+            | "logs-max"
             | "long"
             | "maxsockets"
             | "node-options"
@@ -73,6 +74,7 @@ fn exportable(key: &str) -> bool {
             | "prefer-offline"
             | "prefer-online"
             | "progress"
+            | "rebuild-bundle"
             | "save"
             | "save-bundle"
             | "save-dev"
@@ -85,7 +87,9 @@ fn exportable(key: &str) -> bool {
             | "strict-peer-deps"
             | "tag"
             | "unicode"
+            | "update-notifier"
             | "userconfig"
+            | "workspaces-update"
             | "yes"
     )
 }

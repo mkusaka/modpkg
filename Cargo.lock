@@ -1314,6 +1314,7 @@ dependencies = [
  "qrcode",
  "regex-automata",
  "rustix",
+ "ryu-js",
  "serde_json",
  "sigstore-verify",
  "similar",

@@ -11,6 +11,16 @@ pub mod virtual_parent;
 use crate::{Edge, EdgeType, Error};
 use indexmap::IndexMap;
 use serde_json::Value;
+use std::sync::Arc;
+
+// Most nodes have neither an explicit directory grant nor an incoming
+// workspace URL. Keep both independent capabilities out of the common
+// node layout. Neither is populated from serialized package metadata.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Sources {
+    directories: Option<Arc<crate::arborist::local::Directories>>,
+    workspace: Option<Arc<String>>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
@@ -23,18 +33,13 @@ pub struct Node {
     pub edges_out: IndexMap<String, Edge>,
     /// Registry identities derived from incoming requests before extraction.
     pub registry_names: Vec<String>,
-    // Set by reify from a validated incoming edge, never from lock metadata.
-    // Keep one pointer per node. Only explicit workspace sources need
-    // storage and their store proxies can share the immutable request.
-    pub(crate) workspace_source: Option<std::sync::Arc<String>>,
+    sources: Option<Box<Sources>>,
     /// Only pins loaded from disk need comparison with the recorded ref.
     pub(crate) locked_git: bool,
     /// A named update selected this provider for an optional peer.
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
     workspace_map_set: bool,
-    /// Ephemeral root authority. Never deserialized from package or lock data.
-    pub(crate) directories: Option<std::sync::Arc<crate::arborist::local::Directories>>,
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
@@ -54,6 +59,45 @@ pub(crate) fn optional_peer(meta: &Value) -> bool {
 }
 
 impl Node {
+    pub(crate) fn directories(&self) -> Option<&Arc<crate::arborist::local::Directories>> {
+        self.sources.as_ref()?.directories.as_ref()
+    }
+
+    pub(crate) fn set_directories(
+        &mut self,
+        grant: Option<Arc<crate::arborist::local::Directories>>,
+    ) {
+        if grant.is_none() && self.workspace_source().is_none() {
+            self.sources = None;
+        } else {
+            self.sources
+                .get_or_insert_with(Default::default)
+                .directories = grant;
+        }
+    }
+
+    pub fn workspace_source(&self) -> Option<&str> {
+        self.sources
+            .as_ref()?
+            .workspace
+            .as_deref()
+            .map(String::as_str)
+    }
+
+    pub(crate) fn set_workspace_source(&mut self, request: Option<Arc<String>>) {
+        if request.is_none() && self.directories().is_none() {
+            self.sources = None;
+        } else {
+            self.sources.get_or_insert_with(Default::default).workspace = request;
+        }
+    }
+
+    // A store proxy receives only the validated request. It must not
+    // inherit the caller's permissions for local directory arguments.
+    pub(crate) fn copy_workspace_source_to(&self, store: &mut Node) {
+        store.set_workspace_source(self.sources.as_ref().and_then(|s| s.workspace.clone()));
+    }
+
     pub fn new(location: &str, package: Value) -> Result<Self, Error> {
         Self::with_target(location, package, None)
     }
@@ -87,12 +131,11 @@ impl Node {
             target,
             edges_out: IndexMap::new(),
             registry_names: Vec::new(),
-            workspace_source: None,
+            sources: None,
             locked_git: false,
             requested_optional_peer: false,
             failed_optional: false,
             workspace_map_set: false,
-            directories: None,
             override_context: None,
             unnamed_local: false,
             edges_in: Vec::new(),

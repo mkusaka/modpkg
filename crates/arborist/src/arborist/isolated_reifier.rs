@@ -434,8 +434,7 @@ impl Tree {
                 // External file: dependencies are link targets only. Never
                 // put them in the publication set or build a subtree there.
                 if root
-                    .directories
-                    .as_ref()
+                    .directories()
                     .and_then(|dirs| dirs.sibling(loc))
                     .is_none()
                     || !node.is_top()

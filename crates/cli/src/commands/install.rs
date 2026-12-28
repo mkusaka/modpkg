@@ -342,9 +342,8 @@ const DEPENDENCY_SECTIONS: [&str; 4] = [
     "optionalDependencies",
 ];
 
-// A bare install already loaded the root for engine and workspace checks.
-// No lifecycle hooks run between those checks and target selection. Never
-// carry this snapshot into a later reify or reuse it for member manifests.
+// A bare install already loaded the root after any preinstall bootstrap.
+// Never carry this snapshot into a later reify or reuse it for members.
 fn edit_target(
     dir: &Path,
     location: &str,
@@ -523,12 +522,6 @@ pub(super) fn install_with_config(
         modpkg_package_json::PackageJson::load(&project)?.content
     };
     super::run_script::engines::check(&project_manifest, &cfg, true, false)?;
-    let members = if project_manifest.get("workspaces").is_some() {
-        modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
-            .map_err(|e| e.to_string())?
-    } else {
-        Default::default()
-    };
     if let Some(configured) = selection.configured_targets(args, &cfg)? {
         let owner = configured
             .workspace_prefix
@@ -539,6 +532,40 @@ pub(super) fn install_with_config(
         }
         selection = configured;
     }
+    // install.js runs preinstall before loading the ideal tree, so the
+    // owner can generate local dependencies. The remaining hooks run only
+    // after successful reification and publication of any lockfile.
+    let owner_hooks = if run_root && !fresh && cfg.get("ignore-scripts") != Some("true") {
+        let scripts = super::ci::script_arborist(&cfg, script_command)?;
+        let options = super::ci::options(&cfg, true);
+        if project_manifest["scripts"]["preinstall"]
+            .as_str()
+            .is_some_and(|command| !command.is_empty())
+        {
+            scripts
+                .run_root_preinstall(options)
+                .map_err(|e| e.to_string())?;
+            // A bootstrap can create the dependency and declare it. Only
+            // reuse the earlier manifest if no owner preinstall ran.
+            let refreshed = modpkg_package_json::PackageJson::load(&project)?.content;
+            if refreshed.get("devEngines") != project_manifest.get("devEngines")
+                || (refreshed.get("devEngines").is_none()
+                    && refreshed.get("engines") != project_manifest.get("engines"))
+            {
+                super::run_script::engines::check(&refreshed, &cfg, true, false)?;
+            }
+            project_manifest = refreshed;
+        }
+        Some((scripts, options))
+    } else {
+        None
+    };
+    let members = if project_manifest.get("workspaces").is_some() {
+        modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
+            .map_err(|e| e.to_string())?
+    } else {
+        Default::default()
+    };
     let scope = (!members.is_empty())
         .then(|| selection.configured_scope(args, &cfg))
         .transpose()?;
@@ -576,28 +603,14 @@ pub(super) fn install_with_config(
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         arb = arb.with_legacy_warnings(lock_version, super::ci::warn_legacy_lock);
     }
-    // install.js runs preinstall before loading the ideal tree, so the
-    // owner can generate local dependencies. The remaining hooks run only
-    // after successful reification and publication of any lockfile.
-    let owner_hooks = if run_root
-        && !fresh
-        && cfg.get("dry-run") != Some("true")
-        && cfg.get("ignore-scripts") != Some("true")
-    {
-        let scripts = super::ci::script_arborist(&cfg, script_command)?;
-        let options = super::ci::options(&cfg, true);
-        scripts
-            .run_root_preinstall(options)
-            .map_err(|e| e.to_string())?;
-        Some((scripts, options))
-    } else {
-        None
-    };
-    let finish_owner_hooks = || -> Result<(), String> {
+    let finish_owner_hooks = |report: String| -> Result<(), String> {
         if let Some((scripts, options)) = owner_hooks {
             scripts
                 .run_root_postinstall(options)
                 .map_err(|e| e.to_string())?;
+        }
+        if !report.is_empty() {
+            print!("{report}");
         }
         Ok(())
     };
@@ -663,14 +676,13 @@ pub(super) fn install_with_config(
         }
         None => (None, None),
     };
+    let mut report = String::new();
     let reify = |cfg: &modpkg_config::Config, ideal| {
         use super::ci::RootScripts;
-        let hooks = if !run_root {
-            RootScripts::Disabled
-        } else if cfg.get("dry-run") == Some("true") {
-            RootScripts::Reify
+        let hooks = if run_root {
+            RootScripts::Install(&mut report)
         } else {
-            RootScripts::Install
+            RootScripts::Disabled
         };
         super::ci::reify_selected(
             cfg,
@@ -1110,7 +1122,9 @@ pub(super) fn install_with_config(
         }
     }
     if cfg.get("dry-run") == Some("true") {
-        return reify(&cfg, Some(ideal)).map(|_| cfg);
+        reify(&cfg, Some(ideal))?;
+        finish_owner_hooks(report)?;
+        return Ok(cfg);
     }
     if lock_only {
         // Lock-only edits do not otherwise enter reify. Apply npm's engine,
@@ -1127,7 +1141,7 @@ pub(super) fn install_with_config(
         if !lock_only {
             reify(&cfg, Some(ideal))?;
         }
-        finish_owner_hooks()?;
+        finish_owner_hooks(report)?;
         return Ok(cfg);
     }
     if save_update {
@@ -1271,8 +1285,8 @@ pub(super) fn install_with_config(
             yarn_edit = None;
         }
     } else if cfg.get("json") == Some("true") && cfg.get("loglevel") != Some("silent") {
-        println!(
-            "{}",
+        report = format!(
+            "{}\n",
             serde_json::json!({"add":[],"added":0,"audited":0,"change":[],"changed":0,"funding":0,"remove":[],"removed":0})
         );
     }
@@ -1293,7 +1307,7 @@ pub(super) fn install_with_config(
             file.persist(&yarn_path).map_err(|e| e.to_string())?;
         }
     }
-    finish_owner_hooks()?;
+    finish_owner_hooks(report)?;
     Ok(cfg)
 }
 

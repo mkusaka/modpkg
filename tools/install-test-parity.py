@@ -327,6 +327,36 @@ def exercise(root, command):
         assert (signalled / "package-lock.json").read_bytes() == lock
         results.append(out.returncode)
 
+    for index, flags in enumerate(([], ["--dry-run"], ["--package-lock-only"])):
+        case = root / f"failed-report-{index}"
+        case.mkdir()
+        (case / "package.json").write_text(json.dumps(dict(manifest, scripts={"postinstall": "exit 7"})))
+        out = subprocess.run(
+            [*command, "install", "--json", "--offline", "--no-fund", "--no-audit",
+             "--loglevel=error", "--logs-max=0", *flags],
+            cwd=case, env=env, capture_output=True, timeout=20)
+        assert out.returncode == 7 and b"command failed" in out.stderr, out
+        report = json.loads(out.stdout)
+        assert report["error"]["code"] == 7 and "added" not in report, report
+        assert (case / "package-lock.json").exists() == ("--dry-run" not in flags)
+        results.append(out.stdout)
+
+    declared = root / "declared"
+    declared.mkdir()
+    (declared / "package.json").write_text(json.dumps(dict(manifest, scripts={"preinstall": "node declare.cjs"})))
+    (declared / "declare.cjs").write_text("""
+        const fs = require("fs")
+        const pkg = JSON.parse(fs.readFileSync("package.json"))
+        fs.mkdirSync("vendor")
+        fs.writeFileSync("vendor/package.json", JSON.stringify({name: "demo", version: "1.0.0"}))
+        pkg.dependencies = {demo: "file:vendor"}
+        fs.writeFileSync("package.json", JSON.stringify(pkg))
+    """)
+    invoke(declared, "install")
+    assert (declared / "node_modules/demo").samefile(declared / "vendor")
+    results.append(tuple((declared / path).read_bytes() for path in
+                         ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
     literal = root / "literal"
     local = literal / "local"
     local.mkdir(parents=True)

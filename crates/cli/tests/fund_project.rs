@@ -86,3 +86,20 @@ fn fund_uses_first_operand_and_parses_the_numeric_source_index() {
     compare(&["demo", "ignored", "--which=1.9"], "demo/first");
     compare(&["demo", "--which=0x2"], "demo/second");
 }
+
+#[test]
+fn fund_source_index_uses_javascript_number_string_thresholds() {
+    compare(&["demo", "--which=1e21"], "demo/first");
+    compare(&["demo", "--which=2e-7"], "demo/second");
+    let args = ["demo", "--which=1e20"];
+    let actual = invoke(Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+    assert!(
+        actual.starts_with("--which=100000000000000000000 is not a valid index\n"),
+        "{actual}"
+    );
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(fs::canonicalize(oracle).unwrap());
+        assert_eq!(actual, invoke(npm, &args));
+    }
+}

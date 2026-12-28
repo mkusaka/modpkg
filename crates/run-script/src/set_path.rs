@@ -1,7 +1,16 @@
 use super::RunOptions;
 use std::{env, ffi::OsString, io, path::Path};
 
-pub fn set_path(opts: &RunOptions, cwd: &Path, shim: Option<&Path>) -> io::Result<OsString> {
+#[cfg(test)]
+fn set_path(opts: &RunOptions, cwd: &Path, shim: Option<&Path>) -> io::Result<OsString> {
+    spawn_path(opts, cwd, shim).map(|(path, _)| path)
+}
+
+pub(super) fn spawn_path(
+    opts: &RunOptions,
+    cwd: &Path,
+    shim: Option<&Path>,
+) -> io::Result<(OsString, Vec<OsString>)> {
     set_path_with(opts, cwd, shim, |warning| {
         eprintln!("mod warn run-script {warning}")
     })
@@ -12,7 +21,7 @@ fn set_path_with(
     cwd: &Path,
     shim: Option<&Path>,
     mut warn: impl FnMut(&str),
-) -> io::Result<OsString> {
+) -> io::Result<(OsString, Vec<OsString>)> {
     let delimiter = if cfg!(windows) { ";" } else { ":" };
     let mut prefix = OsString::new();
     // Only the caller's explicit binPaths may already be PATH lists. Reject
@@ -51,12 +60,12 @@ fn set_path_with(
         .filter(|(key, _)| key.eq_ignore_ascii_case("path"))
         .map(|(_, value)| value.as_str())
         .peekable();
+    // Explicit caller paths are a replacement, even when empty. Still
+    // overwrite inherited aliases so children never see stale search paths.
+    let (aliases, inherited) = inherited_paths();
     if lists.peek().is_none() {
-        if let Some(path) = env::var_os("PATH") {
-            prefix.push(delimiter);
-            prefix.push(path);
-        }
-        return Ok(prefix);
+        append_inherited(&mut prefix, &inherited, delimiter);
+        return Ok((prefix, aliases));
     }
     // npm appends an empty final component for an explicitly empty PATH.
     // Never restore the host search path after a caller has cleared it.
@@ -78,12 +87,63 @@ fn set_path_with(
             }
         }
     }
-    Ok(prefix)
+    Ok((prefix, aliases))
+}
+
+#[cfg(unix)]
+fn inherited_paths() -> (Vec<OsString>, Vec<OsString>) {
+    env::vars_os()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(std::ffi::OsStr::new("PATH")))
+        .unzip()
+}
+
+#[cfg(not(unix))]
+fn inherited_paths() -> (Vec<OsString>, Vec<OsString>) {
+    (Vec::new(), env::var_os("PATH").into_iter().collect())
+}
+
+fn append_inherited(prefix: &mut OsString, paths: &[OsString], delimiter: &str) {
+    if paths.is_empty() {
+        return;
+    }
+    prefix.push(delimiter);
+    let mut values = paths.iter().filter(|path| !path.is_empty());
+    let Some(first) = values.next() else {
+        return;
+    };
+    prefix.push(first);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut previous = first;
+        let mut seen = std::collections::HashSet::new();
+        for value in values {
+            seen.extend(previous.as_bytes().split(|&b| b == b':'));
+            for entry in value.as_bytes().split(|&b| b == b':') {
+                if !seen.contains(entry) {
+                    prefix.push(delimiter);
+                    prefix.push(std::ffi::OsStr::from_bytes(entry));
+                }
+            }
+            previous = value;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn inherited_paths_preserve_literal_bytes_and_duplicates_within_each_key() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = std::ffi::OsStr::from_bytes(b"/a:/a:/\xff");
+        let values = [raw.to_owned(), "/a:/b:/b".into(), "/b:/c".into()];
+        let mut path = OsString::from("shim");
+        append_inherited(&mut path, &values, ":");
+        assert_eq!(path.as_bytes(), b"shim:/a:/a:/\xff:/b:/b:/c");
+    }
 
     #[test]
     fn bin_delimiter_warning() {
@@ -97,7 +157,7 @@ mod tests {
             let mut opts = RunOptions::new(dir.path(), event);
             opts.bin_paths.push(bin.into());
             let mut warnings = Vec::new();
-            let path = set_path_with(&opts, dir.path(), None, |warning| {
+            let (path, _) = set_path_with(&opts, dir.path(), None, |warning| {
                 warnings.push(warning.to_owned())
             })
             .unwrap();

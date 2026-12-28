@@ -168,6 +168,20 @@ fn clone_snapshot(_source: &File, _dest: &File) -> bool {
     false
 }
 
+// This is only the disk-to-disk fallback for cache entries above 4 MiB.
+// Amortize file operations without increasing any network reader's buffer.
+fn copy_snapshot(
+    stream: &mut IntegrityStream,
+    input: impl Read,
+    output: impl io::Write,
+) -> io::Result<()> {
+    if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+        stream.copy_large_to(input, output)
+    } else {
+        stream.copy_to(input, output)
+    }
+}
+
 pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedContent> {
     with_content_sri(pin, |hash| {
         let mut file = File::open(content_path(cache, hash))?;
@@ -214,13 +228,7 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
                 snapshot.set_len(0)?;
                 snapshot.rewind()?;
                 let mut stream = IntegrityStream::new(&[&hash.algorithm])?;
-                // The Linux non-reflink path copies more than 4 MiB between
-                // regular files. Amortize system calls without retaining a
-                // second archive or changing the network reader's buffer.
-                #[cfg(target_os = "linux")]
-                stream.copy_large_to(file, &mut snapshot)?;
-                #[cfg(not(target_os = "linux"))]
-                stream.copy_to(file, &mut snapshot)?;
+                copy_snapshot(&mut stream, file, &mut snapshot)?;
                 stream.finish(Some(&exact), Some(size))?;
             }
             snapshot.rewind()?;
@@ -307,6 +315,37 @@ mod tests {
             timings[0][runs / 2],
             timings[1][runs / 2]
         );
+    }
+
+    #[test]
+    fn disk_snapshot_batches_writes_and_preserves_the_final_byte() {
+        struct Writes(Vec<usize>);
+        impl io::Write for Writes {
+            fn write(&mut self, input: &[u8]) -> io::Result<usize> {
+                self.0.push(input.len());
+                Ok(input.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut input = vec![0x41; MEMORY_LIMIT + 1];
+        input[MEMORY_LIMIT] = 0x42;
+        let hash = modpkg_ssri::from_data(&input, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        let mut stream = IntegrityStream::new(&["sha512"]).unwrap();
+        let mut writes = Writes(Vec::new());
+        copy_snapshot(&mut stream, input.as_slice(), &mut writes).unwrap();
+        stream.finish(Some(&pin), Some(input.len() as u64)).unwrap();
+        let block = if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            65536
+        } else {
+            8192
+        };
+        assert_eq!(writes.0.pop(), Some(1));
+        assert_eq!(writes.0, vec![block; MEMORY_LIMIT / block]);
     }
 
     #[test]

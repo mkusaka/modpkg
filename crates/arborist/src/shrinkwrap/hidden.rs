@@ -86,7 +86,10 @@ impl Shrinkwrap {
         let data = serde_json::from_slice(&fs::read(&path).map_err(io)?)
             .map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
         let lock = Self::from_json(data)?;
-        let mut dirs = HashSet::from([modules]);
+        // Borrow paths from the independently observed inventory. A large
+        // flat install otherwise allocates the same absolute parent for
+        // each dependency and keeps all absolute child paths alive.
+        let mut dirs = HashSet::from([Path::new("node_modules")]);
         let mut store_slots = HashSet::new();
         for (loc, node) in actual.inventory.iter() {
             if loc.is_empty() {
@@ -147,21 +150,33 @@ impl Shrinkwrap {
             }
             if let Some(slot) = node.store_slot() {
                 store_slots.insert(slot);
-                dirs.insert(root.join(slot));
+                dirs.insert(Path::new(slot));
             }
-            let dir = root.join(loc);
+            let dir = Path::new(loc);
             if let Some(parent) = dir.parent() {
-                if parent.ends_with("node_modules")
-                    || parent
+                // A single-component workspace has the project as parent.
+                let name = if parent.as_os_str().is_empty() {
+                    root
+                } else {
+                    parent
+                };
+                if name.ends_with("node_modules")
+                    || name
                         .file_name()
                         .is_some_and(|p| p.to_string_lossy().starts_with('@'))
                 {
-                    dirs.insert(parent.to_path_buf());
+                    dirs.insert(parent);
                 }
             }
             dirs.insert(dir);
         }
-        for dir in dirs {
+        let mut dir = modules;
+        for relative in dirs {
+            dir.clear();
+            dir.push(root);
+            if !relative.as_os_str().is_empty() {
+                dir.push(relative);
+            }
             if dir.symlink_metadata().map_err(io)?.modified().map_err(io)? > time {
                 return Err(stale(format!(
                     "out of date, updated: {}",

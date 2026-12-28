@@ -19,10 +19,6 @@ impl Arborist {
 }
 
 impl Node {
-    pub fn workspace_source(&self) -> Option<&str> {
-        self.workspace_source.as_deref().map(String::as_str)
-    }
-
     /// Dispatch npm's extractOrLink request for a non-link dependency.
     /// The caller selects the registry from validated dependency edges.
     /// The transport must independently enforce origin and integrity policy.
@@ -198,7 +194,7 @@ impl Tree {
                 Vec::new()
             };
             let node = &mut self.inventory.nodes[index];
-            node.workspace_source = request;
+            node.set_workspace_source(request);
             node.registry_names = names;
         }
     }
@@ -209,7 +205,7 @@ impl Node {
     /// The destination's own package metadata cannot nominate a registry.
     pub fn carry_registry_names_to(&self, store: &mut Node) {
         store.registry_names.clone_from(&self.registry_names);
-        store.workspace_source.clone_from(&self.workspace_source);
+        self.copy_workspace_source_to(store);
     }
 }
 

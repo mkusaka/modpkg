@@ -7,6 +7,12 @@ on:
       - 'tools/bench-release.py'
       - 'tools/bench.py'
       - 'crates/pacote/src/inflight.rs'
+      - 'crates/cacache/src/verified.rs'
+      - 'crates/cacache/examples/snapshot-io.rs'
+      - 'crates/ssri/src/integrity_stream.rs'
+      - 'crates/ssri/tests/integrity_stream.rs'
+      - 'tools/measure-command.py'
+      - 'tools/tree-parity.py'
       - 'tools/identity-mtls.py'
       - 'tools/bench-project.py'
       - 'tools/test-bench-project.py'
@@ -121,11 +127,16 @@ jobs:
             python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
               --tls --origins "$origins" --count 24 --keep-alive --compare-serial --resources --runs "$REPEATS"
           done
-      - name: Compare large on-disk snapshots with npm
+      - name: Compare file operations and verify private snapshot isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p modpkg-ssri --test integrity_stream
+          cargo test --locked --release -p modpkg-cacache --lib verified::tests -- --nocapture
+          cargo run --locked --release -p modpkg-cacache --example snapshot-io
+      - name: Probe Linux temporary filesystem clone support
         if: runner.os == 'Linux'
         shell: bash
-        env:
-          REPEATS: ${{ inputs.repeats || '3' }}
         run: |
           set -euo pipefail
           probe=$(mktemp -d)
@@ -137,7 +148,15 @@ jobs:
           else
             echo 'Temporary filesystem requires streamed copies'
           fi
-          python3 tools/bench.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+      - name: Compare large on-disk snapshots with npm
+        shell: bash
+        env:
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          binary=target/release/mod
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
+          python3 tools/bench.py "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             --count 1 --extra-files 1 --file-bytes 12582912 --runs "$REPEATS" --resources
       - name: Replay offline and empty-cache installs from pinned project inputs
         env:

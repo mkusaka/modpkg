@@ -92,3 +92,53 @@ fn hidden_lock_and_installed_identity_still_take_precedence() {
             .is_none());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn hidden_freshness_checks_scopes_nested_parents_and_project_roots() {
+    use modpkg_arborist::Shrinkwrap;
+    use std::time::{Duration, SystemTime};
+
+    let tmp = tempfile::tempdir().unwrap();
+    // A top-level workspace's parent is the project itself. The parent
+    // participates in the freshness check when it looks like a scope.
+    let root = tmp.path().join("@project");
+    let mut packages = json!({});
+    for (loc, name) in [
+        ("workspace", "workspace"),
+        ("node_modules/@scope/app", "@scope/app"),
+        ("node_modules/@scope/app/node_modules/dep", "dep"),
+        ("node_modules/other", "other"),
+    ] {
+        fs::create_dir_all(root.join(loc)).unwrap();
+        packages[loc] = json!({"name":name,"version":"1.0.0"});
+    }
+    let data = json!({"lockfileVersion":3,"packages":packages});
+    let tree =
+        Arborist::load_from_shrinkwrap(Shrinkwrap::from_json(data.clone()).unwrap(), None).unwrap();
+    let hidden = root.join("node_modules/.package-lock.json");
+    fs::write(&hidden, data.to_string()).unwrap();
+    let time = SystemTime::now() + Duration::from_secs(60);
+    fs::File::open(&hidden).unwrap().set_modified(time).unwrap();
+    Shrinkwrap::load_hidden(&root, &tree).unwrap();
+    for loc in [
+        "",
+        "workspace",
+        "node_modules",
+        "node_modules/@scope",
+        "node_modules/@scope/app",
+        "node_modules/@scope/app/node_modules",
+        "node_modules/@scope/app/node_modules/dep",
+        "node_modules/other",
+    ] {
+        let directory = fs::File::open(root.join(loc)).unwrap();
+        directory
+            .set_modified(time + Duration::from_secs(60))
+            .unwrap();
+        let error = Shrinkwrap::load_hidden(&root, &tree).unwrap_err();
+        assert_eq!(error.code, "ESTALE");
+        assert_eq!(error.message, format!("out of date, updated: {loc}"));
+        directory.set_modified(time).unwrap();
+    }
+    Shrinkwrap::load_hidden(&root, &tree).unwrap();
+}

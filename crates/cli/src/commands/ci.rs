@@ -73,7 +73,7 @@ pub(super) fn global_test_config(
     config_from_flags(args, Path::new("."), cli)
 }
 
-fn config_from_flags(
+pub(super) fn config_from_flags(
     args: &[String],
     root: &Path,
     mut cli: BTreeMap<String, String>,
@@ -627,17 +627,30 @@ fn warn_if_deprecated(node: &modpkg_arborist::Node) {
     eprintln!("mod warn deprecated {clean}");
 }
 
-pub(super) enum RootScripts {
+pub(super) enum RootScripts<'a> {
     Disabled,
     Reify,
     // The install command schedules hooks around resolution and lock publication.
-    Install,
+    Install(&'a mut String),
+}
+
+impl RootScripts<'_> {
+    // reifyFinish runs after the owner's post hooks. A failed hook must
+    // not leave a successful report before the error on stdout.
+    fn report(&mut self, line: std::fmt::Arguments<'_>) {
+        if let Self::Install(buffer) = self {
+            use std::fmt::Write;
+            writeln!(buffer, "{line}").expect("formatting into a string cannot fail");
+        } else {
+            println!("{line}");
+        }
+    }
 }
 
 pub(super) fn reify_selected(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
-    hooks: RootScripts,
+    mut hooks: RootScripts<'_>,
     quiet: bool,
     command: &str,
     scope: Option<super::workspaces::Scope>,
@@ -687,7 +700,7 @@ pub(super) fn reify_selected(
         .with_strict_peer_deps(strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
-    if matches!(hooks, RootScripts::Install) {
+    if matches!(hooks, RootScripts::Install(_)) {
         arb = arb.with_linked_owner_rebuild();
     }
     if command == "ci" {
@@ -1001,7 +1014,7 @@ pub(super) fn reify_selected(
                     });
                     if let (Some(node), Some(key)) = (tree.inventory.get(source), key) {
                         let version = node.version.as_deref().unwrap_or("undefined");
-                        println!("add {key} {version}");
+                        hooks.report(format_args!("add {key} {version}"));
                     }
                 }
             }
@@ -1030,7 +1043,7 @@ pub(super) fn reify_selected(
                 }
             }
             for (name, version) in lines.into_iter().rev() {
-                println!("add {name} {version}");
+                hooks.report(format_args!("add {name} {version}"));
             }
             // The isolated tree also has one workspace child per member.
             // Undeclared members participate in the diff at a synthetic path
@@ -1067,7 +1080,7 @@ pub(super) fn reify_selected(
                         != Some(loc)
                     {
                         let version = node.version.as_deref().unwrap_or("undefined");
-                        println!("add {label} {version}");
+                        hooks.report(format_args!("add {label} {version}"));
                     }
                 }
             }
@@ -1084,11 +1097,11 @@ pub(super) fn reify_selected(
                         continue;
                     }
                     if show_diff {
-                        println!(
+                        hooks.report(format_args!(
                             "remove {} {}",
                             n.name,
                             n.version.as_deref().unwrap_or("undefined")
-                        );
+                        ));
                     }
                     removed += 1;
                     if json {
@@ -1111,11 +1124,11 @@ pub(super) fn reify_selected(
                 {
                     None => {
                         if show_diff {
-                            println!(
+                            hooks.report(format_args!(
                                 "add {} {}",
                                 n.name,
                                 n.version.as_deref().unwrap_or("undefined")
-                            );
+                            ));
                         }
                         added += 1;
                         if json {
@@ -1134,12 +1147,12 @@ pub(super) fn reify_selected(
                                 .map_err(|e| e.to_string())?) =>
                     {
                         if show_diff {
-                            println!(
+                            hooks.report(format_args!(
                                 "change {} {} => {}",
                                 old.name,
                                 old.version.as_deref().unwrap_or("undefined"),
                                 n.version.as_deref().unwrap_or("undefined")
-                            );
+                            ));
                         }
                         changed += 1;
                         if json {
@@ -1160,11 +1173,11 @@ pub(super) fn reify_selected(
                         && (tree.inventory.get(loc).is_none() || omitted(loc))
                     {
                         if show_diff {
-                            println!(
+                            hooks.report(format_args!(
                                 "remove {} {}",
                                 node.name,
                                 node.version.as_deref().unwrap_or("undefined")
-                            );
+                            ));
                         }
                         removed += 1;
                         if json {
@@ -1203,9 +1216,9 @@ pub(super) fn reify_selected(
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
         reify_output::include_scripts(&mut result, &tree.unreviewed_scripts, &cwd);
-        println!("{result}");
+        hooks.report(format_args!("{result}"));
     } else {
-        println!(
+        hooks.report(format_args!(
             "{}",
             reify_output::summary(
                 added,
@@ -1214,12 +1227,12 @@ pub(super) fn reify_selected(
                 audited,
                 started.elapsed().as_millis()
             )
-        );
+        ));
         if let Some(message) = reify_output::funding(funding, cfg.get("global") == Some("true")) {
-            println!("{message}");
+            hooks.report(format_args!("{message}"));
         }
         if let Some(message) = audit.as_ref().and_then(reify_output::vulnerability_count) {
-            println!("{message}");
+            hooks.report(format_args!("{message}"));
         }
         if cfg.get("loglevel") != Some("error")
             && let Some(message) = reify_output::warning(&tree.unreviewed_scripts, false)

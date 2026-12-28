@@ -37,20 +37,24 @@ fn node_gyp_shims(opts: &RunOptions) -> io::Result<Option<tempfile::TempDir>> {
 }
 
 pub fn script_command<'a>(opts: &'a RunOptions, pkg: &'a Value) -> Option<&'a str> {
-    let scripts = &pkg["scripts"];
-    let script = |event: &str| scripts[event].as_str().filter(|s| !s.is_empty());
-    if let Some(cmd) = opts
-        .cmd
+    opts.cmd
         .as_deref()
         .filter(|s| !s.is_empty())
-        .or_else(|| script(&opts.event))
-    {
+        .or_else(|| package_script(&opts.path, &opts.event, pkg))
+}
+
+/// Resolve a manifest event without constructing a child environment.
+/// The implicit install command follows the same rules as execution.
+pub fn package_script<'a>(path: &std::path::Path, event: &str, pkg: &'a Value) -> Option<&'a str> {
+    let scripts = &pkg["scripts"];
+    let script = |name: &str| scripts[name].as_str().filter(|s| !s.is_empty());
+    if let Some(cmd) = script(event) {
         return Some(cmd);
     }
-    if opts.event == "install"
+    if event == "install"
         && script("preinstall").is_none()
         && pkg["gypfile"] != false
-        && opts.path.join("binding.gyp").is_file()
+        && path.join("binding.gyp").is_file()
     {
         return Some("node-gyp rebuild");
     }
@@ -124,4 +128,30 @@ pub fn run_foreground_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptRe
         super::signal_manager::propagate(signal)?;
     }
     Ok(result)
+}
+
+#[test]
+fn package_event_lookup_preserves_native_defaults_and_execution_overrides() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let mut opts = RunOptions::new(path, "install");
+    assert_eq!(package_script(path, "install", &json!({})), None);
+    fs::write(path.join("binding.gyp"), "{}").unwrap();
+    for (pkg, expected) in [
+        (json!({}), Some("node-gyp rebuild")),
+        (json!({"scripts":{"install":""}}), Some("node-gyp rebuild")),
+        (json!({"scripts":{"preinstall":"prepare"}}), None),
+        (json!({"gypfile":false}), None),
+        (json!({"scripts":{"install":"custom"}}), Some("custom")),
+    ] {
+        assert_eq!(package_script(path, "install", &pkg), expected);
+        assert_eq!(script_command(&opts, &pkg), expected);
+        assert_eq!(package_script(path, "postinstall", &pkg), None);
+    }
+    opts.cmd = Some("override".into());
+    let pkg = json!({"scripts":{"install":"custom"}});
+    assert_eq!(script_command(&opts, &pkg), Some("override"));
+    assert_eq!(package_script(path, "install", &pkg), Some("custom"));
 }

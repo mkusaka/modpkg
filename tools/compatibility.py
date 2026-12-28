@@ -1911,6 +1911,78 @@ def lifecycle_workspace_filters(root):
     print("Matched npm run workspace root inclusion and unmatched filter diagnostics")
 
 
+def lifecycle_logging_switches(root):
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"name": "app", "scripts": {"test": "node hook.cjs"}}))
+    (root / "hook.cjs").write_text("""
+        const e = process.env
+        console.log(JSON.stringify([e.npm_config_update_notifier, e.npm_config_rebuild_bundle,
+          e.npm_config_workspaces_update, e.npm_config_logs_max, process.argv.slice(2)]))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_offline="true")
+    for flags in (["--no-update-notifier", "test", "--no-rebuild-bundle", "--workspaces-update=false", "--logs-max", "0"],
+                  ["--logs-max=0", "t", "--update-notifier=false", "--rebuild-bundle=false", "--no-workspaces-update"]):
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, *flags, "--silent", "--", "--logs-max=20"],
+                                 cwd=root, env=env, timeout=20, capture_output=True)
+            assert out.returncode == 0 and not out.stderr, out
+            assert out.stdout == b'["","","","0",["--logs-max=20"]]\n', out
+
+
+def config_inherited_order(root):
+    """npm loadEnv visits spellings in process order and skips empty values."""
+    if os.name != "posix":
+        return
+    root.mkdir()
+    for first, last in (("npm_config_tag", "NPM_CONFIG_TAG"), ("NPM_CONFIG_TAG", "npm_config_tag")):
+        for value in ("second", ""):
+            env = dict(PATH=os.environ["PATH"], HOME=str(root),
+                       npm_config_offline="true", npm_config_update_notifier="false")
+            env[first] = "first"
+            env[last] = value
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, "config", "get", "tag"],
+                                     cwd=root, env=env, capture_output=True, timeout=20)
+                assert out.returncode == 0 and not out.stderr, out
+                assert out.stdout == (b"second\n" if value else b"first\n"), out
+
+
+def lifecycle_path_aliases(root):
+    """Inherited PATH spellings and config overrides in a real child process."""
+    if os.name != "posix":
+        return
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({
+        "name": "project", "scripts": {"test": "probe-order && node probe.cjs"},
+    }))
+    (root / "probe.cjs").write_text("""
+        const e = process.env
+        const dirs = e.PATH.split(':')
+        console.log(JSON.stringify([
+          e.PATH === e.Path, e.PATH === e.path,
+          dirs[0] === process.cwd() + '/node_modules/.bin',
+          dirs.filter(x => x.startsWith('marker-')),
+          e.npm_config_save_exact, e.NPM_CONFIG_SAVE_EXACT,
+        ]))
+    """)
+    for folder, label in (("node_modules/.bin", "local"), ("other", "external")):
+        tool = root / folder / "probe-order"
+        tool.parent.mkdir(parents=True)
+        tool.write_text(f"#!/bin/sh\necho {label}\n")
+        tool.chmod(0o755)
+    env = dict(PATH=os.environ["PATH"] + ":marker-a:marker-a",
+               Path=f"marker-a:{root / 'other'}:marker-b:marker-b",
+               path="marker-b:marker-c", HOME=str(root), npm_config_offline="true",
+               npm_config_update_notifier="false", npm_config_save_exact="true",
+               NPM_CONFIG_SAVE_EXACT="true")
+    expected = [True, True, True, ["marker-a", "marker-a", "marker-b", "marker-b", "marker-c"], "", "true"]
+    for command in (oracle, [binary]):
+        out = subprocess.run([*command, "test", "--silent", "--no-save-exact"],
+                             cwd=root, env=env, timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stderr, out
+        assert out.stdout == b"local\n" + json.dumps(expected, separators=(",", ":")).encode() + b"\n", out
+
+
 def lifecycle_script_listing(root):
     """Check npm's per-package trim boundary without executing listed scripts."""
     member = root / "member"
@@ -2563,6 +2635,9 @@ with tempfile.TemporaryDirectory() as alias_root:
     lifecycle_implicit_restart(Path(alias_root) / "implicit-restart")
     lifecycle_unknown_options(Path(alias_root) / "unknown-hooks")
     lifecycle_workspace_filters(Path(alias_root) / "workspace-hooks")
+    lifecycle_logging_switches(Path(alias_root) / "logging-hooks")
+    config_inherited_order(Path(alias_root) / "env-order")
+    lifecycle_path_aliases(Path(alias_root) / "path-aliases")
     lifecycle_script_listing(Path(alias_root) / "script-listing")
     lifecycle_exit_json(Path(alias_root) / "script-failure")
     lifecycle_omit_options(Path(alias_root) / "omit-hooks")

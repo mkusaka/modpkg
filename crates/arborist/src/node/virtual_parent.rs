@@ -201,7 +201,7 @@ impl Tree {
             let mut next = node.clone();
             next.location = relative.to_owned();
             next.target = target.map(str::to_owned);
-            next.directories = None;
+            next.set_directories(None);
             next.registry_names.clear();
             next.edges_out.clear();
             if next.target.is_none() {

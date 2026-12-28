@@ -3,7 +3,7 @@ mod outdated;
 use modpkg_arborist::{Arborist, EdgeType, Shrinkwrap, Tree};
 use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{collections::HashMap, io::IsTerminal};
 
 // load-virtual.js reads live package data for local links. Only enumerate
 // workspaces found on disk under the project. Lockfile keys never become paths.
@@ -45,18 +45,35 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     let mut strategy = None;
     let mut global = false;
     let mut prefix = None;
-    let mut expected = None;
-    let mut count = None;
+    let mut cli = std::collections::BTreeMap::new();
+    let mut bind = |key: &str, value: String| -> Result<(), String> {
+        if let Some(other) = modpkg_config::Config::conflicting_cli_option(key, &cli) {
+            return Err(format!(
+                "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
+            ));
+        }
+        cli.insert(key.to_owned(), value);
+        Ok(())
+    };
     let mut registry_flags = vec![];
     let mut selector = None;
     let mut args = selection.args.iter().peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--before" | "--min-release-age" | "--min-release-age-exclude" | "--registry" => {
+            "--color=always" => bind("color", "always".into())?,
+            "--color" | "--color=true" | "--no-color=false" => bind("color", "true".into())?,
+            "--no-color" | "--color=false" | "--no-color=true" => bind("color", "false".into())?,
+            "-s" | "--silent" => registry_flags.push("--silent".into()),
+            "--loglevel"
+            | "--before"
+            | "--min-release-age"
+            | "--min-release-age-exclude"
+            | "--registry" => {
                 let value = args.next().ok_or("EUSAGE: missing option value")?;
                 registry_flags.push(format!("{arg}={value}"));
             }
-            s if s.starts_with("--before=")
+            s if s.starts_with("--loglevel=")
+                || s.starts_with("--before=")
                 || s.starts_with("--min-release-age=")
                 || s.starts_with("--min-release-age-exclude=")
                 || s.starts_with("--registry=")
@@ -101,41 +118,54 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                     .split_once('=')
                     .map_or((flag, None), |(k, v)| (k, Some(v)));
                 let enabled = super::config::boolean_operand(inline, &mut args)?;
-                let target = if name.ends_with("expect-results") {
-                    &mut expected
+                let enabled = enabled != name.starts_with("--no-");
+                if name.ends_with("expect-results") {
+                    bind("expect-results", enabled.to_string())?;
                 } else {
-                    &mut frozen
-                };
-                *target = Some(enabled != name.starts_with("--no-"));
+                    frozen = Some(enabled);
+                }
             }
             flag if flag == "--expect-result-count"
                 || flag.starts_with("--expect-result-count=") =>
             {
-                count = Some(
-                    flag.split_once('=')
-                        .map(|(_, v)| v)
-                        .or_else(|| args.next().map(String::as_str))
-                        .and_then(|v| v.parse::<usize>().ok())
-                        .ok_or("EUSAGE: expected result count")?,
-                );
+                let value = flag
+                    .split_once('=')
+                    .map(|(_, v)| v)
+                    .or_else(|| args.next().map(String::as_str))
+                    .filter(|raw| modpkg_config::typed_field::number(raw).is_some())
+                    .ok_or("EUSAGE: expected result count")?;
+                bind("expect-result-count", value.to_owned())?;
             }
-            _ if arg.starts_with('-') || selector.is_some() => {
+            _ if arg.starts_with('-') => {
                 return Err("EUSAGE: query <selector>".into());
             }
-            _ => selector = Some(arg.as_str()),
+            // Query.exec invokes #queryTree with args[0]. Continue parsing
+            // options after extra positionals but keep the first selector.
+            _ => {
+                selector.get_or_insert(arg.as_str());
+            }
         }
     }
     let selector = selector.ok_or("EUSAGE: query <selector>")?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let project = selection.workspace_prefix.as_deref().unwrap_or(&cwd);
+    let project = selection
+        .workspace_prefix
+        .as_deref()
+        .or_else(|| selection.targets.first().map(|(_, path)| path.as_path()))
+        .unwrap_or(&cwd);
     let config = if registry_flags.is_empty() {
-        modpkg_config::Config::load(project).map_err(|e| e.to_string())?
+        modpkg_config::Config::load_with_cli(project, &cli).map_err(|e| e.to_string())?
     } else {
-        super::ci::config_at(&registry_flags, project)?
+        super::ci::config_from_flags(&registry_flags, project, cli)?
     };
     let frozen = frozen.unwrap_or_else(|| config.get("package-lock-only") == Some("true"));
-    let expected = expected.or_else(|| config.get("expect-results")?.parse::<bool>().ok());
-    let count = count.or_else(|| config.get("expect-result-count")?.parse::<usize>().ok());
+    let expected = config
+        .get("expect-results")
+        .and_then(|s| s.parse::<bool>().ok());
+    let count = config
+        .get("expect-result-count")
+        .and_then(modpkg_config::typed_field::number)
+        .and_then(|number| number.as_f64());
     let configured = selection.configured_targets(input, &config)?;
     let selection = configured.as_ref().unwrap_or(&selection);
     let mut releases = outdated::Releases::default();
@@ -353,19 +383,29 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             }
         }
     }
+    values.iter_mut().for_each(super::pkg::normalize_projection);
     println!("{}", serde_json::to_string_pretty(&values).unwrap());
     let actual = values.len();
+    let warn = |message: String| {
+        if !matches!(config.get("loglevel"), Some("silent" | "error")) {
+            let color = config.color_for_tty(std::io::stderr().is_terminal());
+            let prefix = modpkg_cli::display::log_prefix("mod", "warn", "query", color);
+            eprintln!("{prefix} {message}");
+        }
+    };
     if let Some(count) = count
         && expected.is_none()
-        && count != actual
+        && count != actual as f64
     {
-        let plural = if count == 1 { "" } else { "s" };
-        eprintln!("mod warn query Expected {count} result{plural}, got {actual}");
+        let plural = if count == 1.0 { "" } else { "s" };
+        let mut buffer = ryu_js::Buffer::new();
+        let count = buffer.format_finite(count);
+        warn(format!("Expected {count} result{plural}, got {actual}"));
         return Ok(1);
     }
     if expected == Some(values.is_empty()) {
         let no = if actual == 0 { "" } else { "no " };
-        eprintln!("mod warn query Expected {no}results, got {actual}");
+        warn(format!("Expected {no}results, got {actual}"));
         return Ok(1);
     }
     Ok(0)

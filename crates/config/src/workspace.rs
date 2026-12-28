@@ -1,5 +1,5 @@
 //! Workspace discovery from @npmcli/config/lib/index.js loadLocalPrefix.
-use crate::{Config, Env, Source};
+use crate::{Config, Env, Environment, Source};
 use serde_json::Value;
 use std::{
     fs, io,
@@ -18,7 +18,12 @@ fn manifest(path: &Path) -> bool {
 impl Config {
     /// Discover the project npmrc without rebasing CLI paths or changing cwd.
     pub fn discover_with_cli(cwd: &Path, cli: &Env) -> io::Result<Self> {
-        Self::discover_from(cwd, &super::loader::process_env(), cli, None, None)
+        let (env, order) = super::loader::process_env();
+        let input = Environment {
+            raw: &env,
+            order: &order,
+        };
+        Self::load_inner(cwd, input, cli, None, Some(Discovery { exclude: None }))
     }
 
     /// Use this when starting with an invocation directory. When the caller
@@ -32,7 +37,7 @@ impl Config {
     ) -> io::Result<Self> {
         Self::load_inner(
             cwd,
-            env,
+            env.into(),
             cli,
             builtin,
             Some(Discovery {

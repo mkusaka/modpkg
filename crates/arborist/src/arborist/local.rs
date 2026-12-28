@@ -395,7 +395,7 @@ impl Arborist {
         overlays: &super::Overlays,
         frozen: Option<&crate::Shrinkwrap>,
     ) -> Result<Inventory, Error> {
-        root.directories.clone_from(&self.directories);
+        root.set_directories(self.directories.clone());
         let mut locals = Inventory::default();
         if self.legacy_peer_deps {
             root.ignore_peers();

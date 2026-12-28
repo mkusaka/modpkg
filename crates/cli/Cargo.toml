@@ -14,6 +14,7 @@ qrcode = { version = "0.14.1", default-features = false }
 modpkg-npm-install-checks = {path="../npm-install-checks"}
 similar = "2"
 unicode-width = { version = "=0.2.3", default-features = false }
+ryu-js = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [package.metadata.upstream]

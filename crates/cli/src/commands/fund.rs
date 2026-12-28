@@ -25,6 +25,20 @@ fn printable(name: &str, pkg: &Value) -> String {
         .unwrap_or_default();
     format!("{name}{version}").escape_default().to_string()
 }
+// npm converts the validated Number to a string before parseInt(..., 10).
+// At the ECMAScript exponential thresholds only the leading digit remains.
+// Plain decimal representations can contain up to 21 integer digits.
+fn source_number(raw: &str) -> Option<u128> {
+    let number = modpkg_config::typed_field::number(raw)?.as_f64()?;
+    ryu_js::Buffer::new()
+        .format_finite(number)
+        .split(['.', 'e'])
+        .next()?
+        .parse::<u128>()
+        .ok()
+        .filter(|n| *n != 0)
+}
+
 pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, fields) = super::config::parse_project_options(
@@ -38,11 +52,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let which = cfg.get("which")
         .filter(|v| !matches!(*v, "null" | "false"))
         .map(|v| {
-            // npm validates this option as a Number before parseInt(..., 10).
-            modpkg_config::typed_field::number(v)
-                .and_then(|n| n.as_f64())
-                .filter(|n| *n >= 1.0)
-                .map(|n| n as usize)
+            source_number(v)
                 .ok_or("EFUNDNUMBER: `npm fund [<package-spec>] --which=fundingSourceNumber` must be given a positive integer")
         })
         .transpose()?;
@@ -96,6 +106,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         }
         let selected = which
             .or((sources.len() == 1).then_some(1))
+            .and_then(|n| usize::try_from(n).ok())
             .filter(|n| *n <= sources.len());
         // npm writes ambiguous choices to standard output even in JSON
         // mode. Only a single selected URL goes through open-url's buffer.

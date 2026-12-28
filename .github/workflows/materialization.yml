@@ -112,6 +112,8 @@ jobs:
           python3 tools/check-perf-probes.py actual "$RUNNER_TEMP/actual.jsonl"
       - name: Measure flat and nested archive extraction allocations
         run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
+      - name: Measure valid and stale installed lock cache allocations
+        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --hidden
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
       - name: Measure temporary writes for a compressed file above the extraction cache budget

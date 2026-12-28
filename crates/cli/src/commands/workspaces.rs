@@ -15,19 +15,6 @@ pub(super) fn package_args(args: &[String]) -> Result<Vec<String>, String> {
     Ok(options(args, false)?.rest)
 }
 
-/// Workspace parsing preserves the separator. Registry options apply only
-/// to the preceding arguments, even when a literal field resembles a flag.
-pub(super) fn package_options(
-    args: &[String],
-) -> Result<(modpkg_config::Config, Vec<String>), String> {
-    let mut parts = args.splitn(2, |arg| arg == "--");
-    let (cfg, mut fields) = super::config::parse_options(parts.next().unwrap_or_default())?;
-    if let Some(literal) = parts.next() {
-        fields.extend_from_slice(literal);
-    }
-    Ok((cfg, fields))
-}
-
 /// Validate explicit workspace switches without looking up any members.
 pub(super) fn requested(args: &[String], cfg: &modpkg_config::Config) -> Result<bool, String> {
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");

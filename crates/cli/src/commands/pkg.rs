@@ -276,7 +276,7 @@ pub(super) fn order_properties(map: &mut serde_json::Map<String, Value>) {
 
 // Normalize output projections and edited manifests. Most objects have
 // no index keys, so avoid allocating a sorted copy in the common case.
-fn normalize_projection(value: &mut Value) {
+pub(super) fn normalize_projection(value: &mut Value) {
     match value {
         Value::Object(map) => {
             order_properties(map);

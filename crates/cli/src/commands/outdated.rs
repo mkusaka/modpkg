@@ -111,6 +111,7 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
                 result.insert(row.name, row.data);
             }
         }
+        super::pkg::order_properties(&mut result);
         println!("{}", serde_json::to_string_pretty(&result).unwrap());
         return;
     }
@@ -148,9 +149,9 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
 pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     let mut rest = vec![];
     let (mut long, mut parseable, mut all) = (None, None, None);
-    let selection = super::workspaces::select_implicit(args)?;
-    let mut omit = vec![];
-    let mut iter = selection.args.iter().peekable();
+    let package_args = super::workspaces::package_args(args)?;
+    let mut dependencies = std::collections::BTreeMap::<String, String>::new();
+    let mut iter = package_args.iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == "--" {
             rest.push(arg.clone());
@@ -172,23 +173,53 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             *target = Some(enabled != key.starts_with("--no-"));
             continue;
         }
+        if key == "--min-release-age-exclude" {
+            let value = inline
+                .or_else(|| iter.next().map(String::as_str))
+                .filter(|value| !value.is_empty())
+                .ok_or("EUSAGE: missing option value")?;
+            let list = dependencies
+                .entry("min-release-age-exclude".into())
+                .or_default();
+            if !list.is_empty() {
+                list.push(',');
+            }
+            list.push_str(value);
+            continue;
+        }
+        if !matches!(key, "--global" | "--location")
+            && super::ls::dependency_option(arg, &mut iter, &mut dependencies)?
+        {
+            continue;
+        }
         match arg.as_str() {
-            "--omit" => omit.push(iter.next().ok_or("EUSAGE: missing omit type")?.as_str()),
-            s if s.starts_with("--omit=") => omit.push(&s[7..]),
             "-g" | "--location=global" => rest.push("--global".into()),
             _ => rest.push(arg.clone()),
         }
     }
-    let (cfg, names) = super::workspaces::package_options(&rest)?;
+    let (cfg, names) = super::config::parse_project_with_options(
+        &rest,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+        |_| true,
+        dependencies,
+    )?;
+    super::config::log_discovery(&cfg);
+    let selection = match super::workspaces::select_for_package(args, &cfg)? {
+        Some(selection) => selection,
+        None => super::workspaces::select(args)?,
+    };
     let long = long.unwrap_or_else(|| cfg.get("long") == Some("true"));
     let parseable = parseable.unwrap_or_else(|| cfg.get("parseable") == Some("true"));
     let all = all.unwrap_or_else(|| cfg.get("all") == Some("true"));
-    let scope = selection.effective_scope(args, &cfg)?;
+    let scope = selection.configured_scope(args, &cfg)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
-    if omit.is_empty() {
-        omit.extend(cfg.get_all("omit").iter().map(String::as_str));
-    }
+    let omit = ["dev", "optional", "peer", "prod"]
+        .into_iter()
+        .filter(|kind| cfg.dependency_omitted(kind))
+        .collect::<Vec<_>>();
     let cwd = if global {
         if selection.workspace_prefix.is_some() {
             return Err("EUSAGE: Workspaces not supported for global packages".into());
@@ -201,10 +232,11 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         } else {
             prefix.join("lib")
         }
-    } else if let Some(root) = selection.workspace_prefix {
-        root
     } else {
-        super::prefix::local_prefix()?
+        cfg.path(modpkg_config::Source::Project)
+            .and_then(Path::parent)
+            .ok_or("Missing project configuration path")?
+            .to_owned()
     };
     let arborist = Arborist::new(&cwd);
     let tree = if global || cfg.flat_global() {
@@ -317,10 +349,13 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             } else {
                 &source.name
             };
-            let mut data = json!({"wanted":wanted["version"],"latest":latest["version"],"dependent":dependent});
+            let mut data = json!({});
             if let Some(v) = current {
                 data["current"] = v.into();
             }
+            data["wanted"] = wanted["version"].clone();
+            data["latest"] = latest["version"].clone();
+            data["dependent"] = dependent.into();
             if let Some(n) = node {
                 let path = super::prefix::node_path(&cwd, &n.location);
                 data["location"] = path.display().to_string().into();
@@ -349,10 +384,11 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             });
         }
     }
-    rows.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
-            .then_with(|| text(&a.data, "dependent").cmp(text(&b.data, "dependent")))
+    rows.sort_by_cached_key(|row| {
+        (
+            super::ls::name_order(&row.name),
+            super::ls::name_order(text(&row.data, "dependent")),
+        )
     });
     let has_updates = !rows.is_empty();
     output(rows, json, long, parseable, color);

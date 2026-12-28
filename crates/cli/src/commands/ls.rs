@@ -11,13 +11,21 @@ use display::{Display, id};
 // npm sorts by pkgid using the English collator *before* claiming the
 // first occurrence of a shared dependency. The separator is significant:
 // "remark-gfm@1" precedes "remark@1", while "remarks@1" follows both.
+fn package_order(name: &str) -> (Vec<u8>, Vec<bool>) {
+    collation_key(name, Some(b'@'))
+}
+
+pub(super) fn name_order(name: &str) -> (Vec<u8>, Vec<bool>) {
+    collation_key(name, None)
+}
+
 // Registry names use ASCII. Fold case at the primary level and compare
 // lowercase before uppercase when the primary keys are equal.
-fn package_order(name: &str) -> (Vec<u8>, Vec<bool>) {
+fn collation_key(name: &str, separator: Option<u8>) -> (Vec<u8>, Vec<bool>) {
     let punctuation = br##" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$"##;
     let primary = name
         .bytes()
-        .chain(std::iter::once(b'@'))
+        .chain(separator)
         .map(|c| {
             if c.is_ascii_alphanumeric() {
                 c.to_ascii_lowercase()

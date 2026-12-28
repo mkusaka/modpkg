@@ -1141,6 +1141,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 leading_pack.get_or_insert(i);
                 i += 2;
             }
+            // Diagnostics accepts logs-max before every command.
+            "--logs-max" => i += 2,
             s if s == "--audit-level"
                 || s.strip_prefix("--")
                     .is_some_and(modpkg_config::Config::script_number) =>
@@ -1162,9 +1164,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 i += 2;
             }
             "--userconfig" | "--globalconfig" => i += 2,
-            "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
-            | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
-            | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,
+            "--logs-dir" | "--lockfile-version" | "--save-prefix" | "--tag" | "--loglevel"
+            | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w" | "--workspace"
+            | "--omit" | "--include" | "--also" | "--only" => i += 2,
             "--prefix" => {
                 let value = args
                     .get(i + 1)

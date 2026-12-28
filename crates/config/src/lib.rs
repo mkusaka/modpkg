@@ -83,9 +83,14 @@ impl std::fmt::Debug for Config {
     }
 }
 
+fn is_config_name(name: &str) -> bool {
+    name.get(..11)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("npm_config_"))
+}
+
 /// Map a process environment name to npm's configuration key.
 pub fn environment_key(name: &str) -> Option<String> {
-    if !name.get(..11)?.eq_ignore_ascii_case("npm_config_") {
+    if !is_config_name(name) {
         return None;
     }
     let raw = &name[11..];
@@ -106,13 +111,39 @@ pub fn environment_key(name: &str) -> Option<String> {
     )
 }
 
-fn load_env(env: &Env) -> Env {
+// npm visits process.env in insertion order. Preserve the original names for
+// variable interpolation even when two names resolve to the same npm key.
+struct Environment<'a> {
+    raw: &'a Env,
+    order: &'a [String],
+}
+
+impl<'a> From<&'a Env> for Environment<'a> {
+    fn from(raw: &'a Env) -> Self {
+        Self { raw, order: &[] }
+    }
+}
+
+fn load_env(input: Environment<'_>) -> Env {
     let mut map = Env::new();
-    for (name, v) in env {
+    let mut apply = |name: &str, v: &str| {
         if !v.is_empty()
             && let Some(key) = environment_key(name)
         {
-            map.insert(key, v.clone());
+            map.insert(key, v.to_owned());
+        }
+    };
+    let mut seen = BTreeSet::new();
+    for name in input.order {
+        seen.insert(name.as_str());
+        if let Some(value) = input.raw.get(name) {
+            apply(name, value);
+        }
+    }
+    // Explicit maps and keys added to ConfigLoader.env after capture.
+    for (name, value) in input.raw {
+        if is_config_name(name) && !seen.contains(name.as_str()) {
+            apply(name, value);
         }
     }
     map
@@ -171,8 +202,12 @@ impl Config {
         Self::load_with_cli(root, &Env::new())
     }
     pub fn load_with_cli(root: &Path, cli: &Env) -> Result<Self, Error> {
-        let env = loader::process_env();
-        Self::load_from(root, &env, cli, None)
+        let (env, order) = loader::process_env();
+        let input = Environment {
+            raw: &env,
+            order: &order,
+        };
+        Self::load_inner(root, input, cli, None, None)
     }
     pub fn load_from(
         root: &Path,
@@ -180,7 +215,7 @@ impl Config {
         cli: &Env,
         builtin: Option<&Path>,
     ) -> Result<Self, Error> {
-        Self::load_inner(root, env, cli, builtin, None)
+        Self::load_inner(root, env.into(), cli, builtin, None)
     }
     // Load environment-derived defaults exactly once before reading npmrc.
     // A second pass must not overwrite the workspace prefix or global paths.
@@ -238,24 +273,25 @@ impl Config {
 
     fn load_inner(
         root: &Path,
-        env: &Env,
+        input: Environment<'_>,
         cli: &Env,
         builtin: Option<&Path>,
         discover: Option<workspace::Discovery<'_>>,
     ) -> Result<Self, Error> {
-        Self::load_with_reader(root, env, cli, builtin, discover, &mut |_, path| {
+        Self::load_with_reader(root, input, cli, builtin, discover, &mut |_, path| {
             fs::read_to_string(path)
         })
     }
 
     fn load_with_reader(
         root: &Path,
-        env: &Env,
+        input: Environment<'_>,
         cli: &Env,
         builtin: Option<&Path>,
         discover: Option<workspace::Discovery<'_>>,
         read: &mut loader::Reader<'_>,
     ) -> Result<Self, Error> {
+        let env = input.raw;
         let cwd = std::path::absolute(root)?;
         let home = env
             .get("HOME")
@@ -269,7 +305,7 @@ impl Config {
             config.paths.insert(Source::Builtin, path.to_path_buf());
             config.load_file(Source::Builtin, path, env, parse, read)?;
         }
-        for (source, values) in [(Source::Cli, cli), (Source::Environment, &load_env(env))] {
+        for (source, values) in [(Source::Cli, cli), (Source::Environment, &load_env(input))] {
             config.interpolated.extend(
                 values
                     .iter()
@@ -699,5 +735,41 @@ mod tests {
         }
         assert_eq!(cfg.source("tag"), None);
         assert_eq!(cfg.get("tag"), None);
+    }
+}
+
+#[cfg(test)]
+mod process_order {
+    use super::*;
+
+    #[test]
+    fn last_nonempty_config_spelling_wins_without_changing_interpolation() {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut raw = Env::from([
+            ("HOME".into(), home.path().display().to_string()),
+            ("npm_config_tag".into(), "lower".into()),
+            ("NPM_CONFIG_TAG".into(), "upper".into()),
+            ("npm_config_TAG".into(), String::new()),
+        ]);
+        fs::write(
+            root.path().join(".npmrc"),
+            "save-prefix=${npm_config_tag}-${NPM_CONFIG_TAG}\n",
+        )
+        .unwrap();
+        let order = [
+            "npm_config_tag".into(),
+            "NPM_CONFIG_TAG".into(),
+            "npm_config_TAG".into(),
+        ];
+        let check = |raw: &Env, expected: &str| {
+            let input = Environment { raw, order: &order };
+            let cfg = Config::load_inner(root.path(), input, &Env::new(), None, None).unwrap();
+            assert_eq!(cfg.get("tag"), Some(expected));
+            assert_eq!(cfg.get("save-prefix"), Some("lower-upper"));
+        };
+        check(&raw, "upper");
+        raw.insert("Npm_Config_Tag".into(), "added".into());
+        check(&raw, "added");
     }
 }

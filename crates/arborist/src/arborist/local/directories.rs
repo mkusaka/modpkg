@@ -285,7 +285,33 @@ impl Arborist {
     pub fn with_ideal_directories(mut self, ideal: Option<&Tree>) -> Self {
         self.directories = ideal
             .and_then(Tree::root)
-            .and_then(|n| n.directories.clone());
+            .and_then(Node::directories)
+            .cloned();
         self
     }
+}
+
+#[test]
+fn store_requests_and_local_directory_grants_remain_independent() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("dep")).unwrap();
+    let mut arb = Arborist::new(root.path());
+    arb.authorize_directory("file:dep").unwrap();
+    let mut owner = Node::new("", serde_json::json!({})).unwrap();
+    let mut store = Node::new("node_modules/pkg", serde_json::json!({})).unwrap();
+    let empty = owner.clone();
+    owner.set_directories(arb.directories.clone());
+    let url = "https://example.test/pkg.tgz";
+    owner.set_workspace_source(Some(Arc::new(url.into())));
+    owner.carry_registry_names_to(&mut store);
+    assert_eq!(store.workspace_source(), Some(url));
+    assert!(store.directories().is_none());
+    owner.set_workspace_source(None);
+    assert_eq!(owner.directories(), arb.directories.as_ref());
+    assert_eq!(store.workspace_source(), Some(url));
+    owner.carry_registry_names_to(&mut store);
+    assert!(store.workspace_source().is_none());
+    assert!(store.directories().is_none());
+    owner.set_directories(None);
+    assert_eq!(owner, empty);
 }

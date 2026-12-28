@@ -340,11 +340,33 @@ pub(super) fn parse_project_if(
     shell: Option<&str>,
     discover: impl FnOnce(Option<&str>) -> bool,
 ) -> Result<(Config, Vec<String>), String> {
+    parse_project_with_options(
+        args,
+        workspaces,
+        foreground,
+        shell,
+        discover,
+        BTreeMap::new(),
+    )
+}
+
+/// Merge already parsed command options into the CLI layer before discovery.
+/// This allows repeated dependency selectors to retain npm's precedence over
+/// project settings while reusing the same project and prefix resolution.
+pub(super) fn parse_project_with_options(
+    args: &[String],
+    workspaces: Option<bool>,
+    foreground: Option<bool>,
+    shell: Option<&str>,
+    discover: impl FnOnce(Option<&str>) -> bool,
+    bound: BTreeMap<String, String>,
+) -> Result<(Config, Vec<String>), String> {
     let mut parts = args.splitn(2, |arg| arg == "--");
     let options = parts.next().unwrap_or_default();
     let tail = parts.next().unwrap_or_default();
     let (cfg, mut fields) =
         parse_with_loader(options, true, &mut Vec::new(), |mut cli, action| {
+            cli.extend(bound);
             if !discover(action.or_else(|| tail.first().map(String::as_str))) {
                 return Config::load_with_cli(Path::new("."), &cli);
             }

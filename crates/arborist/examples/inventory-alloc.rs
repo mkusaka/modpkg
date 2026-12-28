@@ -367,7 +367,7 @@ fn lockfile(version: u64) {
     }
 }
 
-fn actual_tree() {
+fn actual_tree(hidden: bool) {
     use std::fs;
 
     const COUNT: usize = 1_000;
@@ -413,6 +413,40 @@ fn actual_tree() {
             }
         }
     };
+
+    if hidden {
+        // Reuse npm's existing hidden cache. The public lock must lose to a
+        // valid hidden record, but must win again after invalidation.
+        let mut snapshot = lock.clone();
+        snapshot["packages"]
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("");
+        snapshot["packages"]["node_modules/pkg-0"]["integrity"] = json!(digest(b"hidden"));
+        let cache = root.join("node_modules/.package-lock.json");
+        let data = serde_json::to_vec(&snapshot).unwrap();
+        fs::write(&cache, &data).unwrap();
+        check("actual_hidden", true, &snapshot);
+        let actual = arb.load_actual().unwrap();
+        let loaded = measure("hidden_validation", COUNT + 1, COUNT + 1, || {
+            Shrinkwrap::load_hidden(root, &actual).unwrap()
+        });
+        assert_eq!(&loaded.packages, snapshot["packages"].as_object().unwrap());
+        fs::File::options()
+            .write(true)
+            .open(&cache)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+        assert_eq!(
+            Shrinkwrap::load_hidden(root, &actual).unwrap_err().code,
+            "ESTALE"
+        );
+        check("actual_hidden_stale", true, &lock);
+        assert_eq!(fs::read(&cache).unwrap(), data);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        return;
+    }
 
     // No hidden lock. The reference may save a parse but cannot replace
     // validation of the public file after an equal-length edit.
@@ -575,8 +609,12 @@ fn main() {
         lockfile(3);
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--hidden") {
+        actual_tree(true);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--actual") {
-        actual_tree();
+        actual_tree(false);
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--extract") {
@@ -595,6 +633,6 @@ fn main() {
     frozen_trees();
     lockfile(2);
     lockfile(3);
-    actual_tree();
+    actual_tree(false);
     reload_hoisted_edges();
 }

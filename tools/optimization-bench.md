@@ -697,8 +697,8 @@ build location if you started with the default.
 When Linux cannot clone a cache entry larger than 4 MiB, the verified
 snapshot writer now uses a 64 KiB heap buffer. It still hashes the bytes
 in the same pass and verifies size and integrity before any extraction.
-The 8 KiB default remains in use for network readers and for the copy
-path on other platforms. A successful reflink bypasses this buffer.
+Network readers keep the 8 KiB default. A successful reflink bypasses
+this buffer.
 
 ```sh
 cargo test --locked -p modpkg-ssri --test integrity_stream
@@ -733,6 +733,27 @@ The separate cache read test streamed seven of seven snapshots on ext4
 (median 7.948 ms). Each snapshot retained its original bytes after
 in-place mutation of the cache entry, and verification rejected the
 corrupted source on the final read.
+
+### Large file snapshots on macOS and Windows
+
+macOS and Windows use the same bounded 64 KiB copy path as Linux for
+verified disk snapshots larger than 4 MiB. Each active copy allocates
+one temporary buffer. Smaller entries, network streams and other targets
+retain their existing behavior. A copy is private until the final size
+and integrity checks pass.
+
+The release I/O workflow now runs the snapshot example, cache mutation
+tests and a cold/offline npm comparison with a 12 MiB payload on all
+three hosts. The example counts `File` read and write calls on every host
+and checks that the larger buffer reduces both counts over eight pairs.
+Only Linux reports the separate kernel counters. File calls do not
+measure physical device traffic or guarantee a latency improvement.
+
+On a shared x86-64 Linux host, all eight Ohm debug pairs produced
+matching file and kernel counters. The 4,198,400-byte payload went from
+514 reads and 513 writes to 66 reads and 65 writes. Median times were
+684.3 ms and 689.7 ms respectively, so this run demonstrates fewer calls
+only. Native macOS and Windows measurements are pending.
 
 ### Cross-platform smoke measurements
 
@@ -1958,6 +1979,42 @@ for round in 1 2 3; do
 done
 ```
 
+#### Workspace source storage (PERF-011 and PERF-012)
+
+The [1686c089 run](https://github.com/mkusaka/modpkg/actions/runs/52347646957/job/161906808807)
+retained 29,642,030 bytes on the 10,129-node workspace. After adding a
+separate workspace request pointer, the [d969c37f run](https://github.com/mkusaka/modpkg/actions/runs/52350357780/job/161916154565)
+retained 29,723,062 bytes with identical allocation counts. The increase
+was eight bytes per node, even for nodes without an explicit source.
+
+The candidate stores directory grants and validated workspace requests
+in one optional allocation. An ordinary node needs neither. A node or
+clone carrying either value now needs a separate two-pointer allocation.
+Copying a request to a store node never copies directory permissions.
+
+Repeat the alternating procedure above with A at d969c37f and B with
+the source storage change. Run each example with no arguments for both
+10,000-node controls. The local comparison used Linux x86-64, an Intel
+Xeon Platinum 8573C, and Ohm debug builds without debug information.
+A included an unrelated optional hidden-lock probe. B was built on top
+of the later shared-edit and scheduling changes. Neither changed these
+workspace and inventory fixtures.
+
+| Metric | Separate pointers | Optional storage |
+| --- | ---: | ---: |
+| Workspace retained bytes | 29,723,062 | 29,642,030 |
+| Workspace requested bytes | 38,592,459 | 38,511,427 |
+| Distinct-name inventory retained bytes | 10,282,210 | 10,167,522 |
+| Repeated-name inventory retained bytes | 9,410,652 | 9,295,964 |
+| Median workspace peak RSS (KiB) | 55,510 | 55,322 |
+
+Each workspace build made 333,648 allocations and 10,542 reallocations
+in all six measured trials. Linux `wait4` reported peak RSS of 55,468,
+55,532, 55,532, 55,552, 55,488 and 55,264 KiB for A and 55,264, 55,380,
+55,424, 55,176, 55,264 and 55,472 KiB for B. The ranges overlap. The
+repeatable result is the retained-byte reduction. These inputs do not
+measure a project dominated by direct Git or URL workspace requests.
+
 ### Frozen planning and script review (PERF-011 and PERF-015)
 
 The same allocation probe builds a 512-dependency project on disk.
@@ -2194,3 +2251,40 @@ the load, excluding the stack buffer and the initial reference.
 The matching case saved 202,019 requested bytes, including the 168 bytes
 saved in every case by building the public path once. Each tree retained
 2,188,635 bytes. These counters do not measure wall time or peak RSS.
+
+#### Installed lock cache validation
+
+```sh
+cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --hidden
+```
+
+The existing npm cache at `node_modules/.package-lock.json` survives
+between invocations. Arborist still reads it each time and checks the
+observed inventory, package identities, provenance, links, store slots
+and directory modification times. The freshness pass borrows relative
+paths from that inventory and reuses one absolute path buffer. No path
+from an unverified lock entry is used to select a directory to inspect.
+
+The probe installs 1,000 manifests. One hidden integrity differs from
+the public record. A fresh cache must supply that value. After the
+hidden file is backdated, the public value must win. Both files must
+keep their original bytes. Three Linux x86-64 Ohm debug runs per build
+gave the following total requested heap bytes with the same temporary
+directory prefix. Path length affects the absolute counts.
+
+| Operation | Owned paths | Borrowed paths |
+| --- | ---: | ---: |
+| Hidden validation alone | 1,494,124 | 1,224,388 |
+| Actual tree with valid cache | 5,194,517 | 4,924,781 |
+| Actual tree with stale cache | 5,194,673 | 4,924,937 |
+
+Validation alone went from 11,028 to 9,028 allocations and from 1,011
+to 11 reallocations. Each case retained the same number of bytes as its
+baseline. These measurements cover heap traffic only.
+
+Parsed public locks remain invocation-local. A digest of the public
+bytes stored alongside a second writable representation would not
+establish that this representation decodes to the same metadata.
+The v1 loader also hydrates the root manifest and live link targets.
+The public parse timings above exclude independent validation of any
+such representation.

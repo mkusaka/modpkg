@@ -198,7 +198,7 @@ impl Tree {
         let tmp = tempfile::tempdir().map_err(|e| Error::new("EIO", e.to_string()))?;
         let mut source = node.clone();
         source.registry_names = self.registry_package_names(node);
-        source.workspace_source = self.workspace_source(node);
+        source.set_workspace_source(self.workspace_source(node));
         extract(&source, tmp.path())?;
         let mut pending = vec![(location.to_owned(), tmp.path().to_owned())];
         let mut extracted = Vec::new();

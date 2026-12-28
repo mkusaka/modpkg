@@ -1,5 +1,5 @@
 //! Optional staged loading for callers that need npm's pre-load checks.
-use crate::{Config, Env, Source};
+use crate::{Config, Env, Environment, Source};
 use std::{
     env, io,
     path::{Path, PathBuf},
@@ -7,10 +7,17 @@ use std::{
 
 pub(super) type Reader<'a> = dyn FnMut(Source, &Path) -> io::Result<String> + 'a;
 
-pub(super) fn process_env() -> Env {
-    env::vars_os()
+pub(super) fn process_env() -> (Env, Vec<String>) {
+    let mut order = Vec::new();
+    let raw = env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect()
+        .inspect(|(key, _)| {
+            if super::is_config_name(key) {
+                order.push(key.clone());
+            }
+        })
+        .collect();
+    (raw, order)
 }
 
 pub struct ReadDiagnostic {
@@ -37,6 +44,7 @@ pub struct ReadDiagnostic {
 pub struct ConfigLoader {
     pub cwd: PathBuf,
     pub env: Env,
+    env_order: Vec<String>,
     pub exec_path: PathBuf,
     pub platform: &'static str,
     config: Config,
@@ -45,9 +53,11 @@ pub struct ConfigLoader {
 
 impl ConfigLoader {
     pub fn from_process() -> io::Result<Self> {
+        let (env, env_order) = process_env();
         Ok(Self {
             cwd: env::current_dir()?,
-            env: process_env(),
+            env,
+            env_order,
             exec_path: env::current_exe()?,
             platform: match env::consts::OS {
                 "windows" => "win32",
@@ -57,6 +67,13 @@ impl ConfigLoader {
             config: Config::default(),
             inspection: false,
         })
+    }
+
+    fn environment(&self) -> Environment<'_> {
+        Environment {
+            raw: &self.env,
+            order: &self.env_order,
+        }
     }
 
     pub fn loaded(&self) -> bool {
@@ -79,7 +96,7 @@ impl ConfigLoader {
 
     pub fn load(&mut self, cli: &Env, builtin: Option<&Path>) -> io::Result<()> {
         self.before_load()?;
-        self.config = Config::load_from(&self.cwd, &self.env, cli, builtin)?;
+        self.config = Config::load_inner(&self.cwd, self.environment(), cli, builtin, None)?;
         Ok(())
     }
 
@@ -106,8 +123,14 @@ impl ConfigLoader {
             }
             result => result,
         };
-        self.config =
-            Config::load_with_reader(&self.cwd, &self.env, cli, builtin, None, &mut reader)?;
+        self.config = Config::load_with_reader(
+            &self.cwd,
+            self.environment(),
+            cli,
+            builtin,
+            None,
+            &mut reader,
+        )?;
         self.inspection = true;
         Ok(logs)
     }

@@ -1,4 +1,4 @@
-use super::{RunOptions, package_envs, set_path::set_path};
+use super::{RunOptions, package_envs, set_path::spawn_path};
 use serde_json::Value;
 use std::{
     io,
@@ -119,7 +119,7 @@ fn configure(
     }) {
         command.env("NODE", &path).env("npm_node_execpath", path);
     }
-    let path = set_path(opts, &cwd, shim)?;
+    let (path, aliases) = spawn_path(opts, &cwd, shim)?;
     let manifest = cwd.join("package.json");
     #[cfg(windows)]
     let manifest = manifest_path(manifest);
@@ -131,6 +131,9 @@ fn configure(
         .env("npm_lifecycle_event", &opts.event)
         .env("npm_lifecycle_script", cmd)
         .env("PATH", &path);
+    for key in aliases {
+        command.env(key, &path);
+    }
     for key in opts.env.keys().filter(|k| k.eq_ignore_ascii_case("path")) {
         command.env(key, &path);
     }

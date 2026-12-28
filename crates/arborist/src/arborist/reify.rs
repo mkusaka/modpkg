@@ -2084,8 +2084,7 @@ impl Arborist {
         // script. Avoid rereading the manifest between absent hooks.
         let mut package = read_manifest(&self.path)?;
         for event in Self::POST_INSTALL_EVENTS {
-            let opts = self.script_options(&self.path, event);
-            if modpkg_run_script::script_command(&opts, &package).is_none() {
+            if modpkg_run_script::package_script(&self.path, event, &package).is_none() {
                 continue;
             }
             self.run_project_script(&package, event, options, true)?;
