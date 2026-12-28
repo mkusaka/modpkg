@@ -795,6 +795,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut family = args.get(i).and_then(|s| deref(s));
     if let Some(index) = leading_unknown
         && !family.is_some_and(checks_cli_options)
+        && !matches!(
+            family,
+            Some("install" | "ci" | "docs" | "fund" | "search" | "view" | "cache")
+        )
     {
         family = None;
         i = index;
@@ -1545,5 +1549,23 @@ fn unknown_flags_exclude_values_and_forwarded_operands() {
         let mut args = Vec::from(args.map(String::from));
         args.insert(0, "--unknown=private".into());
         assert_eq!(cli_unknowns(command, &args), ["unknown"], "{args:?}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn bare_unknown_flags_leave_command_specific_validation_in_control() {
+    for (alias, command) in [
+        ("add", "install"),
+        ("ci", "ci"),
+        ("home", "docs"),
+        ("fund", "fund"),
+        ("search", "search"),
+        ("view", "view"),
+        ("cache", "cache"),
+    ] {
+        let mut args = Vec::from(["--unknown-option", alias, "operand"].map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args, [command, "--unknown-option", "operand"]);
     }
 }

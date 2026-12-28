@@ -18,6 +18,34 @@ fn load(packages: Value) -> Tree {
     Arborist::load_from_shrinkwrap(lock, None).unwrap()
 }
 
+// Project only the releases and dependency constraints needed to
+// distinguish the boundaries of the upstream advisory ranges.
+fn history(name: &str) -> Option<Value> {
+    let versions = match name {
+        "fixture-target" | "mkdirp" => &[
+            "0.4.0", "0.4.1", "0.5.0", "0.5.1", "0.5.2", "0.5.4", "0.5.5", "1.0.0",
+        ][..],
+        "fixture-child" | "minimist" => &["0.0.8", "0.2.1", "1.0.0", "1.2.3"][..],
+        _ => return None,
+    };
+    let mut pack = json!({"name":name,"versions":{},"dist-tags":{"latest":versions.last()}});
+    for version in versions {
+        let mut manifest = json!({"name":name,"version":version});
+        if matches!(name, "fixture-target" | "mkdirp")
+            && matches!(*version, "0.4.1" | "0.5.0" | "0.5.1")
+        {
+            let dep = if name == "mkdirp" {
+                "minimist"
+            } else {
+                "fixture-child"
+            };
+            manifest["dependencies"] = json!({(dep):"0.0.8"});
+        }
+        pack["versions"][*version] = manifest;
+    }
+    Some(pack)
+}
+
 fn summary(report: AuditReport<'_>, repair: Repair<'_>) -> AuditSummary {
     // Synthetic request data comes from advisory-bulk.json. The caller
     // supplies the relationship, range and fix previously resolved by npm.
@@ -48,7 +76,11 @@ fn summary(report: AuditReport<'_>, repair: Repair<'_>) -> AuditSummary {
             repair: Repair::Available(false),
         },
     ];
-    report.report_with_details(&bulk, 1, &details).unwrap()
+    let projected = report.report_with_details(&bulk, 1, &details).unwrap();
+    let computed = report.calculate(&bulk, 1, |name| Ok(history(name))).unwrap();
+    assert_eq!(computed.json, projected.json);
+    assert_eq!(computed.top_vulns, projected.top_vulns);
+    computed
 }
 
 // audit-report.js:443, a Node before dependency flags have been calculated.
@@ -171,4 +203,49 @@ fn pinned_replacement_is_not_a_major_update() {
     );
     assert_eq!(result.json, fixture()["pinned"]);
     assert_eq!(result.top_vulns.len(), 1);
+}
+
+fn combined(case: &str, packages: Value, both: bool) {
+    let tree = load(packages);
+    let report = AuditReport::new(&tree, &[]);
+    let expected: Value =
+        serde_json::from_str(include_str!("fixtures/audit-combined.json")).unwrap();
+    let mut bulk = json!({"minimist":[{
+        "id":1179,"url":"https://npmjs.com/advisories/1179","title":"Prototype Pollution",
+        "severity":"low","vulnerable_versions":"<0.2.1 || >=1.0.0 <1.2.3"
+    }]});
+    if both {
+        bulk["mkdirp"] = json!([{
+            "id":42069,"url":"https://npmjs.com/advisories/42069","title":"File System Pollution",
+            "severity":"high","vulnerable_versions":"<0.5.5"
+        }]);
+    }
+    let result = report.calculate(&bulk, 1, |name| Ok(history(name))).unwrap();
+    assert_eq!(result.json, expected[case]);
+    assert!(result.top_vulns.is_empty());
+}
+
+#[test]
+fn one_vulnerability() {
+    combined(
+        "one",
+        json!({
+            "":{"dependencies":{"minimist":"^1.0.0"}},
+            "node_modules/minimist":{"version":"1.0.0"}
+        }),
+        false,
+    );
+}
+
+#[test]
+fn dependency_with_own_advisory() {
+    combined(
+        "both",
+        json!({
+            "":{"dependencies":{"mkdirp":"^0.5.1"}},
+            "node_modules/mkdirp":{"version":"0.5.1","dependencies":{"minimist":"0.0.8"}},
+            "node_modules/minimist":{"version":"0.0.8"}
+        }),
+        true,
+    );
 }

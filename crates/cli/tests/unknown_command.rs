@@ -139,3 +139,22 @@ fn malformed_commands_never_echo_urls_or_terminal_sequences() {
         assert!(!stderr.contains('\x1b'));
     }
 }
+
+#[test]
+fn only_home_is_an_alias_for_docs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = r#"{"name":"demo","homepage":"https://example.test/"}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    assert_eq!(
+        invoke(root, &["home", "--browser=false"], 0),
+        "demo docs available at the following URL:\nhttps://example.test/\n"
+    );
+    assert_eq!(
+        invoke(root, &["homepage", "--browser=false"], 1),
+        concat!(
+            "Unknown command: \"homepage\"\n\n",
+            "To see a list of supported mod commands, run:\n  mod help\n"
+        )
+    );
+}

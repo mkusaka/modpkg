@@ -138,7 +138,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             if !cmd.is_empty()
                 && !cmd.starts_with('-')
                 && cmd.chars().all(command_character)
-                && cmd != "homepage"
                 && utils::cmd_list::deref(cmd).is_none() =>
         {
             exit.status = 1;
@@ -291,7 +290,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if a == "unpublish" => commands::unpublish::unpublish(rest)?,
         [a, rest @ ..] if a == "publish" => commands::publish::publish(rest, json)?,
         [a, rest @ ..] if a == "fund" => commands::fund::fund(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs" | "homepage") => {
+        [a, rest @ ..] if matches!(a.as_str(), "repo" | "docs" | "bugs") => {
             commands::repo::repo(a, rest, json)?
         }
         [a, rest @ ..] if a == "access" => commands::access::access(rest, json)?,

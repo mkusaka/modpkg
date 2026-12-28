@@ -29,7 +29,7 @@ fn render(case: &str, packages: Value, extra: Option<PackageDetail<'_>>) -> Audi
     let computed = report
         .calculate(&bulk, 1, |name| {
             Ok(match name {
-                "@fixture/parent" => Some(json!({"versions":{"1.0.0":{"dependencies":{
+                "@fixture/parent" => Some(json!({"versions":{"1.0.0":{"name":name,"version":"1.0.0","dependencies":{
                     "fixture-child":"git+https://example.invalid/child.git"
                 }}}})),
                 "fixture-child" => Some(json!({"versions":{"0.0.8":{},"0.2.1":{}}})),
@@ -157,7 +157,10 @@ fn identical_ranges_keep_both_dependencies_independent_of_arrival_order() {
             .unwrap();
         assert_eq!(lookups.len(), 3);
         let entries = &result.json["vulnerabilities"];
-        assert_eq!(entries["A"]["via"], summary.json["vulnerabilities"]["A"]["via"]);
+        assert_eq!(
+            entries["A"]["via"],
+            summary.json["vulnerabilities"]["A"]["via"]
+        );
         assert_eq!(entries["A"]["via"], json!(["B", "C"]));
         assert_eq!(entries["B"]["effects"], json!(["A"]));
         assert_eq!(entries["C"]["effects"], json!(["A"]));

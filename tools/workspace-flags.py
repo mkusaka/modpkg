@@ -105,8 +105,10 @@ def flags(lock):
             for key, value in lock["packages"].items() if key}
 
 
-def check_graph(lock):
+def check_graph(lock, promoted=False):
     expected = {"node_modules/" + name: group for name, group in EXPECTED.items()}
+    if promoted:
+        expected["node_modules/ws-dev"] = ()
     for name in ("alpha", "beta"):
         location = "packages/" + name
         link = "node_modules/" + name
@@ -191,10 +193,23 @@ def main():
         failures = []
         comparisons = 0
 
-        def compare(action, options, pair, phase):
+        def compare(action, options, pair, phase, edits=None):
             nonlocal comparisons
             want, npm_lock, npm_hidden = install("npm", npm, action, options, pair[0])
-            check_graph(json.loads(npm_lock))
+            graph = json.loads(npm_lock)
+            check_graph(graph, promoted=bool(edits and "ws-dev" in edits[1]["dependencies"]))
+            if edits:
+                for manifest, names in zip(edits, [("beta", "shared-prod"), ("ws-dev",)], strict=True):
+                    owner = "packages/" + manifest["name"]
+                    saved = graph["packages"][owner]
+                    for group in ("dependencies", "devDependencies"):
+                        assert saved.get(group, {}) == manifest.get(group, {}), (phase, owner, saved)
+                    for name in names:
+                        path = pair[0][0] / owner / "node_modules" / name
+                        if name in manifest.get("dependencies", {}):
+                            assert path.is_symlink() and path.is_dir(), (phase, path)
+                        else:
+                            assert not path.is_symlink() and not path.exists(), (phase, path)
             if "--install-strategy=linked" not in options:
                 check_omission(expected, options, json.loads(npm_hidden))
             else:
@@ -238,6 +253,29 @@ def main():
             options = [linked, *("--omit=" + key for key in omit)]
             if not compare("install", options, pair, "linked replay"):
                 break
+        # Replay manifest edits under a fixed omit policy. The registry is
+        # already stopped and each chain starts with its own warm cache.
+        extra = dict(ALPHA, dependencies=deps("beta", "shared-prod"))
+        removed = {k: v for k, v in ALPHA.items() if k != "dependencies"}
+        promoted = {k: v for k, v in BETA.items() if k != "devDependencies"}
+        promoted["dependencies"] = {**BETA["dependencies"], **deps("ws-dev")}
+        chains = {
+            "registry link": [(ALPHA, BETA), (extra, BETA), (ALPHA, BETA)],
+            "workspace link": [(ALPHA, BETA), (removed, BETA), (ALPHA, BETA)],
+            "dev promotion": [(ALPHA, BETA), (ALPHA, promoted), (ALPHA, BETA)],
+        }
+        for label, chain in chains.items():
+            with tempfile.TemporaryDirectory(dir=root) as trial:
+                pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
+                for index, edits in enumerate(chain):
+                    for project, _ in pair:
+                        for manifest in edits:
+                            path = project / "packages" / manifest["name"] / "package.json"
+                            path.write_text(json.dumps(manifest))
+                    phase = f"{label} step {index}"
+                    if not compare("install", [linked, "--omit=dev"], pair, phase, edits):
+                        break
+
         if failures:
             raise SystemExit(f"Workspace flag comparison failed in {len(failures)} cases: {failures}")
         print(f"Matched {comparisons} complete offline trees and public and hidden locks")

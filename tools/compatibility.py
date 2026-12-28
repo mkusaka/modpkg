@@ -555,7 +555,18 @@ def unknown_cli_options(root, oracle, binary):
 
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
-        unknown_cli_options(Path(directory) / "cli-options", oracle, binary)
+        root = Path(directory)
+        expected = workspace_commands(root / "npm-workspaces", oracle)
+        found = workspace_commands(root / "mod-workspaces", [binary])
+        assert found == expected, (found, expected)
+        print("Workspace URL and exec outputs matched npm", flush=True)
+        if os.name != "nt":
+            registry = "http://127.0.0.1:9/"
+            expected = offline_argv(root / "npm-argv", oracle, registry)
+            found = offline_argv(root / "mod-argv", [binary], registry)
+            assert found == expected, (found, expected)
+            print("Forwarded run and exec arguments matched npm", flush=True)
+        unknown_cli_options(root / "cli-options", oracle, binary)
     print("Unknown option matrix matched npm")
     sys.exit(0)
 

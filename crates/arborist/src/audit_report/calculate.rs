@@ -50,10 +50,10 @@ impl Record {
                 ..Default::default()
             };
             return match pick_manifest(pack, wanted, &options) {
-                Ok(m) => json!({
+                Ok(m) if m["version"].as_str().is_some_and(|v| !v.is_empty()) => json!({
                     "name":name,"version":m["version"],"isSemVerMajor":m["_isSemVerMajor"] == true
                 }),
-                Err(_) => json!(false),
+                _ => json!(false),
             };
         }
         json!(true)
@@ -105,7 +105,9 @@ impl AuditReport<'_> {
         for (name, entry) in entries.as_object().unwrap() {
             let record = records.entry(name.clone()).or_default();
             record.rank = LEVELS.iter().position(|s| entry["severity"] == *s).unwrap();
-            record.ranges.insert(entry["range"].as_str().unwrap().into());
+            record
+                .ranges
+                .insert(entry["range"].as_str().unwrap().into());
             for loc in entry["nodes"].as_array().unwrap() {
                 let location = loc.as_str().unwrap().to_owned();
                 record.locations.insert(location.clone());
@@ -128,13 +130,19 @@ impl AuditReport<'_> {
                     continue;
                 };
                 if from.is_empty() || tree.is_workspace(parent) {
-                    records.get_mut(&name).unwrap().top.insert(edge.spec.clone());
+                    records
+                        .get_mut(&name)
+                        .unwrap()
+                        .top
+                        .insert(edge.spec.clone());
                     continue;
                 }
                 let dep = parent.package_name();
-                if !self.packages.get(dep).is_some_and(|nodes| {
-                    nodes.iter().any(|candidate| candidate.location == *from)
-                }) || !vuln.test_spec(&edge.spec)
+                if !self
+                    .packages
+                    .get(dep)
+                    .is_some_and(|nodes| nodes.iter().any(|candidate| candidate.location == *from))
+                    || !vuln.test_spec(&edge.spec)
                 {
                     continue;
                 }
@@ -152,6 +160,13 @@ impl AuditReport<'_> {
             }
         }
 
+        // Simplify the union only after all contributing paths are known.
+        for (name, record) in &mut records {
+            if !record.via.is_empty() && packs[name]["versions"].is_object() {
+                let mut vuln = record.vulnerability(name, &packs[name]);
+                record.ranges = BTreeSet::from([vuln.simple_range().to_owned()]);
+            }
+        }
         let mut graph = crate::vuln::VulnGraph::default();
         for (name, record) in &records {
             graph.insert(record.vulnerability(name, &packs[name]));

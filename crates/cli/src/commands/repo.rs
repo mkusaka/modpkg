@@ -152,7 +152,7 @@ fn package_url(command: &str, mani: &Value) -> Result<String, String> {
 
 pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
     let command = match command {
-        "home" | "homepage" => "docs",
+        "home" => "docs",
         "issues" => "bugs",
         name => name,
     };
