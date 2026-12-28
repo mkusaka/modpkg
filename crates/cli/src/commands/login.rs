@@ -29,6 +29,7 @@ fn poll_url(registry: &Url, done: Url) -> Url {
 }
 
 mod terminal;
+pub(super) use terminal::secret;
 
 #[cfg(test)]
 fn login_web(

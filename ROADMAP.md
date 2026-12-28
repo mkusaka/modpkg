@@ -896,7 +896,7 @@ The [ecc99e5 Linux suite](https://github.com/mkusaka/modpkg/actions/runs/5224113
 passed all nine publish and stage TLS cases and both forceAuth cases.
 Two CLI argument tests failed in that run. Later changes require a rerun.
 
-The reviewed literal count is 4,618 of 4,730, leaving 112 unmapped.
+The reviewed literal count is 4,620 of 4,730, leaving 110 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -923,8 +923,10 @@ preview. It cannot send or persist a placeholder. Ordinary repair still
 rejects migration when an environment variable is missing.
 The peer omission port checks installed locations against the saved lock
 and checks timer pairing and 31 completion names. Legacy login tests use
-injected callbacks and temporary user config. Interactive password input
-is still unavailable.
+injected callbacks and temporary user config. Legacy login and profile password changes now use terminal prompts with echo
+disabled. The profile tests inject prompt and registry callbacks and check
+confirmation retries, cancellation, request fields and output redaction.
+Live account changes are not part of the test suite.
 The OIDC utility tests use injected identity and registry responses. They
 cover transient config and option restoration. Tag tests record mock HTTPS
 GET, PUT and DELETE requests through the scoped header resolver. Live provider wiring

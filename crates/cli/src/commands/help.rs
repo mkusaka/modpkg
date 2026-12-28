@@ -244,7 +244,7 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "profile",
         "get [key...] [--json | --parseable]\n  mod profile set <key> <value> --registry url",
-        "Read a profile or update email, fullname, homepage or github. Interactive password and two-factor authentication changes are unavailable.",
+        "Read a profile or update email, fullname, homepage or github. Use set password with --registry over HTTPS in a terminal. Two-factor changes are unavailable.",
     ),
     (
         "whoami",

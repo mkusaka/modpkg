@@ -5,14 +5,14 @@ use std::io::{self, IsTerminal, Write};
 fn prompt(label: &str, hidden: bool) -> Result<String, String> {
     let input = io::stdin();
     if !input.is_terminal() || !io::stderr().is_terminal() {
-        return Err("ELOGIN: legacy authentication requires an interactive terminal".into());
+        return Err("ELOGIN: authentication requires an interactive terminal".into());
     }
     let _guard = hidden
         .then(|| echo::disable(&input))
         .transpose()
         .map_err(|_| "ELOGIN: cannot disable terminal echo")?;
     let mut output = io::stderr().lock();
-    write!(output, "{label}: ")
+    write!(output, "{label}")
         .and_then(|_| output.flush())
         .map_err(|_| "ELOGIN: terminal unavailable")?;
     let mut line = String::new();
@@ -29,13 +29,17 @@ fn prompt(label: &str, hidden: bool) -> Result<String, String> {
     Ok(line)
 }
 
+pub(crate) fn secret(label: &str) -> Result<String, String> {
+    prompt(label, true)
+}
+
 pub(super) fn authenticate(config: &Config, registry: &Url) -> Result<String, String> {
     if config.offline() {
         return Err("ENOTCACHED: login requires network access".into());
     }
     eprintln!("Log in to {}", registry.origin().ascii_serialization());
-    let username = prompt("Username", false)?;
-    let password = prompt("Password", true)?;
+    let username = prompt("Username: ", false)?;
+    let password = prompt("Password: ", true)?;
     let date = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     web_login::legacy(registry, config, username.trim(), &password, &date)

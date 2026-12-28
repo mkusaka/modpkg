@@ -25,6 +25,9 @@ pub fn profile(args: &[String], json: bool) -> Result<(), String> {
     let (cmd, args) = fields
         .split_first()
         .ok_or("EUSAGE: mod profile get [key ...] | set <prop> <value>")?;
+    if cmd == "set" && matches!(args, [name] if name.trim().eq_ignore_ascii_case("password")) {
+        return password::execute(&cfg, json, parseable);
+    }
     let change = match cmd.as_str() {
         "get" => None,
         "set" => Some(change(args)?),
@@ -161,11 +164,7 @@ fn change(args: &[String]) -> Result<(String, String), String> {
         .map(|key| key.trim().to_ascii_lowercase())
         .unwrap_or_default();
     if prop == "password" {
-        return Err(if args.len() > 1 {
-            "EUSAGE: mod profile set password\nDo not include your current or new passwords on the command line.".into()
-        } else {
-            "ENOTSUP: interactive password changes unavailable".into()
-        });
+        return Err("EUSAGE: mod profile set password\nDo not include your current or new passwords on the command line.".into());
     }
     if args.len() < 2 {
         return Err("EUSAGE: mod profile set <prop> <value>".into());
@@ -179,6 +178,8 @@ fn change(args: &[String]) -> Result<(String, String), String> {
     Ok((prop, args[1..].join(" ")))
 }
 
+mod password;
+
 // npm-profile.set sends the writable fields together. Carry over only public
 // properties of the expected type, never password, token or recovery data.
 fn set(
@@ -190,15 +191,7 @@ fn set(
     json: bool,
     parseable: bool,
 ) -> Result<(), String> {
-    let mut body = json!({});
-    for field in WRITABLE {
-        if let Some(old) = current.get(field) {
-            if !old.is_string() && !old.is_null() {
-                return Err("Invalid registry profile property".into());
-            }
-            body[field] = if old == "" { Value::Null } else { old.clone() };
-        }
-    }
+    let mut body = writable_fields(current)?;
     body[prop] = if value.is_empty() {
         Value::Null
     } else {
@@ -212,6 +205,24 @@ fn set(
         .get(prop)
         .filter(|v| v.is_string() || v.is_null())
         .ok_or("Invalid updated profile")?;
+    format_change(prop, result, json, parseable);
+    Ok(())
+}
+
+fn writable_fields(current: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    let mut body = json!({});
+    for field in WRITABLE {
+        if let Some(old) = current.get(field) {
+            if !old.is_string() && !old.is_null() {
+                return Err("Invalid registry profile property".into());
+            }
+            body[field] = if old == "" { Value::Null } else { old.clone() };
+        }
+    }
+    Ok(body)
+}
+
+fn format_change(prop: &str, result: &Value, json: bool, parseable: bool) {
     if json {
         println!(
             "{}",
@@ -231,7 +242,6 @@ fn set(
     } else {
         println!("Set {prop} to {}", printable(result));
     }
-    Ok(())
 }
 
 // The noninteractive branches of npm profile enable2fa and disable2fa.

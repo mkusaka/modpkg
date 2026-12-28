@@ -1,4 +1,6 @@
 [
+  ["cli", "test/lib/commands/profile.js", 379, "change password", "src/commands/profile/password.rs::change_password"],
+  ["cli", "test/lib/commands/profile.js", 429, "password confirmation mismatch", "src/commands/profile/password.rs::password_confirmation_mismatch"],
   ["cli", "test/lib/commands/profile.js", 61, "no args", "tests/profile_upstream.rs::invalid_options_rejected_before_fetch"],
   ["cli", "test/lib/commands/profile.js", 73, "default output", "tests/profile_upstream.rs::profile_table"],
   ["cli", "test/lib/commands/profile.js", 80, "--json", "tests/profile_upstream.rs::json_ignores_field_selection"],
