@@ -1366,7 +1366,10 @@ mod tests {
             .map(String::from)
             .to_vec();
         normalize(&mut args).unwrap();
-        assert_eq!(args, ["exec", "--json=false", "--", "tool", "--json", "false"]);
+        assert_eq!(
+            args,
+            ["exec", "--json=false", "--", "tool", "--json", "false"]
+        );
     }
     #[test]
     fn only_move_command() {

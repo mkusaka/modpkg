@@ -540,6 +540,11 @@ def offline_argv(root, command, registry):
         assert actual == child, (args, actual)
         stderr = result.stderr.replace("npm notice run ", "mod notice run ")
         outputs.append((actual, stderr))
+    paths = [f"src/module {i}/file.ts" for i in range(1024)]
+    result = subprocess.run(command + ["x", "--silent", "--", "argv-probe", *paths], cwd=root,
+                            env=env, timeout=30, text=True, capture_output=True)
+    assert result.returncode == 0 and json.loads(result.stdout) == paths, result
+    outputs.append(result.stderr.replace("npm notice run ", "mod notice run "))
     boundaries = {}
     forwarded = ["--offline", "false", "--", "-p"]
     switches = [

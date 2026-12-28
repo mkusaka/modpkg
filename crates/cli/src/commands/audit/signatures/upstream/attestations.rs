@@ -147,7 +147,12 @@ fn with_valid_attestations_json_without_include_attestations() {
 #[test]
 fn with_keyless_attestations_and_no_registry_keys() {
     let output = exercise(2053);
-    assert!(output.as_str().unwrap().starts_with("audited 0 package in xxx\n"));
+    assert!(
+        output
+            .as_str()
+            .unwrap()
+            .starts_with("audited 0 package in xxx\n")
+    );
     assert!(
         output
             .as_str()

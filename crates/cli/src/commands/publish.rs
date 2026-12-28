@@ -294,27 +294,36 @@ fn execute_with_source(
     // A preview must never refresh trust metadata or authorize a publication.
     #[cfg(feature = "sigstore-tuf")]
     if certificate_identity.is_some() || certificate_issuer.is_some() {
-        let (Some(identity), Some(issuer), Some(path)) = (
-            certificate_identity,
-            certificate_issuer,
-            opts.provenance_file.as_deref(),
-        ) else {
-            return Err("EUSAGE: supply --provenance-file, --provenance-identity and --provenance-issuer together".into());
+        use modpkg_libnpmpublish::provenance::{Build, Signing, Supplied};
+
+        let (Some(identity), Some(issuer)) = (certificate_identity, certificate_issuer) else {
+            return Err("EUSAGE: expected --provenance-identity and --provenance-issuer together".into());
         };
-        if preview
-            || stage
-            || use_workspaces
-            || opts.registry_scope.is_some()
-            || !registry
-                .as_deref()
-                .is_some_and(|raw| raw.starts_with("https://"))
+        if preview || stage || use_workspaces || opts.registry_scope.is_some()
+            || !registry.as_deref().is_some_and(|raw| raw.starts_with("https://"))
         {
             return Err("EUSAGE: verified provenance requires one direct HTTPS publish".into());
         }
-        let root = super::audit::sigstore_trusted_root(config.offline())?;
-        opts.supplied_provenance = Some(modpkg_libnpmpublish::provenance::Supplied::load(
-            path, &root, identity, issuer,
-        )?);
+        if let Some(path) = opts.provenance_file.as_deref() {
+            let root = super::audit::sigstore_trusted_root(config.offline())?;
+            opts.supplied_provenance = Some(Supplied::load(path, &root, identity, issuer)?);
+        } else {
+            if !opts.provenance || config.source("provenance") != Some(modpkg_config::Source::Cli)
+                || opts.access.as_deref() != Some("public") || opts.force
+                || registry.as_deref().map(|s| s.trim_end_matches('/')) != Some("https://registry.npmjs.org")
+                || config.get("cafile").is_some() || config.interpolated("registry")
+                || paths.len() != 1 || !paths[0].is_dir()
+            {
+                return Err("EUSAGE: signing requires --provenance --access=public and an explicit npm registry".into());
+            }
+            let build = match (std::env::var("GITHUB_ACTIONS").as_deref(),std::env::var("GITLAB_CI").as_deref()) {
+                (Ok("true"), Err(_)) => Build::Github,
+                (Err(_), Ok("true")) => Build::Gitlab,
+                _ => return Err("EUSAGE: expected GitHub Actions or GitLab CI".into()),
+            };
+            let root = super::audit::sigstore_trusted_root(config.offline())?;
+            opts.signing = Some(Signing::new(build, &root, identity, issuer)?);
+        }
     }
     if upload.is_some() {
         // Record the local Node runtime only when available. Publishing
@@ -348,7 +357,7 @@ fn execute_with_source(
     let source = source.filter(|_| {
         upload.is_some_and(|(url, _)| url.starts_with("https://"))
             && opts.registry_scope.is_none()
-            && !opts.provenance
+            && (!opts.provenance || opts.signs())
             && (opts.provenance_file.is_none() || opts.verifies_file())
             && paths.iter().all(|p| p.is_dir())
     });

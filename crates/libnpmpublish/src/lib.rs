@@ -26,6 +26,8 @@ pub struct Options {
     pub registry_scope: Option<String>,
     pub provenance: bool,
     #[cfg(feature = "sigstore-tuf")]
+    pub signing: Option<provenance::Signing>,
+    #[cfg(feature = "sigstore-tuf")]
     pub supplied_provenance: Option<provenance::Supplied>,
     pub provenance_file: Option<PathBuf>,
     pub npm_version: Option<String>,
@@ -43,6 +45,17 @@ pub struct Options {
 }
 
 impl Options {
+    pub fn signs(&self) -> bool {
+        #[cfg(feature = "sigstore-tuf")]
+        if self.signing.is_some() {
+            return self.provenance && self.provenance_file.is_none()
+                && self.supplied_provenance.is_none() && !self.force && !self.stage
+                && self.registry_scope.is_none() && self.workspace_prefix.is_none()
+                && self.access.as_deref() == Some("public");
+        }
+        false
+    }
+
     pub fn verifies_file(&self) -> bool {
         #[cfg(feature = "sigstore-tuf")]
         if let (Some(bundle), Some(path)) = (&self.supplied_provenance, &self.provenance_file) {
@@ -224,7 +237,7 @@ pub fn publish(
     workspaces: &[PathBuf],
     registry: Option<(&str, &Config)>,
 ) -> Result<Report, String> {
-    if opts.provenance {
+    if opts.provenance && !opts.signs() {
         if opts.provenance_file.is_some() {
             return Err("EUSAGE: provenance and provenance-file cannot be used together".into());
         }
@@ -447,7 +460,14 @@ fn destination(
     if config.offline() {
         return Err("ENOTCACHED: publish requires network access".into());
     }
-    if config.get("provenance") == Some("true")
+    if opts.signs() && (
+        raw.trim_end_matches('/') != "https://registry.npmjs.org"
+        || config.source("provenance") != Some(modpkg_config::Source::Cli)
+        || config.get("provenance") != Some("true") || config.get("cafile").is_some()
+    ) {
+        return Err("EUSAGE: signing requires an explicit public npm publication".into());
+    }
+    if (config.get("provenance") == Some("true") && !opts.signs())
         || config
             .get("provenance-file")
             .is_some_and(|v| !matches!(v, "null" | ""))
@@ -552,6 +572,15 @@ fn build_metadata(
             provenance::attach(root, bundle.verify(archive)?, tag)?
         }
         Some(_) => return Err("EUSAGE: mismatched provenance file".into()),
+        None => root,
+    };
+    #[cfg(feature = "sigstore-tuf")]
+    let root = match &opts.signing {
+        Some(signing) if opts.signs() && access == "public" => {
+            let bundle = signing.sign(archive)?;
+            provenance::attach(root, &bundle, tag)?
+        }
+        Some(_) => return Err("EUSAGE: invalid signing policy".into()),
         None => root,
     };
     serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())

@@ -46,7 +46,7 @@ fn prepare<P: Publisher + ?Sized>(
     if base.scheme() != "https" {
         return Err("EREGISTRY: identity exchange requires HTTPS".into());
     }
-    if opts.provenance || (opts.provenance_file.is_some() && !opts.verifies_file()) {
+    if (opts.provenance && !opts.signs()) || (opts.provenance_file.is_some() && !opts.verifies_file()) {
         return Err("ENOTSUP: provenance publishing is unavailable".into());
     }
     let shared = SharedConfig::new(config.clone().into());

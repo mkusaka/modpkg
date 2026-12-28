@@ -87,6 +87,38 @@ under a different parent. A locked optional peer conflict can be retained
 offline without the warning emitted by npm. See the [upstream test inventory](tools/porting.py)
 to compare the available test files.
 
+## Optional signature verification
+
+`mod audit signatures` checks registry metadata for installed versions. It
+does not hash files in `node_modules`. Default builds fetch public signing
+keys directly from the registry and cannot verify Sigstore attestations.
+
+To try the experimental Sigstore client, set `PROJECT` to the project to
+inspect. Set `EXPECTED_IDENTITY` and `EXPECTED_ISSUER` to values you have
+independently confirmed. Run these commands from the modpkg source tree.
+
+```sh
+cargo +ohm build --locked -p modpkg-cli --features sigstore-tuf
+MOD="$PWD/target/debug/mod"
+cd "${PROJECT:?set PROJECT to the project directory}" || exit 1
+"$MOD" audit signatures --json --include-attestations \
+  --provenance-identity="$EXPECTED_IDENTITY" \
+  --provenance-issuer="$EXPECTED_ISSUER"
+```
+
+One exact identity and issuer apply to the whole invocation. A registry
+signature alone cannot satisfy an attestation policy. Packages without
+attestations can still pass registry signature checks. Review the
+`verified` array for the packages whose provenance you require.
+
+The client refreshes Sigstore TUF metadata online. It requests keys
+from the registry only when authenticated metadata has no key target for
+that registry. Direct keys cannot authorize keyed attestations. Failed
+metadata refreshes, missing proof of log inclusion and mismatched signers
+prevent verification. The offline tests use a local registry and a signed
+fixture. They do not exercise the public mirror or establish compatibility
+with every bundle version.
+
 ## Testing against npm
 
 The reference is npm 12.2.3. `scripts/upstream.sh` keeps the archived npm/npm

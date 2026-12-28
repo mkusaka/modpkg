@@ -939,7 +939,10 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,699 of 4,730, leaving 31 unmapped.
+The reviewed literal count is 4,700 of 4,730, leaving 30 unmapped.
+[Focused Linux checks](https://github.com/mkusaka/modpkg/actions/runs/52255311603)
+cover inspecting an unverified manifest without authorizing its resolution,
+interleaved exec flags, and the optional signed audit fixture.
 302 dynamic sites have 3,248 reviewed cases tracked separately.
 Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test

@@ -1,0 +1,9 @@
+[
+  [
+    "pacote",
+    "test/registry.js",
+    487,
+    "manifest identity is not checked without verification",
+    "tests/registry.rs::inspection_reports_the_listed_identity_without_authorizing_resolution"
+  ]
+]

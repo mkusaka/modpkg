@@ -1,4 +1,6 @@
 //! Local and opt-in registry and Git npm exec, from npm/cli lib/commands/exec.js.
+use std::borrow::Cow;
+
 // Child argv is opaque. If it looks like it carries credentials, suppress
 // the entire line so quoting, whitespace and separate values stay private.
 fn notice_script(script: &str) -> &str {
@@ -28,6 +30,22 @@ fn notice_script(script: &str) -> &str {
     } else {
         script.trim()
     }
+}
+
+// Only a verified local tag changes the request. In the common case
+// a workspace can borrow even a large list of files passed to a child.
+fn pin_local_specs(
+    specs: &[String],
+    count: usize,
+    mut resolve: impl FnMut(&str) -> Result<Option<String>, String>,
+) -> Result<Cow<'_, [String]>, String> {
+    let mut pinned = Cow::Borrowed(specs);
+    for (index, raw) in specs.iter().take(count).enumerate() {
+        if let Some(pin) = resolve(raw)? {
+            pinned.to_mut()[index] = pin;
+        }
+    }
+    Ok(pinned)
 }
 
 pub fn exec(args: &[String]) -> Result<i32, String> {
@@ -164,36 +182,31 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             .get("script-shell")
             .filter(|s| !s.is_empty())
             .map(Into::into);
-        let mut local_specs = if packages.is_empty() {
-            rest.to_vec()
+        let (specs, count) = if packages.is_empty() {
+            (rest, 1)
         } else {
-            packages.clone()
-        };
-        let count = if packages.is_empty() {
-            1
-        } else {
-            packages.len()
+            (packages.as_slice(), packages.len())
         };
         // A self bin is project introspection, not a directory dependency.
         if cfg.get("allow-directory") == Some("none")
-            && local_specs.iter().take(count).any(|raw| {
+            && specs.iter().take(count).any(|raw| {
                 modpkg_npm_package_arg::npa(raw, &path)
                     .is_ok_and(|spec| spec.kind == modpkg_npm_package_arg::Kind::Directory)
             })
         {
             return Err("EALLOWDIRECTORY: directory package execution disabled".into());
         }
-        if yes.is_some() || cfg.offline() {
-            for raw in local_specs.iter_mut().take(count) {
-                if let Some(pin) = modpkg_libnpmexec::installed_tag(&path, raw, |name, tag| {
+        let local_specs = if yes.is_some() || cfg.offline() {
+            pin_local_specs(specs, count, |raw| {
+                modpkg_libnpmexec::installed_tag(&path, raw, |name, tag| {
                     modpkg_npm_registry_fetch::validate_remote_url(cfg.registry_for(name))
                         .map_err(|e| e.to_string())?;
                     modpkg_pacote::registry::manifest(&cfg, name, tag)
-                })? {
-                    *raw = pin;
-                }
-            }
-        }
+                })
+            })?
+        } else {
+            Cow::Borrowed(specs)
+        };
         // Keep the original request for remote cache identity and diagnostics.
         let (local_packages, local_args) = if packages.is_empty() {
             (&packages[..], &local_specs[..])
@@ -460,4 +473,70 @@ pub(super) fn install(
     arb.reify_parallel(Some(tree), options, 8, extract)
         .map_err(|e| e.to_string())?;
     Ok((temp, names))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{hint::black_box, time::Instant};
+
+    #[test]
+    fn local_tag_pinning_preserves_source_and_skips_child_arguments() {
+        let args = ["tool@latest", "child@next"].map(String::from);
+        let pinned = pin_local_specs(&args, 1, |raw| {
+            assert_eq!(raw, "tool@latest");
+            Ok(Some("tool@1.0.0".into()))
+        })
+        .unwrap();
+        assert_eq!(pinned.as_ref(), ["tool@1.0.0", "child@next"]);
+        assert_eq!(args[0], "tool@latest");
+        let failed = pin_local_specs(&args, 2, |_| Err("lookup failed".into()));
+        assert_eq!(failed.unwrap_err(), "lookup failed");
+        let empty = pin_local_specs(&[], 1, |_| unreachable!()).unwrap();
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn unchanged_exec_arguments_share_storage_across_workspaces() {
+        let args: Vec<_> = std::iter::once("argv-probe".to_string())
+            .chain((0..1024).map(|i| format!("src/module {i}/file.ts")))
+            .collect();
+        let root = std::path::Path::new(".");
+        let lookup = |raw: &str| modpkg_libnpmexec::installed_tag(root, raw, |_, _| unreachable!());
+        let borrowed = pin_local_specs(&args, 1, lookup).unwrap();
+        assert!(std::ptr::eq(args.as_slice(), borrowed.as_ref()));
+        // Time only per-workspace spec preparation. Alternate order to
+        // reduce warm-up bias. Timing is informational, never a test gate.
+        let mut samples = [Vec::new(), Vec::new()];
+        for round in 0usize..32 {
+            for mode in [round % 2, 1 - round % 2] {
+                let start = Instant::now();
+                let prepared = if mode == 0 {
+                    let mut copy = black_box(args.as_slice()).to_vec();
+                    if let Some(pin) = lookup(&copy[0]).unwrap() {
+                        copy[0] = pin;
+                    }
+                    Cow::Owned(copy)
+                } else {
+                    pin_local_specs(black_box(args.as_slice()), 1, lookup).unwrap()
+                };
+                let prepared = black_box(prepared);
+                let elapsed = start.elapsed().as_nanos();
+                assert_eq!(prepared.as_ref(), args.as_slice());
+                if round > 0 {
+                    samples[mode].push(elapsed);
+                }
+            }
+        }
+        for times in &mut samples {
+            times.sort_unstable();
+        }
+        eprintln!(
+            "exec argv preparation: {} strings, {} payload bytes, 31 samples, clone median {} ns, borrow median {} ns",
+            args.len(),
+            args.iter().map(String::len).sum::<usize>(),
+            samples[0][15],
+            samples[1][15],
+        );
+    }
 }

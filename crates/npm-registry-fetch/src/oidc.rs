@@ -66,6 +66,29 @@ fn issuer(url: &Url) -> bool {
             .eq(["npm:registry.npmjs.org"])
 }
 
+fn signing_issuer(raw: &str) -> Option<Url> {
+    let mut url = Url::parse(raw).ok()?;
+    if !trusted(&url)
+        || !matches!(url.host_str(), Some("pipelines.actions.githubusercontent.com" | "token.actions.githubusercontent.com"))
+        || url.query_pairs().any(|(key, _)| key.eq_ignore_ascii_case("audience"))
+    {
+        return None;
+    }
+    url.query_pairs_mut().append_pair("audience","sigstore");
+    Some(url)
+}
+
+/// The Sigstore identity is distinct from the registry exchange identity.
+/// This client uses only the fixed Actions origins and refuses redirects.
+pub fn github_signing_identity(raw: &str, authorization: &str) -> Option<String> {
+    let url = signing_issuer(raw)?;
+    let value = read(agent().get(url.as_str())
+        .header("Accept", "application/json")
+        .header("Authorization", bearer(authorization)?)
+        .call().ok()?)?;
+    value["value"].as_str().filter(|token| !token.is_empty()).map(str::to_owned)
+}
+
 fn read(mut response: ureq::http::Response<ureq::Body>) -> Option<Value> {
     if !response.status().is_success() {
         return None;
@@ -159,6 +182,26 @@ mod tests {
         }
         assert!(bearer("test-only").unwrap().is_sensitive());
         assert!(bearer("bad\nvalue").is_none());
+    }
+
+    #[test]
+    fn sigstore_request_is_separate_and_rejects_ambiguous_audiences() {
+        let source = "https://pipelines.actions.githubusercontent.com/id?api-version=1";
+        let url = signing_issuer(source).unwrap();
+        assert_eq!(url.as_str(), format!("{source}&audience=sigstore"));
+        assert!(!issuer(&url));
+        for raw in [
+            format!("{source}&audience=sigstore"),
+            format!("{source}&%61udience=npm"),
+            source.replace("https:", "http:"),
+            source.replace(".com/", ".com.example/"),
+            source.replace("pipelines.", "unrelated."),
+            source.replace(".com/", ".com:9443/"),
+            source.replace("https://", "https://user@"),
+            format!("{source}#fragment"),
+        ] {
+            assert!(signing_issuer(&raw).is_none());
+        }
     }
 
     #[test]

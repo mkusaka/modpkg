@@ -10,26 +10,14 @@ const INVALID: &str = "EINTEGRITY: invalid Sigstore provenance";
 pub struct Supplied {
     bundle: Value,
     subject: Value,
-    root: TrustedRoot,
-    policy: VerificationPolicy,
+    trust: Trust,
     path: std::path::PathBuf,
 }
 
 impl Supplied {
     /// The trust root must come from an authenticated Sigstore TUF target.
     pub fn load(path: &Path, root: &[u8], identity: &str, issuer: &str) -> Result<Self, String> {
-        if identity.is_empty()
-            || issuer.is_empty()
-            || [identity, issuer]
-                .iter()
-                .any(|v| v.contains(char::is_whitespace) || v.contains(char::is_control))
-        {
-            return Err("EUSAGE: expected an exact certificate identity and issuer".into());
-        }
-        let root = std::str::from_utf8(root)
-            .ok()
-            .and_then(|text| TrustedRoot::from_json(text).ok())
-            .ok_or("ETUF: invalid Sigstore trust root")?;
+        let trust = Trust::new(root, identity, issuer)?;
         let (bundle, subject) = read_bundle(path)?;
         let statement: Value = bundle["dsseEnvelope"]["payload"]
             .as_str()
@@ -52,8 +40,7 @@ impl Supplied {
         Ok(Self {
             bundle,
             subject,
-            root,
-            policy: VerificationPolicy::new(identity, issuer),
+            trust,
             path: path.into(),
         })
     }
@@ -72,7 +59,35 @@ impl Supplied {
         artifact: sigstore_verify::types::Artifact<'_>,
     ) -> Result<&Value, String> {
         check_subject(&self.subject, contents)?;
-        let bundle = Bundle::from_json(&self.bundle.to_string()).map_err(|_| INVALID)?;
+        self.trust.verify(artifact, &self.bundle)?;
+        Ok(&self.bundle)
+    }
+}
+
+pub(super) struct Trust {
+    root: TrustedRoot,
+    policy: VerificationPolicy,
+}
+
+impl Trust {
+    pub(super) fn new(root: &[u8], identity: &str, issuer: &str) -> Result<Self, String> {
+        if identity.is_empty()
+            || issuer.is_empty()
+            || [identity, issuer]
+                .iter()
+                .any(|v| v.contains(char::is_whitespace) || v.contains(char::is_control))
+        {
+            return Err("EUSAGE: expected an exact certificate identity and issuer".into());
+        }
+        let root = std::str::from_utf8(root)
+            .ok()
+            .and_then(|text| TrustedRoot::from_json(text).ok())
+            .ok_or("ETUF: invalid Sigstore trust root")?;
+        Ok(Self { root, policy: VerificationPolicy::new(identity, issuer) })
+    }
+
+    pub(super) fn verify(&self, artifact: sigstore_verify::types::Artifact<'_>, value: &Value) -> Result<(), String> {
+        let bundle = Bundle::from_json(&value.to_string()).map_err(|_| INVALID)?;
         let outcome = sigstore_verify::verify(artifact, &bundle, &self.policy, &self.root)
             .map_err(|_| INVALID)?;
         if !outcome.certificate_verified()
@@ -82,7 +97,7 @@ impl Supplied {
         {
             return Err(INVALID.into());
         }
-        Ok(&self.bundle)
+        Ok(())
     }
 }
 

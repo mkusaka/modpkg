@@ -110,18 +110,6 @@
     "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
   },
   {
-    "crate": "pacote",
-    "file": "test/registry.js",
-    "line": 487,
-    "name": "manifest identity is not checked without verification",
-    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
-    "kind": "test",
-    "rust": [
-      "tests/registry.rs::identity_is_required_without_signature_verification"
-    ],
-    "difference": "RegistryFetcher rejects mismatched manifest identities even when no signature verification keys were supplied."
-  },
-  {
     "crate": "cli",
     "file": "test/lib/commands/unpublish.js",
     "line": 424,
