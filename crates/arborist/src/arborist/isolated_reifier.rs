@@ -224,8 +224,8 @@ impl Tree {
         // each store key from the dependency proxies before physical pruning.
         let mut identities = VecDeque::new();
         let mut virtual_only = HashSet::new();
-        let flags = (omit.dev || omit.optional || omit.peer)
-            .then(|| self.calc_dep_flags(Flags::default()));
+        let flags =
+            (omit.dev || omit.optional || omit.peer).then(|| self.calc_dep_flags(Flags::default()));
         for (loc, node) in self.inventory.iter() {
             if node.is_top()
                 && !loc.is_empty()

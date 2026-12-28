@@ -169,48 +169,78 @@ def main():
         check_graph(json.loads((source / TREE["HIDDEN"]).read_bytes()))
         print("Verified npm 12.2.3 public and hidden dependency flags", flush=True)
 
-        def install(label, command, options):
-            with tempfile.TemporaryDirectory(dir=root) as trial:
-                project = Path(trial) / "project"
-                shutil.copytree(source, project, ignore=shutil.ignore_patterns("node_modules"))
-                cache = Path(trial) / "cache"
-                shutil.copytree(seed / "_cacache", cache / "_cacache")
-                args = [*command, "ci", "--offline", "--cache", cache, *common, *options]
-                proc = subprocess.run(args, cwd=project, env=env, capture_output=True, timeout=30)
-                if proc.returncode:
-                    raise RuntimeError(f"{label} {options} {proc.stderr[:1000]!r}")
-                assert (project / "package-lock.json").read_bytes() == public
-                hidden = (project / TREE["HIDDEN"]).read_text()
-                return TREE["snapshot"](project), hidden
+        def prepare(trial):
+            project = trial / "project"
+            shutil.copytree(source, project, ignore=shutil.ignore_patterns("node_modules"))
+            cache = trial / "cache"
+            shutil.copytree(seed / "_cacache", cache / "_cacache")
+            return project, cache
+
+        def install(label, command, action, options, state):
+            project, cache = state
+            args = [*command, action, "--offline", "--cache", cache, *common, *options]
+            proc = subprocess.run(args, cwd=project, env=env, capture_output=True, timeout=30)
+            if proc.returncode:
+                raise RuntimeError(f"{label} {action} {options} {proc.stderr[:1000]!r}")
+            lock = (project / "package-lock.json").read_bytes()
+            if action == "ci":
+                assert lock == public
+            hidden = (project / TREE["HIDDEN"]).read_bytes()
+            return TREE["snapshot"](project), lock, hidden
+
+        failures = []
+        comparisons = 0
+
+        def compare(action, options, pair, phase):
+            nonlocal comparisons
+            want, npm_lock, npm_hidden = install("npm", npm, action, options, pair[0])
+            check_graph(json.loads(npm_lock))
+            if "--install-strategy=linked" not in options:
+                check_omission(expected, options, json.loads(npm_hidden))
+            else:
+                assert any(key.startswith("node_modules/.store/") for key in want)
+            try:
+                got, mod_lock, mod_hidden = install("mod", [binary], action, options, pair[1])
+            except RuntimeError as error:
+                print(error, flush=True)
+                failures.append((phase, options))
+                return False
+            comparisons += 1
+            changed = sorted(key for key in got.keys() | want.keys() if want.get(key) != got.get(key))
+            print(json.dumps({"phase": phase, "options": options, "entries": len(want),
+                              "differences": changed[:25]}), flush=True)
+            if changed:
+                if len(failures) < 3:
+                    for key in changed[:5]:
+                        print(key, "npm", want.get(key), "mod", got.get(key))
+                    for before, after in [(npm_lock, mod_lock), (npm_hidden, mod_hidden)]:
+                        delta = difflib.unified_diff(before.decode().splitlines(), after.decode().splitlines(),
+                                                     fromfile="npm", tofile="mod")
+                        print("\n".join(itertools.islice(delta, 120)))
+                failures.append((phase, options))
+            return not changed
 
         cases = [[f"--omit={k}" for k in keys] for n in range(4)
                  for keys in itertools.combinations(FLAGS[:3], n)]
         cases += [cases[-1] + ["--include=" + k] for k in FLAGS[:3]]
-        cases += [["--install-strategy=linked", *options] for options in cases]
-        failures = []
-        for options in cases:
-            want, npm_lock = install("npm", npm, options)
-            if "--install-strategy=linked" not in options:
-                check_omission(expected, options, json.loads(npm_lock))
-            else:
-                assert any(key.startswith("node_modules/.store/") for key in want)
-            try:
-                got, mod_lock = install("mod", [binary], options)
-            except RuntimeError as error:
-                print(error, flush=True)
-                failures.append(options)
-                continue
-            changed = sorted(key for key in got.keys() | want.keys() if want.get(key) != got.get(key))
-            print(json.dumps({"options": options, "npm_flags": flags(json.loads(npm_lock)),
-                              "differences": changed}), flush=True)
-            if changed:
-                if len(failures) < 2:
-                    print("\n".join(difflib.unified_diff(npm_lock.splitlines(), mod_lock.splitlines(),
-                                                        fromfile="npm", tofile="mod")))
-                failures.append(options)
+        linked = "--install-strategy=linked"
+        cases += [[linked, *options] for options in cases]
+        for action in ("ci", "install"):
+            for options in cases:
+                with tempfile.TemporaryDirectory(dir=root) as trial:
+                    pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
+                    compare(action, options, pair, action)
+
+        # Change omission policy without resetting the installed store,
+        # lockfiles or cache. Stop this chain if the starting trees diverge.
+        pair = [prepare(root / name) for name in ("npm-replay", "mod-replay")]
+        for omit in [(), ("peer",), ("peer", "optional"), ("dev",), FLAGS[:3], (), ()]:
+            options = [linked, *("--omit=" + key for key in omit)]
+            if not compare("install", options, pair, "linked replay"):
+                break
         if failures:
             raise SystemExit(f"Workspace flag comparison failed in {len(failures)} cases: {failures}")
-        print(f"Matched {len(cases)} complete offline trees and public and hidden locks")
+        print(f"Matched {comparisons} complete offline trees and public and hidden locks")
 
 
 if __name__ == "__main__":

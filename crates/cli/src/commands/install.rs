@@ -939,7 +939,7 @@ pub(super) fn install_with_config(
                         return Err(Error::new("EALLOWFILE", &edge.name));
                     }
                     return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
-                        .map_err(|e| Error::new("EFETCH", e));
+                        .map_err(Error::archive_manifest);
                 }
                 if let Ok(spec) =
                     modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
@@ -969,7 +969,7 @@ pub(super) fn install_with_config(
                         return Err(Error::new("EALLOWREMOTE", &edge.name));
                     }
                     return modpkg_pacote::remote::manifest(&cfg, &spec)
-                        .map_err(|e| Error::new("EFETCH", e));
+                        .map_err(Error::archive_manifest);
                 }
                 modpkg_pacote::registry::manifest(&cfg, &edge.name, &edge.spec)
                     .map_err(|e| Error::new("EFETCH", e))

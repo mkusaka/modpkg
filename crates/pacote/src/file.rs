@@ -97,7 +97,13 @@ fn local_manifest(
     global: bool,
 ) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    super::extract(bytes, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
+    super::extract(bytes, temp.path()).map_err(|e| {
+        if super::is_gzip_data_error(&e) {
+            format!("Z_DATA_ERROR: {e}")
+        } else {
+            format!("ETAR: {e}")
+        }
+    })?;
     let mut manifest = modpkg_package_json::PackageJson::load(temp.path())?;
     manifest.normalize()?;
     let mut pkg = manifest.content;

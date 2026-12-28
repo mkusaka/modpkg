@@ -899,6 +899,12 @@ The [ecc99e5 Linux suite](https://github.com/mkusaka/modpkg/actions/runs/5224113
 passed all nine publish and stage TLS cases and both forceAuth cases.
 Two CLI argument tests failed in that run. Later changes require a rerun.
 
+At 875da520, [22 fresh offline installs](https://github.com/mkusaka/modpkg/actions/runs/52245782998)
+matched npm with hoisted and linked workspaces across omit and include
+policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actions/runs/52245782990)
+also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
+returned 1, and neither rejection changed the public lock.
+
 The reviewed literal count is 4,620 of 4,730, leaving 110 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known

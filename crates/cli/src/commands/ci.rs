@@ -239,7 +239,7 @@ pub(super) fn registry_download(
 ) -> std::io::Result<(String, Vec<u8>)> {
     modpkg_pacote::remote::registry_download(cfg, cfg.registry_for(name), url, sri)
 }
-fn archive_error(error: std::io::Error) -> Error {
+pub(super) fn archive_error(error: std::io::Error) -> Error {
     let code = if modpkg_pacote::is_gzip_data_error(&error) {
         "Z_DATA_ERROR"
     } else {
@@ -657,11 +657,11 @@ pub(super) fn reify_selected(
                     if cfg.get("allow-file") == Some("none") || !edge.from.is_empty() {
                         return Err(Error::new("EALLOWFILE", &edge.name));
                     }
-                    modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
-                } else {
-                    modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                    return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
+                        .map_err(Error::archive_manifest);
                 }
-                .map_err(|e| Error::new("EFETCH", e))
+                modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                    .map_err(|e| Error::new("EFETCH", e))
             })
         }
     }

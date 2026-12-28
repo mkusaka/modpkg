@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 
+CORRUPT_GZIP = b"\x1f\x8b\x08" + bytes(20)
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 
 
@@ -93,16 +94,53 @@ def install(root, command, payload, mask, filename, *, invalid=False):
     return snapshot(root)
 
 
+def reject_install(root, command, route):
+    """Exercise manifest extraction before a lock or installed tree exists."""
+    root.mkdir()
+    project = {"name": "fixture", "version": "1.0.0"}
+    prefix = root / "isolated"
+    args = ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--cache", str(root / "cache"), "--fetch-retries=0"]
+    if route == "declared":
+        project["dependencies"] = {"sample": "file:sample.tgz"}
+    else:
+        if route == "global":
+            args.extend(["--global", "--prefix", str(prefix)])
+        args.append("./sample.tgz")
+    (root / "sample.tgz").write_bytes(CORRUPT_GZIP)
+    manifest = json.dumps(project).encode()
+    (root / "package.json").write_bytes(manifest)
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT", "COMSPEC", "TEMP", "TMP")
+           if k in os.environ}
+    env.update(HOME=str(root), USERPROFILE=str(root), LANG="C.UTF-8")
+    result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=40)
+    if result.returncode <= 0 or b"Z_DATA_ERROR" not in result.stderr:
+        raise AssertionError((route, command, result.returncode, result.stderr))
+    if (root / "package.json").read_bytes() != manifest or (root / "package-lock.json").exists():
+        raise AssertionError(f"{route} wrote project metadata after failed decompression")
+    for modules in (root / "node_modules", prefix / "lib/node_modules", prefix / "node_modules"):
+        if (modules / "sample").exists():
+            raise AssertionError(f"{route} installed a corrupt archive")
+    return result.returncode
+
+
 def replay(mod, npm):
     mask = -1 if os.name == "nt" else 0o022
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
-                          ("invalid-gzip", b"\x1f\x8b\x08" + bytes(20))]:
+                          ("invalid-gzip", CORRUPT_GZIP)]:
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True)
                      for name, command in [("npm", npm), ("mod", mod)]]
             if codes[0] != codes[1]:
                 raise AssertionError((kind, codes))
             print(kind, "both rejected, exit", codes[0], "and public locks unchanged")
+    for route in ("direct", "declared", "global"):
+        with tempfile.TemporaryDirectory() as tmp:
+            codes = [reject_install(Path(tmp) / name, command, route)
+                     for name, command in [("npm", npm), ("mod", mod)]]
+            if codes[0] != codes[1]:
+                raise AssertionError((route, codes))
+            print(route, "install rejected corrupt gzip, matching exit", codes[0])
     for kind, fmt in (("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
                       ("pax", tarfile.PAX_FORMAT)):
         for filename in ("sample.tgz", "sample.tar"):

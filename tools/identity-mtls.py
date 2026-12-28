@@ -75,6 +75,17 @@ class Identity(BaseHTTPRequestHandler):
         self.wfile.write(b'{}')
 
     def do_POST(self):
+        if self.server.profile:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
+                     and body == {"email": "person@example.invalid",
+                                  "password": {"old": "fixture-old", "new": "fixture-new"}})
+            self.server.events.append(("POST", valid))
+            self.send_response(200 if valid else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"password":"fixture-response"}')
+            return
         if not self.server.login:
             return self.do_PUT()
         self.rfile.read(int(self.headers["Content-Length"]))
@@ -83,6 +94,14 @@ class Identity(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_GET(self):
+        if self.server.profile:
+            valid = self.path == "/team/-/npm/v1/user" and self.authorized()
+            self.server.events.append(("GET", valid))
+            self.send_response(200 if valid else 403)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"email":"person@example.invalid","token":"not-forwarded"}')
+            return
         if self.path == "/team/hello":
             peer = self.connection.getpeercert(binary_form=True)
             valid = (self.headers.get_all("Authorization") == [self.server.expected]
@@ -130,12 +149,15 @@ def login_case(binary, project, env, user, scope, trust, server):
         settings += f"@npmcli:registry={registry}\n"
     else:
         args.extend(["--registry", registry])
+    if server.profile:
+        args = [binary, "profile", "set", "password", "--registry", registry]
     user.write_text(settings)
     master, slave = pty.openpty()
     transcript = bytearray()
 
     def wait_for(marker):
-        while marker not in transcript:
+        start = len(transcript)
+        while marker not in transcript[start:]:
             if not select.select([master], [], [], 8)[0]:
                 raise RuntimeError("Timed out waiting for login prompt")
             transcript.extend(os.read(master, 4096))
@@ -143,6 +165,23 @@ def login_case(binary, project, env, user, scope, trust, server):
     try:
         with subprocess.Popen(args, cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave) as proc:
             try:
+                if server.profile:
+                    for label, value in [(b"Current password: ", b"fixture-old"),
+                                         (b"New password: ", b"fixture-typo"),
+                                         (b"Again:     ", b"fixture-new"),
+                                         (b"New password: ", b"fixture-new"),
+                                         (b"Again:     ", b"fixture-new")]:
+                        wait_for(label)
+                        assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                        os.write(master, value + b"\n")
+                    wait_for(b"Set password")
+                    assert proc.wait(timeout=5) == 0
+                    assert termios.tcgetattr(slave)[3] & termios.ECHO
+                    assert transcript.count(b"Passwords do not match") == 1
+                    assert b"fixture-" not in transcript
+                    assert user.read_text() == settings
+                    assert server.events == [("GET", True), ("POST", True)]
+                    return
                 wait_for(b"Username: ")
                 os.write(master, b"fixture-user\n")
                 wait_for(b"Password: ")
@@ -188,7 +227,7 @@ def compare(root, server, binary):
         assert server.events == ([("/team/-/whoami", True)] if received else []), server.events
         return proc
 
-    if server.login:
+    if server.login or server.profile:
         return login_case(binary, project, env, user, scope, root / "ca.pem", server)
     if len(sys.argv) > 2:
         case = sys.argv[2]
@@ -259,7 +298,10 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     context = credentials(root)
     server.expected = None
     server.login = len(sys.argv) > 2 and sys.argv[2].startswith("login-")
-    if server.login:
+    server.profile = sys.argv[2:] == ["profile-password"]
+    if server.profile:
+        server.expected = "Bearer old-fixture"
+    if server.login or server.profile:
         context.verify_mode = ssl.CERT_OPTIONAL
     publishing = sys.argv[1] in ("oidc-fallback", "oidc-missing", "oidc-stage")
     if publishing:

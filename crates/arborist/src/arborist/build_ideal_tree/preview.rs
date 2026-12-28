@@ -6,6 +6,17 @@ use super::IdealPreview;
 use crate::{Arborist, Edge, Error, Node, Tree};
 use serde_json::json;
 
+impl Error {
+    /// The manifest fetcher also extracts local and explicit remote archives.
+    /// Keep gzip failures distinct from ordinary metadata fetch failures.
+    pub fn archive_manifest(message: String) -> Self {
+        match message.strip_prefix("Z_DATA_ERROR: ") {
+            Some(detail) => Self::new("Z_DATA_ERROR", detail),
+            None => Self::new("EFETCH", message),
+        }
+    }
+}
+
 impl Tree {
     fn metadata_link_target(&self, edge: &Edge) -> Option<String> {
         if !edge.prod()
@@ -91,8 +102,8 @@ impl Arborist {
         cwd: &std::path::Path,
         raw: &str,
     ) -> Result<(Node, Vec<u8>), Error> {
-        let mut pkg =
-            modpkg_pacote::file::global_manifest(cwd, raw).map_err(|e| Error::new("EFETCH", e))?;
+        let manifest = modpkg_pacote::file::global_manifest(cwd, raw);
+        let mut pkg = manifest.map_err(Error::archive_manifest)?;
         let request = pkg["resolved"]
             .as_str()
             .ok_or_else(|| Error::new("EINVALIDFILE", raw))?;

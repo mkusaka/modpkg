@@ -69,7 +69,10 @@ fn basic_vulnerability_object_tests() {
     }
     graph.delete_via("name", "another");
     for (fix, expected) in [
-        (json!({"isSemVerMajor":false}), json!({"isSemVerMajor":false})),
+        (
+            json!({"isSemVerMajor":false}),
+            json!({"isSemVerMajor":false}),
+        ),
         (json!(true), json!({"isSemVerMajor":false})),
         (json!({"isSemVerMajor":true}), json!({"isSemVerMajor":true})),
         (json!(false), json!(false)),
@@ -95,6 +98,12 @@ fn basic_vulnerability_object_tests() {
     }
     graph.delete_advisory("another", &f["meta2"]);
     graph.delete_advisory("another", &f["meta"]);
-    assert_eq!(graph.get_mut("another").unwrap().to_json()["via"], json!([]));
-    assert_eq!(graph.get_mut("name").unwrap().to_json()["effects"], json!([]));
+    assert_eq!(
+        graph.get_mut("another").unwrap().to_json()["via"],
+        json!([])
+    );
+    assert_eq!(
+        graph.get_mut("name").unwrap().to_json()["effects"],
+        json!([])
+    );
 }

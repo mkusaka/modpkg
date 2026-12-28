@@ -205,7 +205,7 @@ pub(super) fn install_for(
                     .ok_or_else(|| Error::new("EINTEGRITY", &name))?,
             )
             .map_err(|e| Error::new("EFETCH", e.to_string()))?;
-            modpkg_pacote::extract(&bytes, dest).map_err(|e| Error::new("ETAR", e.to_string()))
+            modpkg_pacote::extract(&bytes, dest).map_err(super::ci::archive_error)
         } else {
             super::ci::extract_node(cfg, &root, node, dest)
         }
@@ -217,11 +217,11 @@ pub(super) fn install_for(
             &[],
             |edge| {
                 if edge.from.is_empty() && edge.spec == "file:source.tgz" {
-                    modpkg_pacote::file::global_manifest(dir, &edge.spec)
-                } else {
-                    modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                    return modpkg_pacote::file::global_manifest(dir, &edge.spec)
+                        .map_err(Error::archive_manifest);
                 }
-                .map_err(|e| Error::new("EFETCH", e))
+                modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
+                    .map_err(|e| Error::new("EFETCH", e))
             },
             extract,
         )

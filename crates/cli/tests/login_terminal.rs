@@ -56,3 +56,8 @@ fn redirected_credentials_are_not_accepted() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("interactive terminal"));
     assert!(!root.path().join("user.npmrc").exists());
 }
+
+#[test]
+fn profile_password_retry_over_trusted_tls() {
+    check("profile-password");
+}
