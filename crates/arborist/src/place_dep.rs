@@ -18,7 +18,7 @@ pub(crate) struct Requests {
 }
 
 impl Requests {
-    fn add(&mut self, tree: &mut Tree, next: Node) {
+    fn add(&mut self, tree: &mut Tree, next: Node, from: &str) {
         let location = next.location.clone();
         if tree.inventory.get(&location).is_some() {
             // Replacement can remove outgoing edges and invalidate ordering.
@@ -48,7 +48,11 @@ impl Requests {
             }
             tree.inventory.add(next);
             tree.resolve_edges();
-            tree.remove_retired_dependencies(retired);
+            // A cycle can lead back to the node whose outgoing edges the
+            // ideal queue is currently visiting. Defer its removal to prune.
+            if !retired.contains(from) {
+                tree.remove_retired_dependencies(retired);
+            }
             return;
         }
         let index = self.index.get_or_insert_with(|| {
@@ -294,7 +298,7 @@ impl Tree {
             if self.legacy_peer_deps {
                 next.ignore_peers();
             }
-            requests.add(self, next);
+            requests.add(self, next, &edge.from);
             self.apply_overrides()?;
         }
         if strategy == InstallStrategy::Hoisted

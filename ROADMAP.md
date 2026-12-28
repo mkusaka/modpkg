@@ -38,7 +38,9 @@ multiple inputs. It does not report individual loop iterations.
 matched 2,880,906 entries across 87 projects and three scripts-disabled
 commands per project. All 261 public locks and 256 present hidden locks
 matched byte for byte. Both tools omitted the hidden lock on the other
-five production runs. These comparisons cover paths, entry types, modes,
+five production runs. [Repeating all three modes on bd411a3](https://github.com/mkusaka/modpkg/actions/runs/52228991192)
+produced the same 261 result rows, including every tree and lock digest.
+These comparisons cover paths, entry types, modes,
 file contents and link targets, excluding ownership and timestamps.
 
 ### Local archive cache boundaries
@@ -705,14 +707,14 @@ Compare times within each platform. File counts vary across platforms.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,555 of 4,730, leaving 175 unmapped.
-292 dynamic sites have 3,166 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 44 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 89 test
-inputs across 16 active sites, including 44 in partial groups.
+literal count is 4,556 of 4,730, leaving 174 unmapped.
+292 dynamic sites have 3,168 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 42 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 87 test
+inputs across 16 active sites, including 42 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-33 have mapped cases. The 42 pending entries include source lines for the
+35 have mapped cases. The 40 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
 The lockfile matrix checks 29 snapshot names. External packages require

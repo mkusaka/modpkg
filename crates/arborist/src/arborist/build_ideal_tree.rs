@@ -642,6 +642,7 @@ impl Arborist {
                 } else {
                     self.install_strategy
                 };
+                let previous_size = tree.inventory.iter().len();
                 let placement = tree.place_dep_request(
                     &edge,
                     &dep,
@@ -661,6 +662,12 @@ impl Arborist {
                         *current = self.conflicting_peer(&tree, &edge, &dep);
                     }
                 })?;
+                // Replacement and deduplication can detach an entire branch.
+                // A later edge may restore the same location and version with
+                // a new set of children, so the old visit must not suppress it.
+                if tree.inventory.iter().len() < previous_size {
+                    visited.retain(|(loc, _, _)| tree.inventory.get(loc).is_some());
+                }
                 if let Some(owner) = requests.restore_peers(&mut tree) {
                     visited.retain(|(loc, _, peers)| {
                         (*peers || loc != &owner) && tree.inventory.get(loc).is_some()

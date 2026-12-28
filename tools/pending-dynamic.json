@@ -278,8 +278,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "existing peer set cannot be pushed deeper, but new dep set can",
-      "nest peer set under dependent node",
       "existing peer set cannot be pushed deeper, neither can new set",
       "existing peer set cannot be pushed deeper, neither can new set, force",
       "existing peer set cannot be pushed deeper, neither can new set, conflict on peer xyz",
@@ -322,12 +320,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        967
-      ],
-      [
-        995
-      ],
       [
         1036
       ],

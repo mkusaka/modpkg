@@ -36,6 +36,30 @@ impl AuditOptions<'_> {
 
 type Payload<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 
+/// An observer can inspect a failure without formatting registry responses
+/// into ordinary CLI diagnostics. The body is provided explicitly by the caller.
+pub enum AuditEvent<'a, E> {
+    BulkRequest,
+    Error(&'a E),
+    ErrorBody(&'a str),
+}
+
+/// A failed transport has no registry report. Keep the original error so
+/// callers can distinguish that state from an empty successful response.
+pub struct AuditRun<E> {
+    pub report: Option<Value>,
+    pub error: Option<E>,
+}
+
+impl<E> AuditRun<E> {
+    pub fn into_result(self) -> Result<Option<Value>, E> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.report),
+        }
+    }
+}
+
 pub struct AuditReport<'a> {
     tree: Option<&'a Tree>,
     options: AuditOptions<'a>,
@@ -122,10 +146,36 @@ impl<'a> AuditReport<'a> {
         &self,
         send: impl FnOnce(Payload<'_>) -> Result<Value, E>,
     ) -> Result<Option<Value>, E> {
-        if !self.options.enabled() || self.packages.is_empty() {
-            return Ok(None);
+        self.request_observed(send, |_| None, |_| {}).into_result()
+    }
+
+    pub fn request_observed<E>(
+        &self,
+        send: impl FnOnce(Payload<'_>) -> Result<Value, E>,
+        body: impl FnOnce(&E) -> Option<&str>,
+        mut observe: impl FnMut(AuditEvent<'_, E>),
+    ) -> AuditRun<E> {
+        let mut run = AuditRun {
+            report: None,
+            error: None,
+        };
+        if !self.options.enabled() {
+            return run;
         }
-        send(self.prepare_bulk_data()).map(Some)
+        observe(AuditEvent::BulkRequest);
+        if !self.packages.is_empty() {
+            match send(self.prepare_bulk_data()) {
+                Ok(data) => run.report = Some(data),
+                Err(error) => {
+                    observe(AuditEvent::Error(&error));
+                    if let Some(message) = body(&error) {
+                        observe(AuditEvent::ErrorBody(message));
+                    }
+                    run.error = Some(error);
+                }
+            }
+        }
+        run
     }
     pub fn prepare_bulk_data(&self) -> Payload<'_> {
         self.packages

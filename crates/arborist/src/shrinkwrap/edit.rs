@@ -375,9 +375,10 @@ impl LockfileEditor {
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
         if self.original_version == Some(2) && !self.hidden {
-            let inspected = tree.inventory.iter().any(|(loc, _)| {
-                loc.starts_with("../") || loc.starts_with("node_modules/.pnpm/")
-            });
+            let inspected = tree
+                .inventory
+                .iter()
+                .any(|(loc, _)| loc.starts_with("../") || loc.starts_with("node_modules/.pnpm/"));
             if !inspected {
                 return tree.lockfile_with_version(Some(2));
             }

@@ -7,5 +7,6 @@
   ["cli", "test/lib/commands/publish.js", 405, "no auth for scope configured registry", "tests/publish.rs::publish_requires_login_to_scope_configured_registry"],
   ["cli", "test/lib/commands/stage/index.js", 136, "throws ENEEDAUTH with no credentials", "tests/publish.rs::stage_publish_requires_login"],
   ["cli", "test/lib/commands/login.js", 132, "proxy registry whose doneUrl points at the canonical registry", "src/commands/login.rs::proxy_registry_keeps_canonical_poll_on_proxy"],
-  ["cli", "test/lib/commands/trust/revoke.js", 154, "revoke with special characters in id", "tests/trust.rs::revoke_with_special_characters_in_id"]
+  ["cli", "test/lib/commands/trust/revoke.js", 154, "revoke with special characters in id", "tests/trust.rs::revoke_with_special_characters_in_id"],
+  ["arborist", "test/audit-report.js", 249, "audit returns an error", "tests/audit_report.rs::audit_returns_an_error"]
 ]

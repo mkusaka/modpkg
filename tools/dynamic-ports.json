@@ -234,6 +234,20 @@
           938
         ],
         "rust": "tests/place_peer_replacement.rs::displacement_on_indirect_peer_conflict"
+      },
+      {
+        "name": "existing peer set cannot be pushed deeper, but new dep set can",
+        "inputs": [
+          967
+        ],
+        "rust": "tests/place_nested_group.rs::existing_peer_set_cannot_be_pushed_deeper"
+      },
+      {
+        "name": "nest peer set under dependent node",
+        "inputs": [
+          995
+        ],
+        "rust": "tests/place_nested_group.rs::nest_peer_set_under_dependent_node"
       }
     ],
     "expectedCases": 75

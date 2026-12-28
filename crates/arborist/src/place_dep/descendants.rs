@@ -299,3 +299,21 @@ fn replacement_preserves_shared_and_newly_requested_dependencies() {
         }
     }
 }
+
+#[test]
+fn replacing_a_cycle_does_not_retire_the_current_requester() {
+    let mut tree = graph(json!({
+        "":{"dependencies":{"a":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1"}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"a":"1","c":"1"}},
+        "node_modules/c":{"version":"1.0.0"}
+    }));
+    let edge = tree.inventory.nodes["node_modules/b"].edges_out["a"].clone();
+    let candidate = Node::new("node_modules/a", json!({"version":"1.1.0"})).unwrap();
+    let mut requests = Requests::default();
+    requests.add(&mut tree, candidate, &edge.from);
+    let current = tree.inventory.get(&edge.from).unwrap();
+    assert!(tree.edge_valid(&current.edges_out["a"]));
+    assert!(tree.edge_valid(&current.edges_out["c"]));
+    assert_eq!(tree.inventory.nodes["node_modules/a"].version(), "1.1.0");
+}

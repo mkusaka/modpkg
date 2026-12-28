@@ -212,3 +212,42 @@ fn stable_order_across_registry_responses() {
     assert_eq!(first.to_string(), second.to_string());
     assert_eq!(first["vulnerabilities"]["z"]["via"][0]["source"], 11);
 }
+
+// npm/cli workspaces/arborist/test/audit-report.js:249
+#[test]
+fn audit_returns_an_error() {
+    use modpkg_arborist::audit_report::AuditEvent;
+
+    let tree = example();
+    let report = AuditReport::new(&tree, &[]);
+    let mut logs = Vec::new();
+    let outcome = report.request_observed(
+        |payload| {
+            assert_eq!(json!(payload), json!({"sample":["1.2.3"]}));
+            Err(modpkg_arborist::Error::new("E503", "no audit for you"))
+        },
+        |error| Some(error.message.as_str()),
+        |event| match event {
+            AuditEvent::BulkRequest => logs.push(json!(["silly", "audit", "bulk request"])),
+            AuditEvent::Error(error) => {
+                logs.push(json!(["verbose", "audit error", error.to_string()]))
+            }
+            AuditEvent::ErrorBody(body) => logs.push(json!(["silly", "audit error", body])),
+        },
+    );
+    assert!(outcome.report.is_none());
+    let error = outcome.error.unwrap();
+    assert_eq!(error.code, "E503");
+    let bulk = outcome.report.unwrap_or_else(|| json!({}));
+    let (summary, failed) = report.report(&bulk, 0).unwrap();
+    assert!(summary["vulnerabilities"].as_object().unwrap().is_empty());
+    assert!(!failed);
+    assert_eq!(
+        logs,
+        [
+            json!(["silly", "audit", "bulk request"]),
+            json!(["verbose", "audit error", error.to_string()]),
+            json!(["silly", "audit error", "no audit for you"]),
+        ]
+    );
+}

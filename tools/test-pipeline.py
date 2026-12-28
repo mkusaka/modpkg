@@ -19,7 +19,9 @@ class Registry(BaseHTTPRequestHandler):
     def do_GET(self):
         server = self.server
         with server.guard:
-            first = not server.paths
+            first = server.hold and not server.held and self.path in server.hold_paths
+            if first:
+                server.held = self.path
             server.paths.append(self.path)
         if self.path not in server.data:
             self.send_error(400)
@@ -30,7 +32,8 @@ class Registry(BaseHTTPRequestHandler):
             end = time.monotonic() + 15
             while time.monotonic() < end:
                 for path in server.root.glob(".modpkg-stage-*/node_modules/*/package.json"):
-                    if path.read_bytes() == server.manifest[path.parent.name]:
+                    name = path.parent.name
+                    if f"/{name}.tgz" in server.hold_paths and path.read_bytes() == server.manifest[name]:
                         server.sibling = path.parent.name
                         break
                 if server.sibling:
@@ -40,6 +43,8 @@ class Registry(BaseHTTPRequestHandler):
             return
         body = server.data[self.path]
         self.send_response(200)
+        if not self.path.endswith(".tgz"):
+            self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -48,6 +53,7 @@ class Registry(BaseHTTPRequestHandler):
 def probe(binary, root, server):
     origin = f"http://127.0.0.1:{server.server_port}/"
     names = [f"dep-{i:02}" for i in range(24)]
+    server.hold_paths = {f"/{name}.tgz" for name in names}
     package = dict(name="pipeline", version="1.0.0",
                    dependencies={name: "1.0.0" for name in names})
     packages = {"": package}
@@ -80,6 +86,80 @@ def probe(binary, root, server):
                           requests=len(server.paths), packages=len(names), rollback=True)))
 
 
+def snapshot(root):
+    return {
+        path.relative_to(root).as_posix(): (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+        for path in root.rglob("*")
+    }
+
+
+def incremental(binary, root, server):
+    # Unlike ci, install should leave the existing tree in place on a failed fetch.
+    origin = f"http://127.0.0.1:{server.server_port}/"
+    root.mkdir()
+    server.root = root
+    server.hold = False
+    seed = "dep-23"
+    added = [f"dep-{i:02}" for i in range(8)]
+    for name in [seed, *added]:
+        tarball = server.data[f"/{name}.tgz"]
+        sri = base64.b64encode(hashlib.sha512(tarball).digest()).decode()
+        manifest = json.loads(server.manifest[name])
+        manifest["dist"] = dict(tarball=origin + name + ".tgz", integrity="sha512-" + sri)
+        server.data["/" + name] = json.dumps({
+            "name": name, "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": manifest},
+        }).encode()
+
+    def install(names):
+        args = [binary, "install", "--maxsockets=2", "--fetch-retries=0", "--ignore-scripts",
+                "--no-audit", "--no-fund", "--registry", origin, "--cache", str(root.parent / "edit-cache")]
+        env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", npm_config_registry=origin)
+        return subprocess.run([*args, *(name + "@1.0.0" for name in names)], cwd=root,
+                              env=env, capture_output=True, timeout=45)
+
+    def check_installed(names):
+        deps = json.loads((root / "package.json").read_bytes())["dependencies"]
+        if set(deps) != set(names):
+            raise RuntimeError(f"Unexpected saved dependencies: {deps}")
+        for lock in ("package-lock.json", "node_modules/.package-lock.json"):
+            packages = json.loads((root / lock).read_bytes())["packages"]
+            if set(packages) - {""} != {f"node_modules/{name}" for name in names}:
+                raise RuntimeError(f"Unexpected {lock} entries: {list(packages)}")
+        for name in names:
+            if (root / "node_modules" / name / "package.json").read_bytes() != server.manifest[name]:
+                raise RuntimeError(f"Incorrect installed package: {name}")
+
+    (root / "package.json").write_text(json.dumps(dict(name="incremental", version="1.0.0")))
+    initial = install([seed])
+    if initial.returncode:
+        raise RuntimeError(initial)
+    check_installed([seed])
+    # A fresh extraction of the seeded archive cannot reproduce this project-local file.
+    (root / "node_modules" / seed / "local.bin").write_bytes(b"\x00\xff")
+    before = snapshot(root)
+    server.paths = []
+    server.held = server.sibling = None
+    server.hold_paths = {f"/{name}.tgz" for name in added}
+    server.hold = True
+    result = install(added)
+    if result.returncode == 0 or b"404" not in result.stderr:
+        raise RuntimeError(result)
+    if not server.sibling or server.held not in server.hold_paths:
+        raise RuntimeError(f"No incremental fetch/extract overlap: {server.paths}")
+    after = snapshot(root)
+    if before != after:
+        changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+        raise RuntimeError(f"Failed incremental install changed the project: {changed}")
+
+    server.hold = False
+    retry = install(added)
+    if retry.returncode:
+        raise RuntimeError(retry)
+    check_installed([seed, *added])
+    print(json.dumps(dict(command="install", held=server.held, extracted=server.sibling,
+                          rollback=True, public_lock=True, hidden_lock=True, retry=True)))
+
+
 def main(binary):
     import io
     import tarfile
@@ -88,7 +168,10 @@ def main(binary):
         server.guard = threading.Lock()
         server.paths = []
         server.sibling = None
-        server.root = Path(tmp)
+        server.held = None
+        server.hold = True
+        server.root = Path(tmp) / "clean"
+        server.root.mkdir()
         server.data = {}
         server.manifest = {}
         for i in range(24):
@@ -106,6 +189,7 @@ def main(binary):
         thread.start()
         try:
             probe(binary, server.root, server)
+            incremental(binary, Path(tmp) / "project", server)
         finally:
             server.shutdown()
             thread.join()

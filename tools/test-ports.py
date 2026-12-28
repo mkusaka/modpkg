@@ -456,6 +456,8 @@ progress = dynamic_progress(files)
 pending_inputs = sum(len(record.get("pending_titles", [])) for file in files
                      for record in file["records"] if record["kind"] == "test")
 if args.check_roadmap:
+    subprocess.run([sys.executable, tools / "check-tap-input.py", "--upstream", args.upstream],
+                   check=True, stdout=sys.stderr)
     roadmap = (root / "ROADMAP.md").read_text(encoding="utf-8")
     check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress, roadmap)
     if f"identifies {pending_inputs} test inputs" not in " ".join(roadmap.split()):

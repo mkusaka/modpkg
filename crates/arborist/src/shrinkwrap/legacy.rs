@@ -496,54 +496,177 @@ impl Tree {
         Ok(lock)
     }
 
-    fn legacy_dependencies(&self, packages: &Value) -> Result<Map<String, Value>, Error> {
-        self.legacy_dependencies_with(packages, |_| true)
-    }
-
-    // The v2 packages table records all physical locations. Its legacy
-    // dependencies tree instead starts at the project and descends through
-    // installed children, following each link to its actual target. A pnpm
-    // store slot or an external provider is not itself a child of the root.
+    // The v2 packages table records physical locations. Its legacy tree
+    // descends through each link target, even when that target's children
+    // are physically shallower than the link. A target may be shared by
+    // several branches, so only ancestors on the current path stop descent.
     pub(super) fn actual_legacy_dependencies(
         &self,
         packages: &Value,
     ) -> Result<Map<String, Value>, Error> {
-        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        struct Frame<'a> {
+            target: &'a str,
+            name: &'a str,
+            entry: Value,
+            dependencies: Map<String, Value>,
+            children: std::slice::Iter<'a, &'a crate::Node>,
+        }
+
+        let mut children: HashMap<&str, Vec<&crate::Node>> = HashMap::new();
         for (location, node) in self.inventory.iter() {
-            if let Some(parent) = node.in_node_modules() {
-                children
-                    .entry(parent)
-                    .or_default()
-                    .push(node.target.as_deref().unwrap_or(location));
+            let Some(parent) = node.in_node_modules() else {
+                continue;
+            };
+            if packages.get(location).is_some() || !self.is_archive_member(node) {
+                children.entry(parent).or_default().push(node);
             }
         }
-        let mut pending = vec![""];
-        let mut visited = HashSet::new();
-        while let Some(parent) = pending.pop() {
-            visited.insert(parent);
-            if let Some(nodes) = children.remove(parent) {
-                pending.extend(nodes);
+        let installed = |path: &str| children.get(path).map(Vec::as_slice).unwrap_or_default();
+        let mut stack = vec![Frame {
+            target: "",
+            name: "",
+            entry: Value::Null,
+            dependencies: Map::new(),
+            children: installed("").iter(),
+        }];
+        loop {
+            let current = stack.len() - 1;
+            if let Some(&node) = stack[current].children.next() {
+                let target = node.target.as_deref().unwrap_or(&node.location);
+                // As in buildLegacyLockfile, test the path before adding
+                // the current parent. A root self-link is expanded once.
+                if stack[..current].iter().any(|frame| frame.target == target) {
+                    continue;
+                }
+                let depender = self
+                    .inventory
+                    .get(target)
+                    .ok_or_else(|| Error::new("EINVALIDLOCK", target))?;
+                stack.push(Frame {
+                    target,
+                    name: &node.name,
+                    entry: self.legacy_entry(packages, node, depender)?,
+                    dependencies: Map::new(),
+                    children: installed(target).iter(),
+                });
+                continue;
             }
+            let mut frame = stack.pop().unwrap();
+            frame.dependencies.sort_keys();
+            let Some(parent) = stack.last_mut() else {
+                return Ok(frame.dependencies);
+            };
+            if !frame.dependencies.is_empty() {
+                frame.entry["dependencies"] = Value::Object(frame.dependencies);
+            }
+            parent.dependencies.insert(frame.name.into(), frame.entry);
         }
-        self.legacy_dependencies_with(packages, |node| {
-            node.in_node_modules()
-                .is_some_and(|parent| visited.contains(parent))
-        })
     }
 
-    fn legacy_dependencies_with(
+    fn legacy_entry(
         &self,
         packages: &Value,
-        include: impl Fn(&crate::Node) -> bool,
-    ) -> Result<Map<String, Value>, Error> {
+        node: &crate::Node,
+        depender: &crate::Node,
+    ) -> Result<Value, Error> {
+        let location = node.location.as_str();
+        let meta = &packages[location];
+        let mut legacy = json!({});
+        if let Some(target) = &node.target {
+            legacy["version"] = format!("file:{target}").into();
+        } else {
+            // buildLegacyLockfile selects the nearest incoming declaration.
+            // A direct tarball stores its URL in version even if its path
+            // also looks like a registry distribution URL.
+            let git = meta["resolved"]
+                .as_str()
+                .filter(|url| crate::dep_valid::is_git(url));
+            let request = node
+                .edges_in
+                .iter()
+                .filter_map(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
+                .filter(|edge| git.is_none() || self.edge_valid(edge))
+                .min_by_key(|edge| (edge.from.matches("node_modules/").count(), &edge.from))
+                .and_then(|edge| {
+                    resolve(
+                        Some(&edge.name),
+                        if is_tarball(&edge.raw_spec) {
+                            &edge.raw_spec
+                        } else {
+                            &edge.spec
+                        },
+                        Path::new("."),
+                    )
+                    .ok()
+                });
+            let archive = request
+                .as_ref()
+                .filter(|r| matches!(r.kind, Kind::File | Kind::Remote))
+                .and_then(|r| r.save_spec.as_deref());
+            if let Some(url) = archive {
+                legacy["version"] = url.into();
+            } else if let Some(pin) = git {
+                // npm v6 recorded the immutable Git source as the version.
+                // "from" is descriptive only, never a replacement for the pin.
+                legacy["version"] = pin.into();
+                legacy["from"] = request.as_ref().map_or(pin, |r| r.raw.as_str()).into();
+            } else if node.name != node.package_name() {
+                let version = node
+                    .version
+                    .as_deref()
+                    .ok_or_else(|| Error::new("EINVALIDLOCK", location))?;
+                legacy["version"] = format!("npm:{}@{version}", node.package_name()).into();
+            } else if let Some(v) = meta.get("version") {
+                legacy["version"] = v.clone();
+            }
+            if archive.is_none() && git.is_none() {
+                if let Some(resolved) = meta.get("resolved") {
+                    legacy["resolved"] = resolved.clone();
+                }
+            }
+            for key in [
+                "integrity",
+                "dev",
+                "optional",
+                "peer",
+                "devOptional",
+                "extraneous",
+            ] {
+                if let Some(value) = meta.get(key) {
+                    legacy[key] = value.clone();
+                }
+            }
+            if meta["inBundle"] == true {
+                legacy["bundled"] = true.into();
+            }
+        }
+        if !depender.edges_out.is_empty() {
+            let mut requires: Map<String, Value> = depender
+                .edges_out
+                .iter()
+                .filter(|(_, e)| !e.peer())
+                .map(|(name, e)| {
+                    let spec = if is_tarball(&e.raw_spec) {
+                        &e.raw_spec
+                    } else {
+                        &e.spec
+                    };
+                    (name.clone(), legacy_spec(spec).into())
+                })
+                .collect();
+            requires.sort_keys();
+            legacy["requires"] = Value::Object(requires);
+        }
+        Ok(legacy)
+    }
+
+    fn legacy_dependencies(&self, packages: &Value) -> Result<Map<String, Value>, Error> {
         let mut children = Map::new();
         let mut locations: Vec<_> = self
             .inventory
             .iter()
             .filter(|(loc, node)| {
-                !node.is_top()
-                    && include(node)
-                    && (packages.get(*loc).is_some() || !self.is_archive_member(node))
+                !node.is_top() && (packages.get(*loc).is_some() || !self.is_archive_member(node))
             })
             .collect();
         // Descendants of a workspace are physically under its target, but
@@ -556,101 +679,15 @@ impl Tree {
         });
         let mut root_link = None;
         for (location, node) in locations {
-            let meta = &packages[location];
-            let mut legacy = json!({});
-            if let Some(target) = &node.target {
-                legacy["version"] = format!("file:{target}").into();
-                if target.is_empty() {
-                    root_link = Some(node.name.clone());
-                }
-            } else {
-                // buildLegacyLockfile selects the nearest incoming declaration.
-                // A direct tarball stores its URL in version even if its path
-                // also looks like a registry distribution URL.
-                let git = meta["resolved"]
-                    .as_str()
-                    .filter(|url| crate::dep_valid::is_git(url));
-                let request = node
-                    .edges_in
-                    .iter()
-                    .filter_map(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
-                    .filter(|edge| git.is_none() || self.edge_valid(edge))
-                    .min_by_key(|edge| (edge.from.matches("node_modules/").count(), &edge.from))
-                    .and_then(|edge| {
-                        resolve(
-                            Some(&edge.name),
-                            if is_tarball(&edge.raw_spec) {
-                                &edge.raw_spec
-                            } else {
-                                &edge.spec
-                            },
-                            Path::new("."),
-                        )
-                        .ok()
-                    });
-                let archive = request
-                    .as_ref()
-                    .filter(|r| matches!(r.kind, Kind::File | Kind::Remote))
-                    .and_then(|r| r.save_spec.as_deref());
-                if let Some(url) = archive {
-                    legacy["version"] = url.into();
-                } else if let Some(pin) = git {
-                    // npm v6 recorded the immutable Git source as the version.
-                    // "from" is descriptive only, never a replacement for the pin.
-                    legacy["version"] = pin.into();
-                    legacy["from"] = request.as_ref().map_or(pin, |r| r.raw.as_str()).into();
-                } else if node.name != node.package_name() {
-                    let version = node
-                        .version
-                        .as_deref()
-                        .ok_or_else(|| Error::new("EINVALIDLOCK", location))?;
-                    legacy["version"] = format!("npm:{}@{version}", node.package_name()).into();
-                } else if let Some(v) = meta.get("version") {
-                    legacy["version"] = v.clone();
-                }
-                if archive.is_none() && git.is_none() {
-                    if let Some(resolved) = meta.get("resolved") {
-                        legacy["resolved"] = resolved.clone();
-                    }
-                }
-                for key in [
-                    "integrity",
-                    "dev",
-                    "optional",
-                    "peer",
-                    "devOptional",
-                    "extraneous",
-                ] {
-                    if let Some(value) = meta.get(key) {
-                        legacy[key] = value.clone();
-                    }
-                }
-                if meta["inBundle"] == true {
-                    legacy["bundled"] = true.into();
-                }
+            if node.target.as_deref() == Some("") {
+                root_link = Some(node.name.clone());
             }
             let depender = node
                 .target
                 .as_ref()
                 .and_then(|t| self.inventory.get(t))
                 .unwrap_or(node);
-            if !depender.edges_out.is_empty() {
-                let mut requires: Map<String, Value> = depender
-                    .edges_out
-                    .iter()
-                    .filter(|(_, e)| !e.peer())
-                    .map(|(name, e)| {
-                        let spec = if is_tarball(&e.raw_spec) {
-                            &e.raw_spec
-                        } else {
-                            &e.spec
-                        };
-                        (name.clone(), legacy_spec(spec).into())
-                    })
-                    .collect();
-                requires.sort_keys();
-                legacy["requires"] = Value::Object(requires);
-            }
+            let mut legacy = self.legacy_entry(packages, node, depender)?;
             if let Some(mut nested) = (!depender.location.is_empty())
                 .then(|| children.shift_remove(&depender.location))
                 .flatten()
@@ -690,6 +727,67 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::archive_version;
+
+    // A link under two nested packages points to a much shallower target.
+    // The leaf must be emitted under both logical paths, with the back-link
+    // skipped only while its target is already an ancestor.
+    #[test]
+    fn nested_links_follow_logical_children() {
+        use crate::{Flags, Inventory, Node, Shrinkwrap, Tree};
+        use serde_json::json;
+
+        let outer = "node_modules/outer";
+        let middle = "node_modules/outer/node_modules/middle";
+        let nested = "node_modules/outer/node_modules/middle/node_modules/shared";
+        let leaf = "../shared/node_modules/leaf";
+        let mut inventory = Inventory::default();
+        for location in ["", outer, middle, leaf] {
+            inventory.add(Node::new(location, json!({"version":"1.0.0"})).unwrap());
+        }
+        let pkg = json!({"version":"2.0.0","dependencies":{"leaf":"1"}});
+        inventory.add(Node::new("../shared", pkg).unwrap());
+        for location in [
+            "node_modules/shared",
+            nested,
+            "../shared/node_modules/leaf/node_modules/shared",
+        ] {
+            let mut link = Node::new(location, json!({})).unwrap();
+            link.target = Some("../shared".into());
+            inventory.add(link);
+        }
+        let tree = Tree::from_inventory(inventory, false);
+        let mut packages = json!({});
+        for (path, node) in tree.inventory.iter() {
+            packages[path] = Shrinkwrap::meta_from_node(node, Flags::default()).unwrap();
+        }
+        let deps = tree.actual_legacy_dependencies(&packages).unwrap();
+        let shared = json!({
+            "version": "file:../shared",
+            "requires": {"leaf":"1"},
+            "dependencies": {"leaf":{"version":"1.0.0"}}
+        });
+        assert_eq!(deps["shared"], shared);
+        let inner = &deps["outer"]["dependencies"]["middle"]["dependencies"];
+        assert_eq!(inner["shared"], shared);
+        assert_eq!(deps.len(), 2);
+    }
+
+    #[test]
+    fn absent_external_target_cannot_supply_a_legacy_entry() {
+        use crate::{Inventory, Node, Tree};
+        use serde_json::json;
+
+        let mut inventory = Inventory::default();
+        inventory.add(Node::new("", json!({"name":"root"})).unwrap());
+        let mut link = Node::new("node_modules/a", json!({})).unwrap();
+        link.target = Some("../missing".into());
+        inventory.add(link);
+        let tree = Tree::from_inventory(inventory, false);
+        let packages = json!({"node_modules/a":{"link":true,"resolved":"../missing"}});
+        let error = tree.actual_legacy_dependencies(&packages).unwrap_err();
+        assert_eq!(error.code, "EINVALIDLOCK");
+        assert_eq!(error.message, "../missing");
+    }
 
     // npm/cli workspaces/arborist/test/version-from-tgz.js.
     #[test]
