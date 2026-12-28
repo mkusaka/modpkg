@@ -351,7 +351,11 @@ mod tests {
                 .unwrap()
         };
         let expired = Seed::at(&headers(), 1).unwrap();
-        assert!(!expired.publish(&cfg, url, &pack, &integrity, data.len()).unwrap());
+        assert!(
+            !expired
+                .publish(&cfg, url, &pack, &integrity, data.len())
+                .unwrap()
+        );
         assert!(!path.exists());
         assert!(publish());
         let original = fs::read(&path).unwrap();

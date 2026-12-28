@@ -1234,11 +1234,10 @@ impl Arborist {
         }
         // Only incremental installs compare the proposed layout with the
         // installed tree. Frozen and fresh installs always replace it.
-        let compare_linked = self.linked
-            && self.frozen_locations.is_none()
-            && self.retained_links.is_empty();
-        let diff = (incremental && (!self.linked || compare_linked))
-            .then(crate::timing::start_diff_trees);
+        let compare_linked =
+            self.linked && self.frozen_locations.is_none() && self.retained_links.is_empty();
+        let diff =
+            (incremental && (!self.linked || compare_linked)).then(crate::timing::start_diff_trees);
         let linked_reuse = incremental
             && compare_linked
             && linked::current::reuse(self, &tree, options, &declared, &inert, &flags)?;

@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Results on 227e918
+
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52202846599/job/161428415820)
+passed 3,980 Nextest tests and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52202846599/job/161428416411)
+passed 3,858 with zero skips in each complete run. Both matched two
+compile-fail mappings to passing doctests and checked command timings.
+The additional 20 Windows takeover trials passed. The Linux cache handoff
+test also passed after accounting for Date, Age and expired responses.
+The [full corpus](https://github.com/mkusaka/modpkg/actions/runs/52202846563)
+matched 2,880,906 entries, 261 public locks and 256 existing hidden locks.
+[All three project jobs](https://github.com/mkusaka/modpkg/actions/runs/52202846580)
+succeeded. The format check reported four files.
+
 ### Follow-up compatibility checks
 
 [Linux at 9285faf](https://github.com/mkusaka/modpkg/actions/runs/52201067157/job/161422731433)

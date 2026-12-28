@@ -190,7 +190,10 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["time"], winners[0]);
         assert_eq!(records[0]["metadata"]["writer"], winners[0]);
-        assert_eq!(fs::read_to_string(path).unwrap(), line(&records[0]).unwrap());
+        assert_eq!(
+            fs::read_to_string(path).unwrap(),
+            line(&records[0]).unwrap()
+        );
     }
 
     #[test]

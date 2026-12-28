@@ -225,7 +225,9 @@ fn lock_only_stages_and_publishes_once_while_no_save_skips_both() {
         assert_eq!(public.is_file(), save);
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(
-            stderr.matches("mod timing reify:save Completed in ").count(),
+            stderr
+                .matches("mod timing reify:save Completed in ")
+                .count(),
             usize::from(save),
             "{stderr}"
         );
