@@ -25,6 +25,32 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Full Linux installations at 1f452fbb](https://github.com/mkusaka/modpkg/actions/runs/52283506091)
+matched all 261 conditions on 87 projects. The 2,548,277 files,
+326,645 directories and 5,984 links produced the same per-project
+summaries as 17d61a82, including all public locks and 256 present
+hidden locks. Five pairs had no hidden lock.
+[Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52283506165)
+also passed nine conditions each on three pinned projects, with
+82,974 and 82,572 entries respectively.
+
+[Linux at 114bd160](https://github.com/mkusaka/modpkg/actions/runs/52280527192/job/161679435464)
+passed all 4,693 Nextest cases. The separate smoke comparison timed out
+downloading npm/cli twice. The later full Linux run compared the same
+pinned npm/cli revision successfully. [macOS at 114bd160](https://github.com/mkusaka/modpkg/actions/runs/52280527192/job/161679435426)
+passed all 4,601 Nextest cases.
+
+[All three project jobs at 1f452fbb](https://github.com/mkusaka/modpkg/actions/runs/52283506237)
+passed. [The macOS installation sample](https://github.com/mkusaka/modpkg/actions/runs/52283506165/job/161689232713)
+matched three projects, nine conditions, 82,572 entries, nine public locks
+and seven present hidden locks. Two pairs omitted the hidden file.
+
+The next command comparison checks complete named help and usage output,
+including aliases and nested actions. The earlier test compared only
+the text before the native guidance section. The npm oracle is also
+enabled for workspace inspection and outdated checks on Windows and
+macOS and for ESM declaration inference on Linux.
+
 [macOS at 44833f9a](https://github.com/mkusaka/modpkg/actions/runs/52276357722/job/161665491016)
 passed 4,581 Nextest cases and both mapped compile-fail examples. This
 does not validate the later workspace, config or partial install changes.

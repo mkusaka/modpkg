@@ -98,6 +98,17 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Compare workspace records, dependency paths and script options with pinned npm
+        if: ${{ !cancelled() && runner.os != 'Linux' && steps.oracle.outcome == 'success' }}
+        shell: bash
+        run: |
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            oracle=$(cygpath -w "$oracle")
+          fi
+          test -f "$oracle"
+          export MODPKG_NPM_ORACLE="$oracle"
+          cargo nextest run --locked -p modpkg-cli --test workspace_inspection --test outdated_scope
       - name: Compare USTAR, GNU and PAX installations under two umasks
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
@@ -105,6 +116,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          cargo test --locked -p modpkg-package-json --test prepare declaration_inference
           cargo nextest run --locked -p modpkg-arborist --test reify_links case_variant_edges
           cargo nextest run --locked -p modpkg-cli --test init --test inspection_options --test run_color --test cache_upstream --test prune_output --test version_options
       - name: Compare shared dependency flags and lifecycle order under omission
@@ -142,8 +154,8 @@ jobs:
         run: |
           oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           archives="$RUNNER_TEMP/modpkg-smoke-archives"
-          mkdir -p "$archives"
-          python3 tools/tree-parity.py target/debug/mod "$oracle" --archives "$archives" --jobs 2
+          python3 tools/tree-parity.py target/debug/mod "$oracle" --archives "$archives" --jobs 2 \
+            --npm-checkout "$RUNNER_TEMP/npm-reference"
       - name: Compare ci --omit=dev trees and hidden locks
         if: runner.os == 'Linux'
         timeout-minutes: 30
@@ -162,14 +174,12 @@ jobs:
         if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
         timeout-minutes: 60
         run: |
-          python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --all --jobs 2
+          python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --all --jobs 2 \
+            --archives "$RUNNER_TEMP/modpkg-smoke-archives"
       - name: Compare frozen install plans on the npm CLI monorepo
         if: runner.os == 'Linux'
         run: |
           reference="$RUNNER_TEMP/npm-reference"
-          git init -q "$reference"
-          git -C "$reference" fetch --depth=1 https://github.com/npm/cli.git 7acc37758c66bd6c7fb04d80e21b61c2e886a71a
-          git -C "$reference" checkout -q --detach FETCH_HEAD
           python3 tools/npm-monorepo.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" "$reference"
       - name: Validate native SBOM reports against pinned npm schemas
         if: runner.os == 'Linux'

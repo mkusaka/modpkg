@@ -61,8 +61,8 @@ def compare(base, candidate, args):
         "--origins", "2", "--count", "48", "--unique", "48",
         "--extra-files", "8", "--file-bytes", "16384", "--runs", str(args.runs))
     if args.projects:
-        for binary in (base, candidate):
-            project(binary, args, "actions/checkout", args.runs)
+        # Balance which native executable runs first on the held-out checkout.
+        project(candidate, args, "actions/checkout", args.runs + args.runs % 2, baseline=base)
 
 
 def seed_projects(work, oracle):
@@ -98,10 +98,11 @@ def seed_projects(work, oracle):
     return root
 
 
-def project(binary, args, name, runs):
+def project(binary, args, name, runs, *, baseline=None):
     inputs = args.projects / name
+    options = ["--baseline", baseline] if baseline is not None else []
     run(sys.executable, HERE / "bench-project.py", binary, args.oracle,
-        name, inputs, inputs / "cache", "--runs", str(runs))
+        name, inputs, inputs / "cache", "--runs", str(runs), *options)
 
 
 def pgo(work, base, build, profdata, args):

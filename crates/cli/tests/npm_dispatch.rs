@@ -26,7 +26,7 @@ fn no_subcommand_provided() {
     assert!(error.contains("Usage: mod trust"), "{error}");
     let help = run(&["trust", "--usage"]);
     assert!(help.status.success(), "{help:?}");
-    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: mod trust"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage:\nmod trust"));
 }
 
 #[test]
@@ -54,11 +54,10 @@ fn subcommand_help_with_usage() {
         let out = run(&["trust", subcommand, "--usage"]);
         assert!(out.status.success(), "{out:?}");
         let help = String::from_utf8(out.stdout).unwrap();
-        let (reference, native) = help.split_once("npm reference options").unwrap();
-        let command = format!("mod trust {subcommand} ");
-        assert!(reference.contains(&command), "{help}");
-        assert!(reference.contains(option), "{help}");
-        assert!(native.contains(&format!("Usage: {command}")), "{help}");
+        let command = format!("Usage:\nmod trust {subcommand} ");
+        assert!(help.contains(&command), "{help}");
+        assert!(help.contains(option), "{help}");
+        assert_eq!(help.matches("\nUsage:").count(), 1, "{help}");
     }
 }
 

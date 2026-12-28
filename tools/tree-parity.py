@@ -88,6 +88,44 @@ def lock_difference(oracle, native, key):
     return f"first byte mismatch at {offset}, lengths {len(a)} and {len(b)}"
 
 
+def prepare_npm_checkout(projects, checkout, archives):
+    """Materialize exactly the validated npm/cli pin for archive and monorepo checks."""
+    revision = next((line.split()[1] for line in projects if line.split()[0] == "npm/cli"), None)
+    if revision is None:
+        return  # A different shard owns npm/cli.
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Expected a pinned npm/cli commit")
+    checkout = checkout.absolute()
+    git = ["git", "-C", str(checkout)]
+    if not checkout.exists():
+        checkout.mkdir()
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "fetch", "--depth=1", "https://github.com/npm/cli.git", revision],
+                       check=True, timeout=600)
+        subprocess.run([*git, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+    if not (checkout / ".git").exists():
+        raise ValueError("Expected a dedicated npm/cli checkout")
+    head = subprocess.check_output([*git, "rev-parse", "--verify", "HEAD"], text=True).strip()
+    if head != revision:
+        raise ValueError(f"Unexpected npm/cli checkout revision: {head}")
+    if subprocess.check_output([*git, "status", "--porcelain"]):
+        raise ValueError("Expected a clean npm/cli checkout")
+    archives.mkdir(parents=True, exist_ok=True)
+    archive = archives / "npm_cli.tgz"
+    if archive.exists():
+        return  # extract_project validates every reuse before unpacking.
+    with tempfile.TemporaryDirectory(dir=archives) as staging:
+        output = Path(staging).absolute() / "npm_cli.tgz"
+        # Archive the commit, not the worktree. Git writes the commit ID as
+        # the PAX comment consumed by the same extractor as codeload archives.
+        subprocess.run([*git, "archive", "--format=tar.gz", f"--prefix=cli-{revision}/",
+                        f"--output={output}", revision], check=True)
+        with tarfile.open(output) as source:
+            if source.pax_headers.get("comment") != revision:
+                raise ValueError("Unexpected git archive revision for npm/cli")
+        output.replace(archive)
+
+
 def extract_project(repo, revision, archive, destination):
     def unpack(path):
         with tarfile.open(path) as source:
@@ -243,6 +281,8 @@ def main():
     parser.add_argument("--cache", type=Path, default=Path.home() / ".npm")
     parser.add_argument("--projects", type=Path, default=HERE / "projects.txt")
     parser.add_argument("--archives", type=Path)
+    parser.add_argument("--npm-checkout", type=Path,
+                        help="Reuse a clean npm/cli checkout or fetch its pin at a new path")
     parser.add_argument("--diffs", type=Path)
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--install", action="store_true", help="Run install instead of ci")
@@ -259,6 +299,11 @@ def main():
         validate_projects(projects)
     except ValueError as error:
         parser.error(str(error))
+
+    if args.npm_checkout:
+        if not args.archives:
+            parser.error("--npm-checkout requires --archives")
+        prepare_npm_checkout(projects, args.npm_checkout, args.archives)
 
     def check(line):
         try:

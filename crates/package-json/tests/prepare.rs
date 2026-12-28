@@ -257,6 +257,46 @@ fn types() {
     );
 }
 
+// The native assertions run without npm. In the differential job use
+// npm's bundled package-json and load only our local, synthetic module.
+fn compare_declarations(root: &Path, actual: &Value) {
+    let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") else {
+        return;
+    };
+    let probe = r#"
+        import { createRequire } from 'node:module'
+        const require = createRequire(process.argv[1])
+        const PackageJson = require('@npmcli/package-json')
+        const { content } = await PackageJson.prepare(process.cwd())
+        if (content.name === 'prepared-self-reference') {
+            const entry = await import('prepared-self-reference')
+            if (entry.default !== 'esm') throw new Error('Unexpected export')
+            if (typeof content.exports === 'object') {
+                const sub = await import('prepared-self-reference/a')
+                if (sub.default !== 'sub') throw new Error('Unexpected subpath')
+            }
+        }
+        process.stdout.write(JSON.stringify(content))
+    "#;
+    let output = std::process::Command::new("node")
+        .current_dir(root)
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
+        .args(["--input-type=module", "--eval", probe])
+        .arg(std::path::absolute(oracle).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+    for key in ["type", "exports", "main", "types", "typings"] {
+        assert_eq!(actual.get(key), expected.get(key), "{key}");
+    }
+}
+
 // @npmcli/package-json v8.0.0, test/prepare.js:631 and :648 both skip
 // an expectation of "./a/b/c/d.ts". Keep that inference deferred and
 // unmapped. Today only package.json supplies metadata, not adjacent JSON.
@@ -269,6 +309,7 @@ fn check_export_sidecar(sidecar: &str, manifest: Value, base: &str) {
     write(root, sidecar, &manifest.to_string());
     let plain = PackageJson::prepare(root).unwrap().content;
     assert_eq!(plain, baseline);
+    compare_declarations(root, &plain);
     for field in ["type", "types", "exports"] {
         assert!(plain.get(field).is_none(), "{field}");
     }
@@ -285,6 +326,40 @@ fn check_export_sidecar(sidecar: &str, manifest: Value, base: &str) {
     let declared = prepare(root, input);
     assert_eq!(declared["typings"], "./provided.d.ts");
     assert!(declared.get("types").is_none());
+    compare_declarations(root, &declared);
+
+    // A working self-reference can use exports at runtime even though
+    // the declaration probe still checks main and defaults to index.js.
+    fs::remove_file(root.join("index.d.ts")).unwrap();
+    write(root, &format!("{base}.js"), "export default 'esm'");
+    write(
+        root,
+        &format!("{base}.d.ts"),
+        "declare const entry: 'esm'; export default entry;",
+    );
+    write(root, "a.mjs", "export default 'sub'");
+    let mut module = json!({
+        "name": "prepared-self-reference",
+        "version": "1.0.0",
+        "type": "module",
+        "exports": esm["exports"],
+    });
+    let embedded = prepare(root, module.clone());
+    assert_eq!(embedded["type"], "module");
+    assert_eq!(embedded["exports"], module["exports"]);
+    assert!(embedded.get("types").is_none());
+    compare_declarations(root, &embedded);
+
+    write(root, "legacy.cjs", "module.exports = 'legacy'");
+    write(root, "legacy.d.ts", "export {}");
+    module["main"] = "./legacy.cjs".into();
+    let mapped = prepare(root, module.clone());
+    assert_eq!(mapped["types"], "./legacy.d.ts");
+    compare_declarations(root, &mapped);
+    module["types"] = format!("./{base}.d.ts").into();
+    let explicit = prepare(root, module.clone());
+    assert_eq!(explicit["types"], module["types"]);
+    compare_declarations(root, &explicit);
 }
 
 #[test]

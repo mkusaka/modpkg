@@ -476,12 +476,39 @@ fn selected_sbom_resolves_configured_omit_and_explicit_include() {
 #[test]
 fn locked_query_matches_complete_member_and_dependency_records() {
     let temp = fixture();
+    check_member_records(temp.path(), "--package-lock-only");
+}
+
+#[test]
+fn actual_query_follows_workspace_links_and_keeps_logical_edge_locations() {
+    let temp = fixture();
     let root = temp.path();
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    let modules = root.join("node_modules");
+    for name in ["direct", "leaf-a", "leaf-b"] {
+        let path = modules.join(name);
+        fs::create_dir_all(&path).unwrap();
+        let package = json!({"name":name,"version":"1.0.0"});
+        fs::write(path.join("package.json"), package.to_string()).unwrap();
+    }
+    for name in ["a", "b"] {
+        let link = modules.join(name);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(format!("../packages/{name}"), link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(root.join("packages").join(name), link).unwrap();
+    }
+    check_member_records(root, "--no-package-lock-only");
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!modules.join(".package-lock.json").exists());
+}
+
+fn check_member_records(root: &Path, mode: &str) {
     fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
     let records = |mut command: Command, selector: &str, flags: &[&str]| {
         let output = command
             .current_dir(root)
-            .args(["query", selector, "--package-lock-only"])
+            .args(["query", selector, mode])
             .args(flags)
             .env("npm_config_offline", "true")
             .env("npm_config_update_notifier", "false")
@@ -518,6 +545,106 @@ fn locked_query_matches_complete_member_and_dependency_records() {
                 npm.arg(oracle);
                 assert_eq!(items, records(npm, query, &flags), "{query} {flags:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn workspace_scripts_match_native_paths_hook_policy_and_forwarded_arguments() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
+    for name in ["a", "b"] {
+        let member = root.join("packages").join(name);
+        let package = json!({
+            "name":name,"version":"1.0.0",
+            "scripts":{
+                "preprobe":"node probe.cjs",
+                "probe":"node probe.cjs",
+                "postprobe":"node probe.cjs"
+            }
+        });
+        fs::write(member.join("package.json"), package.to_string()).unwrap();
+        // Record only the script contract, never the inherited environment.
+        fs::write(
+            member.join("probe.cjs"),
+            r#"const { env, argv } = process
+const path = require('node:path')
+const entry = {
+  event: env.npm_lifecycle_event,
+  script: env.npm_lifecycle_script,
+  name: env.npm_package_name,
+  version: env.npm_package_version,
+  manifest: env.npm_package_json,
+  prefix: env.npm_config_local_prefix,
+  initial: env.INIT_CWD,
+  cwd: process.cwd(),
+  bin: env.PATH.split(path.delimiter)[0],
+  ignore: env.npm_config_ignore_scripts || '',
+  args: argv.slice(2)
+}
+require('node:fs').appendFileSync('events.ndjson', JSON.stringify(entry) + '\n')
+"#,
+        )
+        .unwrap();
+    }
+    let run = |mut cmd: Command, name: &str, ignore: bool| {
+        cmd.current_dir(root)
+            .arg("run")
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .env_remove("npm_config_ignore_scripts");
+        if ignore {
+            cmd.args(["--ignore-scripts", "--workspace=b"]);
+        }
+        let other = if name == "a" { "b" } else { "a" };
+        let forwarded = format!("--workspace={other}");
+        let result = cmd.args(["probe", "--", &forwarded]).output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let member = root.join("packages").join(name);
+        let trace = member.join("events.ndjson");
+        assert!(!root.join("events.ndjson").exists());
+        let sibling = root.join("packages").join(other);
+        assert!(!sibling.join("events.ndjson").exists());
+        let events: Vec<Value> = fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        fs::remove_file(trace).unwrap();
+        let hooks = if ignore {
+            vec!["probe"]
+        } else {
+            vec!["preprobe", "probe", "postprobe"]
+        };
+        assert_eq!(events.len(), hooks.len(), "{events:?}");
+        for (event, hook) in events.iter().zip(hooks) {
+            let origin = Path::new(event["initial"].as_str().unwrap());
+            assert_eq!(origin.canonicalize().unwrap(), root.canonicalize().unwrap());
+            let cwd = origin.join("packages").join(name);
+            assert_eq!(event["event"], hook);
+            assert_eq!(event["script"], "node probe.cjs");
+            assert_eq!(event["name"], name);
+            assert_eq!(event["version"], "1.0.0");
+            assert_eq!(event["prefix"], json!(origin));
+            assert_eq!(event["cwd"], json!(cwd));
+            assert_eq!(event["manifest"], json!(cwd.join("package.json")));
+            assert_eq!(event["bin"], json!(cwd.join("node_modules").join(".bin")));
+            let args = if hook == "probe" {
+                json!([forwarded])
+            } else {
+                json!([])
+            };
+            assert_eq!(event["args"], args);
+        }
+        events
+    };
+    for (name, ignore) in [("a", false), ("b", true)] {
+        let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")), name, ignore);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, run(npm, name, ignore));
         }
     }
 }

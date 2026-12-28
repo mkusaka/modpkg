@@ -28,7 +28,6 @@ def check(binary, oracle, root):
         ["node", "-e", script, str(source)], cwd=root, env=env, timeout=15))
     if not commands or not aliases or len(set(commands)) != len(commands):
         raise ValueError("Invalid pinned command inventory")
-    notice = "\nnpm reference options are shown above. Native support is partial.\n"
 
     def run(args):
         return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
@@ -112,23 +111,31 @@ def check(binary, oracle, root):
     failed = []
     names = [[name] for name in commands + aliases] + nested
     for parts in names:
-        name = ' '.join(parts)
-        npm = run(["node", oracle, *parts, "--usage"])
-        native = run([binary, *parts, "--usage"])
-        # Only rename command invocations. Keep option order, aliases, default
-        # values, documentation URLs, line wrapping and whitespace intact.
-        expected = npm.stdout.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
-        reference, marker, _ = native.stdout.partition(notice)
-        if (npm.returncode or native.returncode or not marker or not expected
-                or reference != expected or native.stderr != npm.stderr):
-            failed.append(name)
-            print(name, "exit", npm.returncode, native.returncode, "notice", bool(marker))
-            for stream, left, right in (("stdout", expected, reference), ("stderr", npm.stderr, native.stderr)):
-                print("".join(difflib.unified_diff(left.splitlines(True), right.splitlines(True),
-                                                   f"npm/{stream}", f"mod/{stream}", n=1)))
+        forms = [[*parts, "--usage"], [*parts, "--help"]]
+        if len(parts) == 2:
+            parent, action = parts
+            forms.extend([[parent, "--help", "true", action], [parent, "-h=true", action]])
+        for form in forms:
+            name = " ".join(form)
+            npm = run(["node", oracle, *form])
+            # Keep the complete output, including the final guidance and newline.
+            expected = npm.stdout.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
+            variants = [form]
+            if form[-1] == "--help":
+                variants.extend([["--help", *parts], [*parts, "-?"], [*parts, "-h"], [*parts, "-H"]])
+            for args in variants:
+                native = run([binary, *args])
+                if (npm.returncode or native.returncode or not expected
+                        or native.stdout != expected or native.stderr != npm.stderr):
+                    failed.append(args)
+                    print(name, args, "exit", npm.returncode, native.returncode)
+                    for stream, left, right in (("stdout", expected, native.stdout),
+                                                ("stderr", npm.stderr, native.stderr)):
+                        print("".join(difflib.unified_diff(left.splitlines(True), right.splitlines(True),
+                                                           f"npm/{stream}", f"mod/{stream}", n=1)))
     if failed:
-        raise SystemExit(f"Usage differs for {len(failed)}/{len(names)} commands: {failed}")
-    print(f"Matched pinned npm usage for {len(commands)} commands, {len(aliases)} aliases and {len(nested)} subcommands before native guidance")
+        raise SystemExit(f"Usage differs for {len(failed)} invocations: {failed}")
+    print(f"Matched complete npm --usage and --help for {len(commands)} commands, {len(aliases)} aliases and {len(nested)} subcommands")
 
 
 if __name__ == "__main__":

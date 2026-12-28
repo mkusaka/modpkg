@@ -20,15 +20,25 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 
 #[test]
 fn install_boolean_values_do_not_become_packages() {
-    for (options, expected) in [
-        (vec!["--save-exact", "false"], "^1.2.3"),
-        (vec!["-E", "--no-save-exact"], "^1.2.3"),
-        (vec!["--save-exact=false", "--no-save-exact=false"], "1.2.3"),
-        (vec!["--no-save-exact", "-E", "true"], "1.2.3"),
+    // The npmrc layer already rewrites save-prefix when save-exact is
+    // enabled. A CLI false alone does not recreate the original prefix.
+    for (exact, options, expected) in [
+        (false, vec!["--save-exact", "false"], "^1.2.3"),
+        (false, vec!["-E", "--no-save-exact"], "^1.2.3"),
+        (true, vec!["--save-exact", "false"], "1.2.3"),
+        (true, vec!["-E", "--no-save-exact"], "1.2.3"),
+        (true, vec!["--no-save-exact", "--save-prefix=^"], "^1.2.3"),
+        (
+            false,
+            vec!["--save-exact=false", "--no-save-exact=false"],
+            "1.2.3",
+        ),
+        (false, vec!["--no-save-exact", "-E", "true"], "1.2.3"),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        fs::write(root.join(".npmrc"), "save-exact=true\nsave-prefix=^\n").unwrap();
+        let settings = format!("save-exact={exact}\nsave-prefix=^\n");
+        fs::write(root.join(".npmrc"), settings).unwrap();
         fs::write(
             root.join("package.json"),
             r#"{"name":"root","workspaces":["packages/*"]}"#,
@@ -65,7 +75,8 @@ fn install_boolean_values_do_not_become_packages() {
             serde_json::from_slice::<Value>(&fs::read(root.join(file)).unwrap()).unwrap()
         };
         let app = read("packages/app/package.json");
-        assert_eq!(app["dependencies"], serde_json::json!({"shared":expected}));
+        let deps = serde_json::json!({"shared": expected});
+        assert_eq!(app["dependencies"], deps, "{exact} {args:?}");
         let lock = read("package-lock.json");
         assert_eq!(
             lock["packages"]["packages/app"]["dependencies"],

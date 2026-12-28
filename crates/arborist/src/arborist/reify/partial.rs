@@ -400,10 +400,17 @@ impl Plan {
             scope.is_none_or(|(name, parent)| {
                 same_entry(&live, name, &parent.live)
                     && same_entry(&backup, name, &parent.backup)
-                    && parent.source.as_ref().is_none_or(|dir| same_entry(&source, name, dir))
+                    && parent
+                        .source
+                        .as_ref()
+                        .is_none_or(|dir| same_entry(&source, name, dir))
             })
         };
-        let intact = || scopes.iter().all(|(&name, parent)| anchored(Some((name, parent))));
+        let intact = || {
+            scopes
+                .iter()
+                .all(|(&name, parent)| anchored(Some((name, parent))))
+        };
         // Pin every source before the first rename, including staged
         // additions and any existing dev packages about to be retired.
         let packages = self
@@ -552,7 +559,11 @@ mod tests {
         for name in ["development", "stable"] {
             fs::rename(current.join(name), current.join("@fixture").join(name)).unwrap();
         }
-        fs::rename(staged.join("production"), staged.join("@fixture/production")).unwrap();
+        fs::rename(
+            staged.join("production"),
+            staged.join("@fixture/production"),
+        )
+        .unwrap();
         plan.edits = BTreeMap::from([
             ("@fixture/development".into(), Edit::Retire),
             ("@fixture/production".into(), Edit::Add),
@@ -633,7 +644,8 @@ mod tests {
             let after = staged.join(&new).metadata().unwrap().ino();
             entries.push((old, new, before, after));
         }
-        plan.stamps.insert(current.clone(), stamp(&current).unwrap());
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
         let result = plan.publish(&current, &staged, || {
             for (old, new, _, after) in &entries {
                 assert!(!current.join(old).exists());
@@ -689,17 +701,25 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let scope = current.join("@fixture");
         let displaced = root.path().join("moved");
-        let error = plan.publish(&current, &staged, || {
-            fs::rename(&scope, &displaced).unwrap();
-            symlink(outside.path(), &scope).unwrap();
-            Err(Error::new("EINTR", "interrupted"))
-        }).unwrap_err();
+        let error = plan
+            .publish(&current, &staged, || {
+                fs::rename(&scope, &displaced).unwrap();
+                symlink(outside.path(), &scope).unwrap();
+                Err(Error::new("EINTR", "interrupted"))
+            })
+            .unwrap_err();
         assert_eq!(error.code, "EREIFYROLLBACK");
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
         assert!(names(outside.path()).unwrap().is_empty());
-        assert_eq!(fs::read_to_string(displaced.join("production/asset")).unwrap(), "installed");
-        let saved = names(root.path()).unwrap().into_iter()
-            .find(|name| name.starts_with(".modpkg-restore-")).unwrap();
+        assert_eq!(
+            fs::read_to_string(displaced.join("production/asset")).unwrap(),
+            "installed"
+        );
+        let saved = names(root.path())
+            .unwrap()
+            .into_iter()
+            .find(|name| name.starts_with(".modpkg-restore-"))
+            .unwrap();
         let asset = root.path().join(saved).join("@fixture/development/asset");
         assert_eq!(fs::read_to_string(asset).unwrap(), "payload");
     }

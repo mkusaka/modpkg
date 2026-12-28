@@ -67,6 +67,18 @@ fn abbreviation_and_option_values_do_not_replace_the_action() {
 }
 
 #[test]
+fn positive_usage_values_do_not_become_subcommand_names() {
+    for command in ["stage", "trust"] {
+        let expected = invoke(&[command, "list", "--usage"], true);
+        for flag in ["--help", "--usage", "-h", "-H", "-?"] {
+            assert_eq!(invoke(&[command, flag, "true", "list"], true), expected);
+            let inline = format!("{flag}=true");
+            assert_eq!(invoke(&[command, &inline, "list"], true), expected);
+        }
+    }
+}
+
+#[test]
 fn trust_usage_identifies_local_aliases_and_required_flags() {
     let output = invoke(&["trust", "github", "--usage"], true);
     for flag in [

@@ -75,7 +75,9 @@ cargo test --workspace --locked --doc
   cannot authorize a new destination. Use --dry-run to preview changes.
   A publish accepts one directory or archive. Removing the final version requires
   `--force`. Tests use loopback servers. No production publish has been tested.
-- Run `mod help` for the current command list and `mod help <command>` for usage.
+- Run `mod help` for the current command list and `mod help <command>` for local guidance.
+  Named commands display the pinned npm reference with `--help` or `--usage`.
+  Some reference options are still unavailable in mod.
 - Options, diagnostics, output, edge cases and command coverage differ from npm.
   A successful local test suite does not certify npm compatibility.
 

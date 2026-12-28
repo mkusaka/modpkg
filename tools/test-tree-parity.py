@@ -62,6 +62,40 @@ class TreeComparison(unittest.TestCase):
         self.assertEqual(result["bin_samples"][".cmd"],
                          dict(path=key, sizes=[9, 8], offset=7, line=1, crlf_only=True))
 
+    def test_git_archive_uses_the_exact_pin_and_survives_offline_replays(self):
+        reference = self.root / "reference"
+        reference.mkdir()
+        git = ["git", "-C", str(reference)]
+        subprocess.run([*git, "init", "-q", "--object-format=sha1"], check=True)
+        for name in ("package.json", "package-lock.json"):
+            (reference / name).write_bytes((self.root / name).read_bytes())
+        subprocess.run([*git, "add", "package.json", "package-lock.json"], check=True)
+        subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Pin fixture"], check=True)
+        sha = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+        projects = [f"npm/cli {sha}"]
+        archives = self.root / "archives"
+        archive = archives / "npm_cli.tgz"
+        prepare = harness["prepare_npm_checkout"]
+        prepare(["other/project " + sha], self.root / "unused", archives)
+        self.assertFalse((self.root / "unused").exists())
+        with self.assertRaisesRegex(ValueError, "revision"):
+            prepare(["npm/cli " + "0" * 40], reference, archives)
+        self.assertFalse(archive.exists())
+        prepare(projects, reference, archives)
+        for mode in ("ci", "production", "install"):
+            destination = self.root / mode
+            with patch("subprocess.run", side_effect=AssertionError("unexpected fetch")):
+                harness["extract_project"]("npm/cli", sha, archive, destination)
+            lock = destination / f"cli-{sha}" / "package-lock.json"
+            self.assertEqual(lock.read_bytes(), b"{}")
+            lock.write_bytes(b"changed")
+        (reference / "package.json").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "clean"):
+            prepare(projects, reference, archives)
+        with self.assertRaisesRegex(ValueError, "revision"):
+            harness["extract_project"]("npm/cli", "1" * 40, archive, self.root / "wrong")
+
     def test_cache_publishes_only_complete_pinned_archives(self):
         archive = self.root / "source.tgz"
         extract = harness["extract_project"]

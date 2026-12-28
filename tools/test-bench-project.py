@@ -20,6 +20,8 @@ class Replay(unittest.TestCase):
         self.project = "typicode/lowdb"
         self.mod = self.root / "mod"
         self.mod.write_bytes(b"test binary")
+        self.base = self.root / "base"
+        self.base.write_bytes(b"baseline binary")
         self.npm = self.root / "npm/bin/npm-cli.js"
         self.npm.parent.mkdir(parents=True)
         self.npm.touch()
@@ -57,7 +59,7 @@ class Replay(unittest.TestCase):
         self.assertEqual({p.name for p in cwd.iterdir()}, set(self.inputs))
         cache = Path(command[command.index("--cache") + 1])
         self.assertNotEqual(cache, self.cache)
-        runner = "mod" if command[2] == self.mod else "npm"
+        runner = {self.mod: "mod", self.base: "baseline"}.get(command[2], "npm")
         if runner == "npm":
             self.assertEqual(command[2:4], ["node", self.npm])
         record = cache / "_cacache/content"
@@ -78,6 +80,47 @@ class Replay(unittest.TestCase):
         self.assertEqual(result["tree"]["hidden_sha256"], hashlib.sha256(b"hidden").hexdigest())
         self.assertEqual(self.seed.read_bytes(), b"original")
         self.assertFalse((self.checkout / "node_modules").exists())
+
+    def test_native_pairs_share_an_oracle_and_alternate_order_with_independent_caches(self):
+        with patch("subprocess.check_output", self.measure):
+            result = self.replay(baseline=self.base)
+        self.assertEqual(self.calls, ["npm", "mod", "baseline", "npm", "baseline", "mod",
+                                      "npm", "mod", "baseline"])
+        self.assertEqual(result["baseline_sha256"], hashlib.sha256(b"baseline binary").hexdigest())
+        self.assertEqual(result["mod_sha256"], hashlib.sha256(b"test binary").hexdigest())
+        self.assertEqual([r["elapsed_ms"] for r in result["samples"]], [4, 5, 6, 7, 8, 9])
+        self.assertEqual(result["median_ms"], {"npm": 5.5, "baseline": 7, "mod": 7})
+        self.assertEqual(result["median_mod_minus_baseline"], {"elapsed_ms": 0, "max_rss_bytes": 0})
+        self.assertEqual(self.seed.read_bytes(), b"original")
+
+    def test_paired_deltas_use_within_round_differences(self):
+        # The difference of the medians here is -8 ms. The median of
+        # the three paired differences is 1 ms.
+        times = iter([0, 0, 0, 0, 1, 2, 0, 110, 100, 0, 10, 1])
+
+        def measure(command, **options):
+            self.measure(command, **options)
+            return json.dumps({"elapsed_ms": next(times), "max_rss_bytes": 1024 if command[2] == self.mod else 2048})
+
+        with patch("subprocess.check_output", measure):
+            result = self.replay(3, baseline=self.base)
+        self.assertEqual(result["median_mod_minus_baseline"], {"elapsed_ms": 1, "max_rss_bytes": -1024})
+
+    def test_paired_baseline_drift_and_unsafe_modes_are_rejected(self):
+        def drift(command, **options):
+            output = self.measure(command, **options)
+            if command[2] == self.base and len(self.calls) > 3:
+                (options["cwd"] / bench["TREE"]["HIDDEN"]).write_bytes(b"changed")
+            return output
+
+        with patch("subprocess.check_output", drift):
+            with self.assertRaisesRegex(ValueError, "offline mode"):
+                self.replay(baseline=self.base, cold=True)
+            with self.assertRaisesRegex(ValueError, "separate baseline"):
+                self.replay(baseline=self.mod)
+            self.assertFalse(self.calls)
+            with self.assertRaisesRegex(ValueError, "baseline pair 1: 1 mismatches"):
+                self.replay(baseline=self.base)
 
     def test_cold_pairs_start_empty_and_compare_to_an_offline_reference(self):
         caches = set()

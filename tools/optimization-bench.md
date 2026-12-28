@@ -57,8 +57,17 @@ Supply the two reviewed files and a dedicated pre-seeded `cache/_cacache` for ea
 project, in `typicode/lowdb/` and `actions/checkout/` respectively.
 The pinned project harness checks the input digests, npm tree and locks
 with scripts disabled and offline mode enabled. Only lowdb trains the
-compiler. The comparison replays checkout against npm separately for
-each binary, so those medians are not interleaved binary pairs.
+compiler. For evaluation, the driver passes `--baseline` to the project
+harness. One untimed round checks npm and both binaries. Each measured
+round runs npm and then the two native clients in alternating order. Each
+client uses its own seeded cache and home and a fresh project directory.
+The driver rounds the number of checkout repetitions up to an even number
+so each native client runs first equally often. This balances six native
+pairs with the default settings. Each installation must match the original
+npm snapshot including the hidden lock. The JSON report includes both
+binary hashes, ordered samples and the median of per-round differences
+(candidate minus baseline) for elapsed time and peak RSS. This pairing
+applies only to offline replay.
 
 ## PERF-016 release startup
 
@@ -329,6 +338,18 @@ medians were 4.27 ms for direct HTTP/2 and 53.79 ms after a confirmed
 UDP probe followed by HTTP/2 fallback. Timing includes the wait for
 the unresponsive UDP endpoint. These curl results provide no reason to
 change the native registry transport.
+
+The registry client uses ureq 3.6.0 with ureq-proto 0.7.2 and HTTP/1.1.
+The lockfile includes Quinn through a separate client, but no HTTP/3
+framing implementation. The [reqwest 0.13.5 feature list](https://github.com/seanmonstar/reqwest/blob/v0.13.5/Cargo.toml)
+requires the optional h3 and h3-quinn crates and the
+[unstable build flag](https://github.com/seanmonstar/reqwest/blob/v0.13.5/src/lib.rs).
+Enabling those dependencies would still leave the registry client's
+request policy, TLS trust settings, pool partitioning and timeout handling
+to implement and test. Revisit this choice if a native comparison on
+representative links demonstrates a benefit, including on TCP-only hosts.
+Keep registry writes out of negotiation experiments to avoid replaying
+side effects.
 
 ## PERF-021 platform I/O
 
@@ -691,10 +712,10 @@ runner variation limits timing comparisons across jobs. The consistent
 change is the elimination of retained-file rewrites.
 
 Partial publication currently covers Linux offline installs with
-`--ignore-scripts` and up to 16 unscoped edits in a flat
+`--ignore-scripts` and up to 16 direct edits in a flat
 registry graph with SHA-512 pins. Direct dependencies can be added and
 development dependencies can be omitted in the same transaction. Both
-directions share the descriptor limit during publication. Direct declarations may use exact versions or
+directions share the same edit budget. Direct declarations may use exact versions or
 satisfying semver ranges. Every existing package must pass
 registry checks, archive integrity, file comparison and mode checks.
 Unsupported inputs continue through normal staging. The transaction
@@ -751,8 +772,8 @@ The default and serial clients returned `EINTEGRITY` without changing
 either lock, any installed file, or the retained file identities. After
 restoring the verified bytes both clients completed the edit offline and
 matched npm. [Scoped sibling coverage](https://github.com/mkusaka/modpkg/actions/runs/52262968324/job/161621110418)
-adds a retained package under a real scope directory. A redirected scope
-or a change to the scope itself requires ordinary staging.
+adds a retained package under a real scope directory. A redirected scope,
+a new scope or one without a retained sibling requires ordinary staging.
 
 [The two-edit replay](https://github.com/mkusaka/modpkg/actions/runs/52263582837/job/161623136239)
 removed and restored two dev packages together on ext4 and XFS. The
@@ -770,6 +791,32 @@ omitted development dependency. The default and serial clients refused a
 corrupt archive for that addition. After recovery, the new production
 package and both locks matched npm while all retained files kept their
 identities.
+
+#### Scoped edits in retained directories
+
+The scoped replay omits and restores two development packages beneath
+the same scope as a production sibling. It checks four production packages
+with nested payloads against npm 12.2.3, one transition in each direction
+per filesystem and client. Both the default and serial native clients
+matched npm's complete tree and lockfiles on ext4 and XFS.
+
+[The baseline](https://github.com/mkusaka/modpkg/actions/runs/52280527219/job/161679434668)
+replaced the scope directory and all eight production files (262,325 bytes)
+on each transition. [The candidate on 1f452fbb](https://github.com/mkusaka/modpkg/actions/runs/52283506305/job/161689233028)
+retained all eight files and the original scope inode, as did npm.
+In both native modes and on both filesystems, Linux child block outputs
+fell from 552 to 8 on omission and from 824 to 280 on restoration.
+npm recorded 24 and 296 respectively. These single observations measure
+write activity. They do not establish a latency improvement.
+
+The reifier pins each edited scope under the live and recovery directories
+and pins its staging parent when adding packages. Forward and reverse
+moves use single-component names relative to these descriptors. If the
+parent changes during rollback, the implementation preserves retired
+data for recovery and reports the directory. Tests cover a redirected
+scope, an unexpected staged child, and identical package names under
+two scopes and the root. The replay also checks promotion, mixed edits
+and recovery after a failed integrity check.
 
 ### Release rollback and retry accounting (PERF-005 and PERF-008)
 

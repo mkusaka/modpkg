@@ -63,6 +63,6 @@ jobs:
             echo "Comparison: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
               --projects "$RUNNER_TEMP/projects.txt" --archives "$RUNNER_TEMP/archives" \
-              --all --jobs 2 "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+              --npm-checkout "$RUNNER_TEMP/npm-reference" --all --jobs 2 "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done
           exit "$failed"

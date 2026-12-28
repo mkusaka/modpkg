@@ -157,7 +157,8 @@ fn usage_shorthands_select_the_command_reference() {
         assert_eq!(invoke(&["ls", flag], true), expected);
         assert_eq!(invoke(&[flag, "list"], true), expected);
     }
-    assert!(expected.contains("Native support is partial."));
+    assert!(expected.ends_with("Run \"mod help ls\" for more info\n"));
+    assert_eq!(expected.matches("\nUsage:").count(), 1);
     assert_eq!(invoke(&["--help", "true", "list"], true), expected);
     assert_eq!(invoke(&["--help", "true"], true), invoke(&["help"], true));
     for command in ["trust", "stage"] {

@@ -323,7 +323,6 @@ pub(super) const COMMANDS: &[(&str, &str, &str)] = &[
 pub fn subcommand_usage(name: &str, action: &str) -> Result<(), String> {
     let text = reference::subcommand_usage(name, action)?;
     println!("{text}");
-    println!("\nnpm reference options are shown above. Native support is partial.");
     Ok(())
 }
 
@@ -342,12 +341,6 @@ pub fn command_usage(name: &str) -> Result<(), String> {
     let text = reference::render(name, None, true)?
         .ok_or_else(|| format!("Missing command reference for {name}"))?;
     println!("{text}");
-    println!("\nnpm reference options are shown above. Native support is partial.");
-    if let Some((_, syntax, description)) = COMMANDS.iter().find(|row| row.0 == name) {
-        let mut command = modpkg_cli::base_cmd::Command::new(name, description);
-        command.syntax = syntax;
-        println!("\n{description}\nUsage: {}", command.synopsis("mod"));
-    }
     Ok(())
 }
 

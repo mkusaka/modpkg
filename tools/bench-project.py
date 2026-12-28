@@ -6,7 +6,8 @@ Example: python3 tools/bench-project.py target/release/mod /oracle/bin/npm-cli.j
 Supply a local checkout and an npm cache previously populated for this lock
 and platform. Only the two pinned registry-only input files are copied.
 Install scripts are disabled. The seed and checkout are never used as output
-directories. With --cold, measured runs use fresh empty caches and permit
+directories. With --baseline, alternate two native clients after the npm
+reference in each offline round. With --cold, measured runs use fresh empty caches and permit
 registry requests after an offline parity check. Times include command startup and exclude snapshots and staging.
 """
 import argparse
@@ -99,7 +100,7 @@ def trial(command, files, state, project):
     return sample, entries
 
 
-def replay(mod, npm, project, checkout, cache, runs, *, cold=False):
+def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
     pkg = json.loads((npm.parent.parent / "package.json").read_text(encoding="utf-8"))
@@ -110,14 +111,24 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False):
     if seed.is_symlink() or not seed.is_dir():
         raise ValueError("Expected a prepopulated npm cache containing _cacache")
     commands = {"npm": ["node", npm], "mod": [mod]}
+    if baseline is not None:
+        if cold:
+            raise ValueError("The native comparison requires offline mode")
+        if baseline.samefile(mod):
+            raise ValueError("Expected a separate baseline executable")
+        commands["baseline"] = [baseline]
     expected = None
     samples = []
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         states = {name: isolated(root / name, seed) for name in commands}
         for pair in range(runs + 1):
-            # Pair zero validates and warms both caches. Alternate measured order.
-            order = ("mod", "npm") if pair and pair % 2 == 0 else ("npm", "mod")
+            # Warm up every client against the same offline npm reference.
+            # Keep native candidates adjacent, alternating which runs first.
+            if baseline is None:
+                order = ("mod", "npm") if pair and pair % 2 == 0 else ("npm", "mod")
+            else:
+                order = ("npm", "baseline", "mod") if pair % 2 else ("npm", "mod", "baseline")
             for name in order:
                 with tempfile.TemporaryDirectory(dir=root) as directory:
                     # Establish the same offline reference in both modes. For
@@ -136,11 +147,21 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False):
                                        if row["runner"] == name) for name in commands}
     with mod.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return dict(project=project, revision=PINS[project][0], platform=sys.platform,
-                arch=platform.machine(), command="ci", offline=not cold, ignore_scripts=True,
-                cache_state="empty" if cold else "seeded", validation_offline=True,
-                npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
-                tree=TREE["summary"](expected), median_ms=medians, samples=samples)
+    result = dict(project=project, revision=PINS[project][0], platform=sys.platform,
+                  arch=platform.machine(), command="ci", offline=not cold, ignore_scripts=True,
+                  cache_state="empty" if cold else "seeded", validation_offline=True,
+                  npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
+                  tree=TREE["summary"](expected), median_ms=medians, samples=samples)
+    if baseline is not None:
+        with baseline.open("rb") as stream:
+            result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        by_pair = {(row["pair"], row["runner"]): row for row in samples}
+        result["median_mod_minus_baseline"] = {
+            key: statistics.median(by_pair[i, "mod"][key] - by_pair[i, "baseline"][key]
+                                   for i in range(1, runs + 1))
+            for key in ("elapsed_ms", "max_rss_bytes")
+        }
+    return result
 
 
 def main():
@@ -151,11 +172,14 @@ def main():
     parser.add_argument("checkout", type=Path)
     parser.add_argument("cache", type=Path, help="Dedicated warm npm cache")
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
-    parser.add_argument("--cold", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baseline", type=Path, help="Second native binary for paired offline trials")
+    mode.add_argument("--cold", action="store_true",
                         help="Allow registry requests with an empty cache per measured command")
     args = parser.parse_args()
     result = replay(args.mod.resolve(strict=True), args.npm.resolve(strict=True),
-                    args.project, args.checkout, args.cache, args.runs, cold=args.cold)
+                    args.project, args.checkout, args.cache, args.runs, cold=args.cold,
+                    baseline=args.baseline.resolve(strict=True) if args.baseline else None)
     print(json.dumps(result, sort_keys=True))
 
 

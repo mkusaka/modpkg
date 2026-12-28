@@ -596,12 +596,6 @@ def offline_argv(root, command, registry):
             boundaries[tuple(args)] = (result.returncode, result.stdout,
                                        result.stderr.replace("npm notice run ", "mod notice run "))
     # Help must not execute a local command unless the option is forwarded.
-    description = ("Run a local executable or shell command. Use -- before the command "
-                   "to pass flags through. With --yes, missing registry packages are "
-                   "installed in the exec cache under the configured script policy.")
-    footer = ("\nnpm reference options are shown above. Native support is partial.\n\n"
-              + description + "\nUsage: mod exec [--yes] [--package=name] -- <command> [args...]"
-              "\n  mod exec -c <script>\n")
     for flag in ("--help", "--usage", "-?"):
         args = ["x", "argv-probe", flag]
         result = subprocess.run(command + args, cwd=root, env=env,
@@ -611,9 +605,6 @@ def offline_argv(root, command, registry):
         if command == oracle:
             assert "npm exec" in output, result
             output = output.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
-        else:
-            assert output.endswith(footer), result
-            output = output.removesuffix(footer)
         boundaries[tuple(args)] = (output, result.stderr)
     # Restrict the probe to known options. Never print unrelated config.
     (root / "show.cjs").write_text("""
@@ -719,6 +710,44 @@ def registry_exec(root, registry):
     registry_exec_prefixes(root / "save", registry)
 
 
+def workspace_save_booleans(root):
+    """Check nopt boolean values after the user layer has flattened save-prefix."""
+    cases = [
+        (False, ["--save-exact", "false"], "^1.2.3"),
+        (False, ["-E", "--no-save-exact"], "^1.2.3"),
+        (True, ["--save-exact", "false"], "1.2.3"),
+        (True, ["-E", "--no-save-exact"], "1.2.3"),
+        (True, ["--no-save-exact", "--save-prefix=^"], "^1.2.3"),
+        (False, ["--save-exact=false", "--no-save-exact=false"], "1.2.3"),
+        (False, ["--no-save-exact", "-E", "true"], "1.2.3"),
+    ]
+    for index, (exact, flags, expected) in enumerate(cases):
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            cwd = root / str(index) / label
+            cwd.mkdir(parents=True)
+            (cwd / "package.json").write_text('{"name":"root","workspaces":["packages/*"]}')
+            settings = f"save-exact={str(exact).lower()}\nsave-prefix=^\n"
+            (cwd / ".npmrc").write_text(settings)
+            for name in ("app", "shared"):
+                package = cwd / "packages" / name
+                package.mkdir(parents=True)
+                (package / "package.json").write_text(json.dumps({"name": name, "version": "1.2.3"}))
+            env = dict(PATH=os.environ["PATH"], HOME=str(cwd), USERPROFILE=str(cwd),
+                       npm_config_offline="true", npm_config_cache=str(cwd / "cache"),
+                       npm_config_audit="false", npm_config_update_notifier="false")
+            args = ["-S", "false", "i", "shared", "-w", "app", "--offline", "--ignore-scripts",
+                    "--no-save", "--save", "true", "--package-lock-only", "true", *flags]
+            out = subprocess.run([*command, *args], cwd=cwd, env=env, timeout=20,
+                                 text=True, capture_output=True)
+            assert out.returncode == 0, out
+            deps = json.loads((cwd / "packages/app/package.json").read_text())["dependencies"]
+            lock = json.loads((cwd / "package-lock.json").read_text())
+            assert deps == {"shared": expected}, (label, exact, flags, deps)
+            assert lock["packages"]["packages/app"]["dependencies"] == deps, (label, exact, flags)
+            assert not (cwd / "node_modules").exists()
+    print("Matched seven workspace save boolean cases and lock entries", flush=True)
+
+
 def registry_install_prefixes(root, registry):
     """Verify project saves separately from npm exec's private cache."""
     cases = [
@@ -730,29 +759,40 @@ def registry_install_prefixes(root, registry):
          {"npm_config_save_exact": "true"}, "~1.0.0"),
         (["-E"], {"npm_config_save_prefix": "~"}, "1.0.0"),
     ]
+    for action in ("install", "update"):
+        for index, (options, settings, expected) in enumerate(cases):
+            case = root / action / str(index)
+            compare_project_save(case, registry, action, options, settings, expected)
+        print(f"Matched six {action} save-prefix manifests and both lockfiles", flush=True)
+
+
+def compare_project_save(root, registry, action, options, settings, expected):
     files = ("package.json", "package-lock.json", "node_modules/.package-lock.json")
-    for index, (options, settings, expected) in enumerate(cases):
-        snapshots = []
-        for label, command in (("npm", oracle), ("mod", [binary])):
-            home = root / str(index) / label
-            cwd = home / "project"
-            cwd.mkdir(parents=True)
-            (cwd / "package.json").write_text('{\n  "name": "prefix-check",\n  "version": "1.0.0"\n}\n')
-            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
-                       npm_config_update_notifier="false", npm_config_fetch_retries="0", **settings)
-            args = ["install", "exec-tool@1", "--no-audit", "--no-fund", "--ignore-scripts",
-                    "--registry", registry, "--cache", str(home / "cache"), *options]
-            out = subprocess.run([*command, *args], cwd=cwd, env=env, timeout=30,
-                                 capture_output=True, text=True)
-            assert out.returncode == 0 and not out.stderr, out
-            snapshot = {name: (cwd / name).read_bytes() for name in files}
-            spec = json.loads(snapshot["package.json"])["dependencies"]["exec-tool"]
-            assert spec == expected, (label, options, settings, spec)
-            snapshots.append(snapshot)
-        for name in files:
-            assert snapshots[0][name] == snapshots[1][name], (
-                options, settings, name, snapshots[0][name], snapshots[1][name])
-    print("Matched six install save-prefix manifests and both lockfiles", flush=True)
+    snapshots = []
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        home = root / label
+        cwd = home / "project"
+        cwd.mkdir(parents=True)
+        manifest = {"name": "prefix-check", "version": "1.0.0"}
+        args = ["install", "exec-tool@1"]
+        if action == "update":
+            manifest["dependencies"] = {"exec-tool": "1"}
+            args = ["update", "--save"]
+        (cwd / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_update_notifier="false", npm_config_fetch_retries="0", **settings)
+        args += ["--no-audit", "--no-fund", "--ignore-scripts",
+                 "--registry", registry, "--cache", str(home / "cache"), *options]
+        out = subprocess.run([*command, *args], cwd=cwd, env=env, timeout=30,
+                             capture_output=True, text=True)
+        assert out.returncode == 0 and not out.stderr, out
+        snapshot = {name: (cwd / name).read_bytes() for name in files}
+        spec = json.loads(snapshot["package.json"])["dependencies"]["exec-tool"]
+        assert spec == expected, (action, label, options, settings, spec)
+        snapshots.append(snapshot)
+    for name in files:
+        assert snapshots[0][name] == snapshots[1][name], (
+            action, options, settings, name, snapshots[0][name], snapshots[1][name])
 
 
 def registry_exec_prefixes(root, registry):
@@ -1840,7 +1880,8 @@ with tempfile.TemporaryDirectory() as alias_root:
     for check in (config_switches, config_path_bases, config_json_types,
                   config_load_options, config_warning_order, config_set_choices,
                   config_array_types, config_derived_fields, config_editor_args, config_write_order,
-                  config_public_defaults, config_short_listing, config_long_listing):
+                  config_public_defaults, config_short_listing, config_long_listing,
+                  workspace_save_booleans):
         directory = Path(alias_root) / check.__name__
         if check is config_switches:
             directory.mkdir()
@@ -1897,18 +1938,10 @@ if sys.argv[3:] == ["--options-only"]:
 
 
 def command_help(root, oracle, binary):
-    """Compare pinned usage and verify the complete native guidance separately."""
+    """Compare full pinned usage with the executable name translated."""
     root.mkdir()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false")
-    notice = "\nnpm reference options are shown above. Native support is partial.\n\n"
-    footers = {
-        "config": ("Read and update configuration.\nUsage: mod config get [key...]\n"
-                   "  mod config list [--json]\n"
-                   "  mod config set <key=value...> [--location project]\n"
-                   "  mod config delete <key...>\n"),
-        "root": "Print the local or global node_modules path.\nUsage: mod root [-g]\n",
-    }
 
     def output(command, args):
         return subprocess.run([*command, *args], cwd=root, env=env, text=True, timeout=30,
@@ -1919,9 +1952,8 @@ def command_help(root, oracle, binary):
         expected = usage.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
         for args in ([alias, "--help"], ["--help", alias], [name, "-h"], [name, "--usage"]):
             assert output(oracle, args) == usage, args
-            reference, marker, footer = output([binary], args).partition(notice)
-            assert reference == expected, (args, reference, expected)
-            assert marker == notice and footer == footers[name], (args, marker, footer)
+            actual = output([binary], args)
+            assert actual == expected, (args, actual, expected)
 
 
 def config_scope(home, command):

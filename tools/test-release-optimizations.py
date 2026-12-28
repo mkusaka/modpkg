@@ -57,7 +57,14 @@ class Profiles(unittest.TestCase):
         self.assertTrue(any("typicode/lowdb" in argv for argv in calls[:merge]))
         self.assertFalse(any("typicode/lowdb" in argv for argv in calls[merge:]))
         self.assertFalse(any("actions/checkout" in argv for argv in calls[:merge]))
-        self.assertEqual(sum("actions/checkout" in argv for argv in calls[merge:]), 2)
+        projects = [argv for argv in calls[merge:] if "actions/checkout" in argv]
+        self.assertEqual(len(projects), 1)
+        project = projects[0]
+        self.assertEqual(project[2], self.work / "pgo")
+        self.assertEqual(project[project.index("--baseline") + 1], self.work / "base")
+        self.assertEqual(project[project.index("--runs") + 1], "4")
+        self.assertNotIn("--cold", project)
+        self.assertFalse(any("--baseline" in argv for argv in calls[:merge]))
         evaluation = next(argv for argv in calls if "compare" in argv)
         self.assertEqual(evaluation[evaluation.index("--origins") + 1], "2")
 

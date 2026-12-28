@@ -31,9 +31,11 @@ fn all_commands_render_pinned_usage_offline() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{name}: {out:?}");
-        let output = String::from_utf8(out.stdout).unwrap();
-        let (usage, local) = output.split_once("\n\nnpm reference options").unwrap();
-        assert!(local.contains(&format!("Usage: mod {name}")), "{name}");
+        assert!(out.stderr.is_empty(), "{name}: {out:?}");
+        let usage = String::from_utf8(out.stdout).unwrap();
+        let footer = format!("Run \"mod help {name}\" for more info\n");
+        assert!(usage.ends_with(&footer), "{name}");
+        assert_eq!(usage.matches("\nUsage:").count(), 1, "{name}");
         let description = metadata[0].as_str().unwrap();
         assert!(!description.is_empty());
         assert_eq!(usage.lines().next(), Some(description), "{name}");

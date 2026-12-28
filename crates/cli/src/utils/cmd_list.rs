@@ -457,7 +457,7 @@ fn takes_value(arg: &str) -> bool {
 // The subcommand is the first positional argument, including when a
 // global option precedes it. Never consume the value as a command name.
 pub fn stage_action(args: &[String]) -> Option<&str> {
-    let mut it = args.iter().map(String::as_str);
+    let mut it = args.iter().map(String::as_str).peekable();
     while let Some(arg) = it.next() {
         if arg == "--" {
             return it.next();
@@ -465,7 +465,9 @@ pub fn stage_action(args: &[String]) -> Option<&str> {
         if !arg.starts_with('-') {
             return Some(arg);
         }
-        if takes_value(arg) || matches!(arg, "--access" | "--prefix") {
+        if help_flag(arg) && !arg.contains('=') {
+            it.next_if_eq(&"true");
+        } else if takes_value(arg) || matches!(arg, "--access" | "--prefix") {
             it.next();
         }
     }
@@ -519,7 +521,7 @@ pub fn cli_unknowns<'a>(command: &str, args: &'a [String]) -> Vec<&'a str> {
     unknown
 }
 
-fn help_flag(flag: &str) -> bool {
+pub(crate) fn help_flag(flag: &str) -> bool {
     matches!(
         flag.strip_suffix("=true").unwrap_or(flag),
         "--help" | "--usage" | "-?" | "-H" | "-h"
