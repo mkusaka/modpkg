@@ -1,0 +1,217 @@
+"""Compare npm's newly generated workspace lock with native ci omission behavior."""
+import base64
+import difflib
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import itertools
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from threading import Thread
+
+
+TREE = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
+FLAGS = ("dev", "optional", "peer", "devOptional", "extraneous")
+VERSION = "1.0.0"
+
+
+def deps(*names):
+    return dict.fromkeys(names, VERSION)
+
+
+ROOT = {
+    "name": "root", "version": VERSION, "workspaces": ["packages/*"],
+    "dependencies": deps("shared-prod"),
+    "devDependencies": deps("mixed", "dev-peer-opt", "dev-parent", "dual"),
+    "optionalDependencies": deps("shared-peer", "weak", "opt-parent"),
+}
+ALPHA = {
+    "name": "alpha", "version": VERSION, "dependencies": deps("beta"),
+    "peerDependencies": deps("peer-only", "dev-peer-opt", "weak", "absent"),
+    "peerDependenciesMeta": {key: {"optional": True} for key in ("dev-peer-opt", "weak", "absent")},
+}
+BETA = {
+    "name": "beta", "version": VERSION, "devDependencies": deps("ws-dev"),
+    "peerDependencies": deps("shared-peer"),
+    "optionalDependencies": deps("mixed", "shared-prod"),
+    "dependencies": {"dual": "2.0.0"},
+}
+EXTRA = {
+    "mixed": {"dependencies": deps("mixed-child")},
+    "peer-only": {"dependencies": deps("peer-child")},
+    "dev-parent": {"peerDependencies": deps("dev-peer")},
+    "opt-parent": {"dependencies": deps("opt-child")},
+}
+EXPECTED = {
+    "shared-prod": (), "shared-peer": (),
+    "dev-peer-opt": ("devOptional",), "mixed": ("devOptional",),
+    "mixed-child": ("devOptional",), "dev-parent": ("dev",),
+    "dev-peer": ("dev", "peer"), "ws-dev": ("dev",),
+    "weak": ("optional",), "opt-parent": ("optional",), "opt-child": ("optional",),
+    "peer-only": ("peer",), "peer-child": ("peer",), "dual": ("dev",),
+}
+NESTED = "packages/beta/node_modules/dual"
+
+
+def registry(origin):
+    files = {}
+    for name in EXPECTED:
+        versions = {}
+        for version in ([VERSION, "2.0.0"] if name == "dual" else [VERSION]):
+            package = {"name": name, "version": version, **EXTRA.get(name, {})}
+            path = f"/{name}/-/{name}-{version}.tgz"
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+                data = json.dumps(package).encode()
+                entry = tarfile.TarInfo("package/package.json")
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+            payload = files[path] = stream.getvalue()
+            integrity = "sha512-" + base64.b64encode(hashlib.sha512(payload).digest()).decode()
+            versions[version] = dict(package, dist={"tarball": origin + path, "integrity": integrity})
+        times = {v: "2020-01-01T00:00:00Z" for v in versions}
+        files["/" + name] = json.dumps({
+            "name": name, "dist-tags": {"latest": VERSION}, "versions": versions, "time": times,
+        }).encode()
+    return files
+
+
+class Registry(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        body = self.server.files.get(path)
+        if body is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream" if path.endswith(".tgz") else "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def flags(lock):
+    return {key: tuple(k for k in FLAGS if value.get(k))
+            for key, value in lock["packages"].items() if key}
+
+
+def check_graph(lock):
+    expected = {"node_modules/" + name: group for name, group in EXPECTED.items()}
+    for name in ("alpha", "beta"):
+        location = "packages/" + name
+        link = "node_modules/" + name
+        assert lock["packages"][link] == {"resolved": location, "link": True}
+        expected[location] = expected[link] = ()
+    expected[NESTED] = ()
+    assert lock["packages"][NESTED]["version"] == "2.0.0"
+    assert lock["packages"]["node_modules/dual"]["version"] == VERSION
+    observed = flags(lock)
+    assert observed == expected, (observed, expected)
+    return expected
+
+
+def check_omission(expected, options, lock):
+    omit = {arg[7:] for arg in options if arg.startswith("--omit=")}
+    omit -= {arg[10:] for arg in options if arg.startswith("--include=")}
+
+    def included(group):
+        if omit.intersection(group):
+            return False
+        return "devOptional" not in group or not {"dev", "optional"} <= omit
+
+    wanted = {key: group for key, group in expected.items() if included(group)}
+    observed = flags(lock)
+    assert observed == wanted, (options, observed, wanted)
+
+
+def main():
+    binary, oracle = (Path(s).resolve(strict=True) for s in sys.argv[1:])
+    npm = ["node", oracle]
+    metadata = json.loads((oracle.parent.parent / "package.json").read_bytes())
+    assert (metadata["name"], metadata["version"]) == ("npm", "12.2.3")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source = root / "source"
+        for folder, manifest in [("", ROOT), ("packages/alpha", ALPHA), ("packages/beta", BETA)]:
+            location = source / folder
+            location.mkdir(parents=True)
+            (location / "package.json").write_text(json.dumps(manifest))
+        env = {"PATH": os.environ["PATH"], "HOME": tmp, "npm_config_update_notifier": "false",
+               "npm_config_fetch_retries": "0",
+               "npm_config_userconfig": str(root / "user.npmrc"),
+               "npm_config_globalconfig": str(root / "global.npmrc")}
+        common = ["--no-fund", "--no-audit", "--ignore-scripts"]
+        seed = root / "seed"
+        with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            server.files = registry(origin)
+            common.append("--registry=" + origin + "/")
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                subprocess.run([*npm, "install", "--cache", seed, *common], cwd=source,
+                               env=env, check=True, timeout=45)
+            finally:
+                server.shutdown()
+                thread.join()
+        public = (source / "package-lock.json").read_bytes()
+        expected = check_graph(json.loads(public))
+        check_graph(json.loads((source / TREE["HIDDEN"]).read_bytes()))
+        print("Verified npm 12.2.3 public and hidden dependency flags", flush=True)
+
+        def install(label, command, options):
+            with tempfile.TemporaryDirectory(dir=root) as trial:
+                project = Path(trial) / "project"
+                shutil.copytree(source, project, ignore=shutil.ignore_patterns("node_modules"))
+                cache = Path(trial) / "cache"
+                shutil.copytree(seed / "_cacache", cache / "_cacache")
+                args = [*command, "ci", "--offline", "--cache", cache, *common, *options]
+                proc = subprocess.run(args, cwd=project, env=env, capture_output=True, timeout=30)
+                if proc.returncode:
+                    raise RuntimeError(f"{label} {options} {proc.stderr[:1000]!r}")
+                assert (project / "package-lock.json").read_bytes() == public
+                hidden = (project / TREE["HIDDEN"]).read_text()
+                return TREE["snapshot"](project), hidden
+
+        cases = [[f"--omit={k}" for k in keys] for n in range(4)
+                 for keys in itertools.combinations(FLAGS[:3], n)]
+        cases += [cases[-1] + ["--include=" + k] for k in FLAGS[:3]]
+        cases += [["--install-strategy=linked", *options] for options in cases]
+        failures = []
+        for options in cases:
+            want, npm_lock = install("npm", npm, options)
+            if "--install-strategy=linked" not in options:
+                check_omission(expected, options, json.loads(npm_lock))
+            else:
+                assert any(key.startswith("node_modules/.store/") for key in want)
+            try:
+                got, mod_lock = install("mod", [binary], options)
+            except RuntimeError as error:
+                print(error, flush=True)
+                failures.append(options)
+                continue
+            changed = sorted(key for key in got.keys() | want.keys() if want.get(key) != got.get(key))
+            print(json.dumps({"options": options, "npm_flags": flags(json.loads(npm_lock)),
+                              "differences": changed}), flush=True)
+            if changed:
+                if len(failures) < 2:
+                    print("\n".join(difflib.unified_diff(npm_lock.splitlines(), mod_lock.splitlines(),
+                                                        fromfile="npm", tofile="mod")))
+                failures.append(options)
+        if failures:
+            raise SystemExit(f"Workspace flag comparison failed in {len(failures)} cases: {failures}")
+        print(f"Matched {len(cases)} complete offline trees and public and hidden locks")
+
+
+if __name__ == "__main__":
+    main()

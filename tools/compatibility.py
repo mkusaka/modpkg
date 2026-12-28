@@ -388,11 +388,12 @@ def exercise(root, command, url):
     return result
 
 
-def workspace_urls(root, command):
-    """Compare complete PackageUrlCommand output without starting a browser."""
+def workspace_commands(root, command):
+    """Compare workspace URL output and exec working directories offline."""
     for folder, name in (("", "root"), ("p/a", "a"), ("p/b", "b")):
         path = root / folder
         path.mkdir(parents=True)
+        (path / "name.cjs").write_text("console.log(require('./package.json').name)")
         pkg = {"name": name, "version": "1.0.0", "homepage": f"https://example.invalid/{name}/",
                "bugs": {"url": f"https://example.invalid/{name}/issues"}}
         if not folder:
@@ -407,6 +408,12 @@ def workspace_urls(root, command):
                       ("p/b", ("docs", "--iwr", "true")),
                       ("p/b", ("--ws", "false", "bugs"))):
         out = subprocess.run([*command, *args, "--browser=false"], cwd=root / cwd,
+                             env=env, timeout=30, capture_output=True, check=True)
+        reports[args] = (out.stdout, out.stderr)
+    for args in (("--ws", "true", "x"), ("exec", "--workspaces", "false"),
+                 ("-w", "b", "x", "--iwr", "true"),
+                 ("exec", "--no-workspaces", "false", "--iwr", "true")):
+        out = subprocess.run([*command, *args, "--call", "node name.cjs"], cwd=root,
                              env=env, timeout=30, capture_output=True, check=True)
         reports[args] = (out.stdout, out.stderr)
     return reports
@@ -1453,10 +1460,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     registry = url.rsplit("/", 1)[0] + "/"
     offline_cache_interop(Path(d) / "cache-replay", registry)
     print("Matched offline trees from independent cache copies with and without lockfiles")
-    expected = workspace_urls(Path(d) / "npm-workspace-urls", oracle)
-    found = workspace_urls(Path(d) / "mod-workspace-urls", [binary])
+    expected = workspace_commands(Path(d) / "npm-workspace-urls", oracle)
+    found = workspace_commands(Path(d) / "mod-workspace-urls", [binary])
     assert found == expected, (found, expected)
-    print("Matched npm workspace URL commands and implicit selections")
+    print("Matched npm workspace URL commands and exec directory selection")
     expected = run_workspace_scripts(Path(d) / "npm-run", oracle, registry)
     found = run_workspace_scripts(Path(d) / "mod-run", [binary], registry)
     for actual, wanted in zip(found, expected, strict=True):

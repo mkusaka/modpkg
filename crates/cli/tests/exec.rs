@@ -528,3 +528,44 @@ require('fs').writeFileSync('output.json', JSON.stringify({value, args: process.
         }
     }
 }
+
+#[test]
+fn calls_use_the_selected_workspace_directories_in_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (dir, name) in [("", "root"), ("p/a", "a"), ("p/b", "b")] {
+        let path = root.join(dir);
+        fs::create_dir_all(&path).unwrap();
+        let mut manifest = serde_json::json!({"name":name,"version":"1.0.0"});
+        if dir.is_empty() {
+            manifest["workspaces"] = serde_json::json!(["p/*"]);
+        }
+        fs::write(path.join("package.json"), manifest.to_string()).unwrap();
+        fs::write(
+            path.join("name.cjs"),
+            "console.log(require('./package.json').name)",
+        )
+        .unwrap();
+    }
+    let check = |args: &[&str], expected: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true")
+            .args(args)
+            .args(["--call", "node name.cjs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.lines().collect::<Vec<_>>(), expected, "{args:?}");
+    };
+    check(&["--ws", "true", "x"], &["a", "b"]);
+    check(&["exec", "--workspaces", "false"], &["root"]);
+    check(&["-w", "b", "x", "--iwr", "true"], &["root", "b"]);
+    check(
+        &["exec", "--no-workspaces", "false", "--iwr", "true"],
+        &["root", "a", "b"],
+    );
+}

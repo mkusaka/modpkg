@@ -444,7 +444,10 @@ mod arborist_cmd {
 mod upstream;
 
 pub(super) fn enabled(args: &[String]) -> bool {
-    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    let end = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
     args[..end]
         .iter()
         .rev()
