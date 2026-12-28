@@ -2,20 +2,13 @@
 #[path = "display/render.rs"]
 mod render;
 use crate::error_message::terminal;
+pub use modpkg_run_script::array_index;
 pub use render::{inspect, inspect_named};
 use serde_json::Value;
 use std::{
     collections::HashSet,
     io::{self, Write},
 };
-
-/// JS object keys that sort as array indices rather than by insertion.
-pub fn array_index(key: &str) -> Option<u32> {
-    if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
-        return None;
-    }
-    key.parse::<u32>().ok().filter(|&n| n != u32::MAX)
-}
 
 /// Merge buffered singleton objects as npm's getArrayOrObject does. Decide
 /// whether this is an array before replacing any duplicate package names.

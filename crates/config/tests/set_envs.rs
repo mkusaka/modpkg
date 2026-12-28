@@ -143,3 +143,32 @@ fn explicit_export() {
     assert_eq!(child["npm_config_fund"], "");
     assert_eq!(child["npm_execpath"], "mod");
 }
+
+#[test]
+fn lifecycle_editor_uses_the_callers_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "editor=project-editor\n").unwrap();
+    let fallback = if cfg!(windows) {
+        r"C:\Windows\notepad.exe"
+    } else {
+        "vi"
+    };
+    for (editor, visual, expected) in [
+        ("vim", "mate", "vim"),
+        ("", "mate", "mate"),
+        ("", "", fallback),
+    ] {
+        let mut input = options(&[
+            ("EDITOR", editor),
+            ("VISUAL", visual),
+            ("SYSTEMROOT", r"C:\Windows"),
+        ]);
+        input.insert("HOME".into(), root.join("home").display().to_string());
+        let cfg = Config::load_from(root, &input, &Env::new(), None).unwrap();
+        let mut child = Env::new();
+        cfg.set_script_config(&mut child);
+        assert_eq!(child["EDITOR"], expected);
+        assert!(!child.contains_key("npm_config_editor"));
+    }
+}

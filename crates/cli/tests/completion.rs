@@ -103,3 +103,92 @@ fn installed_names_with_explicit_global_prefix() {
     assert_eq!(complete(&["--global"]), "@scope/tool\n");
     assert_eq!(complete(&["project", "other"]), "");
 }
+
+#[test]
+fn fish_run_uses_index_order_and_utf16_description_limits() {
+    let root = tempfile::tempdir().unwrap();
+    let scripts = serde_json::json!({
+        "scripts": {
+            "12": "touch unexpected",
+            "1": format!("{}\u{1f680}tail", "x".repeat(29)),
+            "10": format!("{}\u{1f680}tail", "y".repeat(28)),
+            "1bad;echo": "unsafe"
+        }
+    });
+    fs::write(root.path().join("package.json"), scripts.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root.path())
+        .env("COMP_CWORD", "2")
+        .env("COMP_LINE", "mod run 1")
+        .env("COMP_POINT", "9")
+        .env("COMP_FISH", "true")
+        .args(["completion", "--", "mod", "run", "1"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        format!(
+            "1\t{}\u{fffd}\n10\t{}\u{1f680}\n12\ttouch unexpected\n",
+            "x".repeat(29),
+            "y".repeat(28)
+        )
+    );
+    assert!(!root.path().join("unexpected").exists());
+}
+
+#[test]
+fn run_completion_cursor_counts_utf16_units_in_preceding_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("package.json"),
+        r#"{"scripts":{"build":"exit 7","beta":"exit 8","test":"exit 9"}}"#,
+    )
+    .unwrap();
+    let line = "npm -m \u{1f680} run build";
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root.path())
+        .env("COMP_CWORD", "4")
+        .env("COMP_LINE", line)
+        .env("COMP_POINT", (line.encode_utf16().count() - 4).to_string())
+        .env("COMP_FISH", "false")
+        .args(["completion", "--"])
+        .args(line.split(' '))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"build\nbeta\n");
+}
+
+#[test]
+fn config_completes_additional_get_and_delete_keys_in_definition_order() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join(".npmrc");
+    fs::write(&file, "tag=custom\n").unwrap();
+    let expected = concat!(
+        "allow-same-version\nallow-directory\nallow-file\nallow-git\nallow-remote\n",
+        "allow-scripts\nallow-unused-patches\nallow-scripts-pending\nallow-scripts-pin\n"
+    );
+    for (line, output) in [
+        ("npm get tag allow-", expected),
+        ("npm --silent config get tag allow-", expected),
+        ("npm config delete tag allow-", expected),
+        ("npm config rm tag allow-", expected),
+        ("npm config set tag allow-", ""),
+        ("npm set tag allow-", ""),
+    ] {
+        let words: Vec<_> = line.split(' ').collect();
+        let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root.path())
+            .env("COMP_CWORD", (words.len() - 1).to_string())
+            .env("COMP_LINE", line)
+            .env("COMP_POINT", line.len().to_string())
+            .args(["completion", "--"])
+            .args(words)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(String::from_utf8(result.stdout).unwrap(), output, "{line}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "tag=custom\n");
+    }
+}

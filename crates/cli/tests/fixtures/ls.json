@@ -1056,6 +1056,7 @@
     "422": {
       "fixture": "422",
       "args": ["ls", "--no-unicode", "--depth=0", "."],
+      "no_match": true,
       "expected": "test-npm-ls@1.0.0 {CWD}/prefix\n`-- (empty)"
     },
     "448": {

@@ -143,6 +143,11 @@ impl Config {
         lifecycle: bool,
     ) {
         let defaults = &layers[&Source::Default];
+        // Use only EDITOR, VISUAL or the platform default. A project cannot
+        // choose an editor command for a child that might execute it.
+        if let Some(editor) = defaults["editor"].as_str() {
+            env.insert("EDITOR".into(), editor.into());
+        }
         for key in self.keys() {
             let Some(source) = self.source(key) else {
                 continue;
@@ -198,9 +203,6 @@ impl Config {
                 "npm_config_local_prefix".into(),
                 local.display().to_string(),
             );
-        }
-        if let Some(editor) = defaults["editor"].as_str() {
-            env.insert("EDITOR".into(), editor.into());
         }
         for (key, val) in [
             ("npm_config_node_gyp", exe.node_gyp),

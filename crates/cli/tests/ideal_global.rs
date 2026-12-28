@@ -1230,3 +1230,152 @@ fn current_global_parent_refreshes_missing_branch_but_keeps_satisfying_sibling()
         assert_eq!(actual, exercise(Some(Path::new(&script))));
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_missing_branch_beside_hoisted_siblings() {
+    hoisted_sibling_update(false);
+}
+
+#[test]
+fn current_global_parent_refreshes_a_partially_installed_hoisted_branch() {
+    hoisted_sibling_update(true);
+}
+
+fn hoisted_sibling_update(missing: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"once":"1","keep":"1"}});
+    let keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"^1.0.0"}});
+    let util = json!({"name":"util","version":"1.0.0"});
+    let registry = json!([
+        outer, keep, {"name":"util","version":"1.1.0"}, util,
+        {"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},
+        {"name":"wrappy","version":"1.0.2"}
+    ]);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        let nested = parent.join("node_modules");
+        for (dir, pkg) in [
+            (parent, &outer),
+            (nested.join("keep"), &keep),
+            (nested.join("util"), &util),
+        ] {
+            if missing && pkg["name"] == "util" {
+                continue;
+            }
+            write_package(&dir, pkg);
+            fs::write(dir.join("local"), pkg["name"].as_str().unwrap()).unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let mut reports = Vec::new();
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--json", "--long"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["added"], if missing { 3 } else { 2 }, "{report}");
+            if missing {
+                assert_eq!(report["add"][1]["name"], "util");
+            }
+            assert_eq!(report["changed"], 1, "{report}");
+            assert_eq!(report["removed"], 0, "{report}");
+            assert_eq!(report["change"][0]["to"]["name"], "outer");
+            reports.push(report);
+            if preview {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert!(!parent.join("local").exists());
+        for name in ["keep", "util"] {
+            let path = nested.join(name);
+            if missing && name == "util" {
+                assert_eq!(version(&path), "1.1.0");
+                assert!(!path.join("local").exists());
+                continue;
+            }
+            assert_eq!(version(&path), "1.0.0");
+            assert_eq!(fs::read_to_string(path.join("local")).unwrap(), name);
+            assert!(!path.join("node_modules").exists());
+        }
+        assert_eq!(version(&nested.join("once")), "1.4.0");
+        assert_eq!(version(&nested.join("wrappy")), "1.0.2");
+        reports
+    };
+    let actual = exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        assert_eq!(actual, exercise(Some(Path::new(&script))));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_missing_conflict_and_keeps_nested_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2","keep":"1"}});
+    let keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"1"}});
+    let util = json!({"name":"util","version":"1.0.0"});
+    let registry = json!([outer, keep, util, {"name":"util","version":"2.0.0"}]);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        let retained = parent.join("node_modules/keep");
+        let child = retained.join("node_modules/util");
+        for (dir, pkg) in [(parent, &outer), (retained, &keep), (child, &util)] {
+            write_package(&dir, pkg);
+            fs::write(dir.join("local"), pkg["name"].as_str().unwrap()).unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let retained = parent.join("node_modules/keep");
+        let child = retained.join("node_modules/util");
+        let mut reports = Vec::new();
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--json", "--long"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["added"], 1, "{report}");
+            assert_eq!(report["add"][0]["name"], "util");
+            assert_eq!(report["changed"], 1, "{report}");
+            assert_eq!(report["removed"], 0, "{report}");
+            assert_eq!(report["change"][0]["to"]["name"], "outer");
+            reports.push(report);
+            if preview {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert!(!parent.join("local").exists());
+        assert_eq!(version(&parent.join("node_modules/util")), "2.0.0");
+        assert_eq!(version(&child), "1.0.0");
+        assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(child.join("local")).unwrap(), "util");
+        reports
+    };
+    let actual = exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        assert_eq!(actual, exercise(Some(Path::new(&script))));
+        compare_prefix(&saved, &prefix);
+    }
+}

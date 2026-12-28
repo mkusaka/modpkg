@@ -305,7 +305,7 @@ fn install_tree(
         // the newly resolved node has integrity, even at the same version.
         // An update can also fetch a complete branch when none of
         // its dependencies are installed. A file or dangling symlink is
-        // not an empty modules directory. Reuse valid leaf siblings only
+        // not an empty modules directory. Reuse validated siblings only
         // for a named repair with a missing production request.
         if let Refresh::Named(repairs) = &refresh
             && options.ignore_scripts
@@ -782,6 +782,10 @@ impl LeafUpdate {
 // Reject symlinks and verify the manifest at publication time. Do not
 // overwrite an unrecognized entry that appeared after the graph scan.
 fn verify_leaf(path: &Path, name: &str, version: &str) -> Result<bool, String> {
+    Ok(leaf_manifest(path, name, version)?.is_some())
+}
+
+fn plain_manifest(path: &Path, name: &str, version: &str) -> Result<serde_json::Value, String> {
     if !path.symlink_metadata().map_err(io_error)?.is_dir()
         || !path
             .join("package.json")
@@ -795,9 +799,18 @@ fn verify_leaf(path: &Path, name: &str, version: &str) -> Result<bool, String> {
     if pkg["name"] != name || pkg["version"] != version || !pkg["bin"].is_null() {
         return Err("EMANIFESTMISMATCH".into());
     }
+    Ok(pkg)
+}
+
+fn leaf_manifest(
+    path: &Path,
+    name: &str,
+    version: &str,
+) -> Result<Option<serde_json::Value>, String> {
+    let pkg = plain_manifest(path, name, version)?;
     match path.join("node_modules").symlink_metadata() {
-        Ok(_) => Ok(false),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Some(pkg)),
         Err(e) => Err(io_error(e)),
     }
 }

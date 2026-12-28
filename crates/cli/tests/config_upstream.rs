@@ -217,10 +217,9 @@ fn completion() {
         "get\nset\ndelete\nls\nrm\nedit\nfix\nlist\n"
     );
     assert_eq!(comp(&["config"], "l"), "ls\n");
-    let all = modpkg_config::Config::definition_names()
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
+    // Object.keys(require('@npmcli/config/lib/definitions').definitions)
+    // from npm 12.2.3. The pinned declaration order is observable in shells.
+    let all = include_str!("fixtures/config-completion.txt").replace("\r\n", "\n");
     for sub in ["get", "set", "delete", "rm"] {
         assert_eq!(comp(&["config", sub], ""), all);
     }

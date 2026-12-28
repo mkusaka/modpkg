@@ -1715,7 +1715,50 @@ def lifecycle_implicit_restart(root):
                 assert not calls.exists(), "native restart invoked the npm executable"
             results.append((out.returncode, out.stdout, out.stderr))
         assert results[0] == results[1], (flag, results)
-    print("Matched implicit restart layer precedence and verified native stop/start")
+    (root / ".npmrc").write_text("")
+    (root / "update.cjs").write_text("""
+        const fs = require('fs')
+        const pkg = JSON.parse(fs.readFileSync('package.json'))
+        const event = process.env.npm_lifecycle_event
+        console.log(event + ':' + process.env.npm_command)
+        if (event === 'prerestart') pkg.scripts.stop = 'node update.cjs'
+        if (event === 'stop') pkg.scripts.start = 'node update.cjs'
+        pkg.scripts.postrestart = 'exit 9'
+        fs.writeFileSync('package.json', JSON.stringify(pkg))
+    """)
+    for command in (oracle, [binary]):
+        calls.unlink(missing_ok=True)
+        (root / "package.json").write_text(json.dumps({"scripts": {
+            "prerestart": "node update.cjs", "stop": "exit 7", "start": "exit 8",
+            "postrestart": "node update.cjs",
+        }}))
+        case_env = env if command is oracle else dict(env, PINNED_NPM="")
+        out = subprocess.run([*command, "restart", "--silent"], cwd=root, env=case_env,
+                             timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stderr, out
+        assert out.stdout == b"prerestart:restart\nstop:stop\nstart:start\npostrestart:restart\n", out
+        if command is oracle:
+            assert calls.read_text().splitlines() == ["stop", "start"]
+        else:
+            assert not calls.exists(), "native restart invoked the npm executable"
+    (root / "cwd.cjs").write_text("""
+        const cwd = require('path').relative(process.cwd(), process.env.INIT_CWD)
+        console.log(process.env.npm_lifecycle_event + ':' + cwd)
+    """)
+    events = ("prerestart", "stop", "start", "postrestart")
+    (root / "package.json").write_text(json.dumps({"scripts": dict.fromkeys(events, "node cwd.cjs")}))
+    for command in (oracle, [binary]):
+        calls.unlink(missing_ok=True)
+        case_env = env if command is oracle else dict(env, PINNED_NPM="")
+        out = subprocess.run([*command, "--prefix", root.name, "restart", "--silent"],
+                             cwd=root.parent, env=case_env, timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stderr, out
+        assert out.stdout == b"prerestart:..\nstop:\nstart:\npostrestart:..\n", out
+        if command is oracle:
+            assert calls.read_text().splitlines() == ["stop", "start"]
+        else:
+            assert not calls.exists(), "native restart invoked the npm executable"
+    print("Matched implicit restart config, manifest reads, cwd and native stop/start")
 
 
 def lifecycle_engine_scope(root):
@@ -1909,6 +1952,75 @@ def lifecycle_workspace_filters(root):
             results.append((out.stdout, out.stderr))
         assert results[0] == results[1], (flags, results)
     print("Matched npm run workspace root inclusion and unmatched filter diagnostics")
+
+
+def lifecycle_package_config_order(root):
+    """Numeric properties in nested config must precede string properties."""
+    root.mkdir()
+    config = {}
+    for name in ("0", "01", "4294967294", "4294967295"):
+        config[name + "_mode"] = "flat"
+        config[name] = {"mode": "nested"}
+    config["other"] = {"1_0": False, "1": ["nested"]}
+    (root / "package.json").write_text(json.dumps({
+        "name": "app", "scripts": {"test": "node hook.cjs"}, "config": config,
+    }))
+    (root / "hook.cjs").write_text("""
+        const keys = ['0_mode', '01_mode', '4294967294_mode', '4294967295_mode', 'other_1_0']
+        console.log(JSON.stringify(keys.map(k => process.env['npm_package_config_' + k])))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_offline="true",
+               npm_config_update_notifier="false")
+    for command in (oracle, [binary]):
+        out = subprocess.run([*command, "test", "--silent"], cwd=root, env=env,
+                             timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stderr, out
+        assert out.stdout == b'["flat","nested","flat","nested",""]\n', out
+
+
+def lifecycle_node_path(root):
+    """NODE should match the executable Node actually resolved from PATH."""
+    if os.name != "posix":
+        return
+    blocked = root / "blocked"
+    linked = root / "linked"
+    blocked.mkdir(parents=True)
+    linked.mkdir()
+    node = Path(shutil.which("node")).resolve()
+    (blocked / "node").write_bytes(b"")
+    (linked / "node").symlink_to(node)
+    (root / "package.json").write_text(json.dumps({"name": "app", "scripts": {"test": "node hook.cjs"}}))
+    (root / "hook.cjs").write_text("""
+        const e = process.env
+        console.log(JSON.stringify([e.NODE === process.execPath, e.npm_node_execpath === process.execPath,
+          e.PATH.endsWith(e.ORIGINAL_PATH)]))
+    """)
+    search = os.pathsep.join([str(blocked), str(linked), os.environ["PATH"]])
+    env = dict(PATH=search, ORIGINAL_PATH=search, HOME=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for command in (oracle, [binary]):
+        out = subprocess.run([*command, "test", "--silent"], cwd=root, env=env,
+                             timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stderr, out
+        assert out.stdout == b"[true,true,true]\n", out
+
+
+def lifecycle_editor_defaults(root):
+    """Exercise set-envs.js defaults without starting any editor process."""
+    if os.name != "posix":
+        return
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"name": "app", "scripts": {"test": "node hook.cjs"}}))
+    (root / "hook.cjs").write_text("console.log(process.env.EDITOR)\n")
+    for extra, expected in (({}, "vi"), ({"VISUAL": "mate"}, "mate"),
+                            ({"VISUAL": "mate", "EDITOR": "vim"}, "vim")):
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_offline="true",
+                   npm_config_update_notifier="false", **extra)
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "test", "--silent"], cwd=root, env=env,
+                                 timeout=20, capture_output=True)
+            assert out.returncode == 0 and not out.stderr, out
+            assert out.stdout == (expected + "\n").encode(), out
 
 
 def lifecycle_logging_switches(root):
@@ -2550,6 +2662,23 @@ def all_alias_depth(root):
     print("Matched npm list depth for six all shorthand variants", flush=True)
 
 
+def config_completion_order(root):
+    root.mkdir()
+    expected = (b"allow-same-version\nallow-directory\nallow-file\nallow-git\nallow-remote\n"
+                b"allow-scripts\nallow-unused-patches\nallow-scripts-pending\nallow-scripts-pin\n")
+    for action in ("get", "--silent config get", "config delete", "config rm", "config set", "set"):
+        line = f"npm {action} tag allow-"
+        words = line.split()
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   COMP_LINE=line, COMP_CWORD=str(len(words) - 1), COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            output = b"" if action.endswith("set") else expected
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, output, b""), (line, proc)
+
+
 def script_alias_completion(root):
     """Compare shell candidates using npm's completion protocol without running scripts."""
     (root / "package.json").write_text(json.dumps({
@@ -2574,7 +2703,32 @@ def script_alias_completion(root):
             proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
                                   capture_output=True, text=True, timeout=20)
             assert (proc.returncode, proc.stdout, proc.stderr) == (0, "build\nbuild:docs\n", ""), proc
-    print("Matched npm run alias completions with global options", flush=True)
+    scripts = {"12": "exit 73", "1": "x" * 29 + "\U0001f680tail", "10": "y" * 28 + "\U0001f680tail"}
+    (root / "package.json").write_text(json.dumps({"name": "indices", "scripts": scripts}))
+    for fish in ("false", "true"):
+        words = ["npm", "run", "1"]
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   COMP_LINE=" ".join(words), COMP_CWORD="2", COMP_POINT="9", COMP_FISH=fish)
+        expected = "1\n10\n12\n"
+        if fish == "true":
+            expected = "1\t" + "x" * 29 + "\ufffd\n10\t" + "y" * 28 + "\U0001f680\n12\texit 73\n"
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, expected.encode(), b""), proc
+    scripts = {"build": "exit 7", "beta": "exit 8", "test": "exit 9"}
+    (root / "package.json").write_text(json.dumps({"name": "cursor", "scripts": scripts}))
+    line = "npm -m \U0001f680 run build"
+    point = len(line[:-4].encode("utf-16-le")) // 2
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               COMP_LINE=line, COMP_CWORD="4", COMP_POINT=str(point))
+    for command in (oracle, [binary]):
+        proc = subprocess.run([*command, "completion", "--", *line.split()], cwd=root, env=env,
+                              capture_output=True, timeout=20)
+        assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"build\nbeta\n", b""), proc
+    print("Matched npm run alias completions, Fish descriptions and UTF-16 cursors", flush=True)
 
 
 def npx_boundaries():
@@ -2629,12 +2783,16 @@ with tempfile.TemporaryDirectory() as alias_root:
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")
+    config_completion_order(Path(alias_root) / "config-completion")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
     lifecycle_engine_scope(Path(alias_root) / "engine-scope")
     lifecycle_implicit_restart(Path(alias_root) / "implicit-restart")
     lifecycle_unknown_options(Path(alias_root) / "unknown-hooks")
     lifecycle_workspace_filters(Path(alias_root) / "workspace-hooks")
+    lifecycle_package_config_order(Path(alias_root) / "package-config-order")
+    lifecycle_node_path(Path(alias_root) / "node-hooks")
+    lifecycle_editor_defaults(Path(alias_root) / "editor-hooks")
     lifecycle_logging_switches(Path(alias_root) / "logging-hooks")
     config_inherited_order(Path(alias_root) / "env-order")
     lifecycle_path_aliases(Path(alias_root) / "path-aliases")

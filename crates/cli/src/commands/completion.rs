@@ -32,9 +32,16 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
         }
         if words.len() == 1 {
             let cmd = crate::utils::cmd_list::deref(arg)?;
+            // Config.completion checks the original action spelling.
+            if matches!(cmd, "config" | "get" | "set") && cmd != arg {
+                return None;
+            }
             if !matches!(
                 cmd,
                 "stage"
+                    | "config"
+                    | "get"
+                    | "set"
                     | "run"
                     | "help"
                     | "trust"
@@ -185,15 +192,18 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                     println!("{key}");
                 }
             }
-        } else if command != "config" && index == 2
-            || command == "config"
-                && index == 3
-                && matches!(previous[2].as_str(), "get" | "set" | "delete" | "rm")
-        {
-            for key in
-                modpkg_config::Config::definition_names().filter(|key| key.starts_with(prefix))
+        } else {
+            let action = if command == "config" { 2 } else { 1 };
+            if matches!(previous[action].as_str(), "get" | "delete" | "rm")
+                || previous[action] == "set" && index == action + 1
             {
-                println!("{key}");
+                // Object.keys(definitions) follows declaration order. Never
+                // complete from the user's actual config or credential keys.
+                for (definition, _) in modpkg_config::definition::reference()? {
+                    if definition.key.starts_with(prefix) {
+                        println!("{}", definition.key);
+                    }
+                }
             }
         }
         return Ok(());
@@ -361,22 +371,25 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             candidates.insert(package);
         }
         if cmd == Some("run") {
-            // Preserve declaration order. Fish also displays a short description.
+            // Object.keys lists array indices first. Fish adds a short description.
             let fish = env::var("COMP_FISH").is_ok_and(|v| v == "true");
             if let Ok(mut pkg) = PackageJson::load(&super::prefix::local_prefix()?)
                 && pkg.normalize().is_ok()
-                && let Some(scripts) = pkg.content["scripts"].as_object()
+                && let Some(scripts) = pkg
+                    .content
+                    .get_mut("scripts")
+                    .and_then(serde_json::Value::as_object_mut)
             {
+                super::pkg::order_properties(scripts);
                 for (name, script) in scripts {
                     if !name.starts_with(prefix) || !safe_candidate(name) {
                         continue;
                     }
                     if fish {
-                        let detail: String = script
-                            .as_str()
-                            .unwrap_or_default()
-                            .chars()
-                            .take(30)
+                        // npm slices 30 UTF-16 units. A split surrogate is
+                        // replaced when Node writes the result as UTF-8.
+                        let text = script.as_str().unwrap_or_default();
+                        let detail: String = js_prefix(text, 30)
                             .map(|ch| if ch.is_control() { ' ' } else { ch })
                             .collect();
                         println!("{name}\t{detail}");
@@ -459,6 +472,11 @@ fn unescape(word: &str) -> String {
     }
 }
 
+fn js_prefix(text: &str, units: usize) -> impl Iterator<Item = char> + '_ {
+    char::decode_utf16(text.encode_utf16().take(units))
+        .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER))
+}
+
 fn partial_word(word: &str) -> String {
     let Some((line, point)) = env::var("COMP_LINE").ok().zip(
         env::var("COMP_POINT")
@@ -467,10 +485,17 @@ fn partial_word(word: &str) -> String {
     ) else {
         return unescape(word);
     };
-    let before = &line[..line
-        .char_indices()
-        .nth(point)
-        .map_or(line.len(), |(i, _)| i)];
+    // npm takes line.slice(0, COMP_POINT) before inspecting the current
+    // word. Keep ordinary ASCII and end-of-line requests allocation-free.
+    let prefix: String;
+    let before = if point >= line.len() {
+        line.as_str()
+    } else if line.is_ascii() {
+        &line[..point]
+    } else {
+        prefix = js_prefix(&line, point).collect();
+        prefix.as_str()
+    };
     if before.ends_with(word) {
         return unescape(word);
     }

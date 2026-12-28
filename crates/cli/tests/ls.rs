@@ -109,9 +109,20 @@ fn case(site: &str) {
     };
     let err = normalize(&String::from_utf8(result.stderr).unwrap());
     let stdout = String::from_utf8(result.stdout).unwrap();
+    // npm/cli ls.js:1990 snapshots empty parseable output. The null
+    // parseable visitor skips the unmatched-root exit-code branch.
+    let unmatched = test["no_match"] == true;
+    let paths_only = args.contains(&"--parseable") && !args.contains(&"--json");
+    if unmatched {
+        assert_eq!(result.status.code(), Some(i32::from(!paths_only)));
+        assert!(err.is_empty(), "{args:?}: {err}");
+        if paths_only {
+            assert_eq!(stdout, "\n");
+        }
+    }
     assert_eq!(
         result.status.success(),
-        test["error"].is_null() && test["no_match"] != true,
+        test["error"].is_null() && (!unmatched || paths_only),
         "{args:?}: {err} {stdout}"
     );
     for field in ["error", "message"] {

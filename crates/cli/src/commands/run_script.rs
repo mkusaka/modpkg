@@ -11,7 +11,8 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-struct Flags {
+struct Flags<'a> {
+    local_config: Option<&'a modpkg_config::Config>,
     ignore: bool,
     if_present: bool,
     restart_if_present: bool,
@@ -381,7 +382,9 @@ pub(super) fn run_selected(
     if cfg.lifecycle_production() {
         env.insert("NODE_ENV".into(), "production".into());
     }
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let flags = Flags {
+        local_config: (selection.workspace_prefix.is_none() && !global).then_some(&cfg),
         if_present: cfg.get("if-present") == Some("true"),
         restart_if_present: pos.first().is_some_and(|s| s == "restart") && cfg.restart_if_present(),
         ignore: cfg.get("ignore-scripts") == Some("true"),
@@ -401,7 +404,6 @@ pub(super) fn run_selected(
     }
     // npm checks development engines on local invocations only. Workspace
     // selection has already rejected global mode before any script can run.
-    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     if selection.workspace_prefix.is_some() {
         let pkg = modpkg_package_json::PackageJson::load(prefix)?;
         dev_engines::check(&pkg.content, &cfg)?;
@@ -643,7 +645,7 @@ fn run_at(
     pkg: &Value,
     event: &str,
     args: &[String],
-    flags: &Flags,
+    flags: &Flags<'_>,
     notice: &mut dyn FnMut(&str),
 ) -> Result<Option<ScriptFailure>, String> {
     let mut main = RunOptions::new(root, event);
@@ -685,11 +687,23 @@ fn run_at(
         // lifecycles in this process to avoid an npm dependency.
         if restart && opts.event == "restart" {
             let mut nested = flags.clone();
+            // The implicit commands start in the package, even when the
+            // caller selected it via --prefix from another directory.
+            nested
+                .env
+                .insert("INIT_CWD".into(), root.to_string_lossy().into_owned());
             for command in ["stop", "start"] {
+                // Each nested invocation reads its own package.json. Keep the
+                // original manifest for the outer postrestart hook.
+                let mut manifest = modpkg_package_json::PackageJson::load(root)?;
+                if let Some(cfg) = flags.local_config {
+                    dev_engines::check(&manifest.content, cfg)?;
+                }
+                manifest.normalize()?;
                 nested.if_present = command == "stop" || flags.restart_if_present;
                 nested.env.insert("npm_command".into(), command.into());
                 let forwarded = if command == "start" { args } else { &[] };
-                let failure = run_at(root, pkg, command, forwarded, &nested, notice)?;
+                let failure = run_at(root, &manifest.content, command, forwarded, &nested, notice)?;
                 if failure.is_some() {
                     return Ok(failure);
                 }

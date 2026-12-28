@@ -1,6 +1,14 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// JS object keys that sort as array indices rather than by insertion.
+pub fn array_index(key: &str) -> Option<u32> {
+    if key.starts_with('+') || (key.starts_with('0') && key.len() > 1) {
+        return None;
+    }
+    key.parse::<u32>().ok().filter(|&n| n != u32::MAX)
+}
+
 fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
     match value {
         Value::Array(array) => {
@@ -9,8 +17,18 @@ fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
             }
         }
         Value::Object(object) => {
+            // Object.entries visits array indices before other keys. Distinct
+            // indices cannot collide after flattening, so no sort is needed.
+            // A later string key like "0_mode" can replace a nested "0.mode".
             for (k, item) in object {
-                flatten(item, &format!("{key}_{k}"), env);
+                if array_index(k).is_some() {
+                    flatten(item, &format!("{key}_{k}"), env);
+                }
+            }
+            for (k, item) in object {
+                if array_index(k).is_none() {
+                    flatten(item, &format!("{key}_{k}"), env);
+                }
             }
         }
         _ => {
@@ -42,6 +60,26 @@ pub fn package_envs(pkg: &Value) -> BTreeMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flattened_collisions_follow_javascript_property_order() {
+        let pkg: Value = serde_json::from_str(
+            r#"{"config":{
+                "0_mode":"flat","0":{"mode":"nested"},
+                "01_mode":"flat","01":{"mode":"nested"},
+                "4294967294_mode":"flat","4294967294":{"mode":"nested"},
+                "4294967295_mode":"flat","4294967295":{"mode":"nested"},
+                "other":{"1_0":false,"1":["nested"]}
+            }}"#,
+        )
+        .unwrap();
+        let env = package_envs(&pkg);
+        assert_eq!(env["npm_package_config_0_mode"], "flat");
+        assert_eq!(env["npm_package_config_01_mode"], "nested");
+        assert_eq!(env["npm_package_config_4294967294_mode"], "flat");
+        assert_eq!(env["npm_package_config_4294967295_mode"], "nested");
+        assert_eq!(env["npm_package_config_other_1_0"], "");
+    }
 
     #[test]
     fn lifecycle_numbers_use_javascript_string_conversion() {

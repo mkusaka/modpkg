@@ -3,9 +3,9 @@ use modpkg_arborist::{Arborist, Flags, Node, node::explain::Explainer};
 use modpkg_cli::error_report::explain_eresolve::explain_node;
 use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::json;
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, io::IsTerminal, path::Path};
 
-pub(super) fn matches_spec(node: &Node, spec: &str) -> bool {
+fn matches_spec(node: &Node, spec: &str) -> bool {
     if node.package_name() == spec {
         return true;
     }
@@ -16,16 +16,47 @@ pub(super) fn matches_spec(node: &Node, spec: &str) -> bool {
     })
 }
 
+fn explain_location(
+    tree: &modpkg_arborist::Tree,
+    root: &Path,
+    cwd: &Path,
+    arg: &str,
+) -> Option<String> {
+    let normalized = arg.replace('\\', "/");
+    let direct = normalized.trim_end_matches('/');
+    if !direct.is_empty() && tree.inventory.get(direct).is_some() {
+        return Some(direct.to_owned());
+    }
+    let absolute = super::workspaces::resolved_filter(cwd, &normalized);
+    let location = if let Ok(relative) = absolute.strip_prefix(root) {
+        relative.to_string_lossy().replace('\\', "/")
+    } else if Path::new(arg).is_absolute() {
+        // An absolute path can still name this project through macOS
+        // /var or the Windows verbatim prefix. Canonicalize both sides.
+        let canonical = absolute.canonicalize().ok()?;
+        let base = root.canonicalize().ok()?;
+        canonical
+            .strip_prefix(base)
+            .ok()?
+            .to_string_lossy()
+            .replace('\\', "/")
+    } else {
+        return None;
+    };
+    tree.inventory.get(&location).map(|_| location)
+}
+
 pub fn explain(input: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(input)?;
     let mut args = Vec::new();
     let mut prefix = None;
     let mut strategy = None;
-    let mut color = None;
     let mut cli = std::collections::BTreeMap::new();
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
-        if super::ls::dependency_option(arg, &mut iter, &mut cli)? {
+        if super::ls::inspection_output_option(arg, &mut cli)
+            || super::ls::dependency_option(arg, &mut iter, &mut cli)?
+        {
             continue;
         }
         match arg.as_str() {
@@ -45,15 +76,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
                 args.extend(iter.map(String::as_str));
                 break;
             }
-            "--json" | "--json=true" | "--json=false" | "--no-json" | "--silent" | "-s" => continue,
-            "--color" | "--color=always" | "--color=true" => {
-                color = Some(true);
-                continue;
-            }
-            "--no-color" | "--color=false" => {
-                color = Some(false);
-                continue;
-            }
+            "--silent" | "-s" => continue,
             _ => {}
         }
         if arg == "--install-strategy" {
@@ -78,6 +101,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&local, &cli).map_err(|e| e.to_string())?;
+    let json = config.get("json").map_or(json, |value| value == "true");
     let scope = selection.effective_scope(input, &config)?;
     let global = config.get("global") == Some("true") || config.get("location") == Some("global");
     // npm explain passes npm.prefix directly to Arborist, even on Unix
@@ -108,31 +132,30 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
     let mut results = Vec::new();
     let mut selected = HashSet::new();
     let explain = Explainer::new(&tree, &root);
+    let current = std::env::current_dir().map_err(|e| e.to_string())?;
+    let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
     for &arg in &args {
-        let path = Path::new(arg);
-        // macOS resolves /var to /private/var. Windows canonical paths may
-        // acquire a verbatim prefix, so canonicalize both sides together.
-        let canonical = path
-            .is_absolute()
-            .then(|| path.canonicalize().ok())
-            .flatten();
-        let canonical_root = canonical.as_ref().and_then(|_| root.canonicalize().ok());
-        let path = canonical
-            .as_deref()
-            .zip(canonical_root.as_deref())
-            .and_then(|(absolute, base)| absolute.strip_prefix(base).ok())
-            .unwrap_or(path);
-        let loc = path
-            .strip_prefix(&root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let loc = loc.trim_start_matches("./").trim_end_matches('/');
+        // Explain.getNodes tries a valid package name first, then the
+        // inventory key, then a path resolved against the original cwd.
+        // Stay lexical here so that a symlink selects the link itself.
+        let by_name = modpkg_validate_npm_package_name::validate(arg).valid_for_old_packages;
+        let loc = if by_name {
+            None
+        } else {
+            explain_location(&tree, &root, cwd, arg)
+        };
         for (location, node) in tree.inventory.iter() {
             if allowed.as_ref().is_some_and(|set| !set.contains(location)) {
                 continue;
             }
-            if !(matches_spec(node, arg) || location == loc) || !selected.insert(location) {
+            let matched = if by_name {
+                node.package_name() == arg
+            } else if let Some(loc) = &loc {
+                location == loc.as_str()
+            } else {
+                matches_spec(node, arg)
+            };
+            if !matched || !selected.insert(location) {
                 continue;
             }
             let mut result = explain.command_node(location)?;
@@ -145,7 +168,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
                 result["devOptional"] = json!(f.dev_optional);
                 result["peer"] = json!(f.peer);
                 result["bundled"] = json!(bundled.contains(location));
-                result["overridden"] = json!(false);
+                result["overridden"] = json!(tree.overridden(node));
             }
             results.push(result);
         }
@@ -162,7 +185,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
             serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?
         );
     } else {
-        let color = color.unwrap_or(config.get("color") == Some("always"));
+        let color = config.color_for_tty(std::io::stdout().is_terminal());
         println!(
             "{}",
             results

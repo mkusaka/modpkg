@@ -2122,9 +2122,19 @@ checks a hoisted dependency and a conflicting nested version, both in
 preview and on disk. The full replacement discards edits to the parent.
 Named updates can also carry forward satisfying leaf siblings, including
 older allowed versions and edits. A failed sibling transfer restores the
-parent and already moved directories. Partially installed non-leaf
-branches, links and standalone binary repairs
-still need comparison. Link preflight covers existing sources
+parent and already moved directories. For named updates with scripts
+disabled, the retained set can include packages whose production requests
+still resolve to the same hoisted siblings. The [prefix comparison](crates/cli/tests/ideal_global.rs)
+checks dry-run output, a missing two-package branch, local edits and an
+older satisfying hoisted dependency. An absent hoisted production leaf
+can be restored in the same transaction as the missing direct branch.
+If a direct version is missing while a conflicting version is physically
+nested under a retained sibling, that sibling can move with its single
+terminal child. The named update replaces the parent, preserves both
+edited directories and adds the missing direct version. Publication
+rechecks directory membership, declarations and source markers before
+moving any sibling. Larger nested branches, links and standalone binary
+repairs still need comparison. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global

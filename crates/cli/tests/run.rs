@@ -1088,3 +1088,99 @@ fn dev_engine_warnings_precede_forced_errors_and_include_the_runtime_version() {
     assert!(warning < forced);
     assert!(warnings.contains("current: { name: 'node', version: 'v22.13.1' }"));
 }
+
+#[test]
+fn implicit_restart_reloads_stop_and_start_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"prerestart":"node update.cjs","stop":"exit 7","start":"exit 8","postrestart":"node update.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("update.cjs"),
+        r#"const fs = require('fs')
+const pkg = JSON.parse(fs.readFileSync('package.json'))
+const event = process.env.npm_lifecycle_event
+fs.appendFileSync('events', event + '\n')
+if (event === 'prerestart') pkg.scripts.stop = 'node update.cjs'
+if (event === 'stop') pkg.scripts.start = 'node update.cjs'
+pkg.scripts.postrestart = 'exit 9'
+fs.writeFileSync('package.json', JSON.stringify(pkg))
+"#,
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["restart", "--silent", "--offline", "--no-ignore-scripts"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "prerestart\nstop\nstart\npostrestart\n"
+    );
+}
+
+#[test]
+fn implicit_start_checks_dev_engines_written_by_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"stop":"node update.cjs","start":"echo started > marker"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("update.cjs"),
+        r#"const fs = require('fs')
+const pkg = JSON.parse(fs.readFileSync('package.json'))
+pkg.devEngines = {packageManager: {name: 'npm', version: '<1'}}
+fs.writeFileSync('package.json', JSON.stringify(pkg))
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["restart", "--offline", "--no-force", "--no-ignore-scripts"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADDEVENGINES"));
+    assert!(!root.join("marker").exists());
+}
+
+#[test]
+fn prefixed_restart_preserves_the_invocation_directory_only_for_outer_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    fs::create_dir(&root).unwrap();
+    let scripts = ["prerestart", "stop", "start", "postrestart"]
+        .map(|event| (event.to_owned(), serde_json::json!("node cwd.cjs")))
+        .into_iter()
+        .collect::<serde_json::Map<_, _>>();
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({"scripts": scripts}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("cwd.cjs"),
+        r#"const cwd = require('path').relative(process.cwd(), process.env.INIT_CWD)
+console.log(process.env.npm_lifecycle_event + ':' + cwd)"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["--prefix", "app", "restart", "--silent", "--offline"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["prerestart:..", "stop:", "start:", "postrestart:.."]
+    );
+}

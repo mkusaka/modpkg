@@ -2,6 +2,7 @@
 use modpkg_arborist::{Arborist, EdgeType, Flags, Node};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
+use std::io::IsTerminal;
 
 mod display;
 mod metadata;
@@ -120,17 +121,37 @@ pub(super) fn dependency_option(
     Ok(true)
 }
 
-fn parse_depth(value: &str) -> Result<usize, String> {
-    value.parse().map_err(|_| "EUSAGE: invalid depth".into())
+pub(super) fn inspection_output_option(arg: &str, cli: &mut BTreeMap<String, String>) -> bool {
+    let (field, value) = match arg {
+        "--json" | "--json=true" | "--no-json=false" => ("json", "true"),
+        "--no-json" | "--json=false" | "--no-json=true" => ("json", "false"),
+        "--color=always" => ("color", "always"),
+        "--color" | "--color=true" | "--no-color=false" => ("color", "true"),
+        "--no-color" | "--color=false" | "--no-color=true" => ("color", "false"),
+        _ => return false,
+    };
+    cli.insert(field.into(), value.into());
+    true
+}
+
+fn parse_depth(value: &str) -> Result<f64, String> {
+    modpkg_config::typed_field::number(value)
+        .and_then(|number| number.as_f64())
+        .ok_or_else(|| "EUSAGE: invalid depth".into())
 }
 
 fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
+    // npm writes the install name before assigning packageInfo. The
+    // manifest can replace its value without changing the key position.
+    output["name"] = json!(node.name);
     for (key, value) in node.package.as_object().into_iter().flatten() {
         if key != "dependencies" {
             output[key] = value.clone();
         }
     }
-    output["_id"] = json!(id(node));
+    if let Some(version) = &node.version {
+        output["_id"] = json!(format!("{}@{version}", node.package_name()));
+    }
     output["extraneous"] = json!(false);
     output["path"] = json!(node_path(cwd, &node.location));
     let mut deps = json!({});
@@ -140,30 +161,31 @@ fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
         }
     }
     output["_dependencies"] = deps;
-    for field in ["peerDependencies", "devDependencies"] {
+    for field in ["devDependencies", "peerDependencies"] {
         if output[field].is_null() {
             output[field] = json!({});
         }
     }
+    super::pkg::normalize_projection(output);
 }
 
-pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> Result<(), String> {
+pub fn ls(
+    input: &[String],
+    json: bool,
+    force_long: bool,
+    written: &mut bool,
+) -> Result<i32, String> {
     let selection = super::workspaces::select_implicit(input)?;
     let args = &selection.args;
     let mut cli = BTreeMap::new();
-    let mut display = Display::default();
     let mut global = false;
     let mut global_prefix = None;
-    let mut link_only = false;
-    let mut parseable = false;
-    let mut all = false;
-    let mut lock_only = false;
     let mut strategy = None;
     let mut depth = None;
     let mut filters = Vec::new();
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
-        if dependency_option(arg, &mut iter, &mut cli)? {
+        if inspection_output_option(arg, &mut cli) || dependency_option(arg, &mut iter, &mut cli)? {
             continue;
         }
         match arg.as_str() {
@@ -171,24 +193,18 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
                 filters.extend(iter.map(String::as_str));
                 break;
             }
-            "--json" | "--no-json" | "--json=true" | "--json=false" | "--silent" | "-s" => (),
-            "--long" | "--long=true" | "-l" => long = true,
-            "--no-long" | "--long=false" => long = false,
-            "--parseable" | "--parseable=true" | "-p" => parseable = true,
-            "--no-parseable" | "--parseable=false" => parseable = false,
-            "--all" | "--all=true" | "-a" => all = true,
-            "--no-all" | "--all=false" => all = false,
+            "--silent" | "-s" => (),
+            "-l" | "-p" | "-a" => {
+                let key = match arg.as_str() {
+                    "-l" => "long",
+                    "-p" => "parseable",
+                    _ => "all",
+                };
+                cli.insert(key.into(), "true".into());
+            }
             "--global" | "-g" | "--location=global" => global = true,
             "--prefix" => global_prefix = Some(iter.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => global_prefix = Some(&s[9..]),
-            "--no-unicode" | "--unicode=false" => display.ascii = true,
-            "--unicode" | "--unicode=true" => display.ascii = false,
-            "--color" | "--color=always" | "--color=true" => display.color = true,
-            "--no-color" | "--color=false" => display.color = false,
-            "--link" | "--link=true" => link_only = true,
-            "--no-link" | "--link=false" => link_only = false,
-            "--package-lock-only" | "--package-lock-only=true" => lock_only = true,
-            "--no-package-lock-only" | "--package-lock-only=false" => lock_only = false,
             "--install-strategy" => {
                 strategy = Some(
                     iter.next()
@@ -201,22 +217,49 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
             }
             "--depth" => depth = Some(parse_depth(iter.next().ok_or("EUSAGE: missing depth")?)?),
             s if s.starts_with("--depth=") => depth = Some(parse_depth(&s[8..])?),
+            s if s.starts_with("--") => {
+                let (key, inline) = s[2..]
+                    .split_once('=')
+                    .map_or((&s[2..], None), |(k, v)| (k, Some(v)));
+                let name = key.strip_prefix("no-").unwrap_or(key);
+                if !matches!(
+                    name,
+                    "all" | "long" | "parseable" | "link" | "package-lock-only" | "unicode"
+                ) {
+                    return Err(format!("EUSAGE: unsupported ls option {s}"));
+                }
+                let enabled = super::config::boolean_operand(inline, &mut iter)?;
+                cli.insert(name.into(), (enabled == (name == key)).to_string());
+            }
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported ls option {s}")),
             s => filters.push(s),
         }
     }
-    let depth = depth.unwrap_or(if all || !filters.is_empty() {
-        usize::MAX
-    } else {
-        0
-    });
-    display.long = long;
     let mut cwd = selection
         .workspace_prefix
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&cwd, &cli).map_err(|e| e.to_string())?;
+    let json = config.get("json").map_or(json, |value| value == "true");
     let scope = selection.effective_scope(input, &config)?;
+    // ll.js sets long after config loading, including an explicit --no-long.
+    let long = force_long || config.get("long") == Some("true");
+    let all = config.get("all") == Some("true");
+    let link_only = config.get("link") == Some("true");
+    let parseable = config.get("parseable") == Some("true");
+    let lock_only = config.get("package-lock-only") == Some("true");
+    let depth = depth
+        .or_else(|| parse_depth(config.get("depth")?).ok())
+        .unwrap_or(if all || !filters.is_empty() {
+            f64::INFINITY
+        } else {
+            0.0
+        });
+    let display = Display {
+        long,
+        ascii: !config.unicode(),
+        color: config.color_for_tty(std::io::stdout().is_terminal()),
+    };
     let omit = ["dev", "optional", "peer", "prod"]
         .into_iter()
         .filter(|kind| config.dependency_omitted(kind))
@@ -303,11 +346,9 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
         invalid_at: None,
         description: root.package["description"].as_str().unwrap_or_default(),
         output,
-        include: filters.is_empty()
-            || filters.contains(&".")
-            || filters
-                .iter()
-                .any(|f| super::explain::matches_spec(root, f)),
+        // initTree marks only unfiltered roots. Descendants can include
+        // their ancestors later, but the project is never its own match.
+        include: filters.is_empty(),
         children: Vec::new(),
     }];
     let mut seen = HashSet::from([""]);
@@ -329,7 +370,7 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
             .and_then(|t| tree.inventory.get(t))
             .unwrap_or(parent);
         let level = items[parent_idx].depth;
-        if level > depth {
+        if level as f64 > depth {
             continue;
         }
         if level > 256 {
@@ -365,8 +406,8 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
         let mut children = children.into_iter().collect::<Vec<_>>();
         children.sort_by_cached_key(|(name, _)| package_order(name));
         for (name, (node, edge)) in children {
-            let include = filters.is_empty()
-                || node.is_some_and(|n| filters.iter().any(|f| super::explain::matches_spec(n, f)));
+            let include =
+                filters.is_empty() || node.is_some_and(|n| filters.iter().any(|f| n.satisfies(f)));
             let mut output = json!({});
             let mut issues = Vec::new();
             let mut deduped = false;
@@ -412,9 +453,7 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
                     } else if let Some(url) = resolved {
                         output["resolved"] = json!(url);
                     }
-                    output["overridden"] = json!(
-                        edge.is_some_and(|e| e.override_key.is_some() && e.spec != e.raw_spec)
-                    );
+                    output["overridden"] = json!(tree.overridden(n));
                 }
                 if long && json {
                     details(&mut output, n, &cwd);
@@ -578,6 +617,14 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
                 }
             }
         }
+        if json
+            && let Some(deps) = items[i]
+                .output
+                .get_mut("dependencies")
+                .and_then(Value::as_object_mut)
+        {
+            super::pkg::order_properties(deps);
+        }
     }
     let failed = problems.iter().any(|p| !p.starts_with("extraneous:"));
     if json {
@@ -595,6 +642,7 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
         );
         *written = true;
     } else if parseable {
+        let mut printed = false;
         for item in items.iter().filter(|i| i.include) {
             let Some(n) = item.node else {
                 continue;
@@ -616,6 +664,11 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
                 }
             }
             println!("{line}");
+            printed = true;
+        }
+        if !printed {
+            // output.standard('') terminates even an empty path listing.
+            println!();
         }
     } else {
         if root_name.is_empty() || global {
@@ -644,8 +697,7 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
     if failed {
         return Err(format!("ELSPROBLEMS: {}", problems.join("\n")));
     }
-    if !matched {
-        return Err("No matching dependencies".into());
-    }
-    Ok(())
+    // ls.js sets process.exitCode for a filtered-out root without
+    // throwing. Its parseable visitor returns null, so it never sets it.
+    Ok(i32::from(!matched && (json || !parseable)))
 }

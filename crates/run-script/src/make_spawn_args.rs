@@ -98,6 +98,33 @@ fn manifest_path(path: PathBuf) -> PathBuf {
     path
 }
 
+fn node_executable(search: &std::ffi::OsStr) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "node.exe" } else { "node" };
+    for dir in std::env::split_paths(search) {
+        let path = dir.join(name);
+        if !path.is_absolute() || !path.is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::{ffi::CString, os::unix::ffi::OsStrExt};
+            let Ok(raw) = CString::new(path.as_os_str().as_bytes()) else {
+                continue;
+            };
+            // SAFETY: raw owns a NUL-terminated path for the duration of access.
+            if unsafe { libc::access(raw.as_ptr(), libc::X_OK) } != 0 {
+                continue;
+            }
+            // Node exposes the resolved process.execPath, even when it was
+            // selected through a symlink. Do not rewrite the search path.
+            return path.canonicalize().ok();
+        }
+        #[cfg(not(unix))]
+        return Some(path);
+    }
+    None
+}
+
 fn configure(
     mut command: Command,
     opts: &RunOptions,
@@ -111,12 +138,10 @@ fn configure(
     if let Ok(exe) = std::env::current_exe() {
         command.env("npm_execpath", exe);
     }
-    let node = if cfg!(windows) { "node.exe" } else { "node" };
-    if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|dir| dir.join(node))
-            .find(|path| path.is_absolute() && path.is_file())
-    }) {
+    if let Some(path) = std::env::var_os("PATH")
+        .as_deref()
+        .and_then(node_executable)
+    {
         command.env("NODE", &path).env("npm_node_execpath", path);
     }
     let (path, aliases) = spawn_path(opts, &cwd, shim)?;
@@ -166,5 +191,23 @@ mod tests {
         let exposed = manifest_path(full.clone());
         assert!(!exposed.to_string_lossy().starts_with(r"\\?\"));
         assert_eq!(exposed.canonicalize().unwrap(), full);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn node_lookup_skips_nonexecutables_and_resolves_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("blocked");
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("node"), b"").unwrap();
+        symlink("/bin/sh", root.path().join("node")).unwrap();
+        let search = std::env::join_paths([blocked.as_path(), root.path()]).unwrap();
+        let actual = node_executable(&search).unwrap();
+        assert_eq!(actual, std::fs::canonicalize("/bin/sh").unwrap());
     }
 }

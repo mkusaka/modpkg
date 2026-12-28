@@ -97,6 +97,29 @@ fn legacy_directory_headers_do_not_create_files_or_hide_children() {
 }
 
 #[test]
+fn gnu_metadata_only_is_not_a_package_even_with_a_payload() {
+    for kind in [EntryType::new(b'D'), EntryType::new(b'V')] {
+        for payload in [b"".as_slice(), b"metadata"] {
+            let dest = tempfile::tempdir().unwrap();
+            let marker = ("package/docs", kind, 0o755, payload);
+            let error = extract(&archive(&[marker]), dest.path()).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 0);
+
+            let manifest = (
+                "package/package.json",
+                EntryType::Regular,
+                0o644,
+                b"{}".as_slice(),
+            );
+            extract(&archive(&[marker, manifest]), dest.path()).unwrap();
+            assert_eq!(fs::read(dest.path().join("package.json")).unwrap(), b"{}");
+            assert!(!dest.path().join("docs").exists());
+        }
+    }
+}
+
+#[test]
 fn empty_gnu_dump_markers_are_filtered_but_contiguous_files_are_extracted() {
     let dest = tempfile::tempdir().unwrap();
     let dump = EntryType::new(b'D');

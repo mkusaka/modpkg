@@ -223,7 +223,8 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return commands::help::help_search(tail);
         }
         if matches!(cmd.as_str(), "ls" | "list" | "ll") {
-            return commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written);
+            exit.status = commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written)?;
+            return Ok(());
         }
         if cmd == "query" {
             exit.status = commands::query::query(tail, exit.json)?;

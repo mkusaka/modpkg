@@ -59,6 +59,7 @@ on:
       - 'crates/arborist/src/vuln.rs'
       - 'crates/cli/src/commands/diff.rs'
       - 'crates/cli/src/commands/global.rs'
+      - 'crates/cli/src/commands/global/**'
       - 'crates/cli/tests/remote_tarball.rs'
       - 'crates/cli/tests/ideal_global.rs'
       - 'crates/cli/src/cli/npx.rs'
