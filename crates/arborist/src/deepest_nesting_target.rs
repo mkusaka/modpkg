@@ -2,6 +2,10 @@
 use crate::{Edge, Node, Tree};
 
 impl Tree {
+    pub(crate) fn is_global_top(&self, node: &Node) -> bool {
+        self.inventory.global_root.is_some() && node.in_node_modules() == Some("")
+    }
+
     // Workspaces may have another workspace between them and the project
     // root. A literal node_modules split skips that placement candidate.
     // Keep ordinary installed packages on the direct parent lookup path.
@@ -22,6 +26,7 @@ impl Tree {
         loop {
             let target = self.inventory.get(location)?;
             if location.is_empty()
+                || self.is_global_top(target)
                 || (location.starts_with("../") && target.is_top())
                 || !target.edges_out.get(name).is_some_and(Edge::peer)
             {

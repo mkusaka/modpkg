@@ -210,6 +210,36 @@ def run(args, *, nested=False):
                     or any(snapshot(work / label) != snapshot(npm) for label in variants)
                     or server.connections != connections):
                 raise RuntimeError(f"A {change} mutation survived or affected the offline edit")
+        # Intact installed files cannot replace proof of integrity from the
+        # archive. Corrupt one required cache body after the include phase.
+        archive = server.payloads[f"/{names[0]}.tgz"]
+        digest = hashlib.sha512(archive).hexdigest()
+        for label in variants:
+            root = work / label
+            before = snapshot(root)
+            retained = observed(root, names, asset)
+            cache = work / (label + "-cache")
+            content = cache / "_cacache" / "content-v2" / "sha512" / digest[:2] / digest[2:4] / digest[4:]
+            if content.read_bytes() != archive:
+                raise RuntimeError("The seeded archive does not match the registry body")
+            content.unlink()
+            content.write_bytes(bytes([archive[0] ^ 1]) + archive[1:])
+            command = [*tools[label], "install", "--offline", "--omit=dev", "--ignore-scripts",
+                       "--cache", cache]
+            if label == "mod-serial":
+                command.append("--maxsockets=1")
+            result = subprocess.run(command, env=env, cwd=root, capture_output=True, timeout=60)
+            if result.returncode == 0 or b"EINTEGRITY" not in result.stderr:
+                raise RuntimeError(f"{label}: corrupt required cache entry did not fail with EINTEGRITY")
+            if (before != snapshot(root) or retained != observed(root, names, asset)
+                    or server.connections != connections or list(root.glob(".modpkg-stage-*"))
+                    or list(root.glob(".modpkg-restore-*"))):
+                raise RuntimeError(f"{label}: failed integrity check changed project or left staged data")
+            content.write_bytes(archive)
+            invoke(label, "install", "--offline", "--omit=dev")
+        invoke("npm", "install", "--offline", "--omit=dev")
+        if any(snapshot(work / label) != snapshot(npm) for label in variants) or server.connections != connections:
+            raise RuntimeError("Restoring the verified archive did not recover the offline install")
         if nested:
             if (outside / "asset.bin").read_bytes() != payload or target.parent.is_symlink():
                 raise RuntimeError("The edit altered an external directory or retained its symlink")

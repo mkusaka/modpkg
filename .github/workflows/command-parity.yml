@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/command-parity.yml'
       - 'tools/compatibility.py'
+      - 'tools/usage-parity.py'
+      - 'crates/cli/src/commands/help/**'
+      - 'crates/cli/src/commands/help.rs'
+      - 'crates/cli/src/base_cmd.rs'
       - 'tools/identity-mtls.py'
       - 'crates/cli/src/main.rs'
       - 'crates/pacote/src/remote.rs'
@@ -83,7 +87,7 @@ jobs:
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Exercise assertions outside TAP registration blocks
         run: |
           cargo test --locked -p modpkg-libnpmpublish --lib provenance::signing
@@ -117,3 +121,6 @@ jobs:
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only
+      - name: Compare every command's usage with pinned npm
+        if: ${{ !cancelled() }}
+        run: python3 tools/usage-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

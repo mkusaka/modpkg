@@ -313,10 +313,7 @@ impl Tree {
         if self.changed_git_ref(edge, target) {
             return false;
         }
-        if edge.peer()
-            && !source.is_top()
-            && target.location == format!("{}/node_modules/{}", source.location, edge.name)
-        {
+        if self.peer_local(edge, source, target) {
             return false;
         }
         if target.target.as_deref() == Some("") {

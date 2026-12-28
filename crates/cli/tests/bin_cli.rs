@@ -176,3 +176,46 @@ try {
         assert!(stdout.contains(flag), "{stdout}");
     }
 }
+
+#[test]
+fn cli_version_short_circuits_before_script_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let marker = root.join("marker");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","scripts":{"mark":"node mark.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("mark.cjs"),
+        "require('fs').writeFileSync('marker', JSON.stringify(process.argv.slice(2)))",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{args:?}: {result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    for args in [
+        &["run", "mark", "--version"][..],
+        &["--v", "run", "mark"],
+        &["rum", "-v", "mark"],
+        &["run", "--no-version", "false", "mark"],
+        &["exec", "--call", "node mark.cjs", "--version=true"],
+        &["--versions", "--version"],
+    ] {
+        assert_eq!(run(args).trim(), env!("CARGO_PKG_VERSION"), "{args:?}");
+        assert!(!marker.exists(), "{args:?}");
+    }
+    run(&["run", "mark", "-v", "--version=false"]);
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "[]");
+    run(&["run", "mark", "--", "--version"]);
+    assert_eq!(fs::read_to_string(&marker).unwrap(), r#"["--version"]"#);
+}

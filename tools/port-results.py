@@ -146,9 +146,14 @@ def ledgers():
         for row in json.loads((HERE / "port-differences.json").read_text(encoding="utf-8"))
         if row["kind"] == "test"
     ]
+    standalone = [
+        (row["crate"], group["rust"], len(group["calls"]))
+        for row in json.loads((HERE / "top-level-ports.json").read_text(encoding="utf-8"))
+        for group in row["targets"]
+    ]
     return {"Literal": literal, "Dynamic": list(dynamic_targets(dynamic)),
             "Parent call": parents, "Outside call": outside,
-            "Known difference regression": differences}
+            "Standalone call": standalone, "Known difference regression": differences}
 
 
 def test_groups(ledgers):

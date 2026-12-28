@@ -233,6 +233,13 @@ impl crate::Tree {
         })
     }
 
+    pub(crate) fn peer_local(&self, edge: &Edge, source: &crate::Node, target: &crate::Node) -> bool {
+        edge.peer()
+            && !source.is_top()
+            && !self.is_global_top(source)
+            && target.in_node_modules() == Some(source.location.as_str())
+    }
+
     pub fn edge_error(&self, edge: &Edge) -> Option<&'static str> {
         let Some(source) = self.inventory.get(&edge.from) else {
             return Some("DETACHED");
@@ -240,10 +247,7 @@ impl crate::Tree {
         let Some(target) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
             return (!edge.optional()).then_some("MISSING");
         };
-        if edge.peer()
-            && !source.is_top()
-            && target.location == format!("{}/node_modules/{}", source.location, edge.name)
-        {
+        if self.peer_local(edge, source, target) {
             return Some("PEER LOCAL");
         }
         (!self.edge_valid(edge)).then_some("INVALID")

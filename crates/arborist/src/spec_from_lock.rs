@@ -16,10 +16,24 @@ pub fn spec_from_lock(name: &str, lock: &Value, base: &Path) -> Option<PackageSp
         }
         None => None,
     };
+    // npm's final npa.resolve(name, lock.version, where) still produces
+    // an empty registry range when version was omitted. The raw request
+    // retains JS's distinction between an absent, null and empty field.
+    let fallback = || {
+        let raw = match lock.get("version") {
+            None => "undefined",
+            Some(Value::Null) => "null",
+            Some(Value::String(s)) if s.is_empty() => "",
+            _ => return None,
+        };
+        let mut spec = parse("")?;
+        spec.raw = format!("{name}@{raw}");
+        Some(spec)
+    };
     let resolved = field("resolved");
     if let Some(raw) = field("from") {
         let Some(from) = parse(raw) else {
-            return version;
+            return version.or_else(fallback);
         };
         if from.registry == Some(true) && version.is_some() {
             return version;
@@ -28,7 +42,7 @@ pub fn spec_from_lock(name: &str, lock: &Value, base: &Path) -> Option<PackageSp
             return Some(from);
         }
     }
-    resolved.and_then(parse).or(version)
+    resolved.and_then(parse).or(version).or_else(fallback)
 }
 
 #[cfg(test)]
@@ -67,6 +81,29 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn omitted_version_falls_back_to_an_empty_request() {
+        let cwd = Path::new(".");
+        for (metadata, raw) in [
+            (json!({}), "x@undefined"),
+            (json!({"version":null}), "x@null"),
+            (json!({"version":""}), "x@"),
+            (json!({"from":"bad:request"}), "x@undefined"),
+            (json!({"resolved":"bad:request"}), "x@undefined"),
+        ] {
+            let result = spec_from_lock("x", &metadata, cwd).unwrap();
+            assert_eq!(result.raw, raw);
+            assert_eq!(result.raw_spec, "");
+            assert_eq!(result.kind, Kind::Range);
+            assert_eq!(result.registry, Some(true));
+            assert_eq!(result.fetch_spec.as_deref(), Some(""));
+        }
+        // A missing version cannot shadow a valid legacy selector.
+        let from = spec_from_lock("x", &json!({"from":"^1"}), cwd).unwrap();
+        assert_eq!(from.raw_spec, "^1");
+        assert!(spec_from_lock("x", &json!({"version":"bad:request"}), cwd).is_none());
     }
 
     #[test]

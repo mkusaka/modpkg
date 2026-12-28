@@ -25,7 +25,7 @@ output.add_argument("--suite-details", action="store_true",
 parser.add_argument("--check-roadmap", action="store_true",
                     help="Check the reviewed counts in ROADMAP.md against the pinned sources")
 output.add_argument("--module-details", action="store_true",
-                    help="List candidate TAP calls outside registrations in files that also register tests")
+                    help="List candidate TAP calls outside registrations, including standalone files")
 args = parser.parse_args()
 
 
@@ -262,19 +262,19 @@ def top_level_mappings():
     reviews = {}
     for row in json.loads((tools / "top-level-ports.json").read_text()):
         key = (row["crate"], row["file"])
-        kind = "assertions" if row["rust"] else "helper"
+        kind = "assertions" if row["targets"] else "helper"
         if key in reviews or row["kind"] != kind:
             raise ValueError(f"Invalid top-level review: {key}")
-        for target in row["rust"]:
-            validate_target(row["crate"], target)
         reviews[key] = row
     return reviews
 
 
-def call_mappings(paths, fields):
+def call_mappings(paths, fields, *, allow_helpers=False):
     result = {}
     for row in (r for path in paths for r in json.loads(path.read_text())):
         key = tuple(row[k] for k in fields)
+        if allow_helpers and not row["targets"] and row.get("kind") == "helper":
+            continue
         if key in result or not row["targets"]:
             raise ValueError(f"Duplicate or empty assertion mapping: {key}")
         calls = result[key] = {}
@@ -370,6 +370,9 @@ suite_ports = call_mappings([tools / "suite-ports.json"],
 differences = known_differences()
 pending = pending_dynamic()
 top_level = top_level_mappings()
+standalone = call_mappings([tools / "top-level-ports.json"], ("crate", "file", "revision"),
+                           allow_helpers=True)
+standalone_count = 0
 ports = mappings()
 dynamic = dynamic_mappings(rows)
 reviewed_groups = reviewed_cases = 0
@@ -381,8 +384,18 @@ for file in files:
     if not file["records"]:
         counts["no_sites"] += 1
         review = top_level.pop((crate, file["file"]), None)
-        if review:
-            file["top_level"] = review
+        if not review or review["revision"] != file["revision"]:
+            raise ValueError(f"Missing or stale standalone review: {crate} {file['file']}")
+        targets = standalone.pop((crate, file["file"], file["revision"]), {})
+        for call in file.get("outside_calls", []):
+            selected = targets.pop((call["line"], call["column"], call["method"]), None)
+            if not selected:
+                raise ValueError(f"Unmapped standalone call: {crate} {file['file']} {call}")
+            call["rust"] = selected
+            standalone_count += 1
+        if targets:
+            raise ValueError(f"Stale standalone calls: {crate} {file['file']} {list(targets)}")
+        file["top_level"] = review
     for record in file["records"]:
         key = (crate, file["file"], record["line"], record["name"])
         if record["suite"]:
@@ -451,6 +464,8 @@ if suite_ports:
     raise ValueError(f"Stale suite mappings: {list(suite_ports)}")
 if differences:
     raise ValueError(f"Stale or newly mapped differences: {list(differences)}")
+if standalone:
+    raise ValueError(f"Stale standalone selectors: {list(standalone)}")
 if top_level:
     raise ValueError(f"Stale top-level mappings: {list(top_level)}")
 if dynamic:
@@ -465,6 +480,8 @@ if args.check_roadmap:
     subprocess.run([sys.executable, tools / "check-tap-input.py", "--upstream", args.upstream],
                    check=True, stdout=sys.stderr)
     roadmap = (root / "ROADMAP.md").read_text(encoding="utf-8")
+    if f"tracks {standalone_count:,} standalone calls" not in " ".join(roadmap.split()):
+        raise ValueError("Update standalone call count in ROADMAP.md")
     check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress, roadmap)
     if f"identifies {pending_inputs} test inputs" not in " ".join(roadmap.split()):
         raise ValueError("Update pending dynamic input count in ROADMAP.md")
@@ -506,7 +523,9 @@ if args.check_roadmap:
     if expected not in " ".join(roadmap.split()):
         raise ValueError(f"Update ROADMAP.md from the current module inventory: {expected}")
 if args.module_details:
-    for file in mixed_files:
+    for file in files:
+        if not file.get("outside_calls"):
+            continue
         print(json.dumps({"crate": file["crate"], "file": file["file"],
                           "revision": file["revision"], "calls": file["outside_calls"]}))
 elif args.suite_details:
@@ -540,6 +559,7 @@ else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Suite call review: {len(suite_calls)} suites with "
           f"{call_total} candidate calls, {call_mapped} with mappings")
+    print(f"Standalone TAP calls: {standalone_count}")
     print(f"Outside registrations in {len(mixed_files)} mixed files: "
           f"{outside['module']} module and {outside['helper']} helper call sites")
     print(f"Outside calls mapped: {outside_mapped['module']} module and "

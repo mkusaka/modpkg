@@ -1,0 +1,64 @@
+//! npm/cli workspaces/arborist/lib/{deepest-nesting-target,optional-set}.js.
+use indexmap::IndexSet;
+use modpkg_arborist::{Arborist, Error};
+use serde_json::json;
+use std::fs;
+
+#[test]
+fn global_top_is_a_peer_placement_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+    let app = "node_modules/@tools/app";
+    let plugin = "node_modules/@tools/app/node_modules/plugin";
+    for (path, name) in [(app, "@tools/app"), (plugin, "plugin")] {
+        fs::create_dir_all(root.join(path)).unwrap();
+        let package = json!({"name":name,"version":"1.0.0","peerDependencies":{"provider":"*"}});
+        fs::write(root.join(path).join("package.json"), package.to_string()).unwrap();
+    }
+    let provider = root.join(app).join("node_modules/provider");
+    fs::create_dir_all(&provider).unwrap();
+    fs::write(provider.join("package.json"), r#"{"name":"provider","version":"1.0.0"}"#).unwrap();
+    let arb = Arborist::new(root);
+    let project = arb.load_actual().unwrap();
+    let global = arb.load_global_actual(|_| true).unwrap();
+    let request = &project.inventory.get(app).unwrap().edges_out["provider"];
+    assert!(!project.edge_valid(request));
+    assert_eq!(project.edge_error(request), Some("PEER LOCAL"));
+    for start in [app, plugin] {
+        let peer = &global.inventory.get(start).unwrap().edges_out["provider"];
+        assert_eq!(peer.to.as_deref(), Some("node_modules/@tools/app/node_modules/provider"));
+        assert!(global.edge_valid(peer));
+        assert_eq!(global.edge_error(peer), None);
+        let local_target = project.deepest_nesting_target(start, "provider").unwrap();
+        assert_eq!(local_target.location, "");
+        let global_target = global.deepest_nesting_target(start, "provider").unwrap();
+        assert_eq!(global_target.location, app);
+    }
+    assert_eq!(global.deepest_nesting_target(plugin, "other").unwrap().location, plugin);
+}
+
+#[test]
+fn failed_consumer_does_not_keep_shared_optional_dependency_alive() {
+    let tree = Arborist::build_ideal_tree(
+        json!({"name":"root","optionalDependencies":{"a":"1","b":"1"}}),
+        |edge| match edge.name.as_str() {
+            "a" => Ok(json!({"name":"a","version":"1.0.0","dependencies":{"missing":"1","shared":"1"}})),
+            "b" => Ok(json!({"name":"b","version":"1.0.0","dependencies":{"shared":"1"}})),
+            "shared" => Ok(json!({"name":"shared","version":"1.0.0"})),
+            "missing" => Err(Error::new("E404", "missing fixture")),
+            _ => panic!("unexpected request {edge:?}"),
+        },
+    ).unwrap();
+    let a = tree.inventory.get("node_modules/a").unwrap();
+    let b = tree.inventory.get("node_modules/b").unwrap();
+    assert!(a.inert());
+    assert!(!b.inert());
+    let shared = a.edges_out["shared"].to.as_ref().unwrap();
+    assert_eq!(b.edges_out["shared"].to.as_ref(), Some(shared));
+    assert!(!tree.inventory.get(shared).unwrap().inert());
+    let omitted = tree.optional_set(&b.location, &IndexSet::new()).unwrap();
+    assert!(omitted.contains(&b.location));
+    assert!(omitted.contains(shared));
+    assert_eq!(omitted.len(), 2);
+}

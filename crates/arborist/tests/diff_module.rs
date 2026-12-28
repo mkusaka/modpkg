@@ -125,3 +125,50 @@ fn changed_bundler_does_not_retain_children() {
         ]
     );
 }
+
+#[test]
+fn root_metadata_is_not_a_package_change() {
+    let project = |version| {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":{"name":"project","version":version}}
+        })).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let a = project("1.0.0");
+    let b = project("2.0.0");
+    assert!(!FilteredDiff::changes_at(&a, &b, "", dir.path()).unwrap());
+}
+
+#[test]
+fn addition_uses_the_ideal_bundle_graph_without_a_lock_hint() {
+    let tree = |packages: Value| {
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let actual = tree(json!({"":{"name":"root"}}));
+    let ideal = tree(json!({
+        "":{"name":"root","bundleDependencies":["project-child"]},
+        "node_modules/project-child":{"version":"1.0.0"},
+        "node_modules/host":{"version":"1.0.0","bundleDependencies":["direct"]},
+        "node_modules/host/node_modules/direct":{"version":"1.0.0","dependencies":{"shared":"1"}},
+        "node_modules/host/node_modules/shared":{"version":"1.0.0"},
+        "node_modules/host/node_modules/unrelated":{"version":"1.0.0"},
+        "packages/member":{"name":"member","version":"1.0.0","bundleDependencies":["local"]},
+        "packages/member/node_modules/local":{"version":"1.0.0"}
+    }));
+    let dir = tempfile::tempdir().unwrap();
+    let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
+    assert_eq!(diff.added, [
+        "node_modules/host",
+        "node_modules/host/node_modules/unrelated",
+        "node_modules/project-child",
+    ]);
+    assert_eq!(diff.unchanged, [
+        "node_modules/host/node_modules/direct",
+        "node_modules/host/node_modules/shared",
+        "packages/member/node_modules/local",
+    ]);
+    assert!(diff.changed.is_empty());
+    assert!(diff.removed.is_empty());
+}

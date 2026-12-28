@@ -91,6 +91,10 @@ fn selected<'a>(
 }
 
 fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Result<bool, Error> {
+    // The project root is a traversal container, never an install action.
+    if a.location.is_empty() && b.location.is_empty() {
+        return Ok(false);
+    }
     let old = actual.link(&a.location).map_or(a, |link| link.target());
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
     if old.version() != new.version()
@@ -107,19 +111,26 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
     Ok(bins.iter().any(|path| !path.exists()))
 }
 
+// Skip the graph walk in ordinary trees without a possible non-root
+// bundler. A workspace is a top node but is not the project root.
+fn has_bundle_ancestor(tree: &Tree, node: &Node) -> bool {
+    node.location.match_indices("/node_modules/").any(|(i, _)| {
+        tree.inventory.get(&node.location[..i]).is_some_and(|parent| {
+            parent.package.get("bundleDependencies").is_some()
+                || parent.package.get("bundledDependencies").is_some()
+        })
+    })
+}
+
+fn in_dependency_bundle(tree: &Tree, node: &Node) -> bool {
+    has_bundle_ancestor(tree, node)
+        && tree.bundler(&node.location).is_some_and(|owner| !owner.location.is_empty())
+}
+
 // npm transfers direct and transitive bundled children to an unchanged
 // ideal parent before walking it. Keep both input trees immutable here.
 fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Result<bool, Error> {
-    let candidate = node.location.match_indices("/node_modules/").any(|(i, _)| {
-        ideal
-            .inventory
-            .get(&node.location[..i])
-            .is_some_and(|parent| {
-                parent.package.get("bundleDependencies").is_some()
-                    || parent.package.get("bundledDependencies").is_some()
-            })
-    });
-    if !candidate {
+    if !has_bundle_ancestor(ideal, node) {
         return Ok(false);
     }
     let Some(owner) = actual.bundler(&node.location) else {
@@ -136,7 +147,7 @@ fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Resu
         || declarations
             .as_array()
             .is_some_and(|items| !items.is_empty());
-    Ok(!owner.is_top()
+    Ok(!owner.location.is_empty()
         && !owner.inert()
         && !next.inert()
         && bundled
@@ -204,7 +215,7 @@ impl FilteredDiff {
                     &mut result.unchanged
                 }
                 (Some(_), None) => &mut result.removed,
-                (None, Some(node)) if ideal.is_archive_member(node) => &mut result.unchanged,
+                (None, Some(node)) if in_dependency_bundle(ideal, node) => &mut result.unchanged,
                 (None, Some(_)) => &mut result.added,
                 (Some(a), Some(b)) if changed(actual, ideal, a, b, dir)? => &mut result.changed,
                 (Some(_), Some(_)) => &mut result.unchanged,

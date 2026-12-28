@@ -503,3 +503,19 @@ fn query_mixed_booleans_follow_nopt_lookahead() {
         assert_eq!(result.trim(), expected, "{flag} {value}");
     }
 }
+
+#[test]
+fn query_keeps_non_boolean_inline_operands_as_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (key, flag, enabled) in [
+        ("strict-ssl", "--strict-ssl", true),
+        ("engine-strict", "--no-engine-strict", false),
+        ("save-dev", "-D", true),
+    ] {
+        for operand in ["0", "unused-key"] {
+            let arg = format!("{flag}={operand}");
+            let value = ok(tmp.path(), &["get", key, &arg]);
+            assert_eq!(value.trim(), format!("{key}={enabled}\n{operand}=undefined"));
+        }
+    }
+}

@@ -168,6 +168,21 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
                 fields.extend(iter.cloned());
                 break;
             }
+            // nopt splits --flag=value before boolean lookahead. A value
+            // other than true/false or an allowed mixed operand remains
+            // another requested key. Keep edits on their literal parser.
+            if action == Some("get")
+                && let Some((flag, value)) = a.split_once('=')
+                && !value.starts_with('-')
+                && modpkg_cli::npx::completion_boolean(flag)
+                && !modpkg_cli::npx::boolean_operand(flag, value)
+            {
+                let mut empty = args[..0].iter().peekable();
+                if read_flag(flag, &mut empty, &mut cli)? {
+                    fields.push(value.to_owned());
+                    continue;
+                }
+            }
             if read_flag(a, &mut iter, &mut cli)? {
                 continue;
             }

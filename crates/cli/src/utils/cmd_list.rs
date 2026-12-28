@@ -716,6 +716,55 @@ fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
     requested
 }
 
+// lib/npm.js resolves the CLI-only version switch before executing a
+// command. Remove disabled switches too, so they don't become operands.
+pub fn take_version(args: &mut Vec<String>) -> bool {
+    if !args.iter().take_while(|s| *s != "--").any(|arg| {
+        arg.starts_with("-v") || arg.starts_with("--v") || arg.starts_with("--no-version")
+    }) {
+        return false;
+    }
+    let mut enabled = false;
+    let mut read = 0;
+    let mut write = 0;
+    while read < args.len() && args[read] != "--" {
+        let arg = args[read].as_str();
+        let (flag, value) = arg
+            .split_once('=')
+            .map_or((arg, None), |(key, value)| (key, Some(value)));
+        let negated = match flag {
+            "-v" | "--v" | "--version" => Some(false),
+            "--no-version" => Some(true),
+            _ => None,
+        };
+        if let Some(negated) = negated {
+            let operand = value.or_else(|| args.get(read + 1).map(String::as_str));
+            let boolean = operand.filter(|v| matches!(*v, "true" | "false"));
+            enabled = (boolean != Some("false")) != negated;
+            read += 1 + usize::from(value.is_none() && boolean.is_some());
+            continue;
+        }
+        let next = args.get(read + 1).filter(|s| *s != "--");
+        let pair = next.is_some_and(|v| {
+            takes_value(arg)
+                || matches!(arg, "--prefix" | "-C" | "-L")
+                || (matches!(arg, "--browser" | "--no-browser")
+                    && modpkg_cli::npx::mixed_operand("browser", v))
+        });
+        for _ in 0..=usize::from(pair) {
+            if read != write {
+                args.swap(write, read);
+            }
+            write += 1;
+            read += 1;
+        }
+    }
+    if write != read {
+        args.drain(write..read);
+    }
+    enabled
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if matches!(args.as_slice(), [flag] if help_flag(flag))
         || matches!(args.as_slice(), [flag, value] if help_flag(flag) && value == "true")
@@ -1833,4 +1882,17 @@ fn bare_unknown_flags_leave_command_specific_validation_in_control() {
         normalize(&mut args).unwrap();
         assert_eq!(args, [command, "--unknown-option", "operand"]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn version_lookahead_leaves_opaque_values_and_child_options_intact() {
+    for flag in ["--registry", "--prefix", "--call", "--browser", "--message"] {
+        let mut args = Vec::from(["run", flag, "--version", "test"].map(String::from));
+        assert!(!take_version(&mut args));
+        assert_eq!(args, ["run", flag, "--version", "test"]);
+    }
+    let mut args = Vec::from(["x", "-v", "--no-version", "--", "tool", "-v"].map(String::from));
+    assert!(!take_version(&mut args));
+    assert_eq!(args, ["x", "--", "tool", "-v"]);
 }

@@ -2,256 +2,694 @@
   {
     "crate": "arborist",
     "file": "test/deepest-nesting-target.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/deepest_nesting_target.rs::peer_consumers_and_link_targets"
+    "targets": [
+      {
+        "calls": [
+          [76, 1, "equal"],
+          [77, 1, "equal"],
+          [113, 1, "equal"],
+          [114, 1, "equal"],
+          [115, 1, "equal"],
+          [117, 1, "equal"],
+          [118, 1, "equal"],
+          [119, 1, "equal"],
+          [120, 1, "equal"],
+          [121, 1, "equal"],
+          [122, 1, "equal"],
+          [123, 1, "equal"],
+          [124, 1, "equal"],
+          [125, 1, "equal"],
+          [126, 1, "equal"],
+          [127, 1, "equal"],
+          [128, 1, "equal"]
+        ],
+        "rust": [
+          "tests/deepest_nesting_target.rs::peer_consumers_and_link_targets"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/from-path.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "src/from_path.rs::resolution_bases",
-      "src/from_path.rs::override_roots"
+    "targets": [
+      {
+        "calls": [
+          [6, 1, "equal"],
+          [10, 1, "equal"],
+          [15, 1, "equal"],
+          [20, 1, "equal"]
+        ],
+        "rust": [
+          "src/from_path.rs::resolution_bases"
+        ]
+      },
+      {
+        "calls": [
+          [25, 1, "equal"],
+          [37, 1, "equal"]
+        ],
+        "rust": [
+          "src/from_path.rs::override_roots"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/gather-dep-set.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "src/gather_dep_set.rs::dependency_closures"
+    "targets": [
+      {
+        "calls": [
+          [101, 1, "matchSnapshot"],
+          [102, 1, "equal"],
+          [103, 1, "equal"],
+          [104, 1, "equal"],
+          [107, 1, "matchSnapshot"],
+          [108, 1, "equal"],
+          [109, 1, "equal"],
+          [112, 1, "matchSnapshot"],
+          [113, 1, "equal"],
+          [116, 1, "matchSnapshot"],
+          [117, 1, "equal"],
+          [118, 1, "equal"],
+          [119, 1, "equal"],
+          [120, 1, "equal"]
+        ],
+        "rust": [
+          "src/gather_dep_set.rs::dependency_closures"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/relpath.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "src/relpath.rs::nested_path",
-      "src/relpath.rs::native_windows_separators"
+    "targets": [
+      {
+        "calls": [
+          [9, 1, "equal"]
+        ],
+        "rust": [
+          "src/relpath.rs::nested_path"
+        ]
+      },
+      {
+        "calls": [
+          [10, 1, "equal"]
+        ],
+        "rust": [
+          "src/relpath.rs::native_windows_separators"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/optional-set.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/dep_flags.rs::optional_branch",
-      "tests/dep_flags.rs::inert_external_dependents"
+    "targets": [
+      {
+        "calls": [
+          [73, 1, "equal"],
+          [74, 1, "equal"],
+          [75, 1, "equal"],
+          [78, 1, "equal"],
+          [79, 1, "equal"],
+          [80, 1, "equal"],
+          [81, 1, "equal"],
+          [84, 1, "equal"],
+          [85, 1, "equal"],
+          [86, 1, "equal"],
+          [87, 1, "equal"],
+          [90, 1, "equal"],
+          [91, 1, "equal"]
+        ],
+        "rust": [
+          "tests/dep_flags.rs::optional_branch"
+        ]
+      },
+      {
+        "calls": [
+          [121, 1, "equal"],
+          [122, 1, "equal"],
+          [130, 1, "equal"],
+          [131, 1, "equal"],
+          [132, 1, "equal"]
+        ],
+        "rust": [
+          "tests/dep_flags.rs::inert_external_dependents"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/retire-path.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "src/retire_path.rs::retired_sibling"
+    "targets": [
+      {
+        "calls": [
+          [4, 1, "equal"]
+        ],
+        "rust": [
+          "src/retire_path.rs::retired_sibling"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/version-from-tgz.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "src/shrinkwrap/legacy.rs::local_tarball_basenames",
-      "src/shrinkwrap/legacy.rs::scoped_tarball_with_matching_slot",
-      "tests/legacy_sources.rs::migrate_registry_and_remote_versions",
-      "tests/legacy_sources.rs::do_not_guess_version_from_unknown_tarball"
+    "targets": [
+      {
+        "calls": [
+          [4, 1, "strictSame"],
+          [5, 1, "strictSame"],
+          [17, 1, "strictSame"],
+          [18, 1, "strictSame"]
+        ],
+        "rust": [
+          "src/shrinkwrap/legacy.rs::local_tarball_basenames"
+        ]
+      },
+      {
+        "calls": [
+          [9, 1, "strictSame"],
+          [11, 1, "strictSame"]
+        ],
+        "rust": [
+          "src/shrinkwrap/legacy.rs::scoped_tarball_with_matching_slot"
+        ]
+      },
+      {
+        "calls": [
+          [6, 1, "strictSame"],
+          [7, 1, "strictSame"],
+          [8, 1, "strictSame"],
+          [10, 1, "strictSame"],
+          [12, 1, "strictSame"],
+          [13, 1, "strictSame"]
+        ],
+        "rust": [
+          "tests/legacy_sources.rs::migrate_registry_and_remote_versions"
+        ]
+      },
+      {
+        "calls": [
+          [14, 1, "strictSame"],
+          [15, 1, "strictSame"],
+          [16, 1, "strictSame"]
+        ],
+        "rust": [
+          "tests/legacy_sources.rs::do_not_guess_version_from_unknown_tarball"
+        ]
+      }
     ]
   },
   {
     "crate": "bin-links",
     "file": "test/get-node-modules.js",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
     "kind": "assertions",
-    "rust": [
-      "tests/upstream.rs::scoped_and_unscoped_paths"
+    "targets": [
+      {
+        "calls": [
+          [6, 1, "equal"],
+          [8, 1, "equal"],
+          [12, 1, "equal"],
+          [14, 1, "equal"]
+        ],
+        "rust": [
+          "tests/upstream.rs::scoped_and_unscoped_paths"
+        ]
+      }
     ]
   },
   {
     "crate": "bin-links",
     "file": "test/get-prefix.js",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
     "kind": "assertions",
-    "rust": [
-      "tests/upstream.rs::scoped_and_unscoped_paths"
+    "targets": [
+      {
+        "calls": [
+          [5, 1, "equal"],
+          [6, 1, "equal"]
+        ],
+        "rust": [
+          "tests/upstream.rs::scoped_and_unscoped_paths"
+        ]
+      }
     ]
   },
   {
     "crate": "config",
     "file": "test/type-description.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/type_description.rs::descriptions"
+    "targets": [
+      {
+        "calls": [
+          [10, 5, "strictSame"],
+          [16, 1, "matchSnapshot"],
+          [19, 1, "strictSame"]
+        ],
+        "rust": [
+          "tests/type_description.rs::descriptions"
+        ]
+      }
     ]
   },
   {
     "crate": "config",
     "file": "test/type-defs.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/type_defs.rs::semver_and_path"
+    "targets": [
+      {
+        "calls": [
+          [14, 1, "equal"],
+          [15, 1, "equal"],
+          [16, 1, "equal"],
+          [17, 1, "equal"],
+          [18, 1, "equal"],
+          [19, 1, "equal"],
+          [20, 1, "equal"],
+          [21, 1, "equal"],
+          [22, 1, "equal"]
+        ],
+        "rust": [
+          "tests/type_defs.rs::semver_and_path"
+        ]
+      }
     ]
   },
   {
     "crate": "config",
     "file": "test/env-replace.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/env_replace.rs::escape_and_replace"
+    "targets": [
+      {
+        "calls": [
+          [9, 1, "equal"],
+          [10, 1, "equal"],
+          [11, 1, "equal"],
+          [12, 1, "equal"],
+          [13, 1, "equal"],
+          [14, 1, "equal"],
+          [15, 1, "equal"],
+          [16, 1, "equal"],
+          [17, 1, "equal"],
+          [18, 1, "equal"],
+          [19, 1, "equal"],
+          [20, 1, "equal"],
+          [21, 1, "equal"],
+          [22, 1, "equal"],
+          [23, 1, "equal"]
+        ],
+        "rust": [
+          "tests/env_replace.rs::escape_and_replace"
+        ]
+      }
     ]
   },
   {
     "crate": "node-semver",
     "file": "test/classes/index.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "kind": "assertions",
-    "rust": [
-      "tests/exports.rs::class_exports"
+    "targets": [
+      {
+        "calls": [
+          [4, 1, "same"]
+        ],
+        "rust": [
+          "tests/exports.rs::class_exports"
+        ]
+      }
     ]
   },
   {
     "crate": "node-semver",
     "file": "test/preload.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "kind": "assertions",
-    "rust": [
-      "tests/exports.rs::preload_alias"
+    "targets": [
+      {
+        "calls": [
+          [6, 1, "equal"]
+        ],
+        "rust": [
+          "tests/exports.rs::preload_alias"
+        ]
+      }
     ]
   },
   {
     "crate": "node-semver",
     "file": "test/ranges/simplify.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "kind": "assertions",
-    "rust": [
-      "tests/upstream.rs::simplified_ranges"
+    "targets": [
+      {
+        "calls": [
+          [38, 1, "equal"],
+          [39, 1, "equal"],
+          [40, 1, "equal"],
+          [41, 1, "equal"],
+          [42, 1, "equal"],
+          [43, 1, "equal"],
+          [44, 1, "equal"]
+        ],
+        "rust": [
+          "tests/upstream.rs::simplified_ranges"
+        ]
+      }
     ]
   },
   {
     "crate": "npm-package-arg",
     "file": "test/invalid-url.js",
+    "revision": "e63b9418223a4aa7e5716e993369f2c15db74fee",
     "kind": "assertions",
-    "rust": [
-      "tests/upstream.rs::invalid_url"
+    "targets": [
+      {
+        "calls": [
+          [3, 1, "throws"]
+        ],
+        "rust": [
+          "tests/upstream.rs::invalid_url"
+        ]
+      }
     ]
   },
   {
     "crate": "npm-packlist",
     "file": "test/sorting.js",
+    "revision": "d1eed617b1ff1eedf5909efec7867aee385d0350",
     "kind": "assertions",
-    "rust": [
-      "src/lib.rs::sorting"
+    "targets": [
+      {
+        "calls": [
+          [7, 1, "same"]
+        ],
+        "rust": [
+          "src/lib.rs::sorting"
+        ]
+      }
     ]
   },
   {
     "crate": "npm-packlist",
     "file": "test/utils/bin.js",
+    "revision": "d1eed617b1ff1eedf5909efec7867aee385d0350",
     "kind": "helper",
-    "rust": []
+    "targets": []
   },
   {
     "crate": "npm-registry-fetch",
     "file": "test/util/tnock.js",
+    "revision": "5a6de21182ce45b6add3c02ae1a3c4903ca87c7c",
     "kind": "helper",
-    "rust": []
+    "targets": []
   },
   {
     "crate": "pacote",
     "file": "test/helpers/clean-snapshot.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "helper",
-    "rust": []
+    "targets": []
   },
   {
     "crate": "pacote",
     "file": "test/helpers/script-mode.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "helper",
-    "rust": []
+    "targets": []
   },
   {
     "crate": "pacote",
     "file": "test/util/is-package-bin.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "assertions",
-    "rust": [
-      "tests/dir.rs::is_package_bin"
+    "targets": [
+      {
+        "calls": [
+          [4, 1, "ok"],
+          [5, 1, "ok"],
+          [6, 1, "notOk"],
+          [7, 1, "notOk"],
+          [8, 1, "notOk"]
+        ],
+        "rust": [
+          "tests/dir.rs::is_package_bin"
+        ]
+      }
     ]
   },
   {
     "crate": "pacote",
     "file": "test/util/cache-dir.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "assertions",
-    "rust": [
-      "tests/cache_dir.rs::cache_directories"
+    "targets": [
+      {
+        "calls": [
+          [23, 1, "ok"],
+          [25, 1, "equal"],
+          [26, 1, "equal"],
+          [27, 1, "equal"],
+          [28, 1, "equal"],
+          [31, 1, "equal"],
+          [32, 1, "equal"],
+          [33, 1, "equal"],
+          [34, 1, "equal"],
+          [37, 1, "equal"],
+          [38, 1, "equal"],
+          [41, 1, "equal"],
+          [42, 1, "equal"]
+        ],
+        "rust": [
+          "tests/cache_dir.rs::cache_directories"
+        ]
+      }
     ]
   },
   {
     "crate": "pacote",
     "file": "test/util/tar-create-options.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "assertions",
-    "rust": [
-      "tests/dir.rs::tar_create_options",
-      "tests/dir.rs::make_bins_executable"
+    "targets": [
+      {
+        "calls": [
+          [5, 1, "match"],
+          [19, 1, "ok"]
+        ],
+        "rust": [
+          "tests/dir.rs::tar_create_options"
+        ]
+      },
+      {
+        "calls": [
+          [28, 1, "equal"],
+          [29, 1, "equal"]
+        ],
+        "rust": [
+          "tests/dir.rs::make_bins_executable"
+        ]
+      }
     ]
   },
   {
     "crate": "config",
     "file": "test/parse-field.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/parse_field.rs::typed_fields"
+    "targets": [
+      {
+        "calls": [
+          [8, 1, "strictSame"],
+          [17, 1, "equal"],
+          [18, 1, "equal"],
+          [19, 1, "equal"],
+          [20, 1, "equal"],
+          [21, 1, "equal"],
+          [22, 1, "equal"],
+          [23, 1, "equal"],
+          [24, 1, "strictSame"],
+          [25, 1, "strictSame"],
+          [26, 1, "strictSame"],
+          [28, 1, "equal"],
+          [30, 1, "equal"],
+          [32, 1, "equal"],
+          [35, 1, "equal"],
+          [37, 1, "equal"],
+          [39, 1, "equal"],
+          [40, 1, "equal"],
+          [42, 1, "same"]
+        ],
+        "rust": [
+          "tests/parse_field.rs::typed_fields"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/spec-from-lock.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "src/spec_from_lock.rs::legacy_sources"
+    "targets": [
+      {
+        "calls": [
+          [30, 1, "matchSnapshot"],
+          [35, 1, "matchSnapshot"],
+          [40, 1, "matchSnapshot"],
+          [44, 1, "matchSnapshot"],
+          [49, 1, "matchSnapshot"],
+          [56, 1, "matchSnapshot"],
+          [61, 1, "matchSnapshot"],
+          [66, 1, "matchSnapshot"],
+          [72, 1, "matchSnapshot"],
+          [76, 1, "matchSnapshot"]
+        ],
+        "rust": [
+          "src/spec_from_lock.rs::legacy_sources"
+        ]
+      }
     ]
   },
   {
     "crate": "arborist",
     "file": "test/index.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "assertions",
-    "rust": [
-      "tests/exports.rs::exports"
+    "targets": [
+      {
+        "calls": [
+          [6, 1, "equal"],
+          [7, 1, "equal"],
+          [8, 1, "equal"],
+          [9, 1, "equal"],
+          [10, 1, "equal"]
+        ],
+        "rust": [
+          "tests/exports.rs::exports"
+        ]
+      }
     ]
   },
   {
     "crate": "git",
     "file": "test/index.js",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
     "kind": "assertions",
-    "rust": [
-      "tests/index.rs::public_api"
+    "targets": [
+      {
+        "calls": [
+          [3, 1, "match"]
+        ],
+        "rust": [
+          "tests/index.rs::public_api"
+        ]
+      }
     ]
   },
   {
     "crate": "git",
     "file": "test/which.js",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
     "kind": "assertions",
-    "rust": [
-      "tests/index.rs::which_git"
+    "targets": [
+      {
+        "calls": [
+          [15, 1, "equal"],
+          [17, 3, "match"],
+          [20, 3, "equal"],
+          [21, 3, "match"],
+          [22, 3, "spawn"]
+        ],
+        "rust": [
+          "tests/index.rs::which_git"
+        ]
+      }
     ]
   },
   {
     "crate": "pacote",
     "file": "test/index.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
     "kind": "assertions",
-    "rust": [
-      "tests/index.rs::public_api"
+    "targets": [
+      {
+        "calls": [
+          [21, 1, "resolveMatchSnapshot"],
+          [22, 1, "resolveMatchSnapshot"],
+          [23, 1, "resolveMatchSnapshot"],
+          [24, 1, "resolveMatchSnapshot"],
+          [25, 1, "resolveMatch"],
+          [27, 1, "resolveMatchSnapshot"],
+          [29, 3, "match"],
+          [37, 3, "match"],
+          [39, 1, "resolveMatchSnapshot"],
+          [41, 1, "equal"],
+          [42, 1, "equal"],
+          [43, 1, "equal"],
+          [44, 1, "equal"],
+          [45, 1, "equal"]
+        ],
+        "rust": [
+          "tests/index.rs::public_api"
+        ]
+      }
     ]
   },
   {
     "crate": "bin-links",
     "file": "test/is-windows.js",
+    "revision": "af44cf63cd89291906be6c7d107a06f5583b1203",
     "kind": "assertions",
-    "rust": [
-      "tests/platform.rs::is_windows"
+    "targets": [
+      {
+        "calls": [
+          [4, 3, "spawn"],
+          [12, 1, "equal"]
+        ],
+        "rust": [
+          "tests/platform.rs::is_windows"
+        ]
+      }
     ]
   },
   {
     "crate": "node-semver",
     "file": "test/index.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "kind": "assertions",
-    "rust": [
-      "tests/index.rs::public_spec_version"
+    "targets": [
+      {
+        "calls": [
+          [7, 1, "match"]
+        ],
+        "rust": [
+          "tests/index.rs::public_spec_version"
+        ]
+      }
     ]
   }
 ]

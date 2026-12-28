@@ -970,6 +970,16 @@ def config_switches(root):
                 proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                       text=True, capture_output=True)
                 assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+    for key, flag in (("strict-ssl", "--strict-ssl"), ("engine-strict", "--no-engine-strict"),
+                      ("save-dev", "-D")):
+        for operand in ("0", "unused-key"):
+            outputs = []
+            for command in (oracle, [binary]):
+                proc = subprocess.run([*command, "config", "get", key, flag + "=" + operand],
+                                      cwd=root, env=env, timeout=15, text=True, capture_output=True)
+                assert proc.returncode == 0 and operand + "=undefined" in proc.stdout, proc
+                outputs.append((proc.stdout, proc.stderr))
+            assert outputs[0] == outputs[1], (flag, operand, outputs)
     for key, flag, value, expected_value in (
         ("browser", "--browser", "firefox", "true"),
         ("browser", "--no-browser", "run", "true"),
@@ -1082,6 +1092,40 @@ def lifecycle_alias_options(root):
     print("Matched npm lifecycle alias environments and argument forwarding", flush=True)
 
 
+def version_boundaries(root):
+    """A CLI version request must not run the project command or its hooks."""
+    root.mkdir()
+    marker = root / "marker"
+    (root / "package.json").write_text(json.dumps({
+        "name": "demo", "scripts": {"mark": "node mark.cjs"},
+    }))
+    (root / "mark.cjs").write_text(
+        "require('fs').writeFileSync('marker', JSON.stringify(process.argv.slice(2)))")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for command in (oracle, [binary]):
+        def run(*args):
+            marker.unlink(missing_ok=True)
+            proc = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True,
+                                  text=True, timeout=15)
+            assert proc.returncode == 0 and not proc.stderr, proc
+            return proc.stdout
+
+        version = run("--version")
+        assert version.strip()
+        for args in (["run", "mark", "--version"], ["--v", "run", "mark"],
+                     ["rum", "-v", "mark"], ["run", "--no-version", "false", "mark"],
+                     ["exec", "--call", "node mark.cjs", "--version=true"],
+                     ["--versions", "--version"], ["run", "--version", "true", "mark"]):
+            assert run(*args) == version and not marker.exists(), (command, args)
+        for args, child in ((["mark", "-v", "--version=false"], []),
+                            (["--version", "false", "mark"], []),
+                            (["mark", "--", "--version"], ["--version"])):
+            assert run("--silent", "run", *args) == ""
+            assert json.loads(marker.read_text()) == child, (command, args)
+    print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
+
+
 def all_alias_depth(root):
     """Compare exact tree output and make depth observable on a nested dependency."""
     packages = (
@@ -1170,6 +1214,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     config_switches(Path(alias_root))
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
+    version_boundaries(Path(alias_root) / "version")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
 if sys.argv[3:] == ["--options-only"]:

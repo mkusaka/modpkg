@@ -23,7 +23,9 @@ impl Tree {
             cursor += 1;
         }
         Some(self.gather_dep_set(set.clone(), |edge| {
-            !edge.to.as_ref().is_some_and(|to| set.contains(to)) && !inert.contains(&edge.from)
+            !edge.to.as_ref().is_some_and(|to| set.contains(to))
+                && !inert.contains(&edge.from)
+                && !self.inventory.nodes[&edge.from].inert()
         }))
     }
 }
