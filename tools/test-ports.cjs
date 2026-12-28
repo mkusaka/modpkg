@@ -5,7 +5,7 @@ const acorn = require('internal/deps/acorn/acorn/dist/acorn')
 const registrations = new Set(['test', 'skip', 'todo', 'only'])
 const harness = new Set([
   'after', 'afterEach', 'before', 'beforeEach', 'comment', 'diagnostic', 'end',
-  'mock', 'mockImport', 'mockRequire', 'plan', 'pragma', 'teardown', 'testdir',
+  'fixture', 'mock', 'mockImport', 'mockRequire', 'plan', 'pragma', 'teardown', 'testdir',
   'timeout', 'cleanSnapshot', 'setTimeout', 'waitOn',
 ])
 

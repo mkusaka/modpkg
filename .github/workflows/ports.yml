@@ -10,6 +10,7 @@ on:
       - 'tools/dynamic-matrices.json'
       - 'tools/porting.py'
       - 'tools/port-differences.json'
+      - 'tools/suite-ports.json'
       - '.github/workflows/ports.yml'
   workflow_dispatch:
 concurrency:

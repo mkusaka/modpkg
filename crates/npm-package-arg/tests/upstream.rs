@@ -242,6 +242,35 @@ fn invalid_file_url() {
 #[test]
 fn reuse_parsed_spec() {
     use std::borrow::Cow;
+    // npm-package-arg/test/basic.js:667-755. The Rust object API takes
+    // the spec fields directly, with an explicit working directory.
+    let root = std::env::current_dir().unwrap();
+    let stored = root.join("here");
+    let overriding = root.join("whatnot");
+    let version = resolve(Some("foo"), "1.2.3", &overriding).unwrap();
+    assert_eq!(version.to_string(), "foo@1.2.3");
+    assert_eq!(version.reparse(None).unwrap().to_string(), "foo@1.2.3");
+    let git = "git+http://foo.com/bar";
+    assert_eq!(npa(git, &root).unwrap().to_string(), git);
+    let local = npa("./foo/bar", &stored).unwrap();
+    for (base, expected) in [(None, &stored), (Some(overriding.as_path()), &overriding)] {
+        let parsed = local.reparse(base).unwrap();
+        let path = Path::new(parsed.fetch_spec.as_deref().unwrap());
+        assert_eq!(path, expected.join("foo/bar"));
+    }
+
+    for (name, raw, expected) in [
+        (Some("bar"), "./foo/bar", "bar@./foo/bar"),
+        (None, "./x/y", "./x/y"),
+        (None, "", ""),
+    ] {
+        let mut result = resolve(name, raw, &root).unwrap();
+        result.save_spec = None;
+        result.fetch_spec = None;
+        assert_eq!(result.to_string(), expected);
+    }
+    let input = npa("foo@1.2.3", &root).unwrap();
+    assert_eq!(input.reparse(None).unwrap().to_string(), "foo@1.2.3");
     let here = Path::new("./here");
     let there = Path::new("./there");
     let spec = npa("./foo", here).unwrap();
@@ -253,6 +282,45 @@ fn reuse_parsed_spec() {
     assert!(matches!(moved, Cow::Owned(_)));
     assert_eq!(moved.as_ref(), &npa("./foo", there).unwrap());
     assert_ne!(spec.fetch_spec, moved.fetch_spec);
+    assert_ne!(moved.fetch_spec.as_deref(), Some("/there/foo"));
+
+    for bad in [
+        "this is not a \0 valid package name or url",
+        "gopher://yea right",
+        "foo@npm:bar@npm:baz",
+        "foo@npm:",
+        "foo@npm:foo/bar",
+    ] {
+        assert!(npa(bad, &root).is_err(), "{bad:?}");
+    }
+    assert!(resolve(Some("invalid/name"), "1.0.0", &root).is_err());
+
+    let base = root.join("test/a/b");
+    let resolve_foo = |spec| resolve(Some("foo"), spec, &base).unwrap();
+    assert_eq!(resolve_foo("^1.2.3").kind, Kind::Range);
+    let file = resolve_foo("file:foo");
+    assert_eq!(file.kind, Kind::Directory);
+    let fetched = Path::new(file.fetch_spec.as_deref().unwrap());
+    assert_eq!(fetched, base.join("foo"));
+    for spec in ["../foo/bar", "file:../foo/bar"] {
+        assert_eq!(resolve_foo(spec).kind, Kind::Directory);
+    }
+    assert_eq!(resolve_foo("file:../foo/bar.tgz").kind, Kind::File);
+    let unnamed = resolve(None, "4.0.0", &base).unwrap();
+    assert_eq!(unnamed.kind, Kind::Version);
+    assert!(unnamed.name.is_none());
+    let abc = resolve_foo("file:abc");
+    assert_eq!(abc.kind, Kind::Directory);
+    assert_eq!(abc.raw, "foo@file:abc");
+    for path in [
+        "./path/to/thing/package@1.2.3/",
+        "path/to/thing/package@1.2.3",
+    ] {
+        let dir = npa(path, &base).unwrap();
+        assert!(dir.name.is_none());
+        assert_eq!(dir.kind, Kind::Directory);
+    }
+
     let named = resolve(Some("foo"), "1.2.3", here).unwrap();
     assert_eq!(named.reparse(None).unwrap().to_string(), "foo@1.2.3");
     assert_eq!(named.reparse(Some(there)).unwrap().to_string(), "foo@1.2.3");

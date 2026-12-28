@@ -1,0 +1,859 @@
+[
+  {
+    "crate": "arborist",
+    "file": "test/arborist/build-ideal-tree.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 3093,
+    "name": "avoid dedupe when a dep is bundled",
+    "targets": [
+      {
+        "calls": [
+          [3177, 5, "equal"],
+          [3178, 5, "equal"],
+          [3179, 5, "notOk"]
+        ],
+        "rust": [
+          "tests/ideal_bundle_dupes.rs::dedupe_b",
+          "tests/ideal_bundle_dupes.rs::update_b",
+          "tests/ideal_bundle_dupes.rs::update_all",
+          "tests/ideal_bundle_dupes.rs::reinstall_a",
+          "tests/ideal_bundle_dupes.rs::reinstall_b"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/load-actual.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 349,
+    "name": "linked strategy surfaces undeclared workspaces",
+    "targets": [
+      {
+        "calls": [
+          [371, 5, "ok"],
+          [372, 5, "ok"],
+          [373, 5, "equal"],
+          [374, 5, "notOk"],
+          [375, 5, "equal"]
+        ],
+        "rust": [
+          "tests/flags_actual.rs::synthesize_undeclared_workspaces_from_disk_and_hidden_lock"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 1827,
+    "name": "workspaces",
+    "targets": [
+      {
+        "calls": [
+          [1865, 3, "equal"],
+          [1866, 3, "match"],
+          [1881, 3, "equal"],
+          [1882, 3, "equal"]
+        ],
+        "rust": [
+          "tests/rebuild_lifecycle_ports.rs::workspace_prepare_creates_bin_before_linking"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 1458,
+    "name": "reify workspaces omit dev dependencies",
+    "targets": [
+      {
+        "calls": [
+          [1465, 7, "equal"],
+          [1466, 7, "equal"],
+          [1467, 7, "equal"]
+        ],
+        "rust": [
+          "cli:tests/workspace_omit.rs::workspaces_only",
+          "cli:tests/workspace_omit.rs::workspaces_plus_root",
+          "cli:tests/workspace_omit.rs::disable_workspaces",
+          "tests/reify_workspace_fixtures.rs::omit_conflicting_workspace_dev_dependencies"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 2125,
+    "name": "removed workspace is pruned from package-lock.json",
+    "targets": [
+      {
+        "calls": [
+          [2148, 5, "notOk"],
+          [2150, 5, "notOk"],
+          [2152, 5, "notOk"]
+        ],
+        "rust": [
+          "cli:tests/reify_edits.rs::removed_hoisted_stale",
+          "cli:tests/reify_edits.rs::removed_linked_stale",
+          "cli:tests/reify_edits.rs::removed_hoisted_updated",
+          "cli:tests/reify_edits.rs::removed_linked_updated"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/node.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 17,
+    "name": "basic instantiation",
+    "targets": [
+      {
+        "calls": [
+          [28, 3, "equal"],
+          [29, 3, "equal"],
+          [30, 3, "equal"],
+          [31, 3, "equal"]
+        ],
+        "rust": [
+          "src/override_set/node_tests.rs::lone_root_with_supplied_overrides"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/node.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 65,
+    "name": "testing with dep tree",
+    "targets": [
+      {
+        "calls": [
+          [95, 5, "equal"],
+          [97, 5, "equal"],
+          [99, 5, "equal"],
+          [100, 5, "equal"],
+          [101, 5, "equal"],
+          [115, 5, "equal"],
+          [116, 5, "equal"],
+          [120, 5, "same"],
+          [134, 5, "equal"],
+          [135, 5, "equal"],
+          [148, 5, "equal"],
+          [161, 5, "equal"],
+          [174, 5, "equal"],
+          [187, 5, "equal"],
+          [189, 5, "equal"],
+          [190, 5, "equal"],
+          [191, 5, "equal"],
+          [192, 5, "equal"],
+          [193, 5, "equal"],
+          [199, 5, "equal"],
+          [200, 5, "equal"],
+          [201, 5, "equal"],
+          [217, 5, "equal"],
+          [220, 5, "equal"],
+          [221, 5, "equal"],
+          [222, 5, "equal"],
+          [238, 5, "equal"],
+          [239, 5, "equal"],
+          [240, 5, "equal"],
+          [241, 5, "equal"],
+          [242, 5, "equal"],
+          [246, 5, "equal"],
+          [249, 5, "equal"],
+          [250, 5, "not"]
+        ],
+        "rust": [
+          "tests/node_provider.rs::with_meta",
+          "tests/node_provider.rs::without_meta"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/place-dep.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 14,
+    "name": "placement tests",
+    "targets": [
+      {
+        "calls": [
+          [230, 7, "equal"],
+          [231, 7, "equal"],
+          [233, 7, "equal"],
+          [234, 7, "equal"],
+          [252, 7, "equal"],
+          [253, 7, "equal"],
+          [255, 7, "equal"],
+          [256, 7, "equal"]
+        ],
+        "rust": [
+          "tests/graph_validation.rs::shared_placement_preserves_incoming_edges"
+        ]
+      },
+      {
+        "calls": [
+          [274, 7, "equal"],
+          [275, 7, "equal"],
+          [277, 7, "equal"],
+          [294, 7, "equal"]
+        ],
+        "rust": [
+          "tests/place_requests.rs::strategies_limit_ancestor_search"
+        ]
+      },
+      {
+        "calls": [
+          [327, 7, "equal"],
+          [328, 7, "equal"]
+        ],
+        "rust": [
+          "tests/place_requests.rs::shallow_hoists_within_first_level"
+        ]
+      },
+      {
+        "calls": [
+          [347, 7, "equal"],
+          [348, 7, "equal"],
+          [350, 7, "equal"],
+          [351, 7, "equal"]
+        ],
+        "rust": [
+          "tests/place_requests.rs::prefer_dedupe_downgrades_shared_provider"
+        ]
+      },
+      {
+        "calls": [
+          [582, 24, "ok"]
+        ],
+        "rust": [
+          "tests/place_requests.rs::skip_peer_consumer_during_walkup"
+        ]
+      },
+      {
+        "calls": [
+          [629, 7, "equal"],
+          [630, 7, "equal"],
+          [631, 7, "equal"],
+          [632, 7, "equal"]
+        ],
+        "rust": [
+          "tests/place_requests.rs::do_not_shadow_sibling_provider"
+        ]
+      },
+      {
+        "calls": [
+          [1898, 7, "equal"],
+          [1899, 7, "equal"],
+          [1924, 7, "equal"],
+          [1925, 7, "equal"]
+        ],
+        "rust": [
+          "tests/place_requests.rs::nested_peer_placement_from_both_steps"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/query-selector-all.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 16,
+    "name": "query-selector-all",
+    "targets": [
+      {
+        "calls": [
+          [332, 3, "same"]
+        ],
+        "rust": [
+          "tests/query_selector_all.rs::local_selectors"
+        ]
+      },
+      {
+        "calls": [
+          [335, 3, "rejects"],
+          [342, 3, "rejects"],
+          [349, 3, "rejects"],
+          [356, 3, "rejects"],
+          [362, 3, "rejects"],
+          [368, 3, "rejects"]
+        ],
+        "rust": [
+          "tests/query_selector_all.rs::query_errors"
+        ]
+      },
+      {
+        "calls": [
+          [377, 3, "same"],
+          [380, 3, "same"]
+        ],
+        "rust": [
+          "tests/query_selector_all.rs::scope_selects_the_requested_node_and_its_direct_dependencies"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/shrinkwrap.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 175,
+    "name": "look up from locks and such",
+    "targets": [
+      {
+        "calls": [
+          [177, 3, "strictSame"],
+          [199, 3, "equal"],
+          [200, 3, "matchSnapshot"],
+          [201, 3, "matchSnapshot"],
+          [203, 3, "matchSnapshot"],
+          [205, 3, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/shrinkwrap.rs::legacy_lookup_from_disk_keeps_scoped_metadata"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/shrinkwrap.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 1806,
+    "name": "setting lockfileVersion from the file contents",
+    "targets": [
+      {
+        "calls": [
+          [1857, 3, "equal"]
+        ],
+        "rust": [
+          "tests/shrinkwrap.rs::lock_version_defaults_and_explicit_conversions"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/ci.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 457,
+    "name": "ci with lockfile-only orphans",
+    "targets": [
+      {
+        "calls": [
+          [480, 5, "equal"],
+          [485, 5, "strictSame"],
+          [487, 7, "notOk"],
+          [491, 7, "match"]
+        ],
+        "rust": [
+          "tests/ci.rs::ci_orphan_workspace_unreviewed",
+          "tests/ci.rs::ci_orphan_workspace_unreviewed_strict",
+          "tests/ci.rs::ci_orphan_workspace_denied",
+          "tests/ci.rs::ci_orphan_workspace_denied_strict",
+          "tests/ci.rs::ci_orphan_file_link_unreviewed",
+          "tests/ci.rs::ci_orphan_file_link_unreviewed_strict",
+          "tests/ci.rs::ci_orphan_file_link_denied",
+          "tests/ci.rs::ci_orphan_file_link_denied_strict",
+          "tests/ci.rs::strict_ci_json_excludes_lock_only_orphan"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/install.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 891,
+    "name": "install with lockfile-only orphans",
+    "targets": [
+      {
+        "calls": [
+          [912, 5, "strictSame"],
+          [914, 7, "notOk"],
+          [918, 7, "match"]
+        ],
+        "rust": [
+          "tests/ci.rs::install_orphan_workspace_unreviewed",
+          "tests/ci.rs::install_orphan_workspace_unreviewed_strict",
+          "tests/ci.rs::install_orphan_workspace_denied",
+          "tests/ci.rs::install_orphan_workspace_denied_strict",
+          "tests/ci.rs::install_orphan_file_link_unreviewed",
+          "tests/ci.rs::install_orphan_file_link_unreviewed_strict",
+          "tests/ci.rs::install_orphan_file_link_denied",
+          "tests/ci.rs::install_orphan_file_link_denied_strict",
+          "tests/ci.rs::install_json_excludes_orphan"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/ls.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 1619,
+    "name": "loading a tree containing workspaces",
+    "targets": [
+      {
+        "calls": [
+          [1708, 7, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/ls.rs::ls_1711_should_list_workspaces_properly_with_default_configs",
+          "tests/ls.rs::ls_1716_should_not_list_workspaces_with_no_workspaces",
+          "tests/ls.rs::ls_1723_should_list_all_workspaces_properly",
+          "tests/ls.rs::ls_1726_should_list_only_prod_deps_of_workspaces",
+          "tests/ls.rs::ls_1731_should_filter_single_workspace",
+          "tests/ls.rs::ls_1734_should_filter_using_workspace_config",
+          "tests/ls.rs::ls_1739_should_include_root_and_specified_workspace",
+          "tests/ls.rs::ls_1745_should_filter_by_parent_folder_workspace_config",
+          "tests/ls.rs::ls_1750_should_print_all_tree_and_filter_by_dep_within_only_the_ws_subtree"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/ls.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 1756,
+    "name": "filter pkg arg using depth option",
+    "targets": [
+      {
+        "calls": [
+          [1809, 7, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/ls.rs::ls_1812_should_list_a_in_top_level_only",
+          "tests/ls.rs::ls_1814_should_print_empty_results_msg",
+          "tests/ls.rs::ls_1817_should_print_expected_result"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/ls.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 2666,
+    "name": "ignore missing optional deps",
+    "targets": [
+      {
+        "calls": [
+          [2733, 11, "rejects"]
+        ],
+        "rust": [
+          "tests/ls.rs::ls_2738_json",
+          "tests/ls.rs::ls_2743_parseable",
+          "tests/ls.rs::ls_2748_human_output"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/outdated.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 572,
+    "name": "workspaces",
+    "targets": [
+      {
+        "calls": [
+          [581, 5, "matchSnapshot"],
+          [582, 5, "equal"]
+        ],
+        "rust": [
+          "tests/outdated_upstream.rs::outdated_585_should_display_ws_outdated_deps_human_output",
+          "tests/outdated_upstream.rs::outdated_591_should_display_only_root_outdated_when_ws_disabled",
+          "tests/outdated_upstream.rs::outdated_594_should_display_ws_outdated_deps_json_output",
+          "tests/outdated_upstream.rs::outdated_597_should_display_ws_outdated_deps_parseable_output",
+          "tests/outdated_upstream.rs::outdated_600_should_display_all_dependencies",
+          "tests/outdated_upstream.rs::outdated_603_should_highlight_ws_in_depended_by_section",
+          "tests/outdated_upstream.rs::outdated_606_should_display_results_filtered_by_ws",
+          "tests/outdated_upstream.rs::outdated_609_should_display_json_results_filtered_by_ws",
+          "tests/outdated_upstream.rs::outdated_612_should_display_parseable_results_filtered_by_ws",
+          "tests/outdated_upstream.rs::outdated_615_should_display_nested_deps_when_filtering_by_ws_and_using_all",
+          "tests/outdated_upstream.rs::outdated_618_should_display_no_results_if_ws_has_no_deps_to_display",
+          "tests/outdated_upstream.rs::outdated_621_should_display_missing_deps_when_filtering_by_ws"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/profile.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 1116,
+    "name": "completion",
+    "targets": [
+      {
+        "calls": [
+          [1119, 5, "resolveMatch"]
+        ],
+        "rust": [
+          "tests/profile_upstream.rs::profile_completion"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/sbom.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 483,
+    "name": "loading a tree containing workspaces",
+    "targets": [
+      {
+        "calls": [
+          [572, 7, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/sbom_command.rs::multiple_workspaces",
+          "tests/sbom_command.rs::workspaces_default",
+          "tests/sbom_command.rs::workspaces_disabled",
+          "tests/sbom_command.rs::workspace_filter"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/unpublish.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 549,
+    "name": "completion",
+    "targets": [
+      {
+        "calls": [
+          [562, 7, "strictSame"]
+        ],
+        "rust": [
+          "src/commands/unpublish.rs::version_candidates",
+          "src/commands/unpublish.rs::name_candidates",
+          "src/commands/unpublish.rs::logged_out",
+          "src/commands/unpublish.rs::extra_arguments"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/docs.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 91,
+    "name": "usage",
+    "targets": [
+      {
+        "calls": [
+          [117, 3, "strictSame"],
+          [122, 3, "strictSame"]
+        ],
+        "rust": [
+          "tests/docs_commands.rs::command_and_documentation_names_agree",
+          "src/utils/cmd_list.rs::documented_command_list"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/load-all-commands.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 13,
+    "name": "load each command",
+    "targets": [
+      {
+        "calls": [
+          [83, 3, "ok"]
+        ],
+        "rust": [
+          "tests/completion.rs::complete_without_executing_scripts"
+        ]
+      },
+      {
+        "calls": [
+          [84, 3, "ok"]
+        ],
+        "rust": [
+          "tests/workspaces.rs::implicit_workspace_selection_and_overrides"
+        ]
+      },
+      {
+        "calls": [
+          [85, 3, "ok"],
+          [86, 3, "ok"]
+        ],
+        "rust": [
+          "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/error-message.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 176,
+    "name": "eacces/eperm",
+    "targets": [
+      {
+        "calls": [
+          [193, 5, "matchSnapshot"],
+          [194, 5, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/error_report.rs::permission_matrix"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/explain-dep.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 287,
+    "name": "basic",
+    "targets": [
+      {
+        "calls": [
+          [330, 3, "matchSnapshot"],
+          [331, 3, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/explain_dep.rs::circular_dependencies_from_both_sides"
+        ]
+      },
+      {
+        "calls": [
+          [334, 3, "matchSnapshot"]
+        ],
+        "rust": [
+          "src/utils/error_report/explain_eresolve.rs::standalone_edge_with_empty_history"
+        ]
+      },
+      {
+        "calls": [
+          [349, 3, "matchSnapshot"],
+          [351, 3, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/explain_dep.rs::ellipses_keep_the_last_dependent"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/reify-output.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 318,
+    "name": "packages changed message",
+    "targets": [
+      {
+        "calls": [
+          [356, 5, "matchSnapshot"]
+        ],
+        "rust": [
+          "tests/reify_output.rs::packages_changed_snapshots"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "config",
+    "file": "test/definitions/definitions.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 414,
+    "name": "progress",
+    "targets": [
+      {
+        "calls": [
+          [425, 3, "strictSame"],
+          [429, 3, "strictSame"],
+          [433, 3, "strictSame"],
+          [437, 3, "strictSame"]
+        ],
+        "rust": [
+          "src/flatten.rs::explicit_progress"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "config",
+    "file": "test/definitions/definitions.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 765,
+    "name": "cafile -> flat.ca",
+    "targets": [
+      {
+        "calls": [
+          [783, 3, "strictSame"],
+          [786, 3, "strictSame"],
+          [789, 3, "strictSame"]
+        ],
+        "rust": [
+          "tests/cafile.rs::cafile_flattening"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "git",
+    "file": "test/find.js",
+    "revision": "5c8dc2a51721a659f6641142ce86d4c83bce60a0",
+    "line": 49,
+    "name": "mock is",
+    "targets": [
+      {
+        "calls": [
+          [62, 5, "strictSame"],
+          [63, 5, "strictSame"],
+          [64, 5, "equal"]
+        ],
+        "rust": [
+          "src/local.rs::each_directory_is_checked_once"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/integration/comparator-normalization.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "line": 38,
+    "name": "equality after releases and prereleases",
+    "targets": [
+      {
+        "calls": [
+          [68, 3, "equal"]
+        ],
+        "rust": [
+          "tests/integration.rs::comparator_normalization"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "node-semver",
+    "file": "test/map.js",
+    "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
+    "line": 33,
+    "name": "tests match system",
+    "targets": [
+      {
+        "calls": [
+          [38, 3, "strictSame"]
+        ],
+        "rust": [
+          "tests/map.rs::tests_cover_published_files"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "npm-package-arg",
+    "file": "test/basic.js",
+    "revision": "e63b9418223a4aa7e5716e993369f2c15db74fee",
+    "line": 16,
+    "name": "basic",
+    "targets": [
+      {
+        "calls": [
+          [667, 3, "equal"],
+          [670, 3, "equal"],
+          [672, 3, "equal"],
+          [676, 3, "equal"],
+          [679, 3, "equal"],
+          [681, 3, "equal"],
+          [683, 3, "equal"],
+          [686, 3, "equal"],
+          [692, 3, "equal"],
+          [695, 3, "equal"],
+          [696, 3, "equal"],
+          [697, 3, "not"],
+          [698, 3, "not"],
+          [700, 3, "throws"],
+          [704, 3, "throws"],
+          [708, 3, "throws"],
+          [712, 3, "throws"],
+          [716, 3, "throws"],
+          [720, 3, "throws"],
+          [724, 3, "has"],
+          [727, 3, "has"],
+          [731, 3, "has"],
+          [734, 3, "has"],
+          [737, 3, "has"],
+          [740, 3, "has"],
+          [744, 3, "has"],
+          [748, 3, "has"],
+          [752, 3, "has"]
+        ],
+        "rust": [
+          "tests/upstream.rs::reuse_parsed_spec"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/fetcher.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "line": 175,
+    "name": "extract",
+    "targets": [
+      {
+        "calls": [
+          [298, 14, "rejects"]
+        ],
+        "rust": [
+          "tests/fetcher.rs::non_retriable_cache_error"
+        ]
+      },
+      {
+        "calls": [
+          [309, 14, "rejects"]
+        ],
+        "rust": [
+          "tests/fetcher.rs::non_retriable_missing_archive"
+        ]
+      },
+      {
+        "calls": [
+          [328, 21, "fail"]
+        ],
+        "rust": [
+          "tests/fetcher.rs::incorrect_extraction_integrity_never_publishes"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/git.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "line": 527,
+    "name": "domain",
+    "targets": [
+      {
+        "calls": [
+          [532, 11, "match"],
+          [546, 11, "match"],
+          [567, 11, "throws"]
+        ],
+        "rust": [
+          "tests/git.rs::hosted_archive_metadata_and_extraction"
+        ]
+      }
+    ]
+  }
+]

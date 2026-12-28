@@ -106,6 +106,7 @@ fn omit_conflicting_workspace_dev_dependencies() {
             &base.join("node_modules/ajv"),
             &json!({"name":"ajv","version":version}),
         );
+        assert!(base.join("node_modules/ajv/package.json").is_file());
     }
     let arb = Arborist::new(path);
     let tree=arb.build_ideal_tree_at(root,None,&[],|edge|Ok(json!({"name":"ajv","version":edge.spec,"resolved":"https://registry.example/ajv.tgz","integrity":"sha512-fixture"}))).unwrap();

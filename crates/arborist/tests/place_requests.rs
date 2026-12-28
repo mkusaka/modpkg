@@ -52,6 +52,8 @@ fn strategies_limit_ancestor_search() {
             strategy,
         );
         assert_eq!(loc, "node_modules/foo/node_modules/bar");
+        let foo = tree.inventory.get("node_modules/foo").unwrap();
+        assert_eq!(foo.edges_out["bar"].to.as_ref(), Some(&loc));
         assert_eq!(
             tree.inventory.get(&loc).unwrap().version.as_deref(),
             Some("1.0.0")
@@ -76,6 +78,8 @@ fn shallow_hoists_within_first_level() {
         CanPlaceDep::default(),
         InstallStrategy::Shallow,
     );
+    let foo = tree.inventory.get("node_modules/foo").unwrap();
+    assert_eq!(foo.edges_out["bar"].to.as_deref(), Some(from));
     assert_eq!(loc, "node_modules/foo/node_modules/baz");
     assert_eq!(
         tree.inventory.get(from).unwrap().edges_out["baz"]
@@ -201,6 +205,17 @@ fn do_not_shadow_sibling_provider() {
     let node = Node::new("node_modules/c", json!({"version":"2.0.0"})).unwrap();
     let loc = tree.place_dep(&edge, &node).unwrap();
     assert_eq!(loc, "node_modules/x/node_modules/a/node_modules/c");
+    let x = tree.inventory.get("node_modules/x").unwrap();
+    let resolve = |parent: &Node, name: &str| {
+        let target = parent.edges_out[name].to.as_deref().unwrap();
+        tree.inventory.get(target).unwrap()
+    };
+    let xa = resolve(x, "a");
+    let xab = resolve(xa, "b");
+    let xabc = resolve(xab, "c");
+    assert!(std::ptr::eq(tree.parent_of(&xabc.location).unwrap(), xa));
+    assert!(std::ptr::eq(tree.parent_of(&xab.location).unwrap(), xa));
+    assert!(std::ptr::eq(tree.parent_of(&xa.location).unwrap(), x));
     assert_eq!(
         tree.inventory
             .get("node_modules/c")
@@ -248,5 +263,44 @@ fn place_peer_chains_and_cycles() {
                 assert_eq!(edge.to.as_ref(), Some(&format!("node_modules/{next}")));
             }
         }
+    }
+}
+
+// npm/cli test/place-dep.js:1876 and :1902 use the same peer graph.
+// Start the second case with x already nested and y still resolving to 1.
+#[test]
+fn nested_peer_placement_from_both_steps() {
+    const K: &str = "node_modules/k";
+    const X: &str = "node_modules/k/node_modules/x";
+    const Y: &str = "node_modules/k/node_modules/y";
+    for second in [false, true] {
+        let mut packages = json!({
+            "":{"dependencies":{"a":"1","k":"2"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1"}},
+            "node_modules/b":{"version":"1.0.0","peerDependencies":{"y":"1"}},
+            "node_modules/y":{"version":"1.0.0"},
+            (K):{"version":"2.0.0","dependencies":{"x":"2"}}
+        });
+        let x = json!({"version":"2.0.0","peerDependencies":{"y":"2"}});
+        if second {
+            packages[X] = x.clone();
+        }
+        let mut tree = graph(packages);
+        if !second {
+            let request = tree.inventory.get(K).unwrap().edges_out["x"].clone();
+            let candidate = Node::new("node_modules/x", x).unwrap();
+            assert_eq!(tree.place_dep(&request, &candidate).unwrap(), X);
+        }
+        let request = tree.inventory.get(X).unwrap().edges_out["y"].clone();
+        let candidate = Node::new("node_modules/y", json!({"version":"2.0.0"})).unwrap();
+        assert_eq!(tree.place_dep(&request, &candidate).unwrap(), Y);
+        let k = tree.inventory.get(K).unwrap();
+        let x = tree.inventory.get(X).unwrap();
+        assert_eq!(k.edges_out["x"].to.as_deref(), Some(X));
+        assert_eq!(x.edges_out["y"].to.as_deref(), Some(Y));
+        assert!(tree.edge_valid(&x.edges_out["y"]));
+        let b = tree.inventory.get("node_modules/b").unwrap();
+        assert_eq!(b.edges_out["y"].to.as_deref(), Some("node_modules/y"));
+        assert!(tree.edge_valid(&b.edges_out["y"]));
     }
 }

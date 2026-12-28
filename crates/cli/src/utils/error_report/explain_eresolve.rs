@@ -244,3 +244,31 @@ pub fn report(error: &Value, color: bool, file_color: bool) -> (String, String) 
         format!("# npm resolution error report\n\n{full}\n\n{fix}"),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // npm/cli test/lib/utils/explain-dep.js:334.
+    #[test]
+    fn standalone_edge_with_empty_history() {
+        let edge = serde_json::json!({
+            "type": "prod", "name": "some-dep", "spec": "1.x",
+            "from": {
+                "name": "parent-pkg", "version": "2.0.0",
+                "location": "node_modules/parent-pkg", "dependents": [],
+            }
+        });
+        let mut renderer = Renderer {
+            color: false,
+            active: HashSet::new(),
+            full: false,
+        };
+        assert_eq!(
+            renderer.edge(&edge, 2),
+            r#"some-dep@"1.x" from parent-pkg@2.0.0
+node_modules/parent-pkg"#
+        );
+        assert!(renderer.active.is_empty());
+    }
+}

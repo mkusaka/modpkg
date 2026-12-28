@@ -31,7 +31,11 @@ fn assert_layout(tree: &Tree, root_b: &str, child: Option<&str>) {
     let version = |path: &str| tree.inventory.get(path).and_then(|n| n.version.as_deref());
     assert_eq!(version(&format!("node_modules/{A}")), Some("2.0.0"));
     assert_eq!(version(&format!("node_modules/{B}")), Some(root_b));
-    assert_eq!(version(&nested()), child);
+    if let Some(expected) = child {
+        assert_eq!(version(&nested()), Some(expected));
+    } else {
+        assert!(tree.inventory.get(&nested()).is_none());
+    }
 }
 fn initial() -> Tree {
     Arborist::build_ideal_tree(root("1"), |e| fetch(e, true)).unwrap()

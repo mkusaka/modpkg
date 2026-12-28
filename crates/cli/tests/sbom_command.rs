@@ -125,8 +125,9 @@ fn missing_options() {
         assert!(err.contains("EUSAGE") && err.contains(msg), "{err}");
     }
 }
-#[test]
-fn multiple_workspaces() {
+
+// npm/cli test/lib/commands/sbom.js:483 uses real workspace links.
+fn verify_workspaces(args: &[&str], key: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     fs::write(root.join("package.json"),json!({"name":"workspaces-tree","version":"1.0.0","workspaces":["./a","./b","./d","./group/*"],"dependencies":{"pacote":"1.0.0"}}).to_string()).unwrap();
@@ -161,8 +162,30 @@ fn multiple_workspaces() {
         std::os::windows::fs::symlink_dir(format!("../{path}").replace('/', "\\"), link).unwrap();
     }
     fs::write(root.join("a/package.json"),json!({"name":"a","version":"1.0.0","dependencies":{"c":"^1.0.0","d":"^1.0.0"},"devDependencies":{"baz":"^1.0.0"}}).to_string()).unwrap();
-    verify(
-        root,
+    verify(root, args, key);
+}
+
+#[test]
+fn workspaces_default() {
+    verify_workspaces(&["--sbom-format", "spdx"], "workspace_default");
+}
+
+#[test]
+fn workspaces_disabled() {
+    verify_workspaces(
+        &["--sbom-format", "spdx", "--no-workspaces"],
+        "workspace_disabled",
+    );
+}
+
+#[test]
+fn workspace_filter() {
+    verify_workspaces(&["--sbom-format", "spdx", "--workspace=a"], "workspace_a");
+}
+
+#[test]
+fn multiple_workspaces() {
+    verify_workspaces(
         &["--sbom-format", "spdx", "--workspace=e", "--workspace=f"],
         "multiple",
     );

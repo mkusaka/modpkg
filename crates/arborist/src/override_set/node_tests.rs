@@ -224,3 +224,49 @@ fn references_and_reload_preserve_direct_checks() {
     }));
     assert_eq!(missing.unwrap_err().code, "EOVERRIDE");
 }
+
+// npm/cli test/node.js:17. Supply the rules separately from the manifest,
+// as the Node constructor does for a pre-existing override context.
+#[test]
+fn lone_root_with_supplied_overrides() {
+    use crate::node::detached::DetachedNode;
+    use std::sync::Arc;
+
+    let path = Path::new("/home/user/projects/root");
+    let detached = DetachedNode::new(Some(path), Some(path), json!({"name":"root"})).unwrap();
+    assert_eq!(detached.path(), Some(path));
+    assert!(!detached.is_dummy());
+    assert_eq!(detached.initial_flags(), crate::Flags::RESET);
+
+    let supplied = Context::root(&json!({"overrides":{"foo":"1"}}))
+        .unwrap()
+        .unwrap();
+    let mut node = detached.node().clone();
+    node.install_context(Some(supplied.clone()), None).unwrap();
+    let mut tree = graph(json!({"":{}})).unwrap();
+    tree.inventory.add(node);
+    let root = tree.root().unwrap();
+    assert_eq!(tree.node_depth("", false), Some(0));
+    assert!(root.is_top());
+    assert!(root.target.is_none());
+    let context = root.override_context.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&context.rules, &supplied.rules));
+    assert_eq!(context.id, supplied.id);
+    let child = context.rules.rule(context.rule().children["foo"]);
+    assert_eq!(child.key, "foo");
+    assert_eq!(child.name, "foo");
+    assert_eq!(child.key_spec, "*");
+    assert_eq!(child.value, "1");
+    assert_eq!(child.parent, Some(context.id));
+    assert!(child.children.is_empty());
+    assert_eq!(tree.inventory.iter().len(), 1);
+    assert!(tree.inventory.has(root));
+    assert_eq!(root.name, "root");
+    assert!(root.location.is_empty());
+    assert!(root.edges_out.is_empty());
+    assert!(root.edges_in.is_empty());
+    assert!(root.errors.is_empty());
+    assert!(!root.inert());
+    assert!(root.package_integrity().is_none());
+    assert!(root.resolved_from(path).is_none());
+}

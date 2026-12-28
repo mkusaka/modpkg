@@ -1,7 +1,7 @@
 //! Command matrix from npm/cli test/lib/docs.js. The independent
 //! fixture comes from tap-snapshots/test/lib/docs.js.test.cjs at
 //! 7acc37758c66bd6c7fb04d80e21b61c2e886a71a (Artistic-2.0).
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 const DEFAULT_TOPICS: &[&str] = &[
@@ -83,4 +83,30 @@ fn command_reference_matches_pinned_usage() {
             .replace("`npm ", "`mod ");
         assert_eq!(actual, expected, "{name}");
     }
+}
+
+// npm/cli test/lib/docs.js:117,122. Native commands can share one Rust
+// module, so compare the registered command names and both help tables.
+#[test]
+fn command_and_documentation_names_agree() {
+    let commands: BTreeSet<_> = include_str!("fixtures/command-list.tsv")
+        .lines()
+        .map(|line| line.split_once('\t').unwrap())
+        .filter_map(|(name, target)| (name == target).then_some(name))
+        .collect();
+    let names = |input: &'static str| {
+        serde_json::from_str::<BTreeMap<&str, serde_json::Value>>(input)
+            .unwrap()
+            .into_keys()
+            .collect::<BTreeSet<_>>()
+    };
+    let mut registered = names(include_str!("../src/commands/help/topics.json"));
+    for group in names(include_str!("../src/commands/help/subcommands.json")) {
+        assert!(registered.insert(group), "{group}");
+    }
+    assert_eq!(registered, commands);
+    let mut docs = names(include_str!("fixtures/docs-commands.json"));
+    assert!(docs.remove("npm"));
+    assert!(docs.remove("npx"));
+    assert_eq!(docs, commands);
 }

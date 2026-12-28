@@ -14,7 +14,7 @@ t.test('outer', t => {
   t.end()
 })
 tap.test('container', t => {
-  t.before(() => {})
+  t.before(() => t.fixture('dir', {}))
   t.test('leaf', t => t.ok(true))
 })`
 const [file] = JSON.parse(execFileSync(process.execPath, [

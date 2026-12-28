@@ -35,7 +35,11 @@ pub(super) fn output(report: &Report) -> Value {
     ];
     for (item, edges) in report.items.iter().zip(&report.edges) {
         let mut seen = HashSet::new();
-        for &(index, edge) in edges {
+        // npm's Node loads workspaces before ordinary dependencies.
+        // SPDX emits relationships in that order, retaining each group's order.
+        let workspaces = edges.iter().filter(|(_, kind)| *kind == EdgeType::Workspace);
+        let dependencies = edges.iter().filter(|(_, kind)| *kind != EdgeType::Workspace);
+        for &(index, edge) in workspaces.chain(dependencies) {
             let kind = match edge {
                 EdgeType::Peer => "PREREQUISITE_FOR",
                 EdgeType::Optional => "OPTIONAL_DEPENDENCY_OF",

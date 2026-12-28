@@ -137,3 +137,27 @@ fn missing_user_supplied_bundle_cannot_fall_back_to_project_ca() {
         std::io::ErrorKind::PermissionDenied
     );
 }
+
+// npm/cli workspaces/config/test/definitions/definitions.js:765.
+// Compare the CA options independently of unrelated configuration defaults.
+#[test]
+fn cafile_flattening() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let ca_options = |settings| {
+        let mut flat = load(root, settings, None).flat_with_ca_at(0).unwrap();
+        flat.retain(|key, value| matches!(key.as_str(), "ca" | "cafile") && !value.is_null());
+        serde_json::Value::Object(flat)
+    };
+    assert_eq!(ca_options(""), json!({}));
+    let setting = "cafile=~/bundle.pem\n";
+    assert_eq!(ca_options(setting), json!({}));
+    let first = "-----BEGIN CERTIFICATE-----\nXXXX\nXXXX\n-----END CERTIFICATE-----";
+    let second = "-----BEGIN CERTIFICATE-----\nYYYY\nYYYY\n-----END CERTIFICATE-----";
+    fs::write(
+        root.join("user").join("bundle.pem"),
+        format!("{first}\n{}\n", second.replace("YYYY\n", "YYYY\r\n")),
+    )
+    .unwrap();
+    assert_eq!(ca_options(setting), json!({"ca": [first, second]}));
+}

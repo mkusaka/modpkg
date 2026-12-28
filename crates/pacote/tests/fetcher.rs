@@ -191,3 +191,91 @@ fn extract_file_cache_states() {
         );
     }
 }
+
+// npm/pacote test/fetcher.js:175. The native fetcher validates the
+// complete stream at open time before allowing any extraction.
+fn extract_archive(root: &Path, spec: &str, integrity: Option<&str>) -> Result<(), String> {
+    use modpkg_pacote::file::{FileFetcher, FileOptions};
+    let options = FileOptions {
+        integrity,
+        ..Default::default()
+    };
+    let archive = FileFetcher::open_with_options(root, spec, &root.join("cache"), &options)?;
+    archive
+        .extract(&root.join("dest"))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn non_retriable_cache_error() {
+    use modpkg_ssri::Integrity;
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache");
+    let bytes = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    fs::write(root.join("abbrev.tgz"), bytes).unwrap();
+    let sri = modpkg_ssri::from_data(bytes, "sha512").unwrap().to_string();
+    let key = Integrity::parse(&sri).unwrap();
+    let hex = key.preferred().hex_digest();
+    let path = cache
+        .join("content-v2/sha512")
+        .join(&hex[..2])
+        .join(&hex[2..4])
+        .join(&hex[4..]);
+    // A directory in the digest slot reliably fails even as root. Preserve
+    // the actual platform error rather than treating it as a cache miss.
+    fs::create_dir_all(&path).unwrap();
+    let expected = modpkg_cacache::read(&cache, &key).unwrap_err();
+    assert!(!matches!(
+        expected.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+    ));
+    let dest = root.join("dest");
+    fs::create_dir(&dest).unwrap();
+    let result = extract_archive(root, "file:abbrev.tgz", Some(&sri));
+    assert_eq!(result.unwrap_err(), expected.to_string());
+    assert!(path.is_dir());
+    assert!(fs::read_dir(&dest).unwrap().next().is_none());
+
+    fs::remove_dir(path).unwrap();
+    extract_archive(root, "file:abbrev.tgz", Some(&sri)).unwrap();
+    assert!(dest.join("package.json").is_file());
+}
+
+#[test]
+fn non_retriable_missing_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let name = "abbrev-1.1.1.tgz-not-here.tgz";
+    let file = root.join(name);
+    let missing = file.symlink_metadata().unwrap_err();
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+    assert!(missing.raw_os_error().is_some());
+    let error = extract_archive(root, name, None).unwrap_err();
+    let path = file.display();
+    assert_eq!(
+        error,
+        format!("ENOENT: no such file or directory, open '{path}' ({missing})")
+    );
+    assert!(!root.join("cache").exists());
+    assert!(!root.join("dest").exists());
+}
+
+#[test]
+fn incorrect_extraction_integrity_never_publishes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bytes = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    assert_eq!(bytes.len(), 2301);
+    std::fs::write(root.join("abbrev.tgz"), bytes).unwrap();
+    let mismatch = modpkg_ssri::from_data(b"other", "sha512")
+        .unwrap()
+        .to_string();
+    for sri in ["sha512-0", &mismatch] {
+        let error = extract_archive(root, "file:abbrev.tgz", Some(sri)).unwrap_err();
+        assert!(error.starts_with("EINTEGRITY"), "{error}");
+        assert!(!root.join("dest").exists());
+    }
+}

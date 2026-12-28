@@ -243,6 +243,22 @@ impl crate::Config {
     }
 }
 
+// A single definition may be flattened with no supplied value. A layer
+// omitting this key must still leave lower-priority layers unchanged.
+fn flatten_progress(
+    value: Option<&Value>,
+    flat: &mut Options,
+    stdout: bool,
+    stderr: bool,
+    terminal: bool,
+) {
+    let requested = value.is_some_and(|v| v == true);
+    flat.insert(
+        "progress".into(),
+        json!(requested && stdout && stderr && terminal),
+    );
+}
+
 fn flatten_with(
     obj: &mut Options,
     flat: &mut Options,
@@ -309,7 +325,10 @@ fn flatten_with(
                 );
                 ("color", json!(val == "always" || enabled && stdout))
             }
-            "progress" => ("progress", json!(enabled && stderr && stdout && terminal)),
+            "progress" => {
+                flatten_progress(Some(val), flat, stdout, stderr, terminal);
+                continue;
+            }
             "description" | "searchopts" | "searchlimit" | "searchexclude" | "searchstaleness" => {
                 search(flat, key, val);
                 continue;
@@ -486,12 +505,14 @@ mod tests {
     }
     #[test]
     fn explicit_progress() {
+        let mut flat = Options::new();
+        flatten_progress(None, &mut flat, true, true, true);
+        assert_eq!(flat, Options::from_iter([("progress".into(), json!(false))]));
         for (tty, terminal, expected) in [
             (true, true, true),
             (false, true, false),
             (true, false, false),
         ] {
-            let mut flat = Options::new();
             flatten_with(
                 &mut Options::from_iter([("progress".into(), json!(true))]),
                 &mut flat,
@@ -500,7 +521,10 @@ mod tests {
                 terminal,
                 0,
             );
-            assert_eq!(flat["progress"], expected);
+            assert_eq!(
+                flat,
+                Options::from_iter([("progress".into(), json!(expected))])
+            );
         }
     }
 

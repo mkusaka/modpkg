@@ -427,15 +427,22 @@ filesystems remain open.
 
 The reviewed
 literal count is 4,546 of 4,730, leaving 184 unmapped.
-290 dynamic sites have 3,103 reviewed cases tracked separately.
-Of 310 dynamic sites, 20 are unreviewed and 2 are partial with 8 known
+291 dynamic sites have 3,107 reviewed cases tracked separately.
+Of 310 dynamic sites, 19 are unreviewed and 2 are partial with 8 known
 cases outstanding. The 419 suites and 32 files without recognized
 registrations require separate accounting.
 Use `--suite-details` to inspect possible TAP assertions owned by a parent
 registration. Child tests are excluded from their parent's call list.
 These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
-detection. Neither a call nor its absence proves suite equivalence. A partially mapped group stays in the pending
+detection. Neither a call nor its absence proves suite equivalence.
+Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
+[Suite mappings](tools/suite-ports.json) link 174 calls to Rust tests.
+Each selector includes the pinned revision, registration, call position
+and method. The validator rejects stale and duplicate selectors. Unmatched
+calls include graph snapshots, peer relocation and extraction diagnostics.
+The CLI command inventory uses registered topics and observable behavior
+in place of JavaScript files and prototype introspection. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.
 The 68 command-loading cases check native dispatch, usage, descriptions,
 parameters and workspace metadata. JavaScript prototype and async-function

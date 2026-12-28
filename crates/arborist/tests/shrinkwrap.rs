@@ -520,3 +520,76 @@ fn hidden_cache_age_and_inventory() {
     fs::remove_dir(modules.join("xyz")).unwrap();
     assert_eq!(read(true).unwrap_err().code, "ESTALE");
 }
+
+// test/shrinkwrap.js:175. Only the queried branches of install-types
+// are needed. Keep the nested entry with no version exactly as recorded.
+#[test]
+fn legacy_lookup_from_disk_keeps_scoped_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "name": "a",
+        "version": "1.2.3",
+        "dependencies": {
+            "abbrev": "^1.1.1",
+            "full-git-url": "git+https://github.com/isaacs/abbrev-js.git",
+            "ghshort": "github:isaacs/abbrev-js",
+            "old": "npm:abbrev@^1.0.3",
+            "pinned": "npm:abbrev@^1.1.1",
+            "reg": "npm:abbrev@^1.1.1",
+            "remote": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "symlink": "file:./abbrev-link-target",
+            "tarball": "file:abbrev-1.1.1.tgz",
+            "bundler": "1.2.3"
+        }
+    });
+    let input = json!({
+        "name": "a",
+        "version": "1.2.3",
+        "lockfileVersion": 1,
+        "requires": true,
+        "dependencies": {
+            "abbrev": {
+                "version": "1.1.1",
+                "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+                "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+                "dependencies": {
+                    "@scope/name": {
+                        "requires": {
+                            "@otherscope/othername": "1.2.3",
+                            "a-thing-which-is-not-here": "2.4.5"
+                        },
+                        "dependencies": {
+                            "@otherscope/othername": {
+                                "resolved": "fake resolved value",
+                                "integrity": "the integrity is not valid, clearly"
+                            }
+                        }
+                    }
+                }
+            },
+            "old": {
+                "version": "npm:abbrev@1.0.3"
+            }
+        }
+    });
+    std::fs::write(root.path().join("package.json"), manifest.to_string()).unwrap();
+    std::fs::write(root.path().join("package-lock.json"), input.to_string()).unwrap();
+    let lock = Shrinkwrap::load(root.path()).unwrap();
+    assert_eq!(lock.packages[""], manifest);
+    assert_eq!(
+        lock.packages["node_modules/abbrev"],
+        json!({
+            "version": "1.1.1",
+            "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-1.1.1.tgz",
+            "integrity": "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==",
+        })
+    );
+    let nested = "node_modules/abbrev/node_modules/@scope/name/node_modules/@otherscope/othername";
+    assert_eq!(
+        lock.packages[nested],
+        json!({"resolved":"fake resolved value","integrity":"the integrity is not valid, clearly"})
+    );
+    for absent in ["package/not/found", "node_modules/old/node_modules/notfound"] {
+        assert!(!lock.packages.contains_key(absent));
+    }
+}

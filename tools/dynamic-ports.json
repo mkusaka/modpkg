@@ -9151,5 +9151,31 @@
         "rust": "tests/load_all_commands.rs::all_commands_render_pinned_usage_offline"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/profile.js",
+    "line": 1141,
+    "expression": "subcmd",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "expectedCases": 4,
+    "cases": [
+      {
+        "name": "disable-2fa",
+        "rust": "tests/profile_upstream.rs::profile_completion"
+      },
+      {
+        "name": "disable-tfa",
+        "rust": "tests/profile_upstream.rs::profile_completion"
+      },
+      {
+        "name": "get",
+        "rust": "tests/profile_upstream.rs::profile_completion"
+      },
+      {
+        "name": "set",
+        "rust": "tests/profile_upstream.rs::profile_completion"
+      }
+    ]
   }
 ]

@@ -56,6 +56,20 @@ fn run(metadata: bool) -> Tree {
     let mut tree = fixture(metadata);
     let root = tree.root().unwrap();
     assert!(root.is_top());
+    assert!(tree.is_project_root(root));
+    assert!(!tree.is_project_root(node(&tree, PROD)));
+    assert!(ptr::eq(tree.top_node(PROD, false).unwrap(), root));
+    assert_eq!(tree.node_depth(PROD, false), Some(1));
+    let fs_children = tree
+        .inventory
+        .iter()
+        .filter(|(loc, _)| tree.fs_parent_of(loc).is_some_and(|p| p.location == PROD))
+        .map(|(loc, _)| loc)
+        .collect::<Vec<_>>();
+    assert_eq!(fs_children, [FOO]);
+    assert!(tree.is_descendant_of(META, root));
+    let bundled = node(&tree, "node_modules/bundled");
+    assert!(!tree.is_descendant_of(META, bundled));
     assert!(!node(&tree, PROD).is_top());
     assert_eq!(tree.ancestry(PROD).count(), 2);
     assert!(ptr::eq(tree.fs_parent_of(FOO).unwrap(), node(&tree, PROD)));
@@ -66,7 +80,7 @@ fn run(metadata: bool) -> Tree {
     assert!(!node(&tree, META).edges_out.contains_key("missing"));
     let selected = tree.query_selector_all("* #meta", "").unwrap();
     assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].node.location, META);
+    assert!(ptr::eq(selected[0].node.as_ref(), node(&tree, META)));
     let flags = tree.calc_dep_flags(Flags::default());
     assert!(flags["node_modules/extraneous"].extraneous);
     assert!(flags["node_modules/dev"].dev);
@@ -79,12 +93,21 @@ fn run(metadata: bool) -> Tree {
 
     assert_eq!(tree.reparent(META, "").unwrap(), TOP);
     assert_eq!(node(&tree, TOP).version(), "1.2.3");
-    assert_eq!(tree.ancestry(TOP).nth(1).unwrap().location, "");
+    let root = tree.root().unwrap();
+    assert!(ptr::eq(tree.parent_of(TOP).unwrap(), root));
+    assert!(ptr::eq(tree.ancestry(TOP).last().unwrap(), root));
+    assert!(tree.inventory.has(node(&tree, TOP)));
+    assert!(tree.inventory.get(META).is_none());
     assert_eq!(node(&tree, PROD).edges_out["meta"].to.as_deref(), Some(TOP));
     let pkg = json!({"name":"meta","version":"2.3.4","resolved":"newMeta","integrity":"newMeta",
         "peerDependencies":{"asdf":""},"peerDependenciesMeta":{"asdf":{"optional":true}}});
     tree.inventory.add(Node::new(META, pkg).unwrap());
-    let alias = link(&tree, &format!("{META}/node_modules/metameta"), TOP);
+    assert_eq!(tree.ancestry(META).last().unwrap().location, "");
+    assert_eq!(tree.parent_of(META).unwrap().location, PROD);
+    assert_eq!(tree.parent_of(TOP).unwrap().location, "");
+    assert!(tree.inventory.has(node(&tree, TOP)));
+    let alias_loc = format!("{META}/node_modules/metameta");
+    let alias = link(&tree, &alias_loc, TOP);
     tree.inventory.add(alias);
     tree.reload_edges().unwrap();
     assert_eq!(tree.ancestry(META).nth(1).unwrap().location, PROD);
@@ -95,7 +118,15 @@ fn run(metadata: bool) -> Tree {
     );
     assert_eq!(node(&tree, TOP).version(), "1.2.3");
 
+    let target = tree.link(&alias_loc).unwrap().target();
+    assert!(ptr::eq(target, node(&tree, TOP)));
+    assert_eq!(tree.ancestry(&alias_loc).last().unwrap().location, "");
+    assert_eq!(tree.ancestry(TOP).last().unwrap().location, "");
+    assert_eq!(tree.parent_of(TOP).unwrap().location, "");
+    assert!(tree.inventory.has(target));
     let old = tree.replace_with_child(TOP, META).unwrap();
+    assert!(old.in_node_modules().is_none());
+    assert!(!tree.inventory.has(&old));
     assert_eq!(old.location, "");
     assert_eq!(old.version(), "1.2.3");
     assert!(tree.inventory.get(META).is_none());

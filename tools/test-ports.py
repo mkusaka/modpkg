@@ -241,6 +241,26 @@ def top_level_mappings():
     return reviews
 
 
+def suite_mappings():
+    result = {}
+    for row in json.loads((tools / "suite-ports.json").read_text()):
+        key = tuple(row[k] for k in ("crate", "file", "revision", "line", "name"))
+        if key in result or not row["targets"]:
+            raise ValueError(f"Duplicate or empty suite mapping: {key}")
+        calls = result[key] = {}
+        for group in row["targets"]:
+            if not group["calls"] or not group["rust"]:
+                raise ValueError(f"Empty suite group: {key}")
+            for target in group["rust"]:
+                validate_target(row["crate"], target)
+            for line, column, method in group["calls"]:
+                selector = line, column, method
+                if selector in calls:
+                    raise ValueError(f"Duplicate suite call: {key} {selector}")
+                calls[selector] = group["rust"]
+    return result
+
+
 def known_differences():
     result = {}
     for row in json.loads((tools / "port-differences.json").read_text()):
@@ -258,6 +278,7 @@ rows = json.loads(subprocess.check_output(
 files = json.loads(subprocess.check_output(
     ["node", "--expose-internals", tools / "test-ports.cjs"],
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
+suite_ports = suite_mappings()
 differences = known_differences()
 top_level = top_level_mappings()
 ports = mappings()
@@ -277,6 +298,14 @@ for file in files:
         key = (crate, file["file"], record["line"], record["name"])
         if record["suite"]:
             status = "suites"
+            suite_key = (crate, file["file"], file["revision"], record["line"], record["name"])
+            targets = suite_ports.pop(suite_key, {})
+            for call in record.get("calls", []):
+                target = targets.pop((call["line"], call["column"], call["method"]), None)
+                if target:
+                    call["rust"] = target
+            if targets:
+                raise ValueError(f"Stale suite calls: {suite_key} {list(targets)}")
         elif record["dynamic"]:
             status = "dynamic"
             cases, expected = dynamic.pop((*key, file["revision"]), (None, None))
@@ -304,6 +333,8 @@ for file in files:
                 record["difference"] = evidence
         record["status"] = status
         counts[status] += 1
+if suite_ports:
+    raise ValueError(f"Stale suite mappings: {list(suite_ports)}")
 if differences:
     raise ValueError(f"Stale or newly mapped differences: {list(differences)}")
 if top_level:
@@ -346,7 +377,8 @@ elif args.json:
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Suite call review: {len(suite_calls)} suites with "
-          f"{sum(len(s['calls']) for s in suite_calls)} candidate calls")
+          f"{sum(len(s['calls']) for s in suite_calls)} candidate calls, "
+          f"{sum('rust' in c for s in suite_calls for c in s['calls'])} with mappings")
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
           f"({progress['known_missing']} known cases outstanding in partial sites)")

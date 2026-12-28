@@ -82,8 +82,7 @@ fn query_errors() {
     }
 }
 
-#[test]
-fn link_traversal_keeps_edge_types_and_workspace_paths_distinct() {
+fn matrix_tree() -> Tree {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/query-matrix.json")).unwrap();
     let lock = Shrinkwrap::from_json(json!({
@@ -91,7 +90,34 @@ fn link_traversal_keeps_edge_types_and_workspace_paths_distinct() {
         "packages": fixture["packages"],
     }))
     .unwrap();
-    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn scope_selects_the_requested_node_and_its_direct_dependencies() {
+    let tree = matrix_tree();
+    let foo = tree.query_selector_all("#foo", "").unwrap();
+    assert_eq!(foo.len(), 1);
+    let location = &foo[0].node.location;
+    for (selector, expected) in [
+        (":scope", "foo@2.2.2"),
+        (":scope > *", "dash-separated-pkg@1.0.0,bar@1.4.0"),
+    ] {
+        let items = tree.query_selector_all(selector, location).unwrap();
+        let ids = items
+            .iter()
+            .map(|item| {
+                let version = item.node.package["version"].as_str().unwrap();
+                format!("{}@{version}", item.node.name)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids.join(","), expected, "{selector}");
+    }
+}
+
+#[test]
+fn link_traversal_keeps_edge_types_and_workspace_paths_distinct() {
+    let tree = matrix_tree();
     for (selector, expected) in [
         (".workspace.dev", "node_modules/a"),
         (".prod.dev", "node_modules/a,node_modules/moo"),

@@ -106,6 +106,7 @@ fn synthesize_undeclared_workspaces_from_disk_and_hidden_lock() {
         if with_hidden {
             Shrinkwrap::load_hidden(root, &tree).unwrap();
         }
+        assert!(tree.inventory.get("node_modules/a").is_some());
         assert!(tree.inventory.get("node_modules/b").is_none());
         tree.synthesize_workspace_links().unwrap();
         for name in ["a", "b"] {
@@ -116,6 +117,8 @@ fn synthesize_undeclared_workspaces_from_disk_and_hidden_lock() {
             let link = tree.inventory.get(&loc).unwrap();
             assert_eq!(link.target, Some(format!("packages/{name}")));
             assert_eq!(link.version.as_deref(), Some("1.2.3"));
+            let target = tree.inventory.get(link.target.as_deref().unwrap()).unwrap();
+            assert_eq!(target.version.as_deref(), Some("1.2.3"));
         }
         assert!(!root.join("node_modules/b").exists());
     }
