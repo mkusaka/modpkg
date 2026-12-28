@@ -344,7 +344,7 @@ fn current_global_parent_refreshes_unpinned_packages() {
 }
 
 // Compare the complete disposable prefix, including unexpected hidden files.
-// The synthetic graph has no bins and therefore no symlinks.
+// Compare literal symlink text without following links into another tree.
 fn compare_prefix(actual: &Path, expected: &Path) {
     let a = actual.symlink_metadata().unwrap();
     let b = expected.symlink_metadata().unwrap();
@@ -353,6 +353,11 @@ fn compare_prefix(actual: &Path, expected: &Path) {
     {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(a.permissions().mode(), b.permissions().mode(), "{actual:?}");
+    }
+    if a.is_symlink() {
+        let link = fs::read_link(actual).unwrap();
+        assert_eq!(link, fs::read_link(expected).unwrap());
+        return;
     }
     if a.is_file() {
         assert_eq!(
@@ -988,5 +993,47 @@ fn current_global_parent_refreshes_an_explicit_registry_alias() {
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         fs::remove_dir_all(root.path().join("prefix")).unwrap();
         assert_eq!(actual, sequence(Some(Path::new(&oracle))));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn current_global_parent_refreshes_nested_executables_with_their_subtree() {
+    let exercise = |oracle: Option<&Path>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let parent = modules(root).join("runner");
+        let nested = parent.join("node_modules");
+        let child = nested.join("tool");
+        let bin = nested.join(".bin");
+        let current = json!({"name":"runner","version":"1.0.0","dependencies":{"tool":"1"}});
+        let old = json!({"name":"tool","version":"1.0.0","bin":{"before":"bin.js"}});
+        let next = json!({"name":"tool","version":"1.1.0","bin":{"after":"bin.js"}});
+        write_package(&parent, &current);
+        write_package(&child, &old);
+        fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink("../tool/bin.js", bin.join("before")).unwrap();
+        let packages = json!([current, next]);
+        let preview = invoke(root, &packages, &["update", "--dry-run"], true, oracle);
+        assert!(preview.status.success(), "{preview:?}");
+        assert!(bin.join("before").is_symlink());
+        assert!(!bin.join("after").is_symlink());
+        assert_eq!(version(&child), "1.0.0");
+        let update = invoke(root, &packages, &["update"], true, oracle);
+        assert!(update.status.success(), "{update:?}");
+        assert_eq!(version(&child), "1.1.0");
+        assert!(bin.join("before").symlink_metadata().is_err());
+        let link = fs::read_link(bin.join("after")).unwrap();
+        assert_eq!(link, Path::new("../tool/bin.js"));
+        assert!(bin.join("after").is_file());
+        tmp
+    };
+    let actual = exercise(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let expected = exercise(Some(Path::new(&oracle)));
+        compare_prefix(
+            &actual.path().join("prefix"),
+            &expected.path().join("prefix"),
+        );
     }
 }

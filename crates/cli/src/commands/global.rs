@@ -322,11 +322,10 @@ fn install_tree(
                 !path.starts_with(&prefix)
                     || (node.target.is_none()
                         && node.errors.is_empty()
-                        && node.package["bin"].is_null()
-                        && ideal.inventory.get(path).is_some_and(|next| {
-                            next.package["name"] == node.package["name"]
-                                && next.package["bin"].is_null()
-                        }))
+                        && ideal
+                            .inventory
+                            .get(path)
+                            .is_some_and(|next| next.package["name"] == node.package["name"]))
             });
         // A nested request may have moved due to hoisting. Compare its
         // source and specification before following the new destination.
@@ -383,13 +382,15 @@ fn install_tree(
                     return Ok((name, false));
                 }
             };
+            // In a complete replacement the staged subtree includes its
+            // own .bin directories. A leaf-only move would leave them behind.
             if node.package["name"] != leaf
-                || !node.package["bin"].is_null()
+                || (!refresh_parent && !node.package["bin"].is_null())
                 || installed.is_some_and(|old| {
                     old.target.is_some()
                         || !old.errors.is_empty()
                         || old.package["name"] != leaf
-                        || !old.package["bin"].is_null()
+                        || (!refresh_parent && !old.package["bin"].is_null())
                 })
             {
                 return Ok((name, false));

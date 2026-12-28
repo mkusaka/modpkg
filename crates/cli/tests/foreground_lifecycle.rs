@@ -74,6 +74,7 @@ fn run(root: &Path, mut command: Command, args: &[&str]) {
         .env("npm_config_cache", root.join("cache"))
         .env("npm_config_update_notifier", "false")
         .env_remove("NODE_ENV")
+        .env_remove("NODE_PATH")
         .args(args)
         .args(["--offline", "--no-audit", "--no-fund"])
         .output()
@@ -221,7 +222,10 @@ fn failed_optional_hooks_retire_their_own_bin_and_preserve_required_siblings() {
                 }
                 let hidden = fs::read(modules.join(".package-lock.json")).unwrap();
                 let data: Value = serde_json::from_slice(&hidden).unwrap();
-                assert_eq!(data["packages"]["node_modules/hook-good"]["version"], "1.0.0");
+                assert_eq!(
+                    data["packages"]["node_modules/hook-good"]["version"],
+                    "1.0.0"
+                );
                 assert!(data["packages"].get("node_modules/hook-bad").is_none());
                 let events: Vec<Value> = fs::read_to_string(root.join("events"))
                     .unwrap()
@@ -256,6 +260,15 @@ fn failed_optional_hooks_retire_their_own_bin_and_preserve_required_siblings() {
 
 #[test]
 fn lifecycle_path_prefers_a_private_bin_over_the_root_version() {
+    check_lifecycle_path(false);
+}
+
+#[test]
+fn linked_bin_can_resolve_the_callers_sibling_dependency() {
+    check_lifecycle_path(true);
+}
+
+fn check_lifecycle_path(linked: bool) {
     let fixture = tempfile::tempdir().unwrap();
     let seed = fixture.path();
     let app = json!({
@@ -282,15 +295,25 @@ const count = env.npm_package_name === 'consumer' ? 3 : 1
 const paths = env.PATH.split(path.delimiter).slice(0, count)
   .map(dir => path.relative(process.cwd(), dir).split(path.sep).join('/'))
 const row = [env.npm_package_name, env.npm_lifecycle_event, require('./package.json').version, paths]
+if (env.npm_package_name === 'consumer') {
+  const sibling = require('modpkg-sibling/package.json')
+  const first = env.NODE_PATH?.split(path.delimiter)[0]
+  row.push(sibling.version, first ? path.relative(process.cwd(), first) : null)
+}
 fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
 "#,
         )
         .unwrap();
         fs::write(seed.join(format!("tool-{version}.tgz")), pack(dir.path())).unwrap();
     }
+    let sibling = tempfile::tempdir().unwrap();
+    let data = json!({"name":"modpkg-sibling","version":"3.0.0"});
+    fs::write(sibling.path().join("package.json"), data.to_string()).unwrap();
+    fs::write(seed.join("sibling.tgz"), pack(sibling.path())).unwrap();
     let consumer = tempfile::tempdir().unwrap();
     let manifest = json!({
-        "name":"consumer","version":"1.0.0","dependencies":{"tool":"file:tool-2.tgz"},
+        "name":"consumer","version":"1.0.0",
+        "dependencies":{"tool":"file:tool-2.tgz","modpkg-sibling":"file:sibling.tgz"},
         "scripts":{"install":"modpkg-path-probe","postinstall":"modpkg-path-probe"}
     });
     let path = consumer.path().join("package.json");
@@ -305,29 +328,43 @@ fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
     let lock = fs::read(seed.join("package-lock.json")).unwrap();
     // path.relative shares the node_modules ancestor with the root bin.
     let local = ["node_modules/.bin", "../node_modules/.bin", "../.bin"];
+    let node_path = linked.then_some("..");
     let expected = [
-        json!(["consumer", "install", "2.0.0", local]),
-        json!(["consumer", "postinstall", "2.0.0", local]),
+        json!(["consumer", "install", "2.0.0", local, "3.0.0", node_path]),
+        json!(["consumer", "postinstall", "2.0.0", local, "3.0.0", node_path]),
         json!(["app", "postinstall", "1.0.0", ["node_modules/.bin"]]),
     ];
     for action in ["ci", "install"] {
+        // Local tarball store keys include the full source path. Use the
+        // same path twice, moving the first checkout and cache aside.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("app");
         let replay = |command: Command| {
-            let tmp = tempfile::tempdir().unwrap();
-            let root = tmp.path();
+            let root = path.as_path();
+            fs::create_dir(root).unwrap();
             for name in [
                 "package.json",
                 "package-lock.json",
                 "consumer.tgz",
+                "sibling.tgz",
                 "tool-1.tgz",
                 "tool-2.tgz",
             ] {
                 fs::copy(seed.join(name), root.join(name)).unwrap();
             }
-            run(
-                root,
-                command,
-                &[action, "--foreground-scripts", "--strict-allow-scripts"],
-            );
+            let mut args = vec![action, "--foreground-scripts", "--strict-allow-scripts"];
+            if linked {
+                args.push("--install-strategy=linked");
+            }
+            run(root, command, &args);
+            if linked {
+                let modules = root.join("node_modules");
+                assert!(modules.join("consumer").is_symlink());
+                assert!(!modules.join("modpkg-sibling").exists());
+                let consumer = modules.join("consumer").canonicalize().unwrap();
+                let manifest = consumer.parent().unwrap().join("modpkg-sibling/package.json");
+                assert!(manifest.is_file());
+            }
             assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
             let hidden = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
             let events: Vec<Value> = fs::read_to_string(root.join("events"))
@@ -340,6 +377,7 @@ fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
         };
         let actual = replay(native());
         if let Some(npm) = &oracle {
+            fs::rename(&path, tmp.path().join("native")).unwrap();
             assert_eq!(actual, replay(npm()), "{action}");
         }
     }
