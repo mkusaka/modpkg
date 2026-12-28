@@ -195,17 +195,8 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if matches!(cmd.as_str(), "dedupe" | "ddp" | "find-dupes") {
             return commands::dedupe::dedupe(tail, exit.json, cmd == "find-dupes");
         }
-        if cmd == "pkg" {
-            return commands::pkg::execute(tail, exit.json);
-        }
-        if cmd == "completion" {
-            return commands::completion::completion(tail);
-        }
-        if cmd == "help-search" {
-            return commands::help::help_search(tail);
-        }
-        if matches!(cmd.as_str(), "ls" | "ll" | "query" | "explain") {
-            let unknown = utils::cmd_list::inspection_unknowns(tail);
+        if utils::cmd_list::checks_cli_options(cmd) {
+            let unknown = utils::cmd_list::cli_unknowns(cmd, tail);
             if !unknown.is_empty() {
                 let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
                 let cfg = modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?;
@@ -215,6 +206,15 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
                     }
                 })?;
             }
+        }
+        if cmd == "pkg" {
+            return commands::pkg::execute(tail, exit.json);
+        }
+        if cmd == "completion" {
+            return commands::completion::completion(tail);
+        }
+        if cmd == "help-search" {
+            return commands::help::help_search(tail);
         }
         if matches!(cmd.as_str(), "ls" | "list" | "ll") {
             return commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written);

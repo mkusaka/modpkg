@@ -1,7 +1,10 @@
 //! Materialize the linked plan without mutating the logical ideal tree.
 pub(super) mod current;
 use super::{io_error, workspace, Arborist, Error, Path, PathBuf, ReifyOptions, Tree, Value};
-use crate::arborist::{isolated_reifier::IsolatedTree, rebuild::Task};
+use crate::arborist::{
+    isolated_reifier::{IsolatedTree, OmittedLink},
+    rebuild::Task,
+};
 use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -44,6 +47,62 @@ fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
     #[cfg(windows)]
     let result = std::os::windows::fs::symlink_dir(relative, dest);
     result.map_err(io_error)
+}
+
+// A prior install can leave a dangling peer link in a surviving store
+// slot. Require the exact computed internal route. Never copy an arbitrary
+// symlink, descend through one, or include it in the logical hidden lock.
+fn store_directory(root: &Path, path: &str, allow_missing: bool) -> bool {
+    if !path.starts_with("node_modules/.store/")
+        || path.split('/').any(|s| matches!(s, "" | "." | ".."))
+    {
+        return false;
+    }
+    let mut dir = root.to_owned();
+    for part in Path::new(path).components() {
+        let std::path::Component::Normal(name) = part else {
+            return false;
+        };
+        dir.push(name);
+        match dir.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return allow_missing,
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn retain_omitted(root: &Path, stage: &Path, prior: &OmittedLink) -> Result<(), Error> {
+    let Some((parent, _)) = prior.location.rsplit_once('/') else {
+        return Ok(());
+    };
+    if !store_directory(root, &prior.owner, false)
+        || !store_directory(root, parent, false)
+        || !store_directory(root, &prior.target, true)
+        || !store_directory(stage, &prior.owner, false)
+        || !store_directory(stage, parent, true)
+        || !store_directory(stage, &prior.target, true)
+    {
+        return Ok(());
+    }
+    let expected = relative_target(&prior.location, &prior.target);
+    let Ok(previous) = fs::read_link(root.join(&prior.location)) else {
+        return Ok(());
+    };
+    if previous.as_os_str() != expected.as_os_str() {
+        return Ok(());
+    }
+    let absent = |path: &str| {
+        stage
+            .join(path)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    if absent(&prior.location) && absent(&prior.target) {
+        link(stage, &prior.location, &prior.target)?;
+    }
+    Ok(())
 }
 
 impl Layout<'_> {
@@ -189,6 +248,7 @@ impl Layout<'_> {
         mut tasks: Vec<Task>,
         logical: Value,
         incremental: bool,
+        omitted_links: &[OmittedLink],
         finish: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Vec<Value>, Error> {
         let root = &self.arb.path;
@@ -282,6 +342,9 @@ impl Layout<'_> {
         }
         for (location, target) in &self.plan.links {
             link(dest, location, target)?;
+        }
+        for prior in omitted_links {
+            retain_omitted(root, dest, prior)?;
         }
         for path in active.difference(self.declared) {
             workspace::preserve_linked(root, dest, path)?;
@@ -401,4 +464,55 @@ pub(super) fn preserve_store(root: &Path, dest: &Path) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod omitted_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn retain_only_exact_internal_links_in_real_store_directories() {
+        let old = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let root = old.path();
+        let stage = dest.path();
+        let prior = OmittedLink {
+            owner: "node_modules/.store/parent/node_modules/parent".into(),
+            location: "node_modules/.store/parent/node_modules/peer".into(),
+            target: "node_modules/.store/peer/node_modules/peer".into(),
+        };
+        let expected = relative_target(&prior.location, &prior.target);
+        let previous = root.join(&prior.location);
+        let retained = stage.join(&prior.location);
+        fs::create_dir_all(root.join(&prior.owner)).unwrap();
+        fs::create_dir_all(root.join(&prior.target)).unwrap();
+        fs::create_dir_all(stage.join(&prior.owner)).unwrap();
+        let rejected = || {
+            retain_omitted(root, stage, &prior).unwrap();
+            assert!(retained.symlink_metadata().is_err());
+        };
+        rejected();
+        for other in ["../../outside", "/tmp/other", "../../peer/node_modules/other"] {
+            symlink(other, &previous).unwrap();
+            rejected();
+            fs::remove_file(&previous).unwrap();
+        }
+        symlink(&expected, &previous).unwrap();
+        retain_omitted(root, stage, &prior).unwrap();
+        assert_eq!(fs::read_link(&retained).unwrap(), expected);
+        assert!(!retained.exists());
+        fs::remove_file(&retained).unwrap();
+
+        let target = root.join(&prior.target);
+        fs::remove_dir(&target).unwrap();
+        symlink(stage, &target).unwrap();
+        rejected();
+        fs::remove_file(&target).unwrap();
+        let source = root.join("node_modules/.store/parent");
+        let moved = root.join("original");
+        fs::rename(&source, &moved).unwrap();
+        symlink(&moved, &source).unwrap();
+        rejected();
+    }
 }

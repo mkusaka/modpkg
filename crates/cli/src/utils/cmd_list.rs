@@ -380,10 +380,18 @@ pub fn stage_action(args: &[String]) -> Option<&str> {
     None
 }
 
+pub fn checks_cli_options(command: &str) -> bool {
+    matches!(
+        command,
+        "ls" | "ll" | "query" | "explain" | "pkg" | "exec" | "run" | "prefix" | "root"
+    )
+}
+
 fn unknown_option(arg: &str) -> Option<&str> {
     let key = arg.strip_prefix("--")?.split('=').next()?;
     let key = key.trim_start_matches("no-");
     if key.is_empty()
+        || matches!(key, "silent" | "quiet")
         || modpkg_config::valid_option(key)
         || !modpkg_cli::npx::npm_shorthand(key).is_empty()
     {
@@ -394,7 +402,12 @@ fn unknown_option(arg: &str) -> Option<&str> {
 
 // nopt reports names only, including repeated unknown options. Do not
 // inspect literal arguments, known option values or assignment payloads.
-pub fn inspection_unknowns(args: &[String]) -> Vec<&str> {
+pub fn cli_unknowns<'a>(command: &str, args: &'a [String]) -> Vec<&'a str> {
+    let args = if command == "exec" {
+        &args[..exec_options_end(args)]
+    } else {
+        args
+    };
     let mut unknown = Vec::new();
     let mut iter = args.iter().map(String::as_str);
     while let Some(arg) = iter.next() {
@@ -405,6 +418,8 @@ pub fn inspection_unknowns(args: &[String]) -> Vec<&str> {
             if iter.next() == Some("--") {
                 break;
             }
+        } else if command == "exec" && matches!(arg, "--no" | "--no-install") {
+            continue;
         } else if let Some(key) = unknown_option(arg) {
             unknown.push(key);
         }
@@ -779,7 +794,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
     if let Some(index) = leading_unknown
-        && !matches!(family, Some("ls" | "ll" | "query" | "explain"))
+        && !family.is_some_and(checks_cli_options)
     {
         family = None;
         i = index;

@@ -205,6 +205,10 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
             cli.insert(name.into(), (enabled != key.starts_with("no-")).to_string());
             continue;
         }
+        if validate && key == "silent" && value.is_none() {
+            cli.insert("loglevel".into(), "silent".into());
+            continue;
+        }
         let value = match key {
             "strict-npmrc" | "json" | "dry-run" | "package-lock-only" | "ignore-scripts"
             | "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"

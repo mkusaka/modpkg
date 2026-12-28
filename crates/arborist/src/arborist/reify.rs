@@ -1688,9 +1688,12 @@ impl Arborist {
         // npm constructs the isolated proxy graph before pruning omitted
         // nodes. Their identities can contribute to a surviving store key,
         // but only installed packages and links enter the publication plan.
+        let mut omitted_links = Vec::new();
         let linked_plan = if self.linked {
             let base = self.path.canonicalize().map_err(io_error)?;
-            Some(tree.isolated_tree_at(&base, options.omit, &inert)?)
+            let full_install = incremental && self.frozen_locations.is_none();
+            let prior = full_install.then_some(&mut omitted_links);
+            Some(tree.isolated_layout(&base, options.omit, &inert, None, prior)?)
         } else {
             None
         };
@@ -1747,7 +1750,8 @@ impl Arborist {
                 project: &project,
                 declared: &declared,
             };
-            let unreviewed = layout.publish(&stage.0, staged, hidden, incremental, finish)?;
+            let unreviewed =
+                layout.publish(&stage.0, staged, hidden, incremental, &omitted_links, finish)?;
             tree.unreviewed_scripts = unreviewed;
             self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));

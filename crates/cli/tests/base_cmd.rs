@@ -83,8 +83,8 @@ fn strict_install() {
 }
 
 #[test]
-fn inspection_aliases_report_unknown_options_without_values_in_json() {
-    for command in ["list", "la", "why", "query"] {
+fn aliases_report_unknown_options_without_values_in_json() {
+    for command in ["list", "la", "why", "query", "pkg", "rum", "x", "prefix", "root"] {
         let args = [
             "--unknown-first",
             command,

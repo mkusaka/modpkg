@@ -9,6 +9,7 @@ on:
       - 'crates/arborist/src/calc_dep_flags.rs'
       - 'crates/arborist/src/arborist/isolated_reifier.rs'
       - 'crates/arborist/src/arborist/reify.rs'
+      - 'crates/arborist/src/arborist/reify/linked.rs'
       - 'crates/arborist/tests/isolated_omit.rs'
       - 'crates/arborist/src/shrinkwrap/hidden.rs'
 permissions:
@@ -34,6 +35,8 @@ jobs:
       - name: Verify linked proxy and store placement
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
-        run: cargo test --locked -p modpkg-arborist --test isolated_omit
+        run: |
+          cargo test --locked -p modpkg-arborist --test isolated_omit
+          cargo test --locked -p modpkg-arborist --lib omitted_tests
       - name: Check workspace flags and complete offline installations
         run: python3 tools/workspace-flags.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

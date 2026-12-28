@@ -563,7 +563,10 @@ fn calls_use_the_selected_workspace_directories_in_order() {
         let log = String::from_utf8(out.stderr).unwrap();
         assert_eq!(
             log.lines().collect::<Vec<_>>(),
-            ["mod notice run root@1.0.0 npx", "mod notice run node name.cjs"],
+            [
+                "mod notice run root@1.0.0 npx",
+                "mod notice run node name.cjs"
+            ],
             "{args:?}"
         );
     };

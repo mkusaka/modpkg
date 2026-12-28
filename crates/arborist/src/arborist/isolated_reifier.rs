@@ -13,6 +13,14 @@ pub struct IsolatedTree {
     pub workspaces: IndexSet<String>,
 }
 
+/// A store dependency excluded from the physical installation. Only a
+/// previously existing exact link between these computed slots can survive.
+pub(super) struct OmittedLink {
+    pub owner: String,
+    pub location: String,
+    pub target: String,
+}
+
 /// A read-only projection can display npm's normalized store paths without
 /// authorizing an installation with invalid source metadata.
 #[derive(Debug)]
@@ -187,7 +195,7 @@ impl Tree {
         omit: Flags,
         inert: &IndexSet<String>,
     ) -> Result<IsolatedTree, Error> {
-        self.isolated_layout(base, omit, inert, None)
+        self.isolated_layout(base, omit, inert, None, None)
     }
 
     /// Inspect normalized linked paths and any original name errors.
@@ -199,19 +207,20 @@ impl Tree {
         inert: &IndexSet<String>,
     ) -> Result<IsolatedPreview, Error> {
         let mut diagnostics = Vec::new();
-        let layout = self.isolated_layout(base, omit, inert, Some(&mut diagnostics))?;
+        let layout = self.isolated_layout(base, omit, inert, Some(&mut diagnostics), None)?;
         Ok(IsolatedPreview {
             layout,
             diagnostics,
         })
     }
 
-    fn isolated_layout(
+    pub(super) fn isolated_layout(
         &self,
         base: &Path,
         omit: Flags,
         inert: &IndexSet<String>,
         mut diagnostics: Option<&mut Vec<Error>>,
+        mut omitted_links: Option<&mut Vec<OmittedLink>>,
     ) -> Result<IsolatedTree, Error> {
         let root = self
             .root()
@@ -493,6 +502,16 @@ impl Tree {
             let folder = &paths[loc].0;
             for dep in &proxy.dependencies {
                 if virtual_only.contains(dep.target) {
+                    let records = omitted_links.as_deref_mut();
+                    if let Some(records) = records.filter(|_| !proxy.node.is_top()) {
+                        let identity = get_key(&graph, dep.target);
+                        let name = graph[dep.target].package_name;
+                        records.push(OmittedLink {
+                            owner: paths[loc].1.clone(),
+                            location: format!("{folder}/{}", dep.name),
+                            target: format!("node_modules/.store/{identity}/node_modules/{name}"),
+                        });
+                    }
                     continue;
                 }
                 let link = format!("{folder}/{}", dep.name);
