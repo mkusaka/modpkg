@@ -1157,6 +1157,22 @@ the npm snapshot. None made a new registry connection.
 | Omit dev | 92.61 | 104.09 | 0 / 0 / 8 | 16,692 |
 | Restore dev | 84.77 | 167.40 | 0 / 0 / 8 | 16,692 |
 
+A second graph replaces one shared edge per parent with a two-package
+cycle. Only the first hoisted node has incoming edges from direct
+dependencies. Arborist's flags distinguish a reachable cycle from an
+unreferenced pair. Each retained parent must have the same complete set
+of production requests as the cached payload. Each request must still
+resolve to a verified package at its original top-level location.
+
+Under the same Linux debug settings, the cycle retained all eight files
+in three omission and three restoration runs. Both lockfiles and the
+snapshot matched npm. There were no additional registry connections.
+
+| Operation | mod ms | Restage ms | Files replaced by npm / mod / restage | Bytes replaced by restage |
+| --- | ---: | ---: | ---: | ---: |
+| Omit dev | 94.69 | 202.92 | 0 / 0 / 8 | 16,728 |
+| Restore dev | 42.63 | 115.54 | 0 / 0 / 8 | 16,728 |
+
 [Before partial publication](https://github.com/mkusaka/modpkg/actions/runs/52258639165/job/161606799961),
 the native CLI rewrote all 48 production files (1,573,896 bytes) when
 omitting or restoring one development package. Median block outputs on

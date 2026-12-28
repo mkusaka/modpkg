@@ -146,6 +146,11 @@ pub fn npm_path(name: &str) -> bool {
     PATHS.contains(&name)
 }
 
+/// The path definitions that also accept a null CLI value.
+pub fn nullable_path(name: &str) -> bool {
+    matches!(name, "edit-dir" | "extension-file" | "logs-dir")
+}
+
 /// CLI and npmrc boolean types share a single definition table.
 pub fn npm_boolean(name: &str) -> bool {
     BOOLEANS.contains(&name)

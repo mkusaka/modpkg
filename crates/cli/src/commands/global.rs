@@ -299,7 +299,9 @@ fn install_tree(
         let Some(node) = ideal.inventory.get(&format!("node_modules/{name}")) else {
             return Ok((name, false));
         };
-        if !options.ignore_scripts
+        if (!options.ignore_scripts
+            && (!retained::script_free(old, Some(&target))
+                || !retained::script_free(&node.package, None)))
             || !retained::standalone(&target, old)
             || node.target.is_some()
             || !node.edges_out.is_empty()
@@ -680,7 +682,9 @@ fn install_tree(
         .transpose()
         .map_err(|e| e.to_string())?;
     let mut staging = options;
-    staging.ignore_scripts |= refresh_nested;
+    // A same-version standalone refresh never executes a hook based
+    // on abbreviated metadata. Check the actual archive before swapping.
+    staging.ignore_scripts |= refresh_nested || matches!(refresh, Refresh::Standalone);
     let (mut tree, _) = arb
         .reify_parallel(
             Some(ideal),
@@ -749,12 +753,21 @@ fn install_tree(
         if manifest["name"] != expected_name {
             return Err("EMANIFESTMISMATCH".into());
         }
-        if matches!(refresh, Refresh::Standalone)
-            && (manifest["version"] != old["version"]
+        if matches!(refresh, Refresh::Standalone) {
+            let installed = plain_manifest(
+                &target,
+                &name,
+                old["version"].as_str().ok_or("EMANIFESTMISMATCH")?,
+            )?;
+            if manifest["version"] != old["version"]
                 || !retained::standalone(&source, &manifest)
-                || !retained::standalone(&target, &old))
-        {
-            return Err("EMANIFESTMISMATCH".into());
+                || !retained::standalone(&target, &installed)
+                || (!options.ignore_scripts
+                    && (!retained::script_free(&manifest, Some(&source))
+                        || !retained::script_free(&installed, Some(&target))))
+            {
+                return Err("EMANIFESTMISMATCH".into());
+            }
         }
         if let Refresh::Upgrade(expected) = refresh {
             let value = manifest["version"].as_str().unwrap_or_default();
@@ -1129,7 +1142,8 @@ fn update_one(
         Refresh::Upgrade(wanted)
     } else if wanted == installed
         && name != "npm"
-        && super::ci::options(cfg, false).ignore_scripts
+        && (super::ci::options(cfg, false).ignore_scripts
+            || (retained::script_free(&old, Some(&target)) && retained::script_free(&next, None)))
         && next["integrity"].is_string()
         && retained::no_runtime_entries(&next)
         && retained::standalone(&target, &old)

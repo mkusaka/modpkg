@@ -75,7 +75,7 @@ fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
                 || (node.location.strip_prefix("node_modules/") == Some(node.name.as_str())
                     && (root["dependencies"][&node.name].is_string()
                         || root["devDependencies"][&node.name].is_string()
-                        || hoisted_leaf(tree, node)))
+                        || hoisted_production(tree, node)))
         })
 }
 
@@ -158,12 +158,10 @@ fn production_dependencies(pkg: &Value) -> Option<&serde_json::Map<String, Value
         .filter(|map| !map.is_empty())
 }
 
-// The existing direct-request check still applies to every node. An additional
-// production edge is safe only when neither endpoint changes during publication.
-// A hoisted leaf can be kept only when every incoming request belongs to
-// an unchanged direct production dependency. The parent's retained_edges
-// check separately validates the raw request, resolved version and target.
-fn hoisted_leaf(tree: &Tree, node: &Node) -> bool {
+// Hoisted nodes may be shared through more than one production level.
+// The plan requires reachable production flags and unchanged payloads.
+// retained_edges checks every outgoing request after all targets are known.
+fn hoisted_production(tree: &Tree, node: &Node) -> bool {
     let Some(root) = tree.root() else {
         return false;
     };
@@ -172,8 +170,7 @@ fn hoisted_leaf(tree: &Tree, node: &Node) -> bool {
         && root.package["devDependencies"][name].is_null()
         && node.package_name() == *name
         && node.location == format!("node_modules/{name}")
-        && node.edges_out.is_empty()
-        && production_dependencies(&node.package).is_none()
+        && node.edges_out.len() == production_dependencies(&node.package).map_or(0, |d| d.len())
         && !node.edges_in.is_empty()
         && node.edges_in.iter().all(|(from, key)| {
             let Some(parent) = tree.inventory.get(from) else {
@@ -181,9 +178,12 @@ fn hoisted_leaf(tree: &Tree, node: &Node) -> bool {
             };
             key == name
                 && from == &format!("node_modules/{}", parent.name)
-                && root.package["dependencies"][&parent.name]
-                    .as_str()
-                    .is_some_and(|spec| !spec.starts_with("npm:"))
+                && parent.package_name() == parent.name
+                && root.package["devDependencies"][&parent.name].is_null()
+                && (root.package["dependencies"][&parent.name].is_null()
+                    || root.package["dependencies"][&parent.name]
+                        .as_str()
+                        .is_some_and(|spec| !spec.starts_with("npm:")))
                 && production_dependencies(&parent.package)
                     .is_some_and(|deps| deps.contains_key(name))
                 && parent.edges_out.get(name).is_some_and(|edge| {
@@ -603,7 +603,8 @@ impl Plan {
                 (Value::Null, Value::Null)
                     if entries.contains(name)
                         && !inert.contains(loc)
-                        && hoisted_leaf(tree, node) =>
+                        && flags[loc] == Flags::default()
+                        && hoisted_production(tree, node) =>
                 {
                     hoisted.insert(node.location.as_str());
                     version
@@ -1021,11 +1022,43 @@ mod tests {
     }
 
     #[test]
+    fn transitive_hoists_require_stable_resolved_edges_and_reachable_nodes() {
+        for reachable in [true, false] {
+            let request = if reachable {
+                serde_json::json!({"middle":"1"})
+            } else {
+                serde_json::json!({})
+            };
+            let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"name":"fixture","dependencies":{"parent":"1"}},
+                    "node_modules/parent":{"version":"1.0.0","dependencies":request},
+                    "node_modules/middle":{"version":"1.0.0","dependencies":{"leaf":"^1"}},
+                    "node_modules/leaf":{"version":"1.0.0","dependencies":{"middle":"^1"}}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let flags = tree.calc_dep_flags(Flags::default());
+            let names = BTreeSet::from(["node_modules/middle", "node_modules/leaf"]);
+            let absent = IndexSet::new();
+            for name in &names {
+                let node = tree.inventory.get(name).unwrap();
+                assert!(hoisted_production(&tree, node));
+                assert_eq!(flags[*name] == Flags::default(), reachable);
+                assert!(retained_edges(&tree, node, &absent, &absent, &names).is_some());
+                let changed = IndexSet::from([name.to_string()]);
+                assert!(retained_edges(&tree, node, &changed, &absent, &names).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn only_hoisted_leaves_with_direct_production_parents_are_retained() {
         let tree = shared_tree("^1", "1", "other");
         let parent = tree.inventory.get("node_modules/parent").unwrap();
         let leaf = tree.inventory.get("node_modules/leaf").unwrap();
-        assert!(hoisted_leaf(&tree, leaf));
+        assert!(hoisted_production(&tree, leaf));
         assert!(fits_direct_requests(&tree, &tree.root().unwrap().package));
         let allowed = BTreeSet::from([leaf.location.as_str()]);
         let none = IndexSet::new();
@@ -1039,12 +1072,12 @@ mod tests {
         invalid
             .edges_in
             .push(("node_modules/orphan".into(), "leaf".into()));
-        assert!(!hoisted_leaf(&tree, &invalid));
+        assert!(!hoisted_production(&tree, &invalid));
         invalid.edges_in.clear();
-        assert!(!hoisted_leaf(&tree, &invalid));
+        assert!(!hoisted_production(&tree, &invalid));
         let mut nested = leaf.clone();
         nested.location = "node_modules/parent/node_modules/leaf".into();
-        assert!(!hoisted_leaf(&tree, &nested));
+        assert!(!hoisted_production(&tree, &nested));
     }
 
     #[test]

@@ -880,6 +880,79 @@ fn current_global_parent_keeps_the_private_hoist_of_an_invalid_owner_with_a_vali
     );
 }
 
+#[test]
+fn current_global_parent_keeps_a_hoist_shared_outside_the_invalid_branch() {
+    invalid_update_with_replacements(
+        &["keep", "third", "tool"],
+        &["tool"],
+        &[("tool", "keep", "1"), ("third", "keep", "1")],
+        &[],
+        &[],
+        &[],
+        &["keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_keeps_an_externally_requested_cycle_through_a_hoist() {
+    invalid_owner_cycle("keep", "1");
+}
+
+#[test]
+fn current_global_parent_keeps_an_externally_requested_cycle_through_the_invalid_owner() {
+    invalid_owner_cycle("tool", "*");
+}
+
+fn invalid_owner_cycle(target: &str, spec: &str) {
+    invalid_update_with_replacements(
+        &["keep", "third", "tool", "fourth"],
+        &["tool"],
+        &[
+            ("tool", "keep", "1"),
+            ("keep", "third", "1"),
+            ("third", target, spec),
+            ("fourth", "third", "1"),
+        ],
+        &[],
+        &[],
+        &[],
+        &["keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_keeps_a_transitive_hoist_shared_by_an_outside_consumer() {
+    shared_hoist_chain(&[]);
+}
+
+#[test]
+fn current_global_parent_keeps_a_shared_cycle_of_two_transitive_hoists() {
+    shared_hoist_chain(&[("third", "keep", "1")]);
+}
+
+#[test]
+fn current_global_parent_keeps_a_shared_chain_pointing_back_to_the_invalid_owner() {
+    shared_hoist_chain(&[("third", "tool", "*")]);
+}
+
+fn shared_hoist_chain(extra: &[(&str, &str, &str)]) {
+    let mut edges = vec![
+        ("tool", "keep", "1"),
+        ("keep", "third", "1"),
+        ("fourth", "keep", "1"),
+    ];
+    edges.extend_from_slice(extra);
+    invalid_update_with_replacements(
+        &["keep", "third", "tool", "fourth"],
+        &["tool"],
+        &edges,
+        &[],
+        &[],
+        &[],
+        &["keep", "third"],
+    );
+}
+
 fn invalid_owner_update(edges: &[(&str, &str, &str)], refreshed: &[&str]) {
     invalid_update_with_replacements(
         &["keep", "third", "tool"],
@@ -998,15 +1071,22 @@ fn invalid_update_with_replacements(
                     && refreshed == ["keep"]
                     && children == ["keep", "third", "tool"]);
             let chain = refreshed == ["third", "keep"] && hoisted.is_empty();
-            if oracle.is_some() && (pair || chain) && report != expected {
+            if oracle.is_some() && chain && report != expected {
+                // The pinned CLI emitted all six sibling permutations
+                // for this chain. Keep the parent fixed and compare
+                // every field of all three complete child events.
+                let mut normalized = report;
+                let changes = normalized["change"].as_array_mut().unwrap();
+                assert_eq!(changes.len(), 4);
+                changes[1..].sort_by(|left, right| {
+                    right["to"]["name"]
+                        .as_str()
+                        .cmp(&left["to"]["name"].as_str())
+                });
+                assert_eq!(normalized, expected, "oracle={oracle:?}, preview={preview}");
+            } else if oracle.is_some() && pair && report != expected {
                 let mut alternate = expected.clone();
                 alternate["change"].as_array_mut().unwrap().swap(1, 2);
-                if chain && report != alternate {
-                    // The pinned CLI also emitted tool, keep, third
-                    // for the three siblings in this exact chain.
-                    alternate = expected.clone();
-                    alternate["change"].as_array_mut().unwrap().swap(2, 3);
-                }
                 assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
             } else {
                 assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
@@ -3249,6 +3329,16 @@ fn current_global_parent_refreshes_a_standalone_package_on_update_all() {
 #[test]
 fn current_global_parent_refreshes_a_repeated_named_request_once() {
     standalone_update(&["outer", "outer"]);
+}
+
+#[test]
+fn named_update_refreshes_a_script_free_standalone_package_with_scripts_enabled() {
+    standalone_update(&["outer", "--ignore-scripts=false"]);
+}
+
+#[test]
+fn update_all_refreshes_a_script_free_standalone_package_with_scripts_enabled() {
+    standalone_update(&["--ignore-scripts=false"]);
 }
 
 fn standalone_update(requests: &[&str]) {

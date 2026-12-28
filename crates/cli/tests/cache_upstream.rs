@@ -540,3 +540,48 @@ fn separated_false_never_forces_cache_cleanup() {
         assert_eq!(fs::read_to_string(&marker).unwrap(), "existing data");
     }
 }
+
+#[test]
+fn cache_usage_errors_preserve_the_npx_store_and_show_the_full_reference() {
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("cache/_npx/abc123");
+    fs::create_dir_all(&entry).unwrap();
+    for (args, prefix) in [
+        (&[][..], ""),
+        (&["list"], ""),
+        (&["add"], "First argument to `add` is required\n\n"),
+        (
+            &["ls", "example@latest"],
+            "Cannot list cache keys for a tagged package.\n\n",
+        ),
+        (&["npx"], ""),
+        (&["npx", "info"], ""),
+        (&["npx", "info", "missing"], "Invalid npx key missing\n\n"),
+        (
+            &["npx", "rm"],
+            "Please use --force to remove entire npx cache\n\n",
+        ),
+    ] {
+        let out = command(tmp.path())
+            .arg("cache")
+            .args(args)
+            .args(["--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = &result["error"];
+        assert_eq!(error["code"], "EUSAGE");
+        assert_eq!(error["detail"], "");
+        let summary = error["summary"].as_str().unwrap();
+        assert!(
+            summary.starts_with(&format!(
+                "{prefix}Manipulates packages and npx cache\n\nUsage:\nmod cache add "
+            )),
+            "{summary}"
+        );
+        assert!(summary.ends_with("Run \"mod help cache\" for more info"));
+        assert!(entry.is_dir());
+    }
+}

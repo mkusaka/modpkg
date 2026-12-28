@@ -503,7 +503,8 @@ fn parse_with_loader(
                 if !list {
                     choice_booleans.remove(&(key, 0));
                 }
-                if (list || choices.is_some() || validated_scalar(key))
+                let path = modpkg_config::typed_field::npm_path(key);
+                if (list || choices.is_some() || validated_scalar(key) || path)
                     && (flag != key || (inline.is_none() && iter.peek().is_none()))
                 {
                     let repeated = cli.contains_key(key);
@@ -512,7 +513,7 @@ fn parse_with_loader(
                     }
                     let next = inline.or_else(|| iter.peek().copied().map(String::as_str));
                     let literal = next.filter(|v| {
-                        !validated_scalar(key) && invalid_requirement(key, v).is_none()
+                        !path && !validated_scalar(key) && invalid_requirement(key, v).is_none()
                     });
                     let boolean = next.filter(|v| matches!(*v, "true" | "false"));
                     if literal.is_some() || boolean.is_some() {
@@ -708,6 +709,19 @@ fn parse_with_loader(
                     }
                 }
                 cli.insert(key.clone(), valid.join("\n\n"));
+                continue;
+            }
+            // A bare path option produces a Boolean, unlike the literal
+            // strings in --cache=true and --cache=false, which name paths.
+            if modpkg_config::typed_field::npm_path(key)
+                && let Some(boolean) = choice_booleans.get(&(key.as_str(), 0))
+            {
+                if !boolean && modpkg_config::typed_field::nullable_path(key) {
+                    cli.insert(key.clone(), "null".into());
+                } else {
+                    invalid.push((key, boolean.to_string(), "valid filesystem path".into()));
+                    cli.remove(key);
+                }
                 continue;
             }
             if let Some(requirement) = invalid_requirement(key, value) {
@@ -1367,7 +1381,7 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn config(args: &[String]) -> Result<(), String> {
+pub fn config(caller: &str, args: &[String]) -> Result<(), String> {
     let mut order = Vec::new();
     let (cfg, fields) = parse(args, false, &mut order)?;
     report_deprecated(&cfg, &order);
@@ -1381,9 +1395,10 @@ pub fn config(args: &[String]) -> Result<(), String> {
     {
         return Err("EUSAGE: invalid config location".into());
     }
-    let usage = "EUSAGE: Usage: mod config get | set | delete | list | edit | fix";
+    // npm set checks its own required arguments before delegating to config.
+    let usage = || super::help::usage_error(if caller == "set" { "set" } else { "config" }, "");
     let [command, keys @ ..] = fields.as_slice() else {
-        return Err(usage.into());
+        return Err(usage());
     };
     match command.as_str() {
         "edit" if keys.is_empty() => return editor::edit(&cfg, location(&cfg)?),
@@ -1395,7 +1410,7 @@ pub fn config(args: &[String]) -> Result<(), String> {
         "set" if !keys.is_empty() => return update(&cfg, keys, false),
         "delete" | "del" | "rm" if !keys.is_empty() => return update(&cfg, keys, true),
         "get" => {}
-        _ => return Err(usage.into()),
+        _ => return Err(usage()),
     }
     let mut lines = Vec::new();
     let layers = display_layers(&cfg, &order);

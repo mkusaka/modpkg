@@ -41,7 +41,10 @@ struct Commands {
 
 enum Action {
     Keep,
-    Replace,
+    Replace {
+        version: String,
+        require_unpinned: bool,
+    },
     Executable(Commands),
 }
 
@@ -57,13 +60,13 @@ pub(super) type Leaves = BTreeMap<String, Leaf>;
 
 impl Leaf {
     pub(super) fn replacing(&self) -> bool {
-        matches!(self.action, Action::Replace)
+        matches!(self.action, Action::Replace { .. })
     }
 
     fn retained(&self) -> bool {
         match &self.action {
             Action::Keep => true,
-            Action::Replace => false,
+            Action::Replace { .. } => false,
             Action::Executable(bin) => !bin.missing,
         }
     }
@@ -97,6 +100,13 @@ impl Leaf {
             leaf_manifest(path, name, &self.version)?.is_some_and(|pkg| {
                 pkg["dependencies"] == self.dependencies
                     && (!self.hoisted || ordinary_manifest(&pkg))
+                    && (!matches!(
+                        self.action,
+                        Action::Replace {
+                            require_unpinned: true,
+                            ..
+                        }
+                    ) || unpinned(&pkg))
             }),
         )
     }
@@ -141,6 +151,10 @@ impl Leaf {
     }
 }
 
+fn unpinned(pkg: &Value) -> bool {
+    pkg["integrity"].is_null() && pkg["_integrity"].is_null()
+}
+
 // A declared registry range is not proof of how an existing directory
 // was installed. Leave explicit source markers and bundled trees alone.
 fn ordinary_manifest(pkg: &Value) -> bool {
@@ -171,6 +185,26 @@ pub(super) fn standalone(path: &Path, pkg: &Value) -> bool {
             .join("node_modules")
             .symlink_metadata()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// A registry response may abbreviate the scripts object. Check its
+/// marker as well as the full declarations and reject any native build
+/// file on disk, including a dangling link.
+pub(super) fn script_free(pkg: &Value, path: Option<&Path>) -> bool {
+    pkg["gypfile"] != true
+        && modpkg_arborist::install_scripts::get_install_scripts(
+            pkg,
+            None,
+            Some(true),
+            pkg["hasInstallScript"] == true,
+            None,
+        )
+        .is_empty()
+        && path.is_none_or(|dir| {
+            dir.join("binding.gyp")
+                .symlink_metadata()
+                .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        })
 }
 
 pub(super) fn no_runtime_entries(pkg: &Value) -> bool {
@@ -882,25 +916,27 @@ pub(super) fn plan_conflict(
         let path = format!("{prefix}{name}");
         let old = actual.inventory.get(&path)?;
         let next = ideal.inventory.get(&path)?;
-        // An invalid direct owner can have a private leaf hoisted
-        // beside it. Never count an unrequested physical entry as
-        // private without a single matching incoming registry edge.
+        // An invalid direct owner can have private or shared packages
+        // hoisted beside it. Validate every incoming request before
+        // deciding whether the entry belongs to the replacement set.
         let (from, before, after) = if let Some(before) = root.edges_out.get(&name) {
             (top, before, next_root.edges_out.get(&name)?)
         } else {
-            let (requester, key) = repairs.first()?;
-            let [(owner, dependency)] = old.edges_in.as_slice() else {
-                return None;
-            };
-            if requester != top
-                || repairs.len() != 1
-                || owner.strip_prefix(&prefix) != Some(key.as_str())
-                || dependency != &name
-                || !old.edges_out.is_empty()
+            // A hoisted chain may be several edges away from the
+            // invalid request. All owners must still be validated
+            // siblings in both complete physical graphs.
+            if repairs.len() != 1
+                || repairs.first()?.0 != top
                 || !same_incoming(old, next)
+                || !old.edges_in.iter().all(|(from, key)| {
+                    from.strip_prefix(&prefix)
+                        .is_some_and(|owner| !owner.contains('/'))
+                        && registry_request(actual, old, from, key)
+                })
             {
                 return None;
             }
+            let (owner, _) = old.edges_in.first()?;
             hoists += 1;
             (
                 owner.as_str(),
@@ -983,7 +1019,10 @@ pub(super) fn plan_conflict(
             dependencies: old.package["dependencies"].clone(),
             hoisted: true,
             action: if replace {
-                Action::Replace
+                Action::Replace {
+                    version: next.version.clone()?,
+                    require_unpinned: false,
+                }
             } else {
                 Action::Keep
             },
@@ -1014,13 +1053,13 @@ pub(super) fn plan_conflict(
         for path in retired {
             let old = actual.inventory.get(&path)?;
             let next = ideal.inventory.get(&path)?;
-            if !same_incoming(old, next)
-                || !old.package["integrity"].is_null()
-                || !old.package["_integrity"].is_null()
-            {
+            if !same_incoming(old, next) || !unpinned(&old.package) {
                 return None;
             }
-            leaves.get_mut(path.strip_prefix(&prefix)?)?.action = Action::Replace;
+            leaves.get_mut(path.strip_prefix(&prefix)?)?.action = Action::Replace {
+                version: next.version.clone()?,
+                require_unpinned: true,
+            };
         }
     }
     // A broken conflict can coexist with missing direct dependencies
@@ -1209,6 +1248,16 @@ pub(super) fn validate_publication(
         if !leaf.matches(&entry.path(), &key)? {
             return Err("EEXIST: global subtree changed".into());
         }
+        // These flat replacements were selected from the registry
+        // manifest. Verify the extracted directory and declarations
+        // before moving the installed parent or any edited sibling.
+        if let Action::Replace { version, .. } = &leaf.action
+            && !leaf_manifest(&staged.join(&key), &key, version)?.is_some_and(|pkg| {
+                ordinary_manifest(&pkg) && pkg["dependencies"] == leaf.dependencies
+            })
+        {
+            return Err("EMANIFESTMISMATCH: unexpected replacement package".into());
+        }
         remaining = remaining
             .checked_sub(1)
             .ok_or("EEXIST: global subtree changed")?;
@@ -1381,6 +1430,24 @@ fn publish_with(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn script_free_registry_refresh_rejects_implicit_and_declared_hooks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        let ordinary = json!({"scripts":{"test":"test"}});
+        assert!(script_free(&ordinary, Some(path)));
+        assert!(!script_free(&json!({"hasInstallScript":true}), None));
+        assert!(!script_free(&json!({"gypfile":true}), None));
+        for event in ["preinstall", "install", "postinstall"] {
+            assert!(!script_free(
+                &json!({"scripts":{(event):"run"}}),
+                Some(path)
+            ));
+        }
+        fs::write(path.join("binding.gyp"), "{}").unwrap();
+        assert!(!script_free(&ordinary, Some(path)));
+    }
 
     #[test]
     fn disabled_link_transfer_restores_existing_commands_on_later_failure() {
@@ -1570,6 +1637,65 @@ mod tests {
             fs::rename(&child, &moved).unwrap();
             std::os::unix::fs::symlink(&moved, &child).unwrap();
             assert!(leaf.matches(&installed, "keep").is_err());
+        }
+    }
+
+    #[test]
+    fn replacement_checks_both_manifests_before_moving_the_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path();
+        let target = base.join("installed");
+        let source = base.join("staged");
+        let old = json!({"name":"tool","version":"2.0.0","dependencies":{"keep":"1"}});
+        let next = json!({"name":"tool","version":"1.0.0","dependencies":{"keep":"1"}});
+        let leaves = Leaves::from([(
+            "tool".into(),
+            Leaf {
+                version: "2.0.0".into(),
+                dependencies: old["dependencies"].clone(),
+                hoisted: true,
+                action: Action::Replace {
+                    version: "1.0.0".into(),
+                    require_unpinned: true,
+                },
+                nested: None,
+            },
+        )]);
+        for root in [&target, &source] {
+            fs::create_dir_all(root.join("node_modules/tool")).unwrap();
+        }
+        let installed = target.join("node_modules/tool/package.json");
+        let staged = source.join("node_modules/tool/package.json");
+        fs::write(&installed, old.to_string()).unwrap();
+        fs::write(&staged, next.to_string()).unwrap();
+        validate_publication(&target, &source, &leaves).unwrap();
+        for (field, value) in [
+            ("name", json!("other")),
+            ("version", json!("3.0.0")),
+            ("dependencies", json!({"keep":"2"})),
+            ("_resolved", json!("file:../other")),
+        ] {
+            let mut changed = next.clone();
+            changed[field] = value;
+            fs::write(&staged, changed.to_string()).unwrap();
+            let err = publish_with(base, &target, &source, &leaves, |_, _| {
+                panic!("unexpected move")
+            })
+            .unwrap_err();
+            assert!(err.contains("EMANIFESTMISMATCH"), "{err}");
+            assert_eq!(fs::read_to_string(&installed).unwrap(), old.to_string());
+        }
+        fs::write(&staged, next.to_string()).unwrap();
+        for field in ["integrity", "_integrity"] {
+            let mut changed = old.clone();
+            changed[field] = json!("source-marker");
+            fs::write(&installed, changed.to_string()).unwrap();
+            let err = publish_with(base, &target, &source, &leaves, |_, _| {
+                panic!("unexpected move")
+            })
+            .unwrap_err();
+            assert!(err.contains("EEXIST"), "{err}");
+            assert_eq!(fs::read_to_string(&installed).unwrap(), changed.to_string());
         }
     }
 

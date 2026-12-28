@@ -25,6 +25,35 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux installation comparison on 96a28b5](https://github.com/mkusaka/modpkg/actions/runs/52375583384)
+passed all four shards. Across 87 projects, 261 installations matched
+2,880,906 entries and 261 public lockfiles. The hidden lockfile matched
+in 256 comparisons and was absent on both sides in five.
+[Command and audit parity](https://github.com/mkusaka/modpkg/actions/runs/52375583409)
+passed on the same revision. These results predate the changes below.
+
+The Linux sharded stable run before 96a28b5 executed 5,337 Nextest
+cases. Four failed initially. The two directory-bin regressions, strict
+install diagnostics and lifecycle color case each passed in focused
+reruns after fixes. All 13 doctests passed. These runs span revisions.
+The Nextest evidence reader now rejects repeated identities, reused
+sequence numbers, mixed run sizes and extra or incomplete summaries.
+Filtered runs only contribute the passing tests actually present.
+
+For the invalid-owner private chain, 54 pinned npm invocations produced
+all six orders of the three sibling updates. Only this npm comparison
+sorts the three complete child records. The parent, count, fields,
+filesystem and native order remain checked. The two-child fixture
+still compares against the two complete reports.
+
+PERF-008 now retains verified production hoists across multiple levels.
+The [incremental benchmark](tools/optimization-bench.md) includes a
+reachable two-node cycle. In three Linux debug trials per operation,
+omission and restoration preserved all eight files and both resulting
+lockfiles matched npm. Forced restaging replaced 16,728 bytes each time.
+All 35 partial reification tests passed, including rejection of an
+unreachable cycle. This does not establish general incremental parity.
+
 Strict source review now applies to a fresh linked Arborist tree as
 well as incremental installs. The eight sibling cases passed locally.
 A reviewed file source may be explicitly refused. A matching package

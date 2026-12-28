@@ -55,6 +55,17 @@ fn change_for(action: Option<&str>) -> Option<bool> {
     }
 }
 
+fn usage() -> String {
+    super::help::usage_error("dist-tag", "")
+}
+
+fn missing_add_spec() -> String {
+    super::help::usage_error(
+        "dist-tag",
+        "must provide a spec with a name and version, and a tag to add",
+    )
+}
+
 pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, mut fields) = super::config::parse_project_if(
@@ -64,15 +75,13 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         None,
         |action| change_for(action).is_none(),
     )?;
-    let usage =
-        "EUSAGE: mod dist-tag add <package>@<version> [tag] | rm <package> <tag> | ls [package]";
     let action = fields.first().map(String::as_str);
     if let Some(change) = change_for(action) {
         let selection = super::workspaces::select(args)?;
         if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
             eprintln!("mod warn dist-tag Ignoring workspaces for specified package");
         }
-        return run(&cfg, &fields[1..], Some(change), usage);
+        return run(&cfg, &fields[1..], Some(change));
     }
     super::config::log_discovery(&cfg);
     if matches!(action, Some("ls" | "list" | "l" | "sl")) {
@@ -83,7 +92,6 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
             return list_workspaces(
                 &cfg,
                 selection.targets.into_iter().map(|(name, _)| name),
-                usage,
                 None,
                 &send,
             );
@@ -97,43 +105,29 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         .path(modpkg_config::Source::Project)
         .and_then(Path::parent)
         .unwrap_or(Path::new("."));
-    run_with(&cfg, &fields, None, usage, None, root, &send)
+    run_with(&cfg, &fields, None, None, root, &send)
 }
 fn list_workspaces(
     cfg: &Config,
     names: impl IntoIterator<Item = Option<String>>,
-    usage: &str,
     source: Option<&dyn IdentitySource>,
     transmit: &Transport<'_>,
 ) -> Result<(), String> {
     let mut session = TagSession::default();
     let mut result = Ok(());
     for name in names {
-        let name = name.ok_or(usage)?;
+        let name = name.ok_or_else(usage)?;
         println!("{}:", name.escape_default());
         let identity = source.map(|provider| (&mut session, provider));
-        if let Err(error) = run_with(
-            cfg,
-            &[name],
-            None,
-            usage,
-            identity,
-            Path::new("."),
-            transmit,
-        ) {
+        if let Err(error) = run_with(cfg, &[name], None, identity, Path::new("."), transmit) {
             result = Err(error);
         }
     }
     result
 }
 
-fn run(
-    cfg: &modpkg_config::Config,
-    fields: &[String],
-    change: Option<bool>,
-    usage: &str,
-) -> Result<(), String> {
-    run_with(cfg, fields, change, usage, None, Path::new("."), &send)
+fn run(cfg: &modpkg_config::Config, fields: &[String], change: Option<bool>) -> Result<(), String> {
+    run_with(cfg, fields, change, None, Path::new("."), &send)
 }
 
 enum Action<'a> {
@@ -160,7 +154,6 @@ fn run_with(
     cfg: &Config,
     fields: &[String],
     change: Option<bool>,
-    usage: &str,
     identity: Option<(&mut TagSession, &dyn IdentitySource)>,
     root: &Path,
     transmit: &Transport<'_>,
@@ -173,21 +166,22 @@ fn run_with(
         fields
     };
     let pkg = match fields {
+        [] if change == Some(true) => return Err(missing_add_spec()),
         [] if change.is_none() && cfg.get("global") != Some("true") => PackageJson::load(root)?
             .content["name"]
             .as_str()
-            .ok_or(usage)?
+            .ok_or_else(usage)?
             .to_owned(),
         [name] if change != Some(false) => name.clone(),
         [name, _] if change.is_some() => name.clone(),
-        _ => return Err(usage.into()),
+        _ => return Err(usage()),
     };
     let spec = npa(&pkg, root).map_err(|e| format!("{}: {e}", e.code))?;
     if !matches!(spec.kind, Kind::Version | Kind::Tag | Kind::Range) {
-        return Err(usage.into());
+        return Err(usage());
     }
-    let name = spec.name.as_deref().ok_or(usage)?;
-    let escaped = spec.escaped_name.as_deref().ok_or(usage)?;
+    let name = spec.name.as_deref().ok_or_else(usage)?;
+    let escaped = spec.escaped_name.as_deref().ok_or_else(usage)?;
     let mut url = super::ping::endpoint(
         cfg.registry_for(name),
         &format!("-/package/{escaped}/dist-tags"),
@@ -199,8 +193,11 @@ fn run_with(
         .unwrap_or("latest")
         .trim();
     if let Some(add) = change {
+        if add && tag.is_empty() {
+            return Err(missing_add_spec());
+        }
         if add && spec.kind != Kind::Version || tag.is_empty() {
-            return Err(usage.into());
+            return Err(usage());
         }
         if verbose {
             if add {

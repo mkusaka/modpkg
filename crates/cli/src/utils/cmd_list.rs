@@ -571,6 +571,7 @@ pub fn checks_cli_options(command: &str) -> bool {
         command,
         "ls" | "ll"
             | "get"
+            | "set"
             | "query"
             | "explain"
             | "pkg"

@@ -951,7 +951,9 @@ fn missing_node_filters_and_parent_edges_match_query() {
         ("#a:missing", &["top", "under-a"][..]),
         ("#a > :missing", &["under-a"][..]),
         (":missing:not(#top)", &["under-a"][..]),
+        (":missing:not(:missing)", &["top", "under-a"][..]),
         (":missing:invalid", &[][..]),
+        (":missing:has(:root)", &["top", "under-a"][..]),
     ] {
         let bytes = checked(root, &["query", selector], 0);
         let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
@@ -1004,6 +1006,84 @@ fn query_sorts_installed_and_virtual_locations_with_english_collation() {
             [
                 "@demo/x", "a_foo", "a-foo", "a.foo", "a10", "a2", "abc", "afoo", "Zebra"
             ]
+        );
+    }
+}
+
+#[test]
+fn query_distinguishes_package_and_nested_selector_scopes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("node_modules/a");
+    fs::create_dir_all(&dir).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"a":"1"}});
+    let dep = json!({"name":"a","version":"1.0.0"});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(dir.join("package.json"), dep.to_string()).unwrap();
+    for (selector, expected) in [
+        (":is(:root)", &[][..]),
+        (":not(:scope)", &["app", "a"][..]),
+        (":scope:not(:root)", &["app"][..]),
+        (":is(:root,#a)", &["a"][..]),
+        (":has(:scope)", &["app", "a"][..]),
+        (":has(:root)", &["app"][..]),
+        (":has(:is(:scope))", &[][..]),
+    ] {
+        let bytes = checked(root, &["query", selector], 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        let names: Vec<_> = items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected, "{selector}");
+    }
+}
+
+#[test]
+fn query_nested_missing_matches_fail_only_when_package_fields_are_required() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    fs::write(&path, r#"{"name":"app","version":"1.0.0"}"#).unwrap();
+    assert_eq!(checked(root, &["query", ":is(:missing)"], 0), b"[]\n");
+    fs::write(
+        &path,
+        r#"{"name":"app","version":"1.0.0","dependencies":{"top":"1"}}"#,
+    )
+    .unwrap();
+    for selector in [
+        ":is(:missing):root",
+        ":is(:missing):link",
+        ":is(:missing):not(*)",
+    ] {
+        assert_eq!(checked(root, &["query", selector], 0), b"[]\n");
+    }
+    for selector in [
+        ":is(:missing)",
+        ":is(:missing,.prod)",
+        ":missing:is(:missing)",
+        ":is(:missing):not(:missing)",
+    ] {
+        compare(
+            root,
+            &["query", selector],
+            Some("Cannot destructure property 'location' of 'node.target' as it is undefined."),
+        );
+    }
+    for (selector, key) in [
+        (":is(:missing)#top", "name"),
+        (":is(:missing)[version]", "version"),
+        (":is(:missing):empty", "size"),
+        (":is(:missing):private", "private"),
+        (":is(:missing):deduped", "edgesIn"),
+        (":is(:missing):path(.)", "replace"),
+    ] {
+        compare(
+            root,
+            &["query", selector],
+            Some(&format!(
+                "Cannot read properties of undefined (reading '{key}')"
+            )),
         );
     }
 }

@@ -116,7 +116,6 @@ fn verify(
         &cfg,
         &fields,
         change,
-        "usage",
         Some((session, &mock)),
         root.path(),
         &recorder(&log),
@@ -276,7 +275,6 @@ fn check_list(packages: &[(&str, &str)], current: bool) {
             &cfg,
             &[],
             None,
-            "usage",
             Some((&mut TagSession::default(), &WorkspaceSource)),
             root.path(),
             &recorder(&log),
@@ -284,14 +282,7 @@ fn check_list(packages: &[(&str, &str)], current: bool) {
         .unwrap();
     } else {
         let names = packages.iter().map(|(name, _)| Some((*name).to_owned()));
-        list_workspaces(
-            &cfg,
-            names,
-            "usage",
-            Some(&WorkspaceSource),
-            &recorder(&log),
-        )
-        .unwrap();
+        list_workspaces(&cfg, names, Some(&WorkspaceSource), &recorder(&log)).unwrap();
     }
     let received = log.into_inner();
     assert_eq!(received.len(), packages.len());

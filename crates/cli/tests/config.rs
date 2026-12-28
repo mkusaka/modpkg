@@ -34,6 +34,43 @@ fn ok(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 #[test]
+fn config_usage_errors_render_the_requested_command_reference() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["config"][..],
+        &["c", "unknown"],
+        &["config", "set"],
+        &["config", "delete"],
+        &["config", "del"],
+        &["config", "rm"],
+        &["set"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(args)
+            .args(["--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = &result["error"];
+        assert_eq!(error["code"], "EUSAGE");
+        assert_eq!(error["detail"], "");
+        let summary = error["summary"].as_str().unwrap();
+        let cmd = if args[0] == "set" { "set" } else { "config" };
+        assert!(
+            summary.contains(&format!("\n\nUsage:\nmod {cmd} ")),
+            "{summary}"
+        );
+        assert!(summary.ends_with(&format!("Run \"mod help {cmd}\" for more info")));
+        assert!(!tmp.path().join(".npmrc").exists());
+    }
+}
+
+#[test]
 fn set_and_delete() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
@@ -1356,6 +1393,27 @@ fn invalid_read_options_use_lower_layers_and_validate_only_the_final_value() {
 }
 
 #[test]
+fn path_flags_distinguish_missing_operands_from_literal_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "edit-dir=./edits\n").unwrap();
+    let out = invoke(root, &["get", "edit-dir", "--edit-dir"]);
+    assert!(out.status.success());
+    assert_eq!(
+        Path::new(String::from_utf8_lossy(&out.stdout).trim()),
+        root.join("project/edits")
+    );
+    assert_eq!(out.stderr, b"mod warn invalid config edit-dir=true set in command line options\nmod warn invalid config Must be valid filesystem path\n");
+    for arg in ["--no-edit-dir", "--edit-dir=false", "--edit-dir=null"] {
+        let out = invoke(root, &["get", "edit-dir", arg]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert_eq!(out.stdout, b"null\n");
+    }
+    let named = ok(root, &["get", "init-module", "--init-module=false"]);
+    assert_eq!(Path::new(named.trim()), root.join("project/false"));
+}
+
+#[test]
 fn config_url_options_accept_literal_alternatives_and_inherit_after_malformed_values() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -1590,4 +1648,31 @@ fn config_get_binds_unknown_flags_without_consuming_unrelated_keys() {
         assert!(!String::from_utf8_lossy(&out.stderr).contains("nonpublic-value"));
     }
     assert!(!root.join(".npmrc").exists());
+}
+
+#[test]
+fn set_alias_rejects_unknown_flags_before_editing_configuration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(".npmrc");
+    fs::write(&file, "tag=original\n").unwrap();
+    for args in [
+        ["set", "tag=changed", "--example-option=nonpublic-value"],
+        ["--example-option=nonpublic-value", "set", "tag=changed"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .env("npm_config_userconfig", &file)
+            .args(args)
+            .args(["--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["error"]["code"], "EUNKNOWNCONFIG");
+        assert!(!result.to_string().contains("nonpublic-value"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "tag=original\n");
+    }
 }

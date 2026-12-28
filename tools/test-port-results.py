@@ -120,8 +120,17 @@ class PortResults(unittest.TestCase):
         with self.assertRaises(ValueError):
             module["doctest_line"](source.replace("compile_fail", "rust"), "hidden")
 
+    def test_filtered_success_counts_only_observed_passes(self):
+        filtered = LOG.replace("passed, 0 skipped", "passed (1 slow), 84 skipped")
+        self.assertEqual(module["results"](filtered), self.tests)
+
     def test_fail_closed_on_partial_logs(self):
-        for text in ("", LOG.replace("4 passed", "3 passed"), LOG.replace("PASS", "SKIP", 1)):
+        for text in ("", LOG.replace("4 passed", "3 passed"), LOG.replace("PASS", "SKIP", 1),
+                     LOG.replace(" 3/4", " 2/4"), LOG.replace(" 3/4", " 3/5"),
+                     LOG.replace("other::same", "same"), LOG + LOG.splitlines()[-1],
+                     LOG + " Summary [ 1s] 1 test run: 1 failed",
+                     LOG.replace("0 skipped", "1 failed"),
+                     LOG + " Summary [ 1s] 2 tests run: 1 passed, 1 failed"):
             with self.assertRaises(ValueError):
                 module["results"](text)
 

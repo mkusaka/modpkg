@@ -94,17 +94,19 @@ fn info(path: &Path, pkg: &Value, color: bool) -> Option<Vec<String>> {
 
 pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), String> {
     let Some((cmd, keys)) = args.split_first() else {
-        return Err("EUSAGE: expected npx command".into());
+        return Err(super::usage(""));
     };
     let action = cmd.as_str();
     if !matches!(action, "ls" | "info" | "rm") || (action == "info" && keys.is_empty()) {
-        return Err("EUSAGE: mod cache npx ls | info <key...> | rm [key...]".into());
+        return Err(super::usage(""));
     }
     let root = cfg.cache().with_file_name("_npx");
     let dry = cfg.get("dry-run") == Some("true");
     if action == "rm" {
         if keys.is_empty() && !force {
-            return Err("EUSAGE: Please use --force to remove entire npx cache".into());
+            return Err(super::usage(
+                "Please use --force to remove entire npx cache",
+            ));
         }
         super::validate_root(cfg, &root)?;
     }
@@ -143,7 +145,10 @@ pub(super) fn run(cfg: &Config, args: &[String], force: bool) -> Result<(), Stri
             let Some(id) =
                 first.filter(|id| !key.is_empty() && (*id == key || matches.next().is_none()))
             else {
-                return Err(format!("EUSAGE: Invalid npx key {}", style(false, 0, key)));
+                return Err(super::usage(&format!(
+                    "Invalid npx key {}",
+                    style(false, 0, key)
+                )));
             };
             if !selected.contains(&id) {
                 selected.push(id);

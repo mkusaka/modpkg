@@ -13,6 +13,37 @@ use std::{
 };
 type Set = BTreeSet<usize>;
 
+// missingPseudo constructs entries with the current target's constructor.
+// A nested :is or :not targets a selector, so these entries can make a
+// condition true but cannot be projected as installed packages.
+#[derive(Default)]
+struct Selection {
+    nodes: Set,
+    // Each nested :missing constructs fresh objects. Track generation rather
+    // than cloning the graph so :not can subtract by identity.
+    targetless: Set,
+}
+
+impl Selection {
+    fn is_empty(&self) -> bool {
+        self.targetless.is_empty() && self.nodes.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scope {
+    Node(usize),
+    Selector,
+    Placeholder,
+}
+
+fn undefined_property(key: &str) -> Error {
+    Error::new(
+        "EQUERYTARGET",
+        format!("Cannot read properties of undefined (reading '{key}')"),
+    )
+}
+
 pub struct QueryItem<'a> {
     pub node: Cow<'a, Node>,
     pub flags: Flags,
@@ -193,7 +224,10 @@ impl Tree {
             .get(scope)
             .ok_or_else(|| Error::new("ENOENT", scope))?;
         // Synthetic missing nodes are not members of the initial inventory.
-        let all = (0..index.len()).collect();
+        let all = Selection {
+            nodes: (0..index.len()).collect(),
+            targetless: Set::new(),
+        };
         let q = Query {
             tree: self,
             items,
@@ -212,17 +246,23 @@ impl Tree {
         let selected = q.select(
             selector,
             &all,
-            scope,
+            Scope::Node(scope),
             &manifest,
             &mut outdated,
             &mut advisories,
         )?;
+        if !selected.targetless.is_empty() {
+            return Err(Error::new(
+                "EQUERYTARGET",
+                "Cannot destructure property 'location' of 'node.target' as it is undefined.",
+            ));
+        }
         let mut result: Vec<_> = q
             .items
             .into_iter()
             .enumerate()
             .filter_map(|(i, mut item)| {
-                if !selected.contains(&i) {
+                if !selected.nodes.contains(&i) {
                     return None;
                 }
                 item.advisories = advisories.context.remove(&i);
@@ -268,17 +308,21 @@ impl Query<'_> {
     fn select(
         &self,
         selector: &str,
-        initial: &Set,
-        scope: usize,
+        initial: &Selection,
+        scope: Scope,
         manifest: &impl Fn(&Node) -> Result<Cow<'_, Value>, Error>,
         outdated: &mut impl FnMut(&Node, &str) -> Result<bool, Error>,
         advisories: &mut advisories::Advisories<'_>,
-    ) -> Result<Set, Error> {
-        let mut result = Set::new();
+    ) -> Result<Selection, Error> {
+        let mut result = Selection::default();
         for branch in split(selector)? {
-            let mut current = initial.clone();
+            let mut current = initial.nodes.clone();
+            let mut targetless = initial.targetless.clone();
             for (op, step) in steps(branch)? {
                 current = self.expand(op, &current);
+                if op != '=' {
+                    targetless.clear();
+                }
                 let filters = compound(step)?;
                 if op != '=' && filters.first() != Some(&":missing") {
                     current.retain(|i| !self.items[*i].missing);
@@ -292,19 +336,41 @@ impl Query<'_> {
                         } else {
                             current = (self.tree.inventory.nodes.len()..self.items.len()).collect();
                         }
+                        targetless.clear();
+                        if !matches!(scope, Scope::Node(_)) && !current.is_empty() {
+                            targetless
+                                .insert(initial.targetless.last().copied().unwrap_or_default() + 1);
+                            current.clear();
+                        }
                         continue;
                     }
                     let (key, args) = token
                         .split_once('(')
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
                     if matches!(key, ":not" | ":is") {
-                        let inner =
-                            self.select(args, &current, scope, manifest, outdated, advisories)?;
+                        // :is and :not evaluate against the pseudo AST node,
+                        // which has neither a package scope nor a package root.
+                        let input = Selection {
+                            nodes: current,
+                            targetless,
+                        };
+                        let inner = self.select(
+                            args,
+                            &input,
+                            Scope::Selector,
+                            manifest,
+                            outdated,
+                            advisories,
+                        )?;
                         if key == ":is" {
                             // A nested combinator can select nodes outside the input.
-                            current = inner;
+                            current = inner.nodes;
+                            targetless = inner.targetless;
                         } else {
-                            current.retain(|i| !inner.contains(i));
+                            targetless = input.targetless;
+                            targetless.retain(|id| !inner.targetless.contains(id));
+                            current = input.nodes;
+                            current.retain(|i| !inner.nodes.contains(i));
                         }
                         continue;
                     }
@@ -314,6 +380,9 @@ impl Query<'_> {
                     }
                     if key == ":path" {
                         if !args.is_empty() {
+                            if !targetless.is_empty() {
+                                return Err(undefined_property("replace"));
+                            }
                             // fixupPaths stringifies the selector, preserving
                             // literal quotes and only unescaping slash tokens.
                             let value = args.replace("\\/", "/");
@@ -345,6 +414,46 @@ impl Query<'_> {
                         continue;
                     }
                     let predicate = Predicate::parse(key, args)?;
+                    if !targetless.is_empty() {
+                        let keep = match &predicate {
+                            Predicate::Any | Predicate::Prod => true,
+                            Predicate::Scope => scope == Scope::Placeholder,
+                            Predicate::Has => {
+                                let input = Selection {
+                                    nodes: Set::new(),
+                                    targetless: targetless.clone(),
+                                };
+                                !self
+                                    .select(
+                                        args,
+                                        &input,
+                                        Scope::Placeholder,
+                                        manifest,
+                                        outdated,
+                                        advisories,
+                                    )?
+                                    .is_empty()
+                            }
+                            Predicate::Id(_) => return Err(undefined_property("name")),
+                            Predicate::Private => return Err(undefined_property("private")),
+                            Predicate::Empty => return Err(undefined_property("size")),
+                            Predicate::Deduped => return Err(undefined_property("edgesIn")),
+                            Predicate::Semver(_) => return Err(undefined_property("version")),
+                            Predicate::Attr => {
+                                let key = token
+                                    .trim_start_matches('[')
+                                    .split([']', '=', '~', '^', '$', '*', '|'])
+                                    .next()
+                                    .unwrap_or_default()
+                                    .trim();
+                                return Err(undefined_property(key));
+                            }
+                            _ => false,
+                        };
+                        if !keep {
+                            targetless.clear();
+                        }
+                    }
                     let mut filtered = Set::new();
                     for i in current {
                         let item = &self.items[i];
@@ -359,8 +468,18 @@ impl Query<'_> {
                         };
                         let matched = match &predicate {
                             Predicate::Any => true,
-                            Predicate::Root => i == self.root,
-                            Predicate::Scope => i == scope,
+                            Predicate::Root => {
+                                if let Scope::Node(target) = scope {
+                                    i == if self.items[target].missing {
+                                        target
+                                    } else {
+                                        self.root
+                                    }
+                                } else {
+                                    false
+                                }
+                            }
+                            Predicate::Scope => Scope::Node(i) == scope,
                             Predicate::Empty => n.edges_out.is_empty(),
                             Predicate::Outdated => {
                                 i != self.root && n.package["private"] != true && outdated(n, args)?
@@ -380,9 +499,18 @@ impl Query<'_> {
                             }
                             Predicate::Overridden => item.overridden,
                             Predicate::Has => {
-                                let initial = Set::from([i]);
-                                let inner =
-                                    self.select(args, &initial, i, manifest, outdated, advisories)?;
+                                let initial = Selection {
+                                    nodes: Set::from([i]),
+                                    targetless: Set::new(),
+                                };
+                                let inner = self.select(
+                                    args,
+                                    &initial,
+                                    Scope::Node(i),
+                                    manifest,
+                                    outdated,
+                                    advisories,
+                                )?;
                                 !inner.is_empty()
                             }
                             Predicate::Invalid => n.edges_in.iter().any(|(from, name)| {
@@ -432,7 +560,8 @@ impl Query<'_> {
                     current = filtered;
                 }
             }
-            result.extend(current);
+            result.nodes.extend(current);
+            result.targetless.extend(targetless);
         }
         Ok(result)
     }

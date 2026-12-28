@@ -185,6 +185,21 @@ fn detached_missing_nodes_retain_constructor_flags_and_pending_combinators() {
         (":missing:not(#top)", "under-a,under-b"),
         ("*:has(> :missing)", "app,a,b"),
         ("*:not(:missing)", "app,a,b"),
+        (":missing:not(:missing)", "top,under-a,under-b"),
+        (":has(:is(:missing))", "app,a,b"),
+        (":is(:missing):root", ""),
+        (":is(:missing):not(*)", ""),
+        (":is(:missing):has(:root)", ""),
+        (":is(:missing):invalid", ""),
+        (":not(:root)", "app,a,b"),
+        (":not(:scope)", "app,a,b"),
+        (":scope:not(:root)", "app"),
+        (":root:is(:root)", ""),
+        (":has(:is(:scope))", ""),
+        (":has(:scope)", "app,a,b"),
+        (":has(:root)", "app"),
+        (":missing:has(:root)", "top,under-a,under-b"),
+        (":not(#a):is(:root,#b)", "b"),
     ] {
         let found = tree.query_selector_all(selector, "").unwrap();
         let names = found

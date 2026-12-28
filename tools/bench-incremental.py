@@ -160,7 +160,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
-        empty_maps=False, shared=False, hoisted=False, leaves=1):
+        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -169,6 +169,12 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
         # Direct production parents request every shared leaf.
         names = [f"stable-{i:04}" for i in range(max(2 + leaves, args.count))]
         shared_edges = {parent: dict.fromkeys(names[-leaves:], "^1.0.0") for parent in names[:-leaves]}
+        if cycle:
+            # Only the first hoist has an incoming request from the project parents.
+            for deps in shared_edges.values():
+                del deps[names[-1]]
+            shared_edges[names[-2]] = {names[-1]: "^1.0.0"}
+            shared_edges[names[-1]] = {names[-2]: "^1.0.0"}
     if nested and not last_child:
         names[-1] = "@fixture/" + names[-1]
     development = ["only-development", "other-development"] if nested else ["only-development"]
@@ -502,7 +508,9 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 phase = "alias-" + phase
             if shared:
                 phase = ("hoisted-" if hoisted else "shared-") + phase
-                if leaves > 1:
+                if cycle:
+                    phase = "cycle-" + phase
+                elif leaves > 1:
                     phase = f"{leaves}-leaves-{phase}"
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
                                   connections=server.connections - connections, median=median, samples=samples)))
@@ -529,3 +537,4 @@ if __name__ == "__main__":
     run(args, shared=True)
     run(args, shared=True, hoisted=True)
     run(args, shared=True, hoisted=True, leaves=2)
+    run(args, shared=True, hoisted=True, leaves=2, cycle=True)

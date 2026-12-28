@@ -7,6 +7,10 @@ use std::{collections::BTreeSet, path::Path};
 
 mod npx;
 
+fn usage(prefix: &str) -> String {
+    super::help::usage_error("cache", prefix)
+}
+
 pub fn cache(args: &[String], json: bool) -> Result<(), String> {
     let mut force = false;
     let mut parts = args.splitn(2, |arg| arg == "--");
@@ -33,9 +37,9 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
     }
     if let [action, specs @ ..] = rest.as_slice() {
         match action.as_str() {
-            "ls" | "list" => return list(&cfg, specs),
+            "ls" => return list(&cfg, specs),
             "add" if specs.is_empty() => {
-                return Err("EUSAGE: First argument to `add` is required".into());
+                return Err(usage("First argument to `add` is required"));
             }
             "add" => return add(&cfg, specs),
             "npx" => return npx::run(&cfg, specs, force),
@@ -44,7 +48,7 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
             _ => {}
         }
     }
-    Err("EUSAGE: mod cache verify | ls [spec ...] | add <spec ...> | clean [key ...] | npx <ls|info|rm>".into())
+    Err(usage(""))
 }
 
 fn validate_root(cfg: &Config, path: &Path) -> Result<(), String> {
@@ -223,7 +227,7 @@ fn list(cfg: &Config, specs: &[String]) -> Result<(), String> {
     for raw in specs {
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
         if arg.kind == Kind::Tag && !arg.raw_spec.is_empty() {
-            return Err("EUSAGE: Cannot list cache keys for a tagged package.".into());
+            return Err(usage("Cannot list cache keys for a tagged package."));
         }
         // npm rejects only explicit tags. A URL or path without a package
         // name cannot match a registry key. Named aliases and file requests

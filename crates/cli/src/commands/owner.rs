@@ -5,7 +5,10 @@ use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
 use std::path::Path;
 
-const USAGE: &str = "EUSAGE: mod owner ls [package] | add <user> [package] | rm <user> [package]";
+fn usage() -> String {
+    super::help::usage_error("owner", "")
+}
+
 pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, fields) = super::config::parse_project_if(
@@ -16,18 +19,18 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
         |action| matches!(action, Some("ls" | "list")),
     )?;
     let [command, rest @ ..] = fields.as_slice() else {
-        return Err(USAGE.into());
+        return Err(usage());
     };
     let (operation, package) = match (command.as_str(), rest) {
         ("ls" | "list", packages) if packages.len() <= 1 => (None, packages.first()),
         ("add" | "rm" | "remove", [raw, packages @ ..]) if packages.len() <= 1 => {
             let (user, team) = super::access::entity(raw)?;
             if team.is_some() {
-                return Err(USAGE.into());
+                return Err(usage());
             }
             (Some((user, command == "add")), packages.first())
         }
-        _ => return Err(USAGE.into()),
+        _ => return Err(usage()),
     };
     let selection = if operation.is_none() {
         super::config::log_discovery(&cfg);
@@ -50,14 +53,14 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
         return run(&cfg, pkg, operation);
     }
     if cfg.get("global") == Some("true") {
-        return Err(USAGE.into());
+        return Err(usage());
     }
     for (name, dir) in selection.targets {
         let pkg = match name {
             Some(name) => name,
-            None => PackageJson::load(&dir).map_err(|_| USAGE)?.content["name"]
+            None => PackageJson::load(&dir).map_err(|_| usage())?.content["name"]
                 .as_str()
-                .ok_or(USAGE)?
+                .ok_or_else(usage)?
                 .to_owned(),
         };
         run(&cfg, &pkg, operation)?;
@@ -65,15 +68,14 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
     Ok(())
 }
 fn run(cfg: &Config, pkg: &str, operation: Option<(&str, bool)>) -> Result<(), String> {
-    let usage = USAGE;
     let spec = npa(pkg, Path::new(".")).map_err(|e| e.to_string())?;
     if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag) {
-        return Err(usage.into());
+        return Err(usage());
     }
-    let name = spec.name.as_deref().ok_or(usage)?;
+    let name = spec.name.as_deref().ok_or_else(usage)?;
     let url = super::ping::endpoint(
         cfg.registry_for(name),
-        spec.escaped_name.as_deref().ok_or(usage)?,
+        spec.escaped_name.as_deref().ok_or_else(usage)?,
     )?;
     if let Some((user, add)) = operation {
         return change(cfg, name, &url, user, add);

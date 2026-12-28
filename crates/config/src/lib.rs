@@ -333,7 +333,14 @@ impl Config {
                     // parse-field.js splits only list-valued environment fields.
                     // The CLI already serializes repeated arguments separately.
                     let from_env = source == Source::Environment;
-                    let fields = if from_env && !typed_field::npm_array(key) {
+                    let fields = if !from_env
+                        && typed_field::nullable_path(key)
+                        && matches!(raw.as_str(), "null" | "false")
+                    {
+                        // nopt resolves [null, path] before parse-field.js.
+                        // Environment values still use the ordinary path parser.
+                        vec!["null".to_owned()]
+                    } else if from_env && !typed_field::npm_array(key) {
                         vec![parse(key, raw)]
                     } else {
                         let value = if from_env { raw.trim() } else { raw.as_str() };

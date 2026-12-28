@@ -244,3 +244,21 @@ fn subcommand_completion() {
         );
     }
 }
+
+#[test]
+fn missing_action_operands_return_the_command_reference_before_fetch() {
+    let d = tempfile::tempdir().unwrap();
+    let (out, err, requests) = invoke(d.path(), &["add", "--silent", "--json"], vec![], false);
+    assert!(err.is_empty(), "{err}");
+    assert!(requests.is_empty());
+    let result: Value = serde_json::from_str(&out).unwrap();
+    let error = &result["error"];
+    assert_eq!(error["code"], "EUSAGE");
+    assert_eq!(error["detail"], "");
+    let summary = error["summary"].as_str().unwrap();
+    assert!(
+        summary.starts_with("must provide a spec with a name and version, and a tag to add\n\n")
+    );
+    assert!(summary.contains("\nUsage:\nmod dist-tag add "));
+    assert!(summary.ends_with("Run \"mod help dist-tag\" for more info"));
+}

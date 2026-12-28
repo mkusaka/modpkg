@@ -2638,6 +2638,46 @@ def config_warning_order(root):
     assert logs[0].replace("npm warn config ", "mod warn config ") == logs[1], logs
 
 
+def config_usage_errors(root):
+    """Check complete usage failures, including the distinct top-level set command."""
+    root.mkdir(parents=True)
+    rc = root / ".npmrc"
+    original = b"tag=unchanged\n"
+    rc.write_bytes(original)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+
+    entry = root / "cache" / "_npx" / "abc123"
+    entry.mkdir(parents=True)
+    env["npm_config_cache"] = str(root / "cache")
+
+    def branding(text):
+        for token in ("npm owner ", "npm dist-tag ", "npm help owner", "npm help dist-tag",
+                      "npm cache ", "npm help cache", "npm error", "npm config ", "npm set <", "npm help config", "npm help set",
+                      "`npm config`", "`npm edit`"):
+            text = text.replace(token, token.replace("npm", "mod"))
+        return text
+
+    for args in (["config"], ["c", "unknown"], ["config", "set"], ["config", "delete"],
+                 ["config", "rm"], ["config", "del"], ["set"],
+                 ["cache"], ["cache", "list"], ["cache", "add"], ["cache", "ls", "example@latest"],
+                 ["cache", "npx"], ["cache", "npx", "info"], ["cache", "npx", "info", "missing"],
+                 ["cache", "npx", "rm"], ["owner"], ["owner", "add"], ["owner", "rm"],
+                 ["owner", "ls", "--global"], ["dist-tag", "rm"], ["dist-tag", "add"],
+                 ["dist-tag", "list", "--global"], ["dist-tag", "invalid", "example"]):
+        for flags in (["--silent", "--json"], ["--json"], []):
+            results = []
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, *args, *flags, "--logs-max=0"], cwd=root,
+                                     env=env, capture_output=True, text=True, timeout=15)
+                assert out.returncode == 1 and rc.read_bytes() == original, (args, flags, out)
+                assert entry.is_dir(), (args, flags)
+                if flags:
+                    assert json.loads(out.stdout)["error"]["code"] == "EUSAGE", (args, flags, out)
+                results.append((out.stdout, out.stderr))
+            assert tuple(map(branding, results[0])) == results[1], (args, flags, results)
+
+
 def config_unknown_reads(root):
     """Only the config command itself skips unknown flag validation."""
     root.mkdir(parents=True)
@@ -2657,6 +2697,8 @@ def config_unknown_reads(root):
         ["config", "get", "tag", "--unknown-cli-demo", "--", "tag"],
         ["get", "tag", "--unknown-cli-demo=nonpublic-value", "--silent", "--json"],
         ["--unknown-cli-demo", "get", "tag", "--silent", "--json"],
+        ["set", "tag=changed", "--unknown-cli-demo=nonpublic-value", "--silent", "--json"],
+        ["--unknown-cli-demo=nonpublic-value", "set", "tag=changed", "--silent", "--json"],
     ):
         results = []
         for command in (oracle, [binary]):
@@ -2664,6 +2706,7 @@ def config_unknown_reads(root):
                                  text=True, timeout=15)
             assert "nonpublic-value" not in out.stdout + out.stderr
             assert out.returncode == (0 if args[0] == "config" else 1), (args, out)
+            assert not (root / ".npmrc").exists(), args
             results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ")))
         assert results[0] == results[1], (args, results)
 
@@ -2695,6 +2738,28 @@ def config_workspace_sources(root):
             results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ").replace(
                 "npm error ", "mod error ")))
         assert results[0] == results[1], (setting, options, results)
+
+
+def config_path_operands(root):
+    """A missing operand is Boolean, unlike an explicit path named false."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    (root / ".npmrc").write_text("edit-dir=./edits\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for key, option in (
+        ("edit-dir", "--edit-dir"), ("edit-dir", "--no-edit-dir"),
+        ("edit-dir", "--edit-dir=false"), ("edit-dir", "--edit-dir=null"),
+        ("init-module", "--init-module=false"), ("init-module", "--no-init-module"),
+        ("cafile", "--cafile"), ("tag", "--no-globalconfig"),
+    ):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", "get", key, option], cwd=root,
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0, (key, option, out)
+            results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ")))
+        assert results[0] == results[1], (key, option, results)
 
 
 def config_lockfile_version(root):
@@ -3056,7 +3121,8 @@ with tempfile.TemporaryDirectory() as alias_root:
     import traceback
     failed = []
     for check in (config_switches, config_path_bases, config_json_types,
-                  config_lockfile_version, config_load_options, config_invalid_reads, config_workspace_sources, config_unknown_reads,
+                  config_path_operands, config_lockfile_version, config_load_options, config_invalid_reads,
+                  config_workspace_sources, config_unknown_reads, config_usage_errors,
                   config_warning_order, config_set_choices,
                   config_array_types, config_derived_fields, config_editor_args, config_write_order,
                   config_public_defaults, config_short_listing, config_long_listing,

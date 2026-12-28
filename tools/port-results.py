@@ -14,13 +14,22 @@ def results(log):
     tests = defaultdict(set)
     total = 0
     log = re.sub(r"\x1b\[[0-9;]*m", "", log)
-    for binary, name in re.findall(r"\bPASS\s+\[[^\]]+\]\s+\(\s*\d+/\d+\)\s+(\S+)\s+(\S+)", log):
+    indexes = set()
+    sizes = set()
+    identities = set()
+    pattern = r"(?m)^\s*PASS\s+\[[^\]]+\]\s+\(\s*(\d+)/(\d+)\)\s+(\S+)\s+(\S+)"
+    for index, size, binary, name in re.findall(pattern, log):
+        indexes.add(int(index))
+        sizes.add(int(size))
+        identities.add((binary, name))
         package, _, target = binary.partition("::")
         kind = "src" if not target or target.startswith("bin/") else "tests/" + target
         tests[package, kind, name.split("::")[-1]].add((binary, name))
         total += 1
-    summary = re.search(r"Summary\s+\[[^\]]+\]\s+(\d+) tests run:\s+(\d+) passed", log)
-    if not total or not summary or total != int(summary[1]) or total != int(summary[2]):
+    summaries = re.findall(r"(?m)^\s*Summary\s+\[[^\]]+\]\s+([^\r\n]*)", log)
+    summary = re.fullmatch(r"(\d+) tests? run:\s+(\d+) passed(?: \(\d+ slow\))?(?:, \d+ skipped)?\s*", summaries[0]) if len(summaries) == 1 else None
+    if (not total or summary is None or tuple(map(int, summary.groups())) != (total, total)
+            or sizes != {total} or indexes != set(range(1, total + 1)) or len(identities) != total):
         raise ValueError("Missing, failed or incomplete Nextest log")
     return tests
 

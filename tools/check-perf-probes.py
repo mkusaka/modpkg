@@ -34,14 +34,14 @@ def incremental(rows, runs, count):
     expected = {(cli, phase) for cli in ("npm", "mod", "mod-serial")
                 for phase in ("unchanged", "version", *edits)}
     expected.update((cli, prefix + phase) for cli in ("npm", "mod", "mod-restage")
-                    for prefix in ("alias-", "shared-", "hoisted-", "2-leaves-hoisted-") for phase in edits)
+                    for prefix in ("alias-", "shared-", "hoisted-", "2-leaves-hoisted-", "cycle-hoisted-") for phase in edits)
     for row in rows:
         case = row["cli"], row["phase"]
         if case not in expected:
             raise ValueError(f"Duplicate or unexpected incremental result: {case}")
         expected.remove(case)
         minimum = 1
-        if row["phase"].startswith("2-leaves-hoisted-"):
+        if row["phase"].startswith(("2-leaves-hoisted-", "cycle-hoisted-")):
             minimum = 4
         elif row["phase"].startswith(("shared-", "hoisted-")):
             minimum = 3

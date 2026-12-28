@@ -277,8 +277,9 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             .map_err(|e| {
                 // The selector parser reports syntax errors without an npm
                 // code. Arborist still identifies them as selector failures.
-                if e.code == "EQUERYNOSELECTOR"
-                    && (e.message.starts_with("Expected ") || e.message == "Unclosed quote")
+                if e.code == "EQUERYTARGET"
+                    || e.code == "EQUERYNOSELECTOR"
+                        && (e.message.starts_with("Expected ") || e.message == "Unclosed quote")
                 {
                     e.message
                 } else {
