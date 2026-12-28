@@ -82,6 +82,25 @@
     "workspaces-update",
     "yes"
   ],
+  "numbers": [
+    "cache-max",
+    "cache-min",
+    "depth",
+    "diff-unified",
+    "expect-result-count",
+    "expires",
+    "fetch-retries",
+    "fetch-retry-factor",
+    "fetch-retry-maxtimeout",
+    "fetch-retry-mintimeout",
+    "fetch-timeout",
+    "logs-max",
+    "maxsockets",
+    "min-release-age",
+    "searchlimit",
+    "searchstaleness",
+    "which"
+  ],
   "strings": [
     "call",
     "diff-dst-prefix",

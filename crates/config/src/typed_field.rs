@@ -34,7 +34,8 @@ pub fn timestamp(s: &str) -> Option<i64> {
         .map(|d| d.and_utc().timestamp_millis())
 }
 
-pub(crate) fn number(raw: &str) -> Option<Number> {
+/// Convert a finite npm numeric field, including hexadecimal and radix prefixes.
+pub fn number(raw: &str) -> Option<Number> {
     let raw = raw.trim();
     if raw.is_empty() {
         return Some(0.into());

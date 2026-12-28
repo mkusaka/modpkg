@@ -263,3 +263,26 @@ fn section_five_file_topics_work_without_installed_manuals() {
         invoke(&["help", "package-lock.json"], true)
     );
 }
+
+#[test]
+fn each_grouped_usage_names_the_action_and_accepts_leading_help() {
+    for (group, actions) in [
+        (
+            "stage",
+            &["publish", "list", "view", "approve", "reject", "download"][..],
+        ),
+        (
+            "trust",
+            &["github", "gitlab", "circleci", "list", "revoke"][..],
+        ),
+    ] {
+        for &action in actions {
+            let expected = invoke(&[group, action, "--usage"], true);
+            assert!(
+                expected.contains(&format!("mod {group} {action} ")),
+                "{expected}"
+            );
+            assert_eq!(invoke(&["--help", group, action], true), expected);
+        }
+    }
+}

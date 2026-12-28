@@ -96,6 +96,21 @@ fn read_flag(
         _ => return Ok(false),
     };
     let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+    if modpkg_cli::npx::npm_number(flag) {
+        let value = inline
+            .or_else(|| iter.next_if(|s| *s != "--").map(String::as_str))
+            .unwrap_or("1");
+        let value = if modpkg_cli::npx::nullable_number(flag) && matches!(value, "null" | "false") {
+            "null".to_owned()
+        } else {
+            let number = modpkg_config::typed_field::number(value)
+                .and_then(|n| n.as_f64())
+                .ok_or("EUSAGE: expected a numeric config value")?;
+            number.to_string()
+        };
+        cli.insert(flag.into(), value);
+        return Ok(true);
+    }
     if modpkg_cli::npx::npm_string(flag) {
         let value = inline
             .or_else(|| {
@@ -716,6 +731,21 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        let mut numbers: Vec<_> = Config::definition_names()
+            .filter(|key| modpkg_cli::npx::npm_number(key))
+            .collect();
+        numbers.sort_unstable();
+        assert_eq!(serde_json::json!(numbers), fixture["numbers"]);
+        for key in numbers {
+            for (value, expected) in [("0x11", "17"), ("1e2", "100"), ("-2", "-2")] {
+                let mut cli = BTreeMap::new();
+                let args = [value.to_owned(), "get".to_owned()];
+                let mut iter = args.iter().peekable();
+                assert!(read_flag(&format!("--{key}"), &mut iter, &mut cli).unwrap());
+                assert_eq!(cli[key], expected, "{key}");
+                assert_eq!(iter.next().unwrap(), "get");
+            }
+        }
         let mut strings: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_cli::npx::npm_string(key))
             .collect();

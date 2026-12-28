@@ -95,6 +95,15 @@ impl Diagnostics {
                         .and_then(|s| s.parse::<isize>().ok())
                         .ok_or("EUSAGE: invalid logs-max")?;
                     self.retention = Some(limit.max(0) as usize);
+                    // Apply retention while keeping the CLI value visible
+                    // to the config reader that reports its source.
+                    if args.first().is_some_and(|cmd| cmd == "get")
+                        || (args.first().is_some_and(|cmd| cmd == "config")
+                            && (args.get(1).is_some_and(|arg| arg == "get")
+                                || args.get(i).is_some_and(|arg| arg == "get")))
+                    {
+                        continue;
+                    }
                 }
                 "--cache" => {
                     cache = take().map(PathBuf::from);

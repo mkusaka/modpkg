@@ -94,6 +94,33 @@ const SWITCHES: &[&str] = &[
     "yes",
 ];
 
+/// Number and [null, Number] definitions in the pinned npm CLI.
+pub fn npm_number(name: &str) -> bool {
+    nullable_number(name)
+        || matches!(
+            name,
+            "cache-max"
+                | "cache-min"
+                | "diff-unified"
+                | "fetch-retries"
+                | "fetch-retry-factor"
+                | "fetch-retry-maxtimeout"
+                | "fetch-retry-mintimeout"
+                | "fetch-timeout"
+                | "logs-max"
+                | "maxsockets"
+                | "searchlimit"
+                | "searchstaleness"
+        )
+}
+
+pub fn nullable_number(name: &str) -> bool {
+    matches!(
+        name,
+        "depth" | "expect-result-count" | "expires" | "min-release-age" | "which"
+    )
+}
+
 /// Only a plain String definition releases a following option in nopt.
 /// Union types that contain String have different lookahead rules.
 pub fn npm_string(name: &str) -> bool {

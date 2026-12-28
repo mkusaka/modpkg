@@ -13,6 +13,7 @@ on:
       - 'tools/bench-startup.py'
       - 'tools/measure-command.py'
       - 'tools/tree-parity.py'
+      - 'tools/test-pipeline.py'
       - 'crates/pacote/src/extracted.rs'
       - 'crates/cacache/src/verified.rs'
       - 'crates/ssri/src/integrity_stream.rs'
@@ -33,6 +34,7 @@ jobs:
       - name: Install the pinned npm oracle outside the test images
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Build the release CLI
+        id: release
         run: cargo build --release --locked --bin mod
       - name: Measure startup of the release CLI
         run: python3 tools/bench-startup.py target/release/mod
@@ -119,3 +121,21 @@ jobs:
             cleanup
             rm "$image"
           done
+      - name: Check release pipeline rollback and verified retries
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          results="$RUNNER_TEMP/pipeline.jsonl"
+          python3 tools/test-pipeline.py target/release/mod | tee "$results"
+          jq -se '
+            length == 4 and all(.[]; .rollback == true) and
+            (map([(.command // "ci"), .failure]) | sort) ==
+              [["ci", "404"], ["ci", "EINTEGRITY"], ["install", "404"], ["install", "EINTEGRITY"]]
+          ' "$results"
+          {
+            echo '### Release rollback and recovery'
+            echo '~~~json'
+            cat "$results"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

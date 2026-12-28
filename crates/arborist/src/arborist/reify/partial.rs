@@ -420,7 +420,8 @@ mod tests {
         fs::create_dir(parent.join("second")).unwrap();
         fs::write(parent.join("second/asset"), "two").unwrap();
         plan.edits.insert("second".into());
-        plan.stamps.insert(current.clone(), stamp(&current).unwrap());
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
         (root, current, staged, plan)
     }
 
@@ -429,17 +430,27 @@ mod tests {
         let (_root, current, staged, mut plan) = pair(true);
         fs::create_dir(current.join("second")).unwrap();
         fs::write(current.join("second/unowned"), "outside").unwrap();
-        plan.stamps.insert(current.clone(), stamp(&current).unwrap());
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
         let previous = current.join(LOCK).metadata().unwrap().ino();
         let err = plan
             .publish(&current, &staged, || panic!("unexpected commit"))
             .unwrap_err();
         assert_eq!(err.code, "EIO");
         assert_eq!(current.join(LOCK).metadata().unwrap().ino(), previous);
-        assert_eq!(fs::read_to_string(current.join("second/unowned")).unwrap(), "outside");
+        assert_eq!(
+            fs::read_to_string(current.join("second/unowned")).unwrap(),
+            "outside"
+        );
         assert!(!current.join("development").exists());
-        assert_eq!(fs::read_to_string(staged.join("development/asset")).unwrap(), "payload");
-        assert_eq!(fs::read_to_string(staged.join("second/asset")).unwrap(), "two");
+        assert_eq!(
+            fs::read_to_string(staged.join("development/asset")).unwrap(),
+            "payload"
+        );
+        assert_eq!(
+            fs::read_to_string(staged.join("second/asset")).unwrap(),
+            "two"
+        );
     }
 
     #[test]
@@ -454,18 +465,32 @@ mod tests {
             Err(Error::new("EINTR", "interrupted"))
         });
         assert_eq!(result.unwrap_err().code, "EREIFYROLLBACK");
-        assert_eq!(current.join("development/asset").metadata().unwrap().ino(), first);
+        assert_eq!(
+            current.join("development/asset").metadata().unwrap().ino(),
+            first
+        );
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
-        assert_eq!(fs::read_to_string(current.join("second/unowned")).unwrap(), "outside");
+        assert_eq!(
+            fs::read_to_string(current.join("second/unowned")).unwrap(),
+            "outside"
+        );
         let saved = root
             .path()
             .read_dir()
             .unwrap()
             .flatten()
-            .find(|entry| entry.file_name().to_string_lossy().starts_with(".modpkg-restore-"))
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".modpkg-restore-")
+            })
             .unwrap()
             .path();
-        assert_eq!(fs::read_to_string(saved.join("second/asset")).unwrap(), "two");
+        assert_eq!(
+            fs::read_to_string(saved.join("second/asset")).unwrap(),
+            "two"
+        );
     }
 
     #[test]

@@ -28,7 +28,7 @@ pub(super) fn check_modules(root: &Path) -> Result<(), Error> {
 pub(super) fn prepare(
     root: &Path,
     tree: &mut Tree,
-    names: &[String],
+    names: Option<&[String]>,
     include_root: bool,
     omit: Flags,
     dry_run: bool,
@@ -37,14 +37,14 @@ pub(super) fn prepare(
         .root()
         .ok_or_else(|| Error::new("ENOENT", "package.json"))?;
     let workspaces = workspace_modules::workspace_paths(project);
-    let requested: HashSet<_> = names.iter().map(String::as_str).collect();
-    if requested.is_empty()
-        || requested.iter().any(|name| {
+    let requested = names.map(|list| list.iter().map(String::as_str).collect::<HashSet<_>>());
+    if requested.as_ref().is_some_and(|set| set.is_empty()
+        || set.iter().any(|name| {
             !project
                 .edges_out
                 .get(*name)
                 .is_some_and(|edge| edge.kind == EdgeType::Workspace && edge.raw_spec != "file:")
-        })
+        }))
     {
         return Err(Error::new(
             "EWORKSPACES",
@@ -91,7 +91,7 @@ pub(super) fn prepare(
         tree.inventory.nodes[""].edges_out[name].to = Some(path.clone());
     }
     let result =
-        plan(root, tree, &workspaces, &requested, include_root, omit).and_then(|removals| {
+        plan(root, tree, &workspaces, requested.as_ref(), include_root, omit).and_then(|removals| {
             let cache = if dry_run {
                 None
             } else {
@@ -109,29 +109,40 @@ fn plan(
     root: &Path,
     tree: &Tree,
     workspaces: &BTreeSet<String>,
-    requested: &HashSet<&str>,
+    requested: Option<&HashSet<&str>>,
     include_root: bool,
     omit: Flags,
 ) -> Result<Vec<String>, Error> {
-    let mut filters = Vec::new();
-    let mut excluded = Vec::new();
-    for edge in tree.inventory.nodes[""].edges_out.values() {
-        let Some(node) = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) else {
-            continue;
-        };
-        let include = if edge.kind == EdgeType::Workspace {
-            requested.contains(edge.name.as_str())
-        } else {
-            include_root
-        };
-        if include {
-            filters.push(node);
-        } else {
-            excluded.push(node);
+    let (scope, mut protected) = if let Some(requested) = requested {
+        let mut filters = Vec::new();
+        let mut excluded = Vec::new();
+        for edge in tree.inventory.nodes[""].edges_out.values() {
+            let Some(node) = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) else {
+                continue;
+            };
+            let include = if edge.kind == EdgeType::Workspace {
+                requested.contains(edge.name.as_str())
+            } else {
+                include_root
+            };
+            if include {
+                filters.push(node);
+            } else {
+                excluded.push(node);
+            }
         }
-    }
-    let scope = FilteredDiff::installed_scope(tree, &filters)?;
-    let mut protected = FilteredDiff::installed_scope(tree, &excluded)?;
+        let scope = FilteredDiff::installed_scope(tree, &filters)?;
+        let protected = FilteredDiff::installed_scope(tree, &excluded)?;
+        (scope, protected)
+    } else {
+        // With no workspace filter, npm also visits extraneous top-level
+        // packages and the physical children of every declared member.
+        let all = tree.inventory.iter().filter_map(|(loc, _)| {
+            (loc.starts_with("node_modules/") || workspace_modules::split(loc, workspaces).is_some())
+                .then_some(loc)
+        }).collect::<HashSet<_>>();
+        (all, HashSet::new())
+    };
     let flags = tree.calc_dep_flags(Flags::default());
     // A shared hoist stays installed. An unused direct child of that
     // hoist is still in the selected diff, as in npm's Diff traversal.
@@ -145,13 +156,19 @@ fn plan(
         if workspaces.contains(loc) {
             continue;
         }
+        if requested.is_none() && node.target.is_some() && !flags[loc].extraneous
+            && !tree.should_omit_at(loc, flags[loc], omit)
+        {
+            // A retained local link does not grant ownership of its target.
+            continue;
+        }
         if let Some(target) = &node.target {
             if workspaces.contains(target) && tree.is_workspace(node) {
                 continue;
             }
             return Err(Error::new("EINVALIDLOCATION", loc));
         }
-        if !flags[loc].extraneous && !flags[loc].should_omit(omit) {
+        if !flags[loc].extraneous && !tree.should_omit_at(loc, flags[loc], omit) {
             if let Some(error) = node.errors.first() {
                 return Err(error.clone());
             }

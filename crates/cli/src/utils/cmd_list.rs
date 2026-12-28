@@ -824,7 +824,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             && let Some(value) = args.get(i + 1)
             && value != "--"
             && (modpkg_cli::npx::boolean_operand(&args[i], value)
-                || (modpkg_cli::npx::string_flag(&args[i]) && !value.starts_with('-')))
+                || (modpkg_cli::npx::string_flag(&args[i]) && !value.starts_with('-'))
+                || args[i]
+                    .strip_prefix("--")
+                    .is_some_and(modpkg_cli::npx::npm_number))
             && matches!(
                 args.get(i + 2).and_then(|name| deref(name)),
                 Some("config" | "get")

@@ -246,6 +246,24 @@ def main():
                     pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
                     compare(action, options, pair, action)
 
+        # Give both commands the same npm installation, including real
+        # workspace links. The untracked packages never appear in a lock.
+        extras = ("node_modules/root-extra", "packages/beta/node_modules/member-extra")
+        for options in ([], ["--omit=dev"]):
+            with tempfile.TemporaryDirectory(dir=root) as trial:
+                pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
+                for project, _ in pair:
+                    shutil.copytree(source, project, dirs_exist_ok=True, symlinks=True)
+                    for location in extras:
+                        directory = project / location
+                        directory.mkdir()
+                        manifest = {"name": directory.name, "version": VERSION}
+                        (directory / "package.json").write_text(json.dumps(manifest))
+                compare("prune", options, pair, "workspace prune")
+                oracle_project = pair[0][0]
+                assert all(not (oracle_project / loc).exists() for loc in extras)
+                assert (oracle_project / NESTED / "package.json").is_file()
+
         # Change omission policy without resetting the installed store,
         # lockfiles or cache. Stop this chain if the starting trees diverge.
         pair = [prepare(root / name) for name in ("npm-replay", "mod-replay")]

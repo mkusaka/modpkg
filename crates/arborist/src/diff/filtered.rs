@@ -243,7 +243,10 @@ impl FilteredDiff {
             let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,
-                (Some(node), None) if desired.is_none() && retained_bundle(actual, ideal, node, dir, &omitted)? => {
+                (Some(node), None)
+                    if desired.is_none()
+                        && retained_bundle(actual, ideal, node, dir, &omitted)? =>
+                {
                     &mut result.unchanged
                 }
                 (Some(_), None) => &mut result.removed,

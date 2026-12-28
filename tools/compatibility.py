@@ -894,6 +894,14 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        const numbers = Object.keys(types).filter(k => [].concat(types[k]).includes(Number)).sort()
+        for (const key of numbers) {
+          for (const [text, expected] of [['0x11', 17], ['1e2', 100], ['-2', -2]]) {
+            const parsed = nopt(types, shorthands, ['--' + key, text, 'get'], 0)
+            assert.equal(parsed[key], expected, key)
+            assert.deepEqual(parsed.argv.remain, ['get'])
+          }
+        }
         const strings = Object.keys(types).filter(k => types[k] === String).sort()
         for (const key of strings) {
           const parsed = nopt(types, shorthands, ['--' + key, '--version'], 0)
@@ -928,7 +936,7 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({booleans, strings, shorthands, abbreviations, count: prefixes.size, combinations}))
+        console.log(JSON.stringify({booleans, numbers, strings, shorthands, abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
                                                 text=True, timeout=20))
@@ -978,6 +986,13 @@ def config_switches(root):
                 proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                       text=True, capture_output=True)
                 assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+    for key in actual["numbers"]:
+        if key in ("cache-max", "cache-min"):
+            continue  # Deprecated keys also emit a separate configuration warning.
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "--" + key, "17", "c", "get", key],
+                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, "17\n", ""), proc
     for key in ("message", "call", "tag-version-prefix", "heading", "preid"):
         for value in (["run"], []):
             outputs = []

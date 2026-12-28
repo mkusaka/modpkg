@@ -138,9 +138,18 @@ fn globally_installed_apps_have_their_own_omission_boundary() {
     let plugin = "node_modules/@tools/app/node_modules/plugin";
     let leaf = "node_modules/@tools/app/node_modules/plugin/node_modules/leaf";
     for (location, package) in [
-        ("", json!({"name":"project","dependencies":{"@tools/app":"*"}})),
-        (app, json!({"name":"@tools/app","version":"1.0.0","optionalDependencies":{"plugin":"*"}})),
-        (plugin, json!({"name":"plugin","version":"1.0.0","dependencies":{"leaf":"*"}})),
+        (
+            "",
+            json!({"name":"project","dependencies":{"@tools/app":"*"}}),
+        ),
+        (
+            app,
+            json!({"name":"@tools/app","version":"1.0.0","optionalDependencies":{"plugin":"*"}}),
+        ),
+        (
+            plugin,
+            json!({"name":"plugin","version":"1.0.0","dependencies":{"leaf":"*"}}),
+        ),
         (leaf, json!({"name":"leaf","version":"1.0.0"})),
     ] {
         let path = root.join(location);
@@ -154,10 +163,15 @@ fn globally_installed_apps_have_their_own_omission_boundary() {
     for (tree, omitted) in [(&project, true), (&global, false)] {
         let flags = tree.calc_dep_flags(Flags::default());
         assert!(!flags[app].optional);
-        let inert = tree.inert(ReifyOptions {
-            omit: Flags { optional: true, ..Flags::default() },
-            ..ReifyOptions::default()
-        }).unwrap();
+        let inert = tree
+            .inert(ReifyOptions {
+                omit: Flags {
+                    optional: true,
+                    ..Flags::default()
+                },
+                ..ReifyOptions::default()
+            })
+            .unwrap();
         for location in [plugin, leaf] {
             assert!(flags[location].optional, "{location}");
             assert_eq!(inert.contains(location), omitted, "{location}");

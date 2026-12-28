@@ -32,6 +32,9 @@ differences have regression tests and do not count as equivalent. A green
 inventory establishes that targets exist. The separate Rust matrix requires
 all selectors for each group to pass together on at least one operating system.
 
+[Linux at e12b25fa](https://github.com/mkusaka/modpkg/actions/runs/52260730798/job/161613652804)
+passed 4,568 Nextest cases, 63 pinned CLI checks and the two mapped
+compile-fail examples. The same launcher failure occurred on Linux and Windows.
 [Windows at e12b25fa](https://github.com/mkusaka/modpkg/actions/runs/52260730798/job/161613652472)
 passed 4,360 Nextest cases, the 20 repeated lock takeovers and both mapped
 compile-fail doctests. The package smoke test then failed on the launcher
@@ -46,6 +49,17 @@ the executable name to change. It checked routing for 503 spellings including
 for every command and option.
 
 ## Real projects
+
+[Project runs at 3acf2491](https://github.com/mkusaka/modpkg/actions/runs/52263582790)
+passed for actions/checkout, typicode/lowdb and the Homebridge plugin
+template. [Workspace dependency flags](https://github.com/mkusaka/modpkg/actions/runs/52263582843)
+and [ideal-tree replay](https://github.com/mkusaka/modpkg/actions/runs/52263582855)
+passed at the same revision.
+
+[Linux at e12b25fa](https://github.com/mkusaka/modpkg/actions/runs/52260730967)
+matched all 261 rows of the earlier f5cee718 run, including the per-tree
+digests, public locks and hidden locks. This covers 2,880,906 entries in
+87 projects with lifecycle scripts disabled.
 
 [Linux comparison on f5cee718](https://github.com/mkusaka/modpkg/actions/runs/52258371030)
 repeated the 87 projects, 261 conditions and 2,880,906 entries after

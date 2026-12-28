@@ -353,3 +353,47 @@ fn recreate_cache_only_for_matching_workspace_link_destinations() {
         }
     }
 }
+
+#[test]
+fn full_prune_omits_workspace_dev_dependencies_and_retires_root_extras() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    let member = root.join("packages/a/package.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&member).unwrap()).unwrap();
+    manifest["devDependencies"]["nested"] = "1".into();
+    manifest["dependencies"]["kept"] = "1".into();
+    fs::write(member, manifest.to_string()).unwrap();
+
+    let nested = "packages/a/node_modules/nested";
+    let kept = "packages/a/node_modules/kept";
+    let mut cache: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
+    cache["packages"]["packages/a"] = manifest;
+    for (loc, name) in [(nested, "nested"), (kept, "kept")] {
+        package(root, loc, json!({"name":name,"version":"1.0.0"}));
+        cache["packages"][loc] = json!({"version":"1.0.0"});
+    }
+    cache["packages"][nested]["dev"] = true.into();
+    fs::write(root.join(CACHE), cache.to_string()).unwrap();
+    let public = fs::read(root.join("package-lock.json")).unwrap();
+    let mut options = ReifyOptions::default();
+    options.omit.dev = true;
+    let preview = arb.prune(options, true).unwrap();
+    assert_eq!(preview, ["node_modules/only-a", DIRECT, ROOT, "node_modules/shared-dev", A, nested, B]);
+    for loc in &preview {
+        assert!(root.join(loc).is_dir(), "{loc}");
+    }
+    assert_eq!(fs::read(root.join(CACHE)).unwrap(), cache.to_string().as_bytes());
+    assert_eq!(arb.prune(options, false).unwrap(), preview);
+    for loc in &preview {
+        assert!(!root.join(loc).exists(), "{loc}");
+        cache["packages"].as_object_mut().unwrap().remove(loc);
+    }
+    for loc in [kept, "node_modules/root-dep", "node_modules/shared", "packages/a", "packages/b"] {
+        assert!(root.join(loc).join("package.json").is_file(), "{loc}");
+    }
+    let actual: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
+    assert_eq!(actual, cache);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
+    assert!(arb.prune(options, true).unwrap().is_empty());
+}

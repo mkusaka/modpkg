@@ -118,8 +118,8 @@ impl Arborist {
         Ok(changed.then_some(editor))
     }
 
-    /// Only operate on actual entries under the root node_modules. Linked source
-    /// trees can be inspected, but are never themselves removal targets.
+    /// Only retire installed entries under the project and its declared workspaces.
+    /// Linked source trees are never themselves removal targets.
     pub fn prune(&self, options: ReifyOptions, dry_run: bool) -> Result<Vec<String>, Error> {
         self.prune_with_workspaces(options, dry_run, true)
     }
@@ -142,9 +142,17 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<(Vec<String>, Tree), Error> {
-        let tree = self.load_actual()?;
-        let retained = (!enabled).then(|| tree.non_workspace_closure());
+        let mut tree = self.load_actual()?;
         let root = self.path.canonicalize().map_err(io_error)?;
+        if enabled && tree.root().is_some_and(|node| {
+            !super::workspace_modules::workspace_paths(node).is_empty()
+        }) {
+            selected::check_modules(&root)?;
+            let (removals, cache) =
+                selected::prepare(&root, &mut tree, None, true, options.omit, dry_run)?;
+            return self.finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache));
+        }
+        let retained = (!enabled).then(|| tree.non_workspace_closure());
         let flags = tree.calc_dep_flags(Flags::default());
         let mut removals = Vec::new();
         for (loc, node) in tree.inventory.iter() {
@@ -185,7 +193,7 @@ impl Arborist {
         selected::check_modules(&root)?;
         let mut tree = self.load_actual_force()?;
         let (removals, cache) =
-            selected::prepare(&root, &mut tree, names, include_root, options.omit, dry_run)?;
+            selected::prepare(&root, &mut tree, Some(names), include_root, options.omit, dry_run)?;
         self.finish_prune(tree, root, removals, dry_run, CachePolicy::Selected(cache))
     }
 

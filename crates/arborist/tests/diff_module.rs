@@ -197,14 +197,23 @@ fn omitted_nodes_are_removed_only_under_the_project_and_workspaces() {
             "packages/member":{"name":"member","devDependencies":{"tool":"1"}},
             "packages/member/node_modules/tool":{"version":"1.0.0"}
         }
-    })).unwrap();
+    }))
+    .unwrap();
     let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
-    let omit = Flags { dev: true, ..Flags::default() };
+    let omit = Flags {
+        dev: true,
+        ..Flags::default()
+    };
     let flags = tree.calc_dep_flags(Flags::default());
     let local = "local/node_modules/tool";
     let member = "packages/member/node_modules/tool";
     assert!(flags[local].dev && flags[member].dev);
-    let inert = tree.inert(ReifyOptions { omit, ..ReifyOptions::default() }).unwrap();
+    let inert = tree
+        .inert(ReifyOptions {
+            omit,
+            ..ReifyOptions::default()
+        })
+        .unwrap();
     assert!(inert.contains("node_modules/tool"));
     assert!(inert.contains(member));
     assert!(!inert.contains(local));

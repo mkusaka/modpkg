@@ -58,9 +58,13 @@ impl Tree {
             // (globalTop), even though the prefix itself isProjectRoot.
             return self.inventory.global_root.is_none();
         }
-        location.split_once("/node_modules/").is_some_and(|(top, _)| {
-            self.inventory.get(top).is_some_and(|node| !node.unnamed_local && self.is_workspace(node))
-        })
+        location
+            .split_once("/node_modules/")
+            .is_some_and(|(top, _)| {
+                self.inventory
+                    .get(top)
+                    .is_some_and(|node| !node.unnamed_local && self.is_workspace(node))
+            })
     }
 
     pub fn calc_dep_flags(&self, root: Flags) -> IndexMap<&str, Flags> {

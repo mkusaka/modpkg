@@ -16,9 +16,15 @@ def check(binary, oracle, root):
     source = oracle.parents[1] / "lib/utils/cmd-list.js"
     script = """
         const {commands, aliases} = require(process.argv[1])
-        console.log(JSON.stringify([commands, Object.keys(aliases)]))
+        const path = require('node:path')
+        const nested = []
+        for (const group of ['stage', 'trust']) {
+          const parent = require(path.resolve(path.dirname(process.argv[1]), '../commands', group))
+          for (const action of Object.keys(parent.subcommands)) nested.push([group, action])
+        }
+        console.log(JSON.stringify([commands, Object.keys(aliases), nested]))
     """
-    commands, aliases = json.loads(subprocess.check_output(
+    commands, aliases, nested = json.loads(subprocess.check_output(
         ["node", "-e", script, str(source)], cwd=root, env=env, timeout=15))
     if not commands or not aliases or len(set(commands)) != len(commands):
         raise ValueError("Invalid pinned command inventory")
@@ -28,10 +34,11 @@ def check(binary, oracle, root):
         return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
 
     failed = []
-    names = commands + aliases
-    for name in names:
-        npm = run(["node", oracle, name, "--usage"])
-        native = run([binary, name, "--usage"])
+    names = [[name] for name in commands + aliases] + nested
+    for parts in names:
+        name = ' '.join(parts)
+        npm = run(["node", oracle, *parts, "--usage"])
+        native = run([binary, *parts, "--usage"])
         # Only rename command invocations. Keep option order, aliases, default
         # values, documentation URLs, line wrapping and whitespace intact.
         expected = npm.stdout.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
@@ -45,7 +52,7 @@ def check(binary, oracle, root):
                                                    f"npm/{stream}", f"mod/{stream}", n=1)))
     if failed:
         raise SystemExit(f"Usage differs for {len(failed)}/{len(names)} commands: {failed}")
-    print(f"Matched pinned npm usage for {len(commands)} commands and {len(aliases)} aliases before native guidance")
+    print(f"Matched pinned npm usage for {len(commands)} commands, {len(aliases)} aliases and {len(nested)} subcommands before native guidance")
 
 
 if __name__ == "__main__":

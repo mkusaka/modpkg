@@ -522,3 +522,19 @@ fn query_keeps_non_boolean_inline_operands_as_keys() {
         }
     }
 }
+
+#[test]
+fn query_numeric_and_nullable_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (key, raw, expected) in [
+        ("fetch-retry-factor", "0x11", "17"),
+        ("fetch-retry-mintimeout", "1e2", "100"),
+        ("depth", "-2", "-2"),
+        ("expires", "false", "null"),
+        ("expect-result-count", "null", "null"),
+        ("logs-max", "17", "17"),
+    ] {
+        let result = ok(tmp.path(), &["get", key, &format!("--{key}"), raw]);
+        assert_eq!(result.trim(), expected, "{key}");
+    }
+}
