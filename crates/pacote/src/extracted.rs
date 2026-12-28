@@ -236,6 +236,90 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn measure_verified_alias_reuse() {
+        use modpkg_cacache::{VerifiedContent, read_verified, remove_content};
+        use std::time::Instant;
+
+        // Time four independent aliases with a warm content cache. Include
+        // verification on every read, initial population and tempdir teardown.
+        let payload = vec![0x5a; 256 * 1024];
+        let mut tar = tar::Builder::new(Vec::new());
+        for i in 0..4 {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            tar.append_data(&mut header, format!("package/lib/{i}.js"), &payload[..])
+                .unwrap();
+        }
+        let raw = tar.into_inner().unwrap();
+        let mut gzip = flate2::read::GzEncoder::new(&raw[..], flate2::Compression::fast());
+        let mut archive = Vec::new();
+        io::copy(&mut gzip, &mut archive).unwrap();
+        let hash = modpkg_ssri::from_data(&archive, "sha512").unwrap();
+        let hint = hash.to_string();
+        let pin = modpkg_ssri::Integrity::parse(&hint).unwrap();
+        let store = tempfile::tempdir().unwrap();
+        modpkg_cacache::write(store.path(), &pin, &archive).unwrap();
+
+        let mut samples = [Vec::new(), Vec::new()];
+        for round in 0..7 {
+            for reuse in [round % 2 == 0, round % 2 != 0] {
+                let outputs = (0..4)
+                    .map(|_| tempfile::tempdir().unwrap())
+                    .collect::<Vec<_>>();
+                let start = Instant::now();
+                let cache = reuse.then(ExtractionCache::default);
+                for dir in &outputs {
+                    let content = read_verified(store.path(), &pin).unwrap();
+                    extract_verified(content, &hint, dir.path(), cache.as_ref()).unwrap();
+                }
+                drop(cache);
+                samples[usize::from(reuse)].push(start.elapsed().as_nanos());
+                for dir in outputs {
+                    for i in 0..4 {
+                        let file = dir.path().join(format!("lib/{i}.js"));
+                        assert_eq!(fs::read(&file).unwrap(), payload);
+                        fs::write(file, b"patched alias").unwrap();
+                    }
+                }
+            }
+        }
+        for (reuse, mut times) in samples.into_iter().enumerate() {
+            times.sort_unstable();
+            println!(
+                "verified_alias reuse={reuse} archive_bytes={} aliases=4 trials=7 median_ns={}",
+                archive.len(),
+                times[3]
+            );
+        }
+
+        // Even a populated extraction slot cannot replace verified content.
+        let cache = ExtractionCache::default();
+        let install = |dest: &Path| {
+            let content = read_verified(store.path(), &pin)?;
+            extract_verified(content, &hint, dest, Some(&cache))
+        };
+        let original = tempfile::tempdir().unwrap();
+        install(original.path()).unwrap();
+        {
+            let entries = cache.entries.lock().unwrap();
+            let source = entries[&hint].get().unwrap().as_ref().unwrap();
+            assert_eq!(source.files.len(), 4);
+            assert_eq!(source.archive.as_ref(), archive.as_slice());
+        }
+        assert!(remove_content(store.path(), &pin).unwrap());
+        let fresh = tempfile::tempdir().unwrap();
+        assert_eq!(
+            install(fresh.path()).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        archive[0] ^= 1;
+        assert!(VerifiedContent::from_reader(&archive[..], &pin, None).is_err());
+        assert!(fs::read_dir(fresh.path()).unwrap().next().is_none());
+    }
+
+    #[test]
     fn measure_materialization_and_verify_isolation() {
         use std::{
             io::{Seek, Write},

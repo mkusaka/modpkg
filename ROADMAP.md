@@ -734,13 +734,14 @@ and 59 CLI tests rerun with the npm oracle.
 
 [The full Linux replay on 4b9f813](https://github.com/mkusaka/modpkg/actions/runs/52233998390/job/161528029850)
 resolved the tap and React 15 collision from the pinned local registry
-and matched the complete 371-node printable tree. This separate comparison
-is not counted as a passing Nextest selector.
+and matched the complete 371-node printable tree. The mapped test always
+checks a 100-node projection and uses the full fixture in the dedicated
+Linux workflow. Named and full updates of the v1 flow lock remain open.
 
 ## Upstream inventory
 
 The reviewed
-literal count is 4,583 of 4,730, leaving 147 unmapped.
+literal count is 4,584 of 4,730, leaving 146 unmapped.
 297 dynamic sites have 3,235 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test

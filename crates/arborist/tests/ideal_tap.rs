@@ -1,7 +1,12 @@
-//! Partial graph ports from npm/cli workspaces/arborist/test/arborist/
+//! Graph ports from npm/cli workspaces/arborist/test/arborist/
 //! build-ideal-tree.js:204,725 (ISC). See tools/ideal-tap-fixtures.cjs.
 //! The registry and snapshots are projected independently. In particular,
 //! the selected versions and paths never come from the snapshot in fetch().
+//! The checked-in projections run on every platform. Set MODPKG_TAP_COLLISION
+//! to the --full-collision fixture to also verify the complete upstream graph.
+#[path = "support/ideal_tap_full.rs"]
+mod ideal_tap_full;
+
 use modpkg_arborist::{Arborist, Edge, Shrinkwrap};
 use serde_json::Value;
 use std::{fs, path::Path};
@@ -21,7 +26,7 @@ fn fetch(metadata: &Value, edge: &Edge) -> Value {
     versions[selected].clone()
 }
 
-fn compare(name: &str, case: &Value, updates: &[String], index: usize) {
+fn compare(name: &str, case: &Value, updates: &[String], index: usize, count: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let project = tmp.path().join(name);
     fs::create_dir(&project).unwrap();
@@ -41,21 +46,29 @@ fn compare(name: &str, case: &Value, updates: &[String], index: usize) {
         .unwrap();
     let base = Path::new("{CWD}/test/fixtures").join(name);
     assert_eq!(preview.printable(&base), case["snapshots"][index]);
+    let nodes = preview.inventory.iter().len();
+    assert_eq!(nodes, count, "{name} projected node count");
+    println!("{name}: {nodes} projected nodes match");
 }
 
 #[test]
 fn react15_keeps_tap_and_ink_on_nested_react16() {
-    compare("tap-react15-collision", &fixture()["collision"], &[], 0);
+    let data = fixture();
+    compare("tap-react15-collision", &data["collision"], &[], 0, 100);
+    if let Some(input) = std::env::var_os("MODPKG_TAP_COLLISION") {
+        ideal_tap_full::replay(Path::new(&input), None);
+    }
 }
 
 #[test]
 fn updating_all_selects_new_flow_parser_and_tap() {
-    compare("tap-and-flow", &fixture()["flow"], &[], 0);
+    compare("tap-and-flow", &fixture()["flow"], &[], 0, 84);
 }
 
 #[test]
 fn updating_only_ink_respects_the_locked_flow_parser_and_tap() {
-    compare("tap-and-flow", &fixture()["flow"], &["ink".to_owned()], 1);
+    let updates = ["ink".to_owned()];
+    compare("tap-and-flow", &fixture()["flow"], &updates, 1, 101);
 }
 
 #[test]

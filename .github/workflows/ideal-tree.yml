@@ -7,6 +7,8 @@ on:
       - 'tools/ideal-tap-fixtures.cjs'
       - 'crates/arborist/examples/ideal_tap_full.rs'
       - 'crates/arborist/src/**'
+      - 'crates/arborist/tests/ideal_tap.rs'
+      - 'crates/arborist/tests/support/ideal_tap_full.rs'
       - 'crates/npm-pick-manifest/src/**'
       - 'crates/node-semver/src/**'
 permissions:
@@ -33,6 +35,10 @@ jobs:
           node tools/ideal-tap-fixtures.cjs "$reference" --full-flow > "$RUNNER_TEMP/ideal-flow-full.json"
       - name: Compare the complete 371-node collision snapshot
         run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-tap-full.json"
+      - name: Run the mapped Rust test with both projected and full fixtures
+        run: |
+          MODPKG_TAP_COLLISION="$RUNNER_TEMP/ideal-tap-full.json" \
+            cargo test --locked -p modpkg-arborist --test ideal_tap react15_keeps_tap_and_ink_on_nested_react16 -- --exact
       - name: Compare all 349 nodes after updating the entire graph
         if: ${{ !cancelled() }}
         run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-flow-full.json" all
