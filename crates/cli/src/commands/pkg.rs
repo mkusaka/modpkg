@@ -45,6 +45,8 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
                 });
                 return false;
             }
+            flag if flag.starts_with("--cache=") => ("cache", &flag[8..]),
+            flag if flag.starts_with("--registry=") => ("registry", &flag[11..]),
             flag if flag.starts_with("--userconfig=") => ("userconfig", &flag[13..]),
             flag if flag.starts_with("--globalconfig=") => ("globalconfig", &flag[15..]),
             flag if flag.starts_with("--location=") => ("location", &flag[11..]),
@@ -117,10 +119,7 @@ fn load_manifest(path: &std::path::Path, parse_index: bool) -> Result<PackageJso
     result.map_err(|error| {
         if error.starts_with("ENOENT: Could not read package.json:") {
             let file = path.join("package.json");
-            format!(
-                "ENOENT: Could not read package.json: Error: ENOENT: no such file or directory, open '{}'",
-                file.display()
-            )
+            crate::utils::error_message::missing_manifest(&file)
         } else {
             error
         }
@@ -337,13 +336,17 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
 
 pub fn delete(args: &[String], json: bool) -> Result<(), String> {
     let selection = options(args, json)?.selection;
-    if selection.args.is_empty() || selection.args.iter().any(String::is_empty) {
-        let message = "npm pkg delete expects key args.";
-        return Err(super::help::usage_error("pkg", message));
+    let usage = || super::help::usage_error("pkg", "npm pkg delete expects key args.");
+    if selection.args.is_empty() {
+        return Err(usage());
     }
     edit(selection, false, |pkg, args| {
         let mut content = pkg.content.clone();
         for key in args {
+            // npm checks individual keys after reading the manifest.
+            if key.is_empty() {
+                return Err(usage());
+            }
             queryable::setter(&mut content, key, None, false)?;
         }
         pkg.replace(content)

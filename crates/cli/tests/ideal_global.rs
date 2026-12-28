@@ -128,7 +128,13 @@ fn empty_global_request() {
     let tmp = tempfile::tempdir().unwrap();
     let out = run(tmp.path(), &json!([]), &["install"], true);
     assert!(!out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("EUSAGE"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("code ENOENT"), "{stderr}");
+    assert!(stderr.contains("syscall open"), "{stderr}");
+    assert!(stderr.contains("package.json"), "{stderr}");
+    #[cfg(unix)]
+    assert_eq!(out.status.code(), Some(254));
+    assert!(!modules(tmp.path()).exists());
 }
 
 #[test]

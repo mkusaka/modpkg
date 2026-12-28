@@ -1006,9 +1006,12 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let inferred;
     if specs.is_empty() && cmd == "install" {
         // npm install -g with no operands links the current project.
-        // An empty directory still has no package to request.
-        if !Path::new("package.json").try_exists().map_err(io_error)? {
-            return Err("EUSAGE: Usage: mod install -g <package>".into());
+        // Unlike an explicit empty argument, the inferred "." is a valid
+        // request. Missing project metadata is a filesystem error.
+        let cwd = std::env::current_dir().map_err(io_error)?;
+        let file = cwd.join("package.json");
+        if !file.try_exists().map_err(io_error)? {
+            return Err(crate::utils::error_message::missing_manifest(&file));
         }
         inferred = ".".to_owned();
         specs.push(&inferred);

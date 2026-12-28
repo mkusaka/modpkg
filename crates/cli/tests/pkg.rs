@@ -409,3 +409,27 @@ fn pkg_usage_errors_prefix_each_line_of_the_command_reference() {
         assert!(err.lines().all(|line| line.starts_with("mod error")));
     }
 }
+
+#[test]
+fn pkg_delete_loads_the_manifest_before_validating_individual_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("package.json");
+    let original = r#"{"name":"demo"}"#;
+    let delete = |keys: &[&str], code: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["pkg", "delete", "--json", "--logs-max=0"])
+            .args(keys)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], code);
+    };
+    delete(&[], "EUSAGE");
+    delete(&[""], "ENOENT");
+    assert!(!path.exists());
+    std::fs::write(&path, original).unwrap();
+    delete(&["name", ""], "EUSAGE");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}

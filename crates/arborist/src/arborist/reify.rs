@@ -1,5 +1,5 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
-mod linked;
+pub(super) mod linked;
 #[cfg(target_os = "linux")]
 mod partial;
 mod scheduler;

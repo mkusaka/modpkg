@@ -783,10 +783,13 @@ pub(super) fn preserve_unselected(
                 {
                     return Err(invalid(&source));
                 }
+                // Restore a store link relative to its final parent, including
+                // the scope directory for scoped package names.
+                super::reify::linked::link(stage, loc, target)?;
             } else {
                 arb.local_package(target)?;
+                super::local::link_directory(loc, target, stage, false)?;
             }
-            super::local::link_directory(loc, target, stage, false)?;
             // A renamed, unselected workspace may still be installed at
             // its former path. Preserve a separate alias to its new path
             // without publishing the not-yet-installed workspace record.

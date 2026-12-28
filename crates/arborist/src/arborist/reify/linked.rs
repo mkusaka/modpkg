@@ -38,7 +38,7 @@ fn relative_target(location: &str, target: &str) -> PathBuf {
     relative
 }
 
-fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
+pub(in crate::arborist) fn link(stage: &Path, location: &str, target: &str) -> Result<(), Error> {
     let relative = relative_target(location, target);
     let dest = stage.join(location);
     fs::create_dir_all(dest.parent().unwrap()).map_err(io_error)?;

@@ -46,6 +46,13 @@ pub fn redact(input: &str) -> Cow<'_, str> {
     Cow::Owned(clean)
 }
 
+pub fn missing_manifest(file: &std::path::Path) -> String {
+    format!(
+        "ENOENT: Could not read package.json: Error: ENOENT: no such file or directory, open '{}'",
+        file.display()
+    )
+}
+
 /// Extract the syscall, path and printable error from native filesystem failures.
 pub fn missing_file(message: &str) -> Option<(&str, &str, &str)> {
     let summary = message.strip_prefix("ENOENT: ")?;

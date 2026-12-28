@@ -25,6 +25,25 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The OS matrix on 07569d79](https://github.com/mkusaka/modpkg/actions/runs/52295830840/job/161741246662)
+confirmed 4,719 mapped literal tests and 3,255 dynamic inputs across
+Linux, Windows and macOS. Two mapped compile-fail doctests passed
+separately. Nextest passed 4,756/4,756 on Linux, 4,657/4,657 on macOS
+and 4,525/4,525 on Windows. The format job failed on a test array.
+[Scoped replay on 9987f27f](https://github.com/mkusaka/modpkg/actions/runs/52297407923/job/161735555750)
+matched the fresh root-only cases but eight retained store symlinks
+used a different relative spelling. Check link text as well as the
+resolved destination.
+
+[Linux on 07569d79](https://github.com/mkusaka/modpkg/actions/runs/52295830840/job/161730277410)
+passed all 4,756 Nextest cases, both mapped compile-fail examples, 67
+additional tests and linked comparisons including two external installs
+with identical public and hidden locks. [The npm probe](https://github.com/mkusaka/modpkg/actions/runs/52295830948/job/161735105697)
+showed that an implicit global installation from an empty project reports
+ENOENT (exit 254 on Linux). Only an explicit empty package argument should
+report the usage error. This supersedes the initial empty-directory
+expectation below.
+
 [All 87 projects on 088792df](https://github.com/mkusaka/modpkg/actions/runs/52294623267)
 matched across 261 script-disabled installs and 2,880,906 entries.
 All 261 public locks and 256 present hidden locks matched byte for byte.
@@ -76,7 +95,7 @@ These results predate the filtered linked-layout cases.
 matched the missing-prefix diagnostic, global install and update reports,
 the bare global project link, workspace errors and pkg output. Its
 empty-directory usage test failed because the new default tried to load
-a nonexistent manifest. Keep the usage error for that case.
+a nonexistent manifest. See the later npm probe above for the corrected expectation.
 [macOS at 757907b6](https://github.com/mkusaka/modpkg/actions/runs/52290676275/job/161713193151)
 passed 4,624 of 4,625 Nextest cases and all 18 additional comparisons.
 An existing linked sibling was rejected on replay. Rechecking the

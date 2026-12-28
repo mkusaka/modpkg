@@ -97,6 +97,8 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             s if s.starts_with("-w=") => ("workspace", &s[3..]),
             "--prefix" => ("prefix", it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => ("prefix", &s[9..]),
+            s if s.starts_with("--cache=") => ("cache", &s[8..]),
+            s if s.starts_with("--registry=") => ("registry", &s[11..]),
             s if s.starts_with("--userconfig=") => ("userconfig", &s[13..]),
             s if s.starts_with("--globalconfig=") => ("globalconfig", &s[15..]),
             "--location" => ("location", it.next().ok_or("Missing location")?.as_str()),

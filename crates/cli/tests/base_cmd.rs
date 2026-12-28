@@ -176,7 +176,12 @@ fn inherited_force_warning_respects_explicit_overrides() {
             String::from_utf8(out.stderr).unwrap().trim(),
             "mod warn using --force Recommended protections disabled."
         );
-        for flag in ["--silent", "--loglevel=error", "--no-force", "--force=false"] {
+        for flag in [
+            "--silent",
+            "--loglevel=error",
+            "--no-force",
+            "--force=false",
+        ] {
             let out = run("force=true", &[args, &[flag]].concat());
             assert!(out.status.success(), "{out:?}");
             assert!(out.stderr.is_empty(), "{out:?}");
@@ -205,5 +210,18 @@ fn pkg_resolves_cli_config_files_before_switching_prefix() {
         assert!(out.status.success(), "{out:?}");
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["name"], "child");
+    }
+}
+
+#[test]
+fn pkg_keeps_cache_and_registry_values_out_of_field_selection() {
+    for args in [
+        ["--cache", "fix", "pkg", "get", "name"],
+        ["pkg", "--cache", "delete", "get", "name"],
+        ["pkg", "get", "--registry", "http://127.0.0.1:9/", "name"],
+    ] {
+        let out = run("", &args);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "foo");
     }
 }

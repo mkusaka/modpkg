@@ -101,7 +101,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-013 | Lockfile parsing and rendering | [v2 and v3 snapshots](../ROADMAP.md#perf-013-lockfile-parsing) check allocation counts, ordering and byte identity. [Release timings](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) isolate JSON parsing. |
 | PERF-014 | Streaming integrity | [Bounded downloads](#in-flight-registry-archives-perf-005) and [known versus unknown lengths](#declared-archive-length-perf-011-and-perf-014) cover memory use. [Corruption checks](#release-rollback-and-retry-accounting-perf-005-and-perf-008) enforce rollback. |
 | PERF-015 | Reuse within an invocation | [Matching and stale inputs](../ROADMAP.md#perf-015-through-perf-021) check invalidation and allocations. [Alternating reference loads](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) compare fresh, matching and same-size stale locks. [Warm installs](#incremental-dependency-edits-perf-008) include startup and validation. |
-| PERF-016 | Command startup | [Fresh process repetitions](#perf-016-release-startup) compare native output and startup. These samples exclude the JavaScript launcher. |
+| PERF-016 | Command startup | [Fresh process repetitions](#perf-016-release-startup) compare native output and startup. [Installed entry points](#installed-launcher-overhead) separately measure the JavaScript wrapper. |
 
 ### PERF-P2
 
@@ -134,6 +134,34 @@ filesystem pages. They do not measure a cold system boot.
 | `--help` | 1.130 | 1.182 |
 | `help install` | 1.393 | 1.595 |
 | `install --offline --ignore-scripts --json` | 1.864 | 2.043 |
+
+### Installed launcher overhead
+
+[Linux job 161735553675 on 9987f27f](https://github.com/mkusaka/modpkg/actions/runs/52297407822/job/161735553675)
+packed the CLI and its host-specific binary, then installed both offline
+with npm 12.2.3 and scripts disabled. The probe checked native package
+resolution, the installed `.bin/mod` symlink and the binary's exact bytes
+against the release build. It used Node 24.24.0, Rust 1.100.1 and an
+AMD EPYC 9V45 host with four visible CPUs.
+
+Run `python3 tools/bench-startup.py "$native" --installed-launcher "$shim"`
+with the installed platform executable and its `node_modules/.bin/mod`
+symlink. The [workflow](../.github/workflows/materialization.yml) includes
+offline packaging and entry-point checks. Two warmups for each target
+precede 31 alternating pairs per command. Each launch starts with a fresh
+home and project. Output streams must match byte for byte. Manual-page
+lookup is excluded to avoid launching an external viewer.
+
+| Command | Native median / p95 ms | Launcher median / p95 ms | Median paired overhead ms |
+| --- | ---: | ---: | ---: |
+| `--version` | 1.336 / 1.485 | 27.694 / 30.147 | 26.423 |
+| `--help` | 1.383 / 1.510 | 27.398 / 30.963 | 25.983 |
+| Empty offline install | 2.345 / 2.525 | 28.927 / 31.472 | 26.631 |
+
+The launcher took longer in all 93 pairs. The difference includes Node
+startup, host selection, native package resolution and process creation.
+This trial does not separate their individual costs. Use the launcher
+column for the user-facing installed command on this host.
 
 ## PERF-017 allocator
 

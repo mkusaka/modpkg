@@ -29,8 +29,8 @@ def check(binary, oracle, root):
     if not commands or not aliases or len(set(commands)) != len(commands):
         raise ValueError("Invalid pinned command inventory")
 
-    def run(args):
-        return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
+    def run(args, cwd=root):
+        return subprocess.run(args, cwd=cwd, env=env, capture_output=True, timeout=30, text=True)
 
     for parts in (["root"], ["prefix"], ["pkg", "get", "name"], ["list", "--json"]):
         for args in (
@@ -45,6 +45,18 @@ def check(binary, oracle, root):
             if expected != actual or npm.returncode or not npm.stdout:
                 raise AssertionError((args, expected, actual))
     print("Matched 12 local commands with shared offline, script and report options")
+
+    for parts in (["root"], ["prefix"], ["pkg", "get", "name"]):
+        for args in (["--no-bin-links", *parts, "--foreground-scripts", "true"],
+                     ["--strict-peer-deps", "false", *parts, "--legacy-peer-deps=true"],
+                     [*parts, "--no-package-lock", "false", "--bin-links=false"]):
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr
+            actual = native.returncode, native.stdout, native.stderr
+            if actual != expected or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
+    print("Matched 9 local commands with bin, script, lock and peer options")
 
     for parts in (["root"], ["prefix"], ["pkg", "get", "name"]):
         for args in (["-f", *parts], [*parts, "--force", "true"], ["--force", *parts, "--no-force"],
@@ -116,6 +128,21 @@ def check(binary, oracle, root):
             raise AssertionError((args, expected, actual))
     print("Matched relative user and global config paths with command-shaped filenames")
 
+    registry = "http://127.0.0.1:9/"
+    for args in (["--cache", "fix", "pkg", "get", "name"],
+                 ["pkg", "--cache", "get", "--registry", registry, "get", "name"],
+                 ["pkg", "get", "name", "--cache=fix", f"--registry={registry}"],
+                 ["--registry", registry, "prefix", "--cache", "fix"],
+                 ["root", "--cache=fix", "--registry", registry, "--prefix", project.name],
+                 ["pkg", "get", "--", "--cache", "name"]):
+        npm = run(["node", oracle, *args])
+        native = run([binary, *args])
+        expected = npm.returncode, npm.stdout, npm.stderr
+        actual = native.returncode, native.stdout, native.stderr
+        if actual != expected or npm.returncode or not npm.stdout:
+            raise AssertionError((args, expected, actual))
+    print("Matched cache and registry operands on local package commands")
+
     for version in ("1.0.0", "2.0.0"):
         package = root / version
         package.mkdir()
@@ -155,8 +182,8 @@ def check(binary, oracle, root):
     print("Matched absolute node-gyp script path through the test alias")
 
     # Missing scripts must not run a lifecycle or create project metadata.
-    def missing(command, args, limit=0):
-        result = run([*command, *args, f"--logs-max={limit}"])
+    def missing(command, args, limit=0, cwd=root):
+        result = run([*command, *args, f"--logs-max={limit}"], cwd=cwd)
         return result.returncode, result.stdout, result.stderr
 
     for command in ("root", "prefix"):
@@ -174,18 +201,21 @@ def check(binary, oracle, root):
     original = manifest.read_bytes()
     empty = root / "missing-manifest"
     empty.mkdir()
-    for action in (["get", "name"], ["set", "name=demo"], ["delete", "name"], ["fix"]):
+    def expected_missing_file(args, cwd=root):
+        code, out, err = missing(["node", oracle], args, cwd=cwd)
+        detail = "This is related to npm not being able"
+        return (code, out.replace(detail, detail.replace("npm", "mod")),
+                err.replace("npm error", "mod error").replace(detail, detail.replace("npm", "mod")))
+
+    for action in (["get", "name"], ["set", "name=demo"], ["delete", "name"], ["delete", ""], ["fix"]):
         for flags in ([], ["--json"], ["--silent", "--json"]):
             args = ["--prefix", str(empty), "pkg", *action, *flags]
-            code, out, err = missing(["node", oracle], args)
-            detail = "This is related to npm not being able"
-            expected = (code, out.replace(detail, detail.replace("npm", "mod")),
-                        err.replace("npm error", "mod error").replace(detail, detail.replace("npm", "mod")))
+            expected = expected_missing_file(args)
             actual = missing([binary], args)
-            if (code != 254 or actual != expected or (empty / "package.json").exists()
+            if (expected[0] != 254 or actual != expected or (empty / "package.json").exists()
                     or manifest.read_bytes() != original):
                 raise AssertionError((args, expected, actual))
-    print("Matched 12 missing manifest errors and verified no file was created")
+    print("Matched 15 missing manifest errors and verified no file was created")
 
     index = empty / "index.js"
     try:
@@ -203,21 +233,23 @@ def check(binary, oracle, root):
         index.unlink()
     print("Matched read-only package comments for pkg fix")
 
-    # Capture the upstream behavior for the separate operand-free global
-    # install case. It has a different entry point from pkg get/set/delete.
+    # With no operands a global install reads the project from cwd, even
+    # when --prefix points at a different, pre-existing global store.
     with tempfile.TemporaryDirectory() as scratch:
         project = Path(scratch) / "empty"
         project.mkdir()
         prefix = Path(scratch) / "global"
         modules = prefix / "lib/node_modules"
         modules.mkdir(parents=True)
-        install = subprocess.run(
-            ["node", oracle, "install", "-g", "--prefix", str(prefix), "--offline",
-             "--ignore-scripts", "--no-audit", "--no-fund", "--dry-run", "--json", "--logs-max=0"],
-            text=True, capture_output=True, timeout=30, cwd=project, env=env)
-        if any(project.iterdir()) or any(modules.iterdir()):
-            raise AssertionError("Empty global install dry-run changed the project or installed packages")
-        print("Pinned npm install -g with no manifest:", install.returncode, install.stdout, install.stderr)
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["install", "-g", "--prefix", str(prefix), "--offline", "--ignore-scripts",
+                    "--no-audit", "--no-fund", "--dry-run", *flags]
+            expected = expected_missing_file(args, cwd=project)
+            actual = missing([binary], args, cwd=project)
+            if (expected[0] != 254 or actual != expected
+                    or any(project.iterdir()) or any(modules.iterdir())):
+                raise AssertionError((args, expected, actual))
+    print("Matched 3 missing cwd manifest errors for global install without operands")
 
     # Reuse the pinned pkg.js fix fixture, then edit with several formats.
     # Each client starts from the same bytes and advances its own manifest.
@@ -285,7 +317,8 @@ def check(binary, oracle, root):
             text = text.replace("npm pkg " + syntax, "mod pkg " + syntax)
         return text
 
-    for parts in ([], ["unknown"], ["set"], ["set", "malformed"], ["set", "name="], ["delete"]):
+    for parts in ([], ["unknown"], ["set"], ["set", "malformed"], ["set", "name="], ["delete"],
+                  ["delete", "name", ""]):
         for flags in ([], ["--json"], ["--silent", "--json"]):
             args = ["pkg", *parts, *flags]
             code, out, err = missing(["node", oracle], args)
@@ -293,7 +326,7 @@ def check(binary, oracle, root):
             actual = missing([binary], args)
             if actual != expected or code != 1 or manifest.read_bytes() != original:
                 raise AssertionError((args, expected, actual))
-    print("Matched 18 pkg usage errors and verified no manifest edits")
+    print("Matched 21 pkg usage errors and verified no manifest edits")
 
     data = b'{"name":"demo","keywords":["a"],"scripts":{"test":"echo test"}}'
     manifest.write_bytes(data)

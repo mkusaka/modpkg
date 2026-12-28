@@ -313,11 +313,14 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     end
 }
 
-fn bind_config_file(args: &mut Vec<String>, index: usize) -> Result<(), String> {
+fn bind_local_option(args: &mut Vec<String>, index: usize) -> Result<(), String> {
     let (flag, inline) = args[index]
         .split_once('=')
         .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
-    if !matches!(flag, "--userconfig" | "--globalconfig") {
+    if !matches!(
+        flag,
+        "--userconfig" | "--globalconfig" | "--cache" | "--registry"
+    ) {
         return Ok(());
     }
     let value = inline
@@ -327,10 +330,14 @@ fn bind_config_file(args: &mut Vec<String>, index: usize) -> Result<(), String> 
                 .filter(|v| *v != "--")
         })
         .ok_or_else(|| format!("EUSAGE: Missing value for {flag}"))?;
-    // Resolve relative configuration files before --prefix can change cwd.
+    // Resolve relative file and directory options before --prefix can change cwd.
     // Home and environment expansion belong to the typed config parser.
     let value = value.trim();
-    let path = if value.starts_with("~/") || value.starts_with("~\\") || value.contains("${") {
+    let path = if flag == "--registry"
+        || value.starts_with("~/")
+        || value.starts_with("~\\")
+        || value.contains("${")
+    {
         value.to_owned()
     } else {
         std::path::absolute(value)
@@ -653,17 +660,30 @@ fn project_boolean(flag: &str) -> bool {
         )
 }
 
-fn install_preference(flag: &str) -> bool {
-    matches!(
-        flag.strip_prefix("--no-")
-            .or_else(|| flag.strip_prefix("--")),
+fn install_preference(flag: &str, local_config: bool) -> bool {
+    let key = flag.strip_prefix("--no-").or_else(|| flag.strip_prefix("--"));
+    let shared = matches!(
+        key,
         Some("offline" | "prefer-offline" | "prefer-online" | "ignore-scripts" | "audit" | "fund")
-    )
+    );
+    // Keep graph and lock preferences available to tree inspection.
+    shared
+        || (local_config
+            && matches!(
+                key,
+                Some(
+                    "foreground-scripts"
+                        | "bin-links"
+                        | "package-lock"
+                        | "strict-peer-deps"
+                        | "legacy-peer-deps"
+                )
+            ))
 }
 
 // npm accepts these shared preferences even when the command has no
 // fetch, script or install report to configure. Leave operands untouched.
-fn consume_install_preferences(args: &mut Vec<String>) {
+fn consume_install_preferences(args: &mut Vec<String>, local_config: bool) {
     let mut literal = false;
     let mut operand = false;
     let mut boolean = false;
@@ -677,9 +697,9 @@ fn consume_install_preferences(args: &mut Vec<String>) {
         }
         operand = takes_value(arg) || matches!(arg.as_str(), "--prefix" | "-C");
         if let Some((flag, value)) = arg.split_once('=') {
-            return !install_preference(flag) || !matches!(value, "true" | "false");
+            return !install_preference(flag, local_config) || !matches!(value, "true" | "false");
         }
-        boolean = install_preference(arg);
+        boolean = install_preference(arg, local_config);
         !boolean
     });
 }
@@ -1006,7 +1026,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     .strip_prefix("--no-")
                     .or_else(|| flag.strip_prefix("--"));
                 selectors_only &= inspection_boolean(flag)
-                    || install_preference(flag)
+                    || install_preference(flag, false)
                     || matches!(selector, Some("production" | "optional" | "dev"));
                 i += 1;
             }
@@ -1327,7 +1347,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
             if local_config {
-                bind_config_file(args, end)?;
+                bind_local_option(args, end)?;
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
@@ -1438,7 +1458,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             command.as_str(),
             "root" | "prefix" | "pkg" | "ls" | "ll" | "explain"
         ) {
-            consume_install_preferences(args);
+            consume_install_preferences(args, local_config);
         }
         if run || search || install || pkg || inspect || package {
             project_options(args, run || search, inspect, pkg);
@@ -1652,6 +1672,20 @@ mod tests {
             .to_vec();
         normalize(&mut args).unwrap();
         assert_eq!(args, ["pkg", "get", "name"]);
+        let mut args = [
+            "--strict-peer-deps",
+            "false",
+            "pkg",
+            "--no-package-lock",
+            "get",
+            "--bin-links=true",
+            "--",
+            "--legacy-peer-deps",
+        ]
+        .map(String::from)
+        .to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["pkg", "get", "--", "--legacy-peer-deps"]);
         for name in ["query", "install", "run", "exec"] {
             let mut args = [name, "--offline", "--ignore-scripts", "demo"]
                 .map(String::from)
