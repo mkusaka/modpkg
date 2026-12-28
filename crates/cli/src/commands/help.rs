@@ -513,74 +513,14 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Res
     Ok(())
 }
 
-/// npm/cli lib/commands/help-search.js, searching the embedded local topics.
+/// npm/cli lib/commands/help-search.js.
 pub fn help_search(args: &[String]) -> Result<(), String> {
     search_topics(args, false)
 }
 
 fn search_topics(args: &[String], long: bool) -> Result<(), String> {
-    use std::cmp::Reverse;
     let search = search::Options::parse(args)?;
-    let terms = search.terms.as_slice();
-    let long = long || search.long;
-    let mut results = vec![];
-    for &(name, usage, description) in COMMANDS {
-        let content = format!("mod {name} {usage}\n{description}");
-        let lower = content.to_lowercase();
-        let mut hits = std::collections::BTreeMap::new();
-        for term in terms {
-            let n = lower.matches(&term.to_lowercase()).count();
-            if n > 0 {
-                hits.insert(term, n);
-            }
-        }
-        if !hits.is_empty() {
-            let rank = (
-                Reverse(hits.len()),
-                Reverse(hits.values().sum::<usize>()),
-                Reverse(content.lines().count()),
-                name,
-            );
-            let counts = hits
-                .iter()
-                .map(|(word, n)| format!("{word}:{n}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            results.push((rank, name, counts, content));
-        }
-    }
-    if results.is_empty() {
-        println!("No matches in help for: {}\n", terms.join(" "));
-        return Ok(());
-    }
-    results.sort_by_key(|r| r.0);
-    if !long {
-        println!(
-            "Top hits for {}\n{}",
-            terms
-                .iter()
-                .map(|s| format!("{s:?}"))
-                .collect::<Vec<_>>()
-                .join(" "),
-            "—".repeat(80)
-        );
-    }
-    for (index, (_, name, counts, content)) in results.iter().take(10).enumerate() {
-        let cmd = format!("mod help {name}");
-        let spaces = 80usize.saturating_sub(cmd.len() + counts.len()).max(1);
-        if long && index > 0 {
-            println!()
-        }
-        println!("{cmd}{}{counts}", " ".repeat(spaces));
-        if long {
-            println!("{}\n{}", "-".repeat(80), search.highlight(content))
-        }
-    }
-    if !long {
-        println!(
-            "{}\n(run with -l or --long to see more context)",
-            "—".repeat(80)
-        )
-    }
+    let docs = search::documents().map_err(|error| error.to_string())?;
+    println!("{}", search.render(&docs, long || search.long));
     Ok(())
 }

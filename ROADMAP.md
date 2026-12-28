@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace checks at eefc6bbf](https://github.com/mkusaka/modpkg/actions/runs/52287570599/job/161702795605)
+passed 166 checks and matched 68 offline trees. The new help-search
+fixture uses the nine upstream Markdown pages, checking ranking, front
+matter, context, color and the pinned formatter's short and long output.
+The native CLI looks under share/mod/docs/content relative to its install
+prefix, with built-in topics when documentation is absent. The comparison
+fixes file order before ranking because upstream reads files concurrently.
+
+[Nextest at 1f452fbb](https://github.com/mkusaka/modpkg/actions/runs/52283506166)
+passed 4,705/4,706 on Linux, 4,607/4,608 on macOS and 4,475/4,476 on
+Windows. All three failed the same save-exact assertion. The revised
+test distinguishes a disabled option from restoring a prefix already
+cleared at a lower config layer. A separate seven-case fixture compares
+the generated workspace manifest and lock against npm.
+
 [Full Linux installations at 1f452fbb](https://github.com/mkusaka/modpkg/actions/runs/52283506091)
 matched all 261 conditions on 87 projects. The 2,548,277 files,
 326,645 directories and 5,984 links produced the same per-project
@@ -58,8 +73,7 @@ does not validate the later workspace, config or partial install changes.
 [Windows at 114bd160](https://github.com/mkusaka/modpkg/actions/runs/52280527192/job/161679435389)
 passed 4,467 of 4,469 Nextest cases. Two new outdated checks found
 mixed separators in absolute paths. Keep npm's forward slashes in logical
-locations, but use platform-native paths for absolute locations. The fix
-needs a Windows run.
+locations, but use platform-native paths for absolute locations. Both checks passed on Windows at 1f452fbb.
 
 [The scoped install baseline](https://github.com/mkusaka/modpkg/actions/runs/52280527219/job/161679434668)
 replaced all eight unaffected files and the parent scope on ext4 and XFS.
@@ -1485,8 +1499,10 @@ current package. Only replacement paths are selected for rebuild. For a complete
 tree with scripts disabled, update-all may replace the whole package when
 the fresh ideal parent has integrity and the installed parent lacks it.
 [The original comparison](https://github.com/mkusaka/modpkg/actions/runs/52274551722/job/161660015600)
-found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. Named repairs, nested links,
-binary links and non-leaf graph changes remain open. Link preflight covers existing sources
+found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. Named updates now inspect the actual parent's production edges for missing
+and invalid direct leaves. The new oracle fixture checks dry-run, repair
+and retention of an older satisfying sibling. Deeper named repairs, nested
+links, binary links and non-leaf graph changes remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global

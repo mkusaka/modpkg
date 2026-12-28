@@ -158,12 +158,21 @@ hidden lockfile. The comparison checks both results independently.
 
 The same workflow sets `MODPKG_NPM_ORACLE` for CLI integration tests.
 These compare project `.npmrc` selectors and command-line overrides with
-npm for `ls`, `fund`, `explain`, `query :scope`, SPDX package names,
-`run --json` listings, `pack --dry-run` filenames, `pkg get`, project
-versions and local `diff --diff-name-only` output. Separate Rust tests
-check that `run` and `exec` write markers only in the chosen directory
-and that `pkg set` and `version` preserve unselected manifests. The edit
-tests disable version hooks, Git tags and workspace installation updates.
+npm for `ls`, `fund`, `explain`, `run --json` listings, `pack --dry-run`
+filenames, `pkg get`, project versions and local `diff --diff-name-only`
+output. The tests compare complete `query` records for workspaces and their
+dependencies in both locked trees and physical trees with directory links.
+SBOM checks cover selected SPDX and CycloneDX package names and root types.
+A loopback registry records `outdated` requests and supplies synthetic
+versions for comparisons of JSON output and exit codes.
+
+A local script records pre- and post-hook order, working directories,
+the first executable search path and arguments after `--`. The comparison
+also checks that `--ignore-scripts` runs only the explicitly requested
+script. Separate Rust tests ensure that `run` and `exec` write markers
+only in the chosen directory and that `pkg set` and `version` preserve
+unselected manifests. The edit tests disable version hooks, Git tags
+and workspace installation updates.
 
 The monorepo test copies npm's own lockfile and workspace manifests to an
 empty directory. It compares dry-run package paths, names and versions with
@@ -259,15 +268,25 @@ reports changed package keys or the first differing byte when the package
 tables compare equal.
 
 ```sh
-python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2
-python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --production
-python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --install
-python3 tools/tree-parity.py target/debug/mod "$oracle" --all --jobs 2 --diffs target/tree-diffs
+archives=target/tree-archives
+python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --archives "$archives" \
+  --npm-checkout ../upstream/cli
+python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --archives "$archives" --production
+python3 tools/tree-parity.py target/debug/mod "$oracle" --jobs 2 --archives "$archives" --install
+python3 tools/tree-parity.py target/debug/mod "$oracle" --all --jobs 2 --archives "$archives" --diffs target/tree-diffs
 python3 tools/lifecycle-parity.py target/debug/mod "$oracle"
 ```
 
-The harness verifies the source archive revision and makes two clean copies.
-It runs npm ci first, then mod ci using the warmed cache. Both use
+The optional `--npm-checkout` flag uses the clean checkout prepared by
+`scripts/upstream.sh`. For a new path with an existing parent directory,
+the harness fetches the pinned npm CLI commit into a shallow checkout.
+It verifies `HEAD` against `projects.txt` and creates a Git archive from
+that commit. The Rust workflow uses the same checkout for the monorepo
+comparison. Each extraction checks the archive's commit ID, including
+replays from `--archives`. Use a fresh archive directory when pins change.
+
+Each comparison starts with two clean copies of the same archive.
+The harness runs npm first, then mod using the warmed cache. Both use
 `--prefer-offline` to compare equivalent cache policies. The default set
 also runs with development dependencies omitted and with ordinary install.
 Clean installs must leave the root manifest and public lock unchanged.

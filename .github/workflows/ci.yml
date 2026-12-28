@@ -118,7 +118,7 @@ jobs:
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           cargo test --locked -p modpkg-package-json --test prepare declaration_inference
           cargo nextest run --locked -p modpkg-arborist --test reify_links case_variant_edges
-          cargo nextest run --locked -p modpkg-cli --test init --test inspection_options --test run_color --test cache_upstream --test prune_output --test version_options
+          cargo nextest run --locked -p modpkg-cli --test init --test inspection_options --test run_color --test cache_upstream --test prune_output --test version_options --test help_search
       - name: Compare shared dependency flags and lifecycle order under omission
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/omit-lifecycle.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" target/debug/mod

@@ -86,7 +86,13 @@ pub(super) fn install_for(
     dry: bool,
     link_project: Option<&Path>,
 ) -> Result<(String, bool), String> {
-    install_tree(cfg, base, spec, dry, link_project, false)
+    install_tree(cfg, base, spec, dry, link_project, Refresh::None)
+}
+
+enum Refresh {
+    None,
+    All,
+    Named(std::collections::BTreeSet<String>),
 }
 
 fn install_tree(
@@ -95,7 +101,7 @@ fn install_tree(
     spec: &str,
     dry: bool,
     link_project: Option<&Path>,
-    refresh_nested: bool,
+    refresh: Refresh,
 ) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err("EUSAGE: Usage: mod install -g <package>".into());
@@ -243,6 +249,7 @@ fn install_tree(
     let options = super::ci::options(cfg, false);
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
+    let refresh_nested = !matches!(refresh, Refresh::None);
     if refresh_nested {
         let actual = Arborist::new_global(base, &[])
             .and_then(|global| global.load_global_actual(|candidate| candidate == name))
@@ -253,7 +260,8 @@ fn install_tree(
         // considers an installed package without integrity changed when
         // the newly resolved node has integrity, even at the same version.
         // Restrict whole-tree replacement to complete, ordinary packages.
-        refresh_parent = options.ignore_scripts
+        refresh_parent = matches!(refresh, Refresh::All)
+            && options.ignore_scripts
             && previous
                 .as_ref()
                 .is_some_and(|pkg| pkg["_integrity"].is_null() && pkg["bin"].is_null())
@@ -274,6 +282,11 @@ fn install_tree(
             let Some(child) = location.strip_prefix(&prefix) else {
                 continue;
             };
+            if let Refresh::Named(repairs) = &refresh
+                && (!repairs.contains(child) || !node.edges_out.is_empty())
+            {
+                continue;
+            }
             let installed = actual.inventory.get(location);
             if installed.is_some_and(|old| old.version == node.version) {
                 continue;
@@ -664,21 +677,41 @@ fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, 
     };
     let wanted = version(&next)?;
     let installed = version(&old)?;
-    // An unqualified global update also resolves the nested graph when
-    // the top-level version is current. Never rerun its lifecycle here.
-    if all
-        && wanted == installed
+    if wanted == installed
         && next["dependencies"]
             .as_object()
             .is_some_and(|d| !d.is_empty())
     {
+        // Named global updates load the actual tree before building the
+        // ideal tree. Preserve valid ranges, including older satisfiers.
+        let refresh = if all {
+            Refresh::All
+        } else {
+            let tree = Arborist::new_global(base, &[])
+                .and_then(|arb| arb.load_global_actual(|candidate| candidate == name))
+                .map_err(|e| e.to_string())?;
+            let top = format!("node_modules/{name}");
+            let node = tree.inventory.get(&top).ok_or("Missing global package")?;
+            let mut repairs = std::collections::BTreeSet::new();
+            for edge in node.edges_out.values() {
+                if edge.prod()
+                    && matches!(tree.edge_error(edge), Some("MISSING" | "INVALID"))
+                {
+                    repairs.insert(edge.name.clone());
+                }
+            }
+            if repairs.is_empty() {
+                return Ok(false);
+            }
+            Refresh::Named(repairs)
+        };
         return install_tree(
             cfg,
             base,
             &format!("{name}@{wanted}"),
             cfg.get("dry-run") == Some("true"),
             None,
-            true,
+            refresh,
         )
         .map(|(_, changed)| changed);
     }

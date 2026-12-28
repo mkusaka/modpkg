@@ -584,3 +584,47 @@ fn global_uninstall_validates_all_targets_before_retiring_any() {
     assert_eq!(version(&once), "1.4.0");
     assert_eq!(version(&other), "1.0.0");
 }
+
+#[test]
+fn current_global_parent_refreshes_only_unsatisfied_direct_edges_by_name() {
+    let check = |oracle: Option<&Path>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let parent = modules(root).join("outer");
+        let leaf = parent.join("node_modules/wrappy");
+        let other = parent.join("node_modules/abbrev");
+        let current = json!({
+            "name":"outer","version":"1.0.0","dependencies":{"wrappy":"1","abbrev":"1"}
+        });
+        let registry = json!([
+            current,
+            {"name":"wrappy","version":"1.0.2"},
+            {"name":"abbrev","version":"1.0.0"},
+            {"name":"abbrev","version":"1.1.1"}
+        ]);
+        write_package(&parent, &current);
+        write_package(&other, &json!({"name":"abbrev","version":"1.0.0"}));
+        fs::write(other.join("local"), "keep").unwrap();
+        for step in 0..3 {
+            let mut args = vec!["update", "outer"];
+            if step == 0 {
+                args.push("--dry-run");
+            } else if step == 2 {
+                write_package(&leaf, &json!({"name":"wrappy","version":"2.0.0"}));
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            if args.contains(&"--dry-run") {
+                assert!(!leaf.exists());
+            } else {
+                assert_eq!(version(&leaf), "1.0.2");
+            }
+            assert_eq!(version(&other), "1.0.0");
+            assert_eq!(fs::read_to_string(other.join("local")).unwrap(), "keep");
+        }
+    };
+    check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        check(Some(Path::new(&oracle)));
+    }
+}
