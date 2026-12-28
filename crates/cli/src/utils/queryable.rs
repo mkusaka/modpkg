@@ -49,17 +49,29 @@ fn property_index(key: &str) -> Option<usize> {
 // Queryable's setter applies Number(key) before editing an array. A
 // getter uses the original spelling for lookup, even for numeric keys.
 fn numeric_key(key: &str) -> Option<f64> {
-    let key = key.trim();
-    if let Some(hex) = key.strip_prefix("0x").or_else(|| key.strip_prefix("0X")) {
-        return u32::from_str_radix(hex, 16).ok().map(f64::from);
+    let key = key.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if key.is_empty() {
+        return Some(0.0);
     }
-    if let Some(oct) = key.strip_prefix("0o").or_else(|| key.strip_prefix("0O")) {
-        return u32::from_str_radix(oct, 8).ok().map(f64::from);
+    let radix = match key.as_bytes() {
+        [b'0', b'x' | b'X', ..] => 16,
+        [b'0', b'o' | b'O', ..] => 8,
+        [b'0', b'b' | b'B', ..] => 2,
+        _ => {
+            // Rust also accepts "inf" and case variants, unlike Number().
+            return match key {
+                "Infinity" | "+Infinity" => Some(f64::INFINITY),
+                "-Infinity" => Some(f64::NEG_INFINITY),
+                _ if key.contains(['i', 'I']) => None,
+                _ => key.parse::<f64>().ok().filter(|n| !n.is_nan()),
+            };
+        }
+    };
+    let digits = &key[2..];
+    if digits.starts_with('+') {
+        return None;
     }
-    if let Some(bin) = key.strip_prefix("0b").or_else(|| key.strip_prefix("0B")) {
-        return u32::from_str_radix(bin, 2).ok().map(f64::from);
-    }
-    key.parse().ok()
+    u128::from_str_radix(digits, radix).ok().map(|n| n as f64)
 }
 
 fn string_property(value: &str, key: &str) -> Option<Value> {
@@ -213,10 +225,11 @@ pub fn setter(
                 .ok_or("EINVALIDSYNTAX: expected object")?;
             // npm converts numeric setter keys before descending into
             // objects too. Getters still use the literal property name.
-            let canonical = number
-                .filter(|n| n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0)
-                .map(|n| (n as i64).to_string());
-            let k = canonical.as_deref().unwrap_or(k);
+            let mut buffer = ryu_js::Buffer::new();
+            let k = match number {
+                Some(n) => buffer.format(n),
+                None => k,
+            };
             if last && value.is_none() {
                 map.shift_remove(k);
                 return Ok(());
@@ -237,4 +250,36 @@ pub fn setter(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // npm/cli 7acc3775 lib/utils/queryable.js converts numeric keys to
+    // Number before object assignment, even outside the array index range.
+    #[test]
+    fn object_keys_use_javascript_number_strings() {
+        let mut data = json!({"config": {"x": 1}});
+        for (raw, name) in [
+            ("1.50", "1.5"),
+            ("1e-7", "1e-7"),
+            ("1e21", "1e+21"),
+            ("9007199254740993", "9007199254740992"),
+            ("0x100000000", "4294967296"),
+            ("+Infinity", "Infinity"),
+            ("-inf", "-inf"),
+            ("NaN", "NaN"),
+            ("0x+1", "0x+1"),
+            ("  ", "0"),
+            ("-0", "0"),
+        ] {
+            let key = format!("config[{raw}]");
+            setter(&mut data, &key, Some(json!(raw)), false).unwrap();
+            assert_eq!(data["config"][name], raw);
+            setter(&mut data, &key, None, false).unwrap();
+            assert_eq!(data, json!({"config": {"x": 1}}));
+        }
+    }
 }
