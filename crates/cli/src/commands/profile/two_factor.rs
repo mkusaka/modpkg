@@ -36,8 +36,26 @@ pub(super) fn execute(
             }
             Ok(reply["tfa"].clone())
         },
-        |secret| println!("Enter code in your authenticator app: {secret}"),
+        |uri, secret| {
+            let code = render_qr(uri)?;
+            println!("{}", instructions(&code, secret));
+            Ok(())
+        },
     )
+}
+
+fn render_qr(uri: &str) -> Result<String, String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(uri).map_err(|_| INVALID)?;
+    Ok(code
+        .render::<Dense1x2>()
+        .dark_color(Dense1x2::Light)
+        .light_color(Dense1x2::Dark)
+        .build())
+}
+
+fn instructions(code: &str, key: &str) -> String {
+    format!("Scan into your authenticator app:\n{code}\n Or enter code: {key}")
 }
 
 const INVALID: &str = "Unknown error enabling two-factor authentication. Expected otpauth URL";
@@ -47,7 +65,7 @@ fn update(
     pending: bool,
     mut read: impl FnMut(&str) -> Result<String, String>,
     mut post: impl FnMut(Value) -> Result<Value, String>,
-    display: impl FnOnce(&str),
+    display: impl FnOnce(&str, &str) -> Result<(), String>,
 ) -> Result<String, String> {
     let password = read("Password: ")?;
     if pending || mode.is_none() {
@@ -77,7 +95,7 @@ fn update(
     if keys.next().is_some() || !valid_code(&key) {
         return Err(INVALID.into());
     }
-    display(&key);
+    display(raw, &key)?;
     let otp = read("And an OTP code from your authenticator: ")?;
     if !valid_code(&otp) {
         return Err("Invalid OTP".into());
@@ -125,7 +143,7 @@ mod tests {
                 requests.push(body);
                 Ok(challenge.clone())
             },
-            |_| panic!("invalid challenge displayed"),
+            |_, _| panic!("invalid challenge displayed"),
         )
         .unwrap_err();
         if pending {
@@ -172,6 +190,7 @@ mod tests {
     fn pending_enrollment() {
         let mut answers = ["fixture", "123456"].into_iter();
         let mut requests = Vec::new();
+        let mut output = String::new();
         let message = update(
             Some("auth-only"),
             true,
@@ -185,7 +204,14 @@ mod tests {
                     _ => unreachable!(),
                 })
             },
-            |key| assert_eq!(key, "1234"),
+            |uri, key| {
+                assert_eq!(uri, "otpauth://foo?secret=1234");
+                let qr = render_qr(uri)?;
+                assert!(qr.lines().count() > 10);
+                assert!(!qr.contains("1234"));
+                output = instructions("qrcode", key);
+                Ok(())
+            },
         )
         .unwrap();
         assert_eq!(
@@ -196,6 +222,6 @@ mod tests {
                 json!({"tfa":["123456"]}),
             ]
         );
-        assert!(message.ends_with("\n\t123456\n\t789101"));
+        assert_eq!(format!("{output}\n{message}"), "Scan into your authenticator app:\nqrcode\n Or enter code: 1234\n2FA successfully enabled. Below are your recovery codes, please print these out.\nYou will need these to recover access to your account if you lose your authentication device.\n\t123456\n\t789101");
     }
 }

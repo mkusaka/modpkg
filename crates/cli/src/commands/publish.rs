@@ -136,9 +136,12 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
                 };
                 let scope = key
                     .strip_suffix(":registry")
-                    .filter(|key| key.len() > 1 && key[1..].bytes().all(|b| {
-                        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
-                    }))
+                    .filter(|key| {
+                        key.len() > 1
+                            && key[1..].bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+                            })
+                    })
                     .ok_or("EUSAGE: expected --@scope:registry")?;
                 if scoped.is_some() || value.is_empty() {
                     return Err("EUSAGE: expected one scoped registry".into());

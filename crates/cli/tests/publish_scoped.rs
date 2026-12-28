@@ -37,3 +37,20 @@ fn scoped_stage_preserves_publish_config() {
 fn scoped_destination_cannot_be_rebound() {
     check("reject");
 }
+
+// npm/cli test/lib/commands/unpublish.js:424,489,519. The upload and
+// deletion fixtures share a CA generator, never a registry instance.
+#[test]
+fn unpublish_with_local_publish_config() {
+    check("unpublish-local");
+}
+
+#[test]
+fn unpublish_with_named_publish_config() {
+    check("unpublish-named");
+}
+
+#[test]
+fn unpublish_another_package_with_scope_mapping() {
+    check("unpublish-scope");
+}

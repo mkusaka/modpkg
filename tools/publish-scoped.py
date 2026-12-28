@@ -32,7 +32,27 @@ class Registry(BaseHTTPRequestHandler):
         return self.headers.get_all("Authorization") == ["Bearer " + TOKEN]
 
     def do_GET(self):
-        self.respond(404 if self.authorized() and self.path == LOOKUP else 403)
+        if not getattr(self.server, "removing", None):
+            self.respond(404 if self.authorized() and self.path == LOOKUP else 403)
+            return
+        if not self.authorized() or self.path != self.server.target + "?write=true":
+            self.respond(403)
+            return
+        self.server.events.append(("GET", self.path, 200))
+        name = self.server.removing
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({
+            "name": name, "_id": name, "_rev": "1-original",
+            "versions": {VERSION: {"name": name, "version": VERSION}},
+            "dist-tags": {"latest": VERSION},
+        }).encode())
+
+    def do_DELETE(self):
+        valid = (self.authorized() and getattr(self.server, "removing", None)
+                 and self.path == self.server.target + "/-rev/1-original")
+        self.respond(200 if valid else 403)
 
     def do_PUT(self):
         valid = self.authorized()
@@ -85,10 +105,46 @@ def exercise(root, server, binary, case):
         user.write_text(settings + token)
         (project / ".npmrc").write_text(project_config)
         (project / "package.json").write_text(json.dumps(package))
-        result = subprocess.run([binary, *args, "--foreground-scripts=false"], cwd=project, env=env,
+        options = [] if args[0] == "unpublish" else ["--foreground-scripts=false"]
+        result = subprocess.run([binary, *args, *options], cwd=project, env=env,
                                 capture_output=True, text=True, timeout=20)
         assert TOKEN not in result.stdout + result.stderr
         return result
+
+    if case.startswith("unpublish-"):
+        scoped = case == "unpublish-scope"
+        target = "@npm/test-package" if scoped else "test-package"
+        server.removing = target
+        server.target = "/team/" + target.replace("/", "%2f")
+        settings += f"@npm:registry={url}\n" if scoped else ""
+        config = {"registry": url}
+        if case == "unpublish-local":
+            config["other"] = "unknown-key"
+        package = {"name": "test-package", "version": VERSION, "publishConfig": config}
+        args = ["unpublish", "--force"]
+        if case != "unpublish-local":
+            args.append(target)
+        rejected = invoke(args, package)
+        assert rejected.returncode and not server.events
+        if scoped:
+            rejected = invoke([*args, "--registry", url + "other/"], package)
+            assert rejected.returncode and not server.events
+        result = invoke([*args, "--registry", url], package)
+        assert result.returncode == 0, (result.stderr, server.events)
+        assert result.stdout == f"- {target}\n"
+        assert server.events == [
+            ("GET", server.target + "?write=true", 200),
+            ("DELETE", server.target + "/-rev/1-original", 200),
+        ], server.events
+        warnings = [line for line in result.stderr.splitlines() if line.startswith("mod warn ")]
+        expected = ["mod warn using --force Recommended protections disabled."]
+        if case == "unpublish-local":
+            expected.append('mod warn unpublish Unknown publishConfig config "other". This will stop '
+                            'working in the next major version of npm. See `npm help npmrc` for '
+                            'supported config options.')
+        assert warnings == expected, result.stderr
+        assert (project / "package.json").read_text() == json.dumps(package)
+        return
 
     stage = case == "stage"
     command = ["stage", "publish"] if stage else ["publish"]
