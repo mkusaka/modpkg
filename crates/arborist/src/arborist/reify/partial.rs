@@ -890,6 +890,8 @@ mod tests {
 
     #[test]
     fn direct_request_bound_counts_scopes_and_aliases_but_not_nested_copies() {
+        use std::os::unix::fs::PermissionsExt;
+
         let root = serde_json::json!({
             "dependencies":{"@scope/parent":"1","leaf":"npm:other@1"},
             "devDependencies":{"tools":"2"},
@@ -917,6 +919,32 @@ mod tests {
             .remove("node_modules/@scope/parent/node_modules/leaf");
         let flat = load(data);
         assert!(fits_direct_requests(&flat, &flat.root().unwrap().package));
+
+        // The Linux syscall probe compares the same on-disk inventory.
+        // The flat control scans it before rejecting incomplete metadata.
+        // The nested graph must reject the plan before reading any scope.
+        let tmp = tempfile::tempdir().unwrap();
+        for (label, graph) in [("flat-control", &flat), ("nested-plan", &tree)] {
+            let root = tmp.path().join(label);
+            let modules = root.join("node_modules");
+            fs::create_dir_all(&modules).unwrap();
+            fs::write(modules.join(LOCK), "{}").unwrap();
+            let scopes: Vec<_> = (0..16).map(|i| modules.join(format!("@s{i}"))).collect();
+            for scope in &scopes {
+                fs::create_dir(scope).unwrap();
+                fs::set_permissions(scope, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let arb = Arborist::new(&root);
+            let flags = graph.calc_dep_flags(Flags::default());
+            let plan = Plan::prepare(&arb, graph, &flags, &IndexSet::new(), &|_| None, 1);
+            assert!(plan.is_none());
+            // Avoid directory enumeration by TempDir cleanup in either case.
+            for scope in scopes {
+                fs::remove_dir(scope).unwrap();
+            }
+            fs::remove_file(modules.join(LOCK)).unwrap();
+            fs::remove_dir(modules).unwrap();
+        }
     }
 
     #[test]

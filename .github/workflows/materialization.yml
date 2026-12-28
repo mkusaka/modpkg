@@ -85,6 +85,30 @@ jobs:
         run: |
           cargo test --locked -p modpkg-arborist --lib 'reify::partial::'
           cargo test --locked -p modpkg-arborist --test actual_lock_cache --test lock_snapshot
+      - name: Count partial plan directory reads before full staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v strace >/dev/null || ! strace -qq -yy -e trace=getdents64 -o /dev/null true; then
+            echo "::warning::Directory read trace unavailable. No measurement recorded."
+            exit 0
+          fi
+          binary=$(cargo test --locked -p modpkg-arborist --lib --no-run --message-format=json |
+            jq -er 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable')
+          log="$RUNNER_TEMP/partial-plan.trace"
+          strace -qq -f -yy -e trace=getdents64 -o "$log" -- "$binary" direct_request_bound_counts_scopes
+          python3 - "$log" <<'PY'
+          import re, sys
+          from pathlib import Path
+          trace = Path(sys.argv[1]).read_text()
+          for label, expected in (("flat-control", 17), ("nested-plan", 0)):
+              pattern = rf"getdents64\(\d+<[^>]*?/{label}/(node_modules(?:/@s\d+)?)>"
+              reads = re.findall(pattern, trace)
+              count = len(set(reads))
+              print(f"{label}: {len(reads)} getdents64 calls across {count} directories")
+              if count != expected:
+                  raise SystemExit(f"{label}: expected {expected} directories")
+          PY
       - name: Sample concurrent registry snapshots before extraction
         run: |
           python3 tools/bench-buffering.py target/release/mod | tee "$RUNNER_TEMP/buffers.jsonl"
