@@ -106,6 +106,17 @@ not establish parity for this failure after a prior install.
 A further 53 focused Ohm tests passed for file policies, scoped global
 repairs, global query roots and pacote remote tarball requests.
 
+The first Linux stable shard on e33c7e3b passed all 1,251 library
+cases outside the CLI and Arborist. The [lifecycle and archive check](https://github.com/mkusaka/modpkg/actions/runs/52409060017)
+and [Arborist tree replay](https://github.com/mkusaka/modpkg/actions/runs/52409060110)
+passed on that revision. A later pair of Ohm runs passed 112 tests
+including workspace tarballs, mixed global repairs and outdated queries.
+The launcher version and a templated user agent produced matching
+headers for info, ping and search against npm 12.2.3. Ordinary and
+scoped view also matched the default user agent with Node v24.24.0.
+Native invocation without a launcher still lacks the default runtime
+identity for these reads.
+
 On the Linux working tree based on 011f0226, stable formatting and
 workspace Clippy passed with warnings denied. The first version of the
 unversioned directory copy test failed on ci. After limiting the version
@@ -3188,16 +3199,16 @@ npm previews produced all six sibling orders. In two orders the
 unscoped siblings both preceded the owner. Each occurred once.
 
 The [global prefix matrix](tools/global-prefix-parity.py) starts from
-40 npm installations per run. Each of eight layouts or registry
+45 npm installations per run. Each of nine layouts or registry
 changes runs with an unscoped pair, only the owner scoped, only the
 child scoped, a shared scope and two different scopes. The runner
 edits installed files, copies the same prefix for each engine, then
 checks named and update-all previews and writes. The loopback
 registry serves the same version offers for raw and encoded names.
 
-One Linux debug build passed all 160 comparisons with Node 24.24.0
-and npm 12.2.3. Half ran with scripts enabled and half with
-`--ignore-scripts`. Every preview
+One Linux debug build passed all 160 comparisons for the first
+eight layouts with Node 24.24.0 and npm 12.2.3. Half ran with
+scripts enabled and half with `--ignore-scripts`. Every preview
 preserved the prefix, and every write matched npm on paths, file
 bytes, modes and symlink targets. Both reports matched exactly
 in 125 comparisons. In 35, npm visited the direct siblings in
@@ -3205,6 +3216,16 @@ another order for at least one report. The runner checks complete
 records in either observed npm order and requires one deterministic
 native order. These fixtures contain no install hooks. Archive-only
 hook rejection is tested separately in Rust.
+
+The ninth layout combines an invalid direct version with newer
+satisfying offers for both the owner and its private child. A second
+build passed all 20 comparisons for this layout and 40 further
+comparisons with just one of these offers. Every prefix matched.
+Both reports matched exactly in 44 comparisons. In the other 16,
+npm varied sibling order. Named repairs preserved both edited
+copies while update-all published the new offers. A separate
+`--jobs 2` replay passed all ten script-enabled comparisons of the
+ninth layout.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons

@@ -82,16 +82,17 @@ pub(super) fn headers<'a>(
     ]
     .into_iter()
     .filter_map(move |(key, name)| {
-        if !matches
-            || matches!(
-                c.source(key),
-                None | Some(Source::Default | Source::Project)
-            )
-            || c.interpolated(key)
-        {
+        if !matches || c.interpolated(key) || c.source(key) == Some(Source::Project) {
             return None;
         }
-        c.get(key)
+        let rendered = (key == "user-agent")
+            .then(|| c.registry_user_agent())
+            .flatten();
+        rendered
+            .or_else(|| match c.source(key) {
+                None | Some(Source::Default) => None,
+                _ => c.get(key),
+            })
             .filter(|s| !s.is_empty() && !s.contains("${") && !s.chars().any(char::is_control))
             .map(|v| (name, v))
     })

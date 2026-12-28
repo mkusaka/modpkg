@@ -831,6 +831,12 @@ impl Arborist {
                         .strip_prefix("node_modules/")
                         .and_then(|name| root.edges_out.get(name))
                         .is_some_and(|edge| edge.raw_spec == spec && edge.spec == spec)
+                        || !self.global_install
+                            && workspaces.iter().any(|member| {
+                                locals.get(member).is_some_and(|owner| {
+                                    lock.file_declared_by(member, &owner.package, location, spec)
+                                })
+                            })
                 })
                 && if self.global_install {
                     self.install_strategy == crate::InstallStrategy::Shallow

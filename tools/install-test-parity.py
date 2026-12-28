@@ -54,6 +54,8 @@ def exercise(root, command):
         ("alias", "local", ["--install-links"], b'{}'),
         ("@group/alias", "demo.tgz", [], b'{"name":"demo"}'),
         ("@group/alias", "demo.tgz", [], b'{}'),
+        (None, "demo.tgz", [], b'{"name":"@group/alias"}'),
+        ("alias", "demo.tgz", ["-w", "member"], b'{"name":"demo"}'),
     )):
         archive = io.BytesIO()
         with tarfile.open(mode="w", fileobj=archive) as tar:
@@ -64,15 +66,24 @@ def exercise(root, command):
         (case / "local").mkdir(parents=True)
         (case / "local/package.json").write_bytes(package_bytes)
         (case / "demo.tgz").write_bytes(gzip.compress(archive.getvalue(), mtime=0))
-        (case / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        for action in (["install", f"{name}@file:./{source}"], ["ci"]):
+        project = manifest
+        files = ["package.json", "package-lock.json", "node_modules/.package-lock.json"]
+        selection = []
+        if "-w" in flags:
+            selection, flags = flags, []
+            project = {**manifest, "workspaces": ["member"]}
+            (case / "member").mkdir()
+            files.append("member/package.json")
+            (case / "member/package.json").write_text('{"name":"member"}\n')
+        (case / "package.json").write_text(json.dumps(project, indent=2) + "\n")
+        request = f"{name}@file:./{source}" if name else f"./{source}"
+        for action in (["install", *selection, request], ["ci"]):
             invoke(case, *action, "--ignore-scripts", *flags)
-            installed = case / "node_modules" / name
+            installed = case / "node_modules" / (name or "@group/alias")
             assert (installed / "package.json").read_bytes() == package_bytes
             assert not (case / "node_modules/demo").exists()
             assert installed.samefile(case / "local") == (source == "local" and not flags)
-            results.append(tuple((case / path).read_bytes() for path in
-                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+            results.append(tuple((case / path).read_bytes() for path in files))
 
     switch = root / "copy-locked-link"
     (switch / "lib").mkdir(parents=True)

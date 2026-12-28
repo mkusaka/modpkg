@@ -205,7 +205,7 @@ pub(super) fn report_legacy(cfg: &Config, args: &[String]) {
     super::config::report_deprecated(cfg, &order);
 }
 
-fn runtime_context<'a>(
+pub(super) fn runtime_context<'a>(
     node_version: &'a str,
     env: &mut BTreeMap<String, String>,
 ) -> modpkg_config::Runtime<'a> {

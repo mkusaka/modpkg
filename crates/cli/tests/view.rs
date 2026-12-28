@@ -22,6 +22,7 @@ fn invoke(d: &Path, args: &[&str]) -> Output {
         .current_dir(d)
         .env("HOME", d)
         .env("PREFIX", d)
+        .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.4.0")
         .env("npm_config_cache", d.join("cache"))
         .args(args)
         .output()
@@ -73,7 +74,7 @@ fn view_fields() {
         assert!(buffer.starts_with(b"GET /purple "));
         let request = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
         for header in [
-            "user-agent: fixture/1.0",
+            "user-agent: fixture/v24.4.0-12.2.3-false",
             "npm-command: view",
             "pacote-version: 22.0.1",
             "pacote-req-type: packument",
@@ -92,7 +93,15 @@ fn view_fields() {
           "invalid":{"version":"invalid"}}}).to_string();
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     });
-    let out = invoke(d, &["info", ".", "--user-agent=fixture/1.0", "version"]);
+    let out = invoke(
+        d,
+        &[
+            "info",
+            ".",
+            "--user-agent=fixture/{node-version}-{npm-version}-{workspaces}",
+            "version",
+        ],
+    );
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"1.0.0\n");
     worker.join().unwrap();

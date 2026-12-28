@@ -59,6 +59,7 @@ CASES = {
         Case("missing-direct", missing="direct"),
         Case("new-both", missing="direct", upgrades=("owner", "private")),
         Case("invalid", invalid=True),
+        Case("invalid-offers", invalid=True, upgrades=("owner", "private")),
     ]
 }
 

@@ -2258,6 +2258,69 @@ fn current_global_parent_repairs_a_direct_leaf_and_fills_a_separate_nested_confl
 }
 
 #[test]
+fn named_update_combines_an_invalid_leaf_and_private_conflict_with_scripts_enabled() {
+    nested_conflict_update(Layout::InvalidTool, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_checks_the_invalid_leaf_and_private_conflict_before_publication() {
+    nested_conflict_update(
+        Layout::InvalidTool,
+        Offer::Current,
+        Update::RejectNamed(Hook::Tool),
+    );
+}
+
+#[test]
+fn named_update_checks_both_archives_for_an_invalid_leaf_and_private_conflict() {
+    nested_conflict_update(
+        Layout::InvalidTool,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn update_all_combines_an_invalid_leaf_and_private_conflict_with_scripts_enabled() {
+    nested_conflict_update(Layout::InvalidTool, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_preserves_an_older_owner_of_an_invalid_leaf_and_private_conflict() {
+    nested_conflict_update(Layout::InvalidTool, Offer::Owner, Update::Named);
+}
+
+#[test]
+fn named_update_repairs_an_invalid_leaf_and_private_conflict_below_a_scoped_owner() {
+    scoped_conflict_update(Layout::InvalidTool, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_repairs_an_invalid_leaf_and_private_conflict_on_a_scoped_child() {
+    scoped_child_update(Layout::InvalidTool, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_repairs_an_invalid_leaf_and_private_conflict_in_one_scope() {
+    shared_scope_update(Layout::InvalidTool, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_repairs_an_invalid_leaf_and_private_conflict_in_two_scopes() {
+    separate_scope_update(Layout::InvalidTool, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_checks_the_private_archive_for_an_invalid_leaf_and_private_conflict_in_two_scopes()
+{
+    separate_scope_update(
+        Layout::InvalidTool,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
 fn current_global_parent_preserves_two_older_nested_leaves_on_direct_repair() {
     nested_conflict_update(Layout::TwoPrivate, Offer::Private, Update::NamedIgnored);
 }
@@ -2982,6 +3045,7 @@ enum Update {
 }
 
 enum Hook {
+    Tool,
     Direct,
     Private,
     Owner,
@@ -3140,6 +3204,7 @@ fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, u
                 child_name
             }
             Hook::Owner => owner,
+            Hook::Tool => "tool",
             Hook::Other => "other",
         };
         return reject_unexpected_hook(root, registry, selected, !all);
@@ -3205,6 +3270,10 @@ fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, u
         }
         // Native changes are emitted by descending direct slot, with
         // each owner's private children immediately after that owner.
+        if invalid && all {
+            // The invalid tool follows util in descending slot order.
+            changes.swap(1, 2);
+        }
         let owner_first = all && has_direct && owner > child_name;
         if owner_first {
             changes[1..].rotate_left(1);
@@ -3237,7 +3306,7 @@ fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, u
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            if all && paired && oracle.is_some() && report != expected {
+            if all && (paired || invalid) && oracle.is_some() && report != expected {
                 // npm loads the three direct siblings in any order.
                 // The private change stays immediately after its owner,
                 // and the ordered list of additions must match exactly.

@@ -96,9 +96,6 @@ impl Releases {
         cfg: &Config,
         load: impl FnOnce(&str, Option<i64>) -> Result<Vec<(SemVer, String)>, String>,
     ) -> Result<bool, Error> {
-        let Ok(installed) = SemVer::parse(node.version.as_deref().unwrap_or_default()) else {
-            return Ok(false);
-        };
         let name = &node.name;
         let list = match self.versions.entry(name.clone()) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
@@ -117,6 +114,16 @@ impl Releases {
             }
         };
         let context = self.visited.entry(node.location.clone()).or_default();
+        // outdatedPseudo populates queryContext before calling semver.gt.
+        // With no eligible releases even an unversioned node is a nonmatch.
+        if list.is_empty() {
+            return Ok(false);
+        }
+        let version = node.version.as_deref().unwrap_or_default();
+        let installed = SemVer::parse(version).map_err(|_| {
+            let message = format!("Invalid Version: {version}");
+            Error::new("EQUERYTARGET", message.trim_end())
+        })?;
         if matches!(kind, "in-range" | "out-of-range") {
             let inside = kind == "in-range";
             let mut matches = Vec::new();

@@ -378,7 +378,11 @@ fn missing_bin_is_a_change_despite_matching_locks_and_manifests() {
 
 #[test]
 fn named_unversioned_tarballs_require_matching_locked_bytes() {
-    for package in [r#"{"name":"demo"}"#, "{}"] {
+    for (package, request) in [
+        (r#"{"name":"demo"}"#, "@group/alias@file:./source.tgz"),
+        ("{}", "@group/alias@file:./source.tgz"),
+        (r#"{"name":"@group/alias"}"#, "./source.tgz"),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         fs::write(
@@ -396,7 +400,7 @@ fn named_unversioned_tarballs_require_matching_locked_bytes() {
         for args in [
             &[
                 "install",
-                "@group/alias@file:./source.tgz",
+                request,
                 "--offline",
                 "--ignore-scripts",
                 "--no-audit",
@@ -437,4 +441,52 @@ fn named_unversioned_tarballs_require_matching_locked_bytes() {
             false,
         );
     }
+}
+
+#[test]
+fn unversioned_workspace_archive_matches_the_member_relative_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let source = root.join("source");
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"project","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(member.join("package.json"), r#"{"name":"member"}"#).unwrap();
+    fs::write(source.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    let archive = modpkg_libnpmpack::Package::archive_for_install(&source, Some("alias")).unwrap();
+    fs::write(root.join("source.tgz"), &archive).unwrap();
+    run(
+        root,
+        &[
+            "install",
+            "-w",
+            "member",
+            "alias@file:./source.tgz",
+            "--offline",
+            "--no-audit",
+            "--ignore-scripts",
+        ],
+        true,
+    );
+    let ci = ["ci", "--offline", "--no-audit", "--ignore-scripts"];
+    run(root, &ci, true);
+    let public = root.join("package-lock.json");
+    let mut lock: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();
+    assert_eq!(
+        lock["packages"]["member"]["dependencies"]["alias"],
+        "file:../source.tgz"
+    );
+    let entry = &mut lock["packages"]["node_modules/alias"];
+    assert_eq!(entry["resolved"], "file:source.tgz");
+    assert!(entry.get("version").is_none());
+    // A different archive path with the very same digest is not declared.
+    fs::write(root.join("other.tgz"), archive).unwrap();
+    entry["resolved"] = "file:other.tgz".into();
+    fs::write(public, lock.to_string()).unwrap();
+    run(root, &ci, false);
 }

@@ -67,18 +67,28 @@ pub fn tarball(root: &Path, raw: &str, sri: &str) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+enum Request<'a> {
+    Manifest,
+    Dependency(Option<&'a str>),
+    Global,
+}
+
+fn read_manifest(root: &Path, raw: &str, request: Request<'_>) -> Result<Value, String> {
+    let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    local_manifest(root, &bytes, &resolved, request)
+}
+
 /// Read the manifest through the same extractor used at reification, including
 /// entry validation and unpacked-size checks. Never trust embedded lock fields.
 pub fn manifest(root: &Path, raw: &str) -> Result<Value, String> {
-    dependency_manifest(root, raw, None)
+    read_manifest(root, raw, Request::Manifest)
 }
 
 /// A named local dependency can supply the lookup name for an otherwise
 /// unnamed package. Do not synthesize a name in the returned manifest.
 pub fn dependency_manifest(root: &Path, raw: &str, name: Option<&str>) -> Result<Value, String> {
-    let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    local_manifest(root, &bytes, &resolved, false, name)
+    read_manifest(root, raw, Request::Dependency(name))
 }
 
 pub(crate) fn manifest_from_bytes(
@@ -86,23 +96,20 @@ pub(crate) fn manifest_from_bytes(
     bytes: &[u8],
     resolved: &str,
 ) -> Result<Value, String> {
-    local_manifest(root, bytes, resolved, false, None)
+    local_manifest(root, bytes, resolved, Request::Manifest)
 }
 
 /// Global installs have no project lockfile. npm permits an explicitly
 /// selected archive containing an unversioned bundled package there.
 pub fn global_manifest(root: &Path, raw: &str) -> Result<Value, String> {
-    let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    local_manifest(root, &bytes, &resolved, true, None)
+    read_manifest(root, raw, Request::Global)
 }
 
 fn local_manifest(
     root: &Path,
     bytes: &[u8],
     resolved: &str,
-    global: bool,
-    dependency: Option<&str>,
+    request: Request<'_>,
 ) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     super::extract(bytes, temp.path())
@@ -110,6 +117,10 @@ fn local_manifest(
     let mut manifest = modpkg_package_json::PackageJson::load(temp.path())?;
     manifest.normalize()?;
     let mut pkg = manifest.content;
+    let dependency = match request {
+        Request::Dependency(name) => name,
+        _ => None,
+    };
     let name = pkg
         .get("name")
         .map_or(dependency, Value::as_str)
@@ -117,11 +128,11 @@ fn local_manifest(
     let bundled = pkg["bundleDependencies"]
         .as_array()
         .is_some_and(|deps| !deps.is_empty());
-    if dependency.is_some() && !bundled && pkg.get("version").is_none() {
-        // A named file dependency is pinned by path and integrity. Validate
+    if matches!(request, Request::Dependency(_)) && !bundled && pkg.get("version").is_none() {
+        // A direct file dependency is pinned by path and integrity. Validate
         // its name even though there is no published version to parse.
         resolve(Some(name), "*", root).map_err(|e| e.to_string())?;
-    } else if !(global && bundled && pkg.get("version").is_none()) {
+    } else if !(matches!(request, Request::Global) && bundled && pkg.get("version").is_none()) {
         let version = pkg["version"]
             .as_str()
             .ok_or("missing tarball package version")?;

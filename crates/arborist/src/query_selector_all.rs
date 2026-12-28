@@ -685,7 +685,11 @@ impl Query<'_> {
                             Predicate::Scope => Scope::Node(i) == scope,
                             Predicate::Empty => n.edges_out.is_empty(),
                             Predicate::Outdated => {
+                                // isProjectRoot includes a root Link and its
+                                // physical target. Detached missing packages
+                                // also have their own project root.
                                 i != self.root
+                                    && !n.location.is_empty()
                                     && !attribute::truthy(&n.package["private"])
                                     && outdated(n, args)?
                             }

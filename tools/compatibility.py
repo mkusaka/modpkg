@@ -339,6 +339,7 @@ def registry_read_headers():
         registry = f"http://127.0.0.1:{srv.server_port}/"
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
+            version = subprocess.check_output(["node", "--version"], text=True).strip()
             for args in (["info", "demo", "version"], ["ping"], ["search", "demo", "--json"]):
                 results = []
                 for label, command in (("npm", oracle), ("mod", [binary])):
@@ -349,7 +350,9 @@ def registry_read_headers():
                            if not k.lower().startswith("npm_config_")}
                     env.update(HOME=str(home), NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
                                npm_config_update_notifier="false", npm_config_cache=str(home / ".npm"))
-                    run = subprocess.run(command + args + ["--user-agent=fixture/1.0",
+                    env["MODPKG_LAUNCHER_NODE_VERSION"] = version
+                    agent = "fixture/{node-version}-{npm-version}-{workspaces}"
+                    run = subprocess.run(command + args + ["--user-agent=" + agent,
                                          "--registry=" + registry, "--fetch-retries=0"],
                                          cwd=home, env=env, capture_output=True, timeout=30)
                     assert run.returncode == 0, (args, label, run.stderr)

@@ -29,29 +29,85 @@ pub struct InstallReference<'a> {
 }
 
 impl Shrinkwrap {
-    // A local copy or tarball can be identified by its direct file
-    // request without a release version. The installer verifies the actual
-    // edge, local path and (for archives) integrity before extraction.
-    fn direct_file_record(&self, location: &str, meta: &Value) -> bool {
-        let Some(name) = location.strip_prefix("node_modules/") else {
-            return false;
-        };
+    // A direct file request identifies a local copy or tarball even
+    // without a release version. Check the raw edge here, then verify
+    // the actual source, workspace membership and integrity at reify.
+    fn direct_file_record(
+        &self,
+        location: &str,
+        meta: &Value,
+        members: &std::cell::OnceCell<modpkg_map_workspaces::Workspaces>,
+    ) -> bool {
         let Some(spec) = meta["resolved"].as_str() else {
             return false;
         };
-        meta["inBundle"] != true
-            && spec.starts_with("file:")
-            && spec.len() > 5
-            && self.packages.get("").is_some_and(|root| {
-                [
-                    "dependencies",
-                    "devDependencies",
-                    "optionalDependencies",
-                    "peerDependencies",
-                ]
-                .iter()
-                .any(|section| root[*section][name] == spec)
+        let Some(root) = self.packages.get("") else {
+            return false;
+        };
+        if meta["inBundle"] == true || !spec.starts_with("file:") || spec.len() <= 5 {
+            return false;
+        }
+        if self.file_declared_by("", root, location, spec) {
+            return true;
+        }
+        if root.get("workspaces").is_none() || !crate::arborist::local::is_tarball(spec) {
+            return false;
+        }
+        members
+            .get_or_init(|| {
+                let entries = self.packages.iter().map(|(key, pkg)| (key.as_str(), pkg));
+                modpkg_map_workspaces::map_virtual_entries(root, entries, Path::new(""))
+                    .unwrap_or_default()
             })
+            .values()
+            .filter_map(|path| path.to_str())
+            .any(|member| {
+                self.packages
+                    .get(member)
+                    .is_some_and(|pkg| self.file_declared_by(member, pkg, location, spec))
+            })
+    }
+
+    pub(crate) fn file_declared_by(
+        &self,
+        member: &str,
+        package: &Value,
+        location: &str,
+        spec: &str,
+    ) -> bool {
+        let name = if let Some(name) = location.strip_prefix("node_modules/") {
+            if !member.is_empty()
+                && self
+                    .packages
+                    .contains_key(&format!("{member}/node_modules/{name}"))
+            {
+                return false;
+            }
+            name
+        } else if let Some(name) = location
+            .strip_prefix(member)
+            .and_then(|p| p.strip_prefix("/node_modules/"))
+        {
+            name
+        } else {
+            return false;
+        };
+        [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+        ]
+        .iter()
+        .filter_map(|section| package[*section][name].as_str())
+        .any(|raw| {
+            if member.is_empty() {
+                raw == spec
+            } else {
+                crate::arborist::local::archive_request(member, package, raw).as_deref()
+                    == Some(spec)
+            }
+        })
     }
 
     pub(crate) fn validate_install_format(&self) -> Result<(), Error> {
@@ -94,6 +150,7 @@ impl Shrinkwrap {
         {
             return Err(Error::new("ENOTSUP", "Unsupported lockfile metadata"));
         }
+        let members = std::cell::OnceCell::new();
         // Validate before rebuilding or pruning. An unused malformed record
         // must not disappear on an ordinary install or package-lock-only edit.
         for (location, meta) in &self.packages {
@@ -177,7 +234,7 @@ impl Shrinkwrap {
                 && meta["link"] != true
                 && !(meta.get("version").is_none()
                     && (crate::arborist::archive_links::record(&self.packages, location)
-                        || self.direct_file_record(location, meta)))
+                        || self.direct_file_record(location, meta, &members)))
             {
                 let version = meta["version"].as_str().ok_or_else(|| invalid("version"))?;
                 if modpkg_node_semver::SemVer::parse_with(

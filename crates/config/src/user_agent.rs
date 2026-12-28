@@ -40,6 +40,27 @@ fn ci_token(runtime: Runtime<'_>, env: &Env) -> String {
 }
 
 impl Config {
+    /// Flatten the transport header separately from the user's raw template.
+    pub fn set_registry_runtime(&mut self, runtime: Runtime<'_>, env: &Env, workspace: bool) {
+        self.registry_user_agent = None;
+        if self.interpolated("user-agent")
+            || self.source("user-agent") == Some(crate::Source::Project)
+        {
+            return;
+        }
+        let layers = self.display_layers();
+        let template = layers
+            .values()
+            .rev()
+            .find_map(|layer| layer.get("user-agent"))
+            .and_then(Value::as_str);
+        self.registry_user_agent = template.map(|s| render(s, workspace, runtime, env));
+    }
+
+    pub fn registry_user_agent(&self) -> Option<&str> {
+        self.registry_user_agent.as_deref()
+    }
+
     pub fn flat_with_runtime(
         &self,
         now_millis: i64,

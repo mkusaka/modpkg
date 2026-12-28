@@ -5,7 +5,7 @@ mod registry;
 use serde_json::{Value, json};
 use std::{fs, net::TcpListener, path::Path, process::Command};
 
-fn run(mut cmd: Command, root: &Path, selector: &str, flags: &[&str]) -> Vec<u8> {
+fn run(mut cmd: Command, root: &Path, selector: &str, flags: &[&str], status: i32) -> Vec<u8> {
     let home = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}/", listener.local_addr().unwrap());
@@ -53,10 +53,30 @@ fn run(mut cmd: Command, root: &Path, selector: &str, flags: &[&str]) -> Vec<u8>
         std::io::ErrorKind::WouldBlock
     );
     assert!(
-        result.status.success() && result.stderr.is_empty(),
+        result.status.code() == Some(status) && result.stderr.is_empty(),
         "{selector} {flags:?} {result:?}"
     );
     result.stdout
+}
+
+fn checked(root: &Path, selector: &str, flags: &[&str], status: i32) -> Vec<u8> {
+    let output = run(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        selector,
+        flags,
+        status,
+    );
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        assert_eq!(
+            output,
+            run(npm, root, selector, flags, status),
+            "{selector} {flags:?}"
+        );
+    }
+    output
 }
 
 #[test]
@@ -85,21 +105,7 @@ fn query_outdated_caches_versions_without_leaking_context_to_unvisited_locations
         fs::write(root.join(dir).join("package.json"), pkg.to_string()).unwrap();
     }
     let query = |selector: &str, flags: &[&str]| {
-        let output = run(
-            Command::new(env!("CARGO_BIN_EXE_mod")),
-            &root,
-            selector,
-            flags,
-        );
-        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
-            let mut npm = Command::new("node");
-            npm.arg(std::path::absolute(oracle).unwrap());
-            assert_eq!(
-                output,
-                run(npm, &root, selector, flags),
-                "{selector} {flags:?}"
-            );
-        }
+        let output = checked(&root, selector, flags, 0);
         serde_json::from_slice::<Vec<Value>>(&output).unwrap()
     };
     let rows = query(":path(node_modules/demo):outdated,#demo", &[]);
@@ -130,4 +136,58 @@ fn query_outdated_caches_versions_without_leaking_context_to_unvisited_locations
     assert_eq!(exempt[0]["queryContext"], rows[0]["queryContext"]);
     assert!(query(":outdated()", &[]).is_empty());
     assert!(query(":outdated", &["--offline"]).is_empty());
+}
+
+#[test]
+fn query_outdated_compares_installed_versions_only_after_filtering_candidates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let demo = root.join("node_modules/demo");
+    fs::create_dir_all(&demo).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","dependencies":{"demo":"*"}}"#,
+    )
+    .unwrap();
+    for (package, summary) in [
+        (json!({"name":"demo"}), "Invalid Version:"),
+        (
+            json!({"name":"demo","version":"bad"}),
+            "Invalid Version: bad",
+        ),
+        (
+            json!({"name":"demo","version":"1.0"}),
+            "Invalid Version: 1.0",
+        ),
+    ] {
+        fs::write(demo.join("package.json"), package.to_string()).unwrap();
+        let result = checked(&root, ":outdated", &[], 1);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result).unwrap(),
+            json!({"error":{"summary":summary,"detail":""}})
+        );
+        let dated = checked(&root, ":outdated,#demo", &["--before=2024-01-01"], 0);
+        let rows = serde_json::from_slice::<Vec<Value>>(&dated).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["queryContext"], json!({"versions":[]}));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn query_outdated_skips_both_the_global_root_link_and_its_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let demo = root.join("store/lib/node_modules/demo");
+    fs::create_dir_all(&demo).unwrap();
+    fs::write(
+        demo.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("store", root.join("alias")).unwrap();
+    let output = checked(&root, ":outdated", &["--global", "--prefix=alias"], 0);
+    let rows = serde_json::from_slice::<Vec<Value>>(&output).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["location"], "node_modules/demo");
 }

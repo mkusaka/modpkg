@@ -371,14 +371,22 @@ pub(super) fn parse_registry_read(
     args: &[String],
     command: &'static str,
 ) -> Result<(Config, Vec<String>), String> {
-    parse_project_with_options(
+    let (mut cfg, operands) = parse_project_with_options(
         options,
         super::workspaces::explicit_switch(args),
         None,
         None,
         |_| true,
         [("npm-command".into(), command.into())].into(),
-    )
+    )?;
+    if let Some(version) = cfg.launcher_node().map(str::to_owned) {
+        let mut env = BTreeMap::new();
+        let runtime = super::script_env::runtime_context(&version, &mut env);
+        let workspace = cfg.get("workspaces") == Some("true")
+            || cfg.get_all("workspace").iter().any(|s| !s.is_empty());
+        cfg.set_registry_runtime(runtime, &env, workspace);
+    }
+    Ok((cfg, operands))
 }
 
 /// Resolve project configuration before expanding workspace package specs.

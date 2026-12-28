@@ -441,25 +441,57 @@ pub(super) fn script_free_additions(
     Some(additions)
 }
 
+// A private repair can coexist with an invalid direct leaf only when
+// no other package depends on it and its replacement stays in place.
+fn independent_direct_leaf(top: &str, key: &str, actual: &Tree, ideal: &Tree) -> Option<()> {
+    if !direct_slot(key, false) {
+        return None;
+    }
+    let path = format!("{top}/node_modules/{key}");
+    let old = actual.inventory.get(&path)?;
+    let new = ideal.inventory.get(&path)?;
+    let edge = actual.inventory.get(top)?.edges_out.get(key)?;
+    (actual.edge_error(edge) == Some("INVALID")
+        && old.edges_in.len() == 1
+        && old.edges_out.is_empty()
+        && new.edges_out.is_empty()
+        && same_incoming(old, new)
+        && unpinned(&old.package)
+        && no_runtime_entries(&old.package)
+        && no_runtime_entries(&new.package)
+        && script_free(&new.package, None)
+        && registry_request(ideal, new, top, key))
+    .then_some(())
+}
+
 /// An incompatible direct version can leave a private request pointing
-/// to the wrong package. Reuse the conflict plan for script-free leaves
-/// below retained owners. The normal addition path rechecks
-/// every archive before any retained directory is moved.
+/// to the wrong package. One independent invalid direct leaf can also
+/// require replacement. Return whether publication must recheck a
+/// replacement as well as additions.
 pub(super) fn script_free_conflict(
     parent: &Path,
     top: &str,
     actual: &Tree,
     ideal: &Tree,
     repairs: &BTreeSet<(String, String)>,
-) -> Option<Leaves> {
+) -> Option<(Leaves, bool)> {
     let prefix = format!("{top}/node_modules/");
+    let mut direct = None;
     for (from, key) in repairs {
-        let owner = from.strip_prefix(&prefix)?;
+        if from == top {
+            // Direct-only repairs use invalid_script_free_leaves.
+            if repairs.len() == 1 || direct.is_some() {
+                return None;
+            }
+            independent_direct_leaf(top, key, actual, ideal)?;
+            direct = Some(key);
+            continue;
+        }
         let location = format!("{from}/node_modules/{key}");
         let child = ideal.inventory.get(&location)?;
-        if !direct_slot(owner, true)
-            || !direct_slot(key, true)
+        if !direct_slot(from.strip_prefix(&prefix)?, true)
             || actual.inventory.get(&location).is_some()
+            || !direct_slot(key, true)
             || !child.edges_out.is_empty()
             || !no_runtime_entries(&child.package)
             || !script_free(&child.package, None)
@@ -468,31 +500,45 @@ pub(super) fn script_free_conflict(
             return None;
         }
     }
-    let (leaves, order) = plan_conflict(parent, top, actual, ideal, repairs)?;
-    // missing_conflicts checks each private path against its owner's
-    // exact request. Two owners of the same name need separate copies.
+    let (mut leaves, order) = plan_conflict(parent, top, actual, ideal, repairs)?;
+    // Two owners of the same name need separate private copies.
     if !order.is_empty()
-        || private_additions(&leaves) != repairs.len()
-        || !leaves.iter().all(|(name, leaf)| {
-            let path = format!("{prefix}{name}");
-            // An owner offer may be newer. plan_conflict verifies the
-            // same incoming ranges and dependencies, and publication
-            // validates the staged owner before detaching its child.
-            let offered = leaf
-                .nested
-                .as_ref()
-                .and_then(|children| children.staged_owner.as_deref())
-                .unwrap_or(&leaf.version);
-            !leaf.replacing()
-                && ideal.inventory.get(&path).is_some_and(|node| {
-                    node.version.as_deref() == Some(offered) && script_free(&node.package, None)
-                })
-        })
-        || !script_free_files(parent, &leaves).ok()?
+        || private_additions(&leaves) + usize::from(direct.is_some()) != repairs.len()
     {
         return None;
     }
-    Some(leaves)
+    for (name, leaf) in &mut leaves {
+        if direct == Some(name) {
+            let Action::Replace {
+                require_unpinned, ..
+            } = &mut leaf.action
+            else {
+                return None;
+            };
+            *require_unpinned = true;
+        } else if leaf.replacing() {
+            return None;
+        }
+        // An owner offer may be newer. plan_conflict checks the same
+        // incoming ranges and dependencies. Retain the installed owner
+        // and verify the offered version in the staged subtree.
+        if let Some(version) = leaf
+            .nested
+            .as_ref()
+            .and_then(|children| children.staged_owner.as_ref())
+        {
+            leaf.action = Action::CheckedOffer(version.clone());
+        }
+        let node = ideal.inventory.get(&format!("{prefix}{name}"))?;
+        if node.version.as_deref() != Some(leaf.staged_version())
+            || !script_free(&node.package, None)
+        {
+            return None;
+        }
+    }
+    script_free_files(parent, &leaves)
+        .ok()?
+        .then_some((leaves, direct.is_some()))
 }
 
 /// A complete private subtree can keep the same children under an
@@ -895,8 +941,8 @@ pub(super) fn partial_script_free(
         // A private request currently resolves to an incompatible
         // sibling. Publish the complete tree only after validating the
         // same narrow conflict accepted by the named repair path.
-        let mut installed = script_free_conflict(parent, top, actual, ideal, &repairs)?;
-        for (name, leaf) in &mut installed {
+        let (installed, _) = script_free_conflict(parent, top, actual, ideal, &repairs)?;
+        for (name, leaf) in &installed {
             let Some(nested) = &leaf.nested else { continue };
             // A private sibling retained during a named repair also
             // needs an independent, script-free offer in a whole-tree swap.
@@ -907,9 +953,6 @@ pub(super) fn partial_script_free(
                 {
                     return None;
                 }
-            }
-            if let Some(version) = &nested.staged_owner {
-                leaf.action = Action::CheckedOffer(version.clone());
             }
         }
         return Some((installed, Leaves::new(), Placement::new()));
@@ -2006,6 +2049,25 @@ pub(super) fn plan_conflict(
     {
         return None;
     }
+    // Scope membership is relevant only to the private request when
+    // the other repair is an independent unscoped leaf. Keep both in
+    // the replacement and final count checks below.
+    let private;
+    let scoped_repairs = if repairs.len() == 2
+        && let Some((from, name)) = repairs.first()
+        && from == top
+        && let Some(request @ (owner, key)) = repairs.last()
+        && owner
+            .strip_prefix(&prefix)
+            .is_some_and(|slot| slot.starts_with('@') || key.starts_with('@'))
+        && name != key
+        && independent_direct_leaf(top, name, actual, ideal).is_some()
+    {
+        private = BTreeSet::from([request.clone()]);
+        &private
+    } else {
+        repairs
+    };
     let mut leaves = Leaves::new();
     let mut seen = BTreeSet::new();
     let mut count = 0;
@@ -2023,7 +2085,7 @@ pub(super) fn plan_conflict(
             let name = entry.ok()?.file_name().into_string().ok()?;
             if name.starts_with('@') {
                 let mut members = scope_members(&modules, &name)?;
-                check_scope_repair(top, actual, ideal, repairs, &mut members)?;
+                check_scope_repair(top, actual, ideal, scoped_repairs, &mut members)?;
                 scoped = members.into_iter();
                 continue;
             }
@@ -2126,7 +2188,7 @@ pub(super) fn plan_conflict(
         {
             return None;
         }
-        let mut children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
+        let mut children = missing_conflicts(&prefix, actual, ideal, old, next, scoped_repairs)?;
         let dir = modules.join(&name);
         // A direct version outside its range can coexist with a
         // satisfying private copy. When this is the only repair, the

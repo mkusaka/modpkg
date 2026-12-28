@@ -469,12 +469,16 @@ fn install_tree(
             && !options.ignore_scripts
             && !plain_addition
             && let Refresh::Named(repairs) = &refresh
-            && let Some(leaves) =
+            && let Some((leaves, replaces_direct)) =
                 retained::script_free_conflict(&target, &top, &actual, &ideal, repairs)
         {
             preserve = Some(leaves);
-            plain_addition = true;
-            addition_count = Some(repairs.len());
+            if replaces_direct {
+                script_free_replacement = true;
+            } else {
+                plain_addition = true;
+                addition_count = Some(repairs.len());
+            }
         }
         if parent_only && !plain_parent {
             return Ok((name, false));

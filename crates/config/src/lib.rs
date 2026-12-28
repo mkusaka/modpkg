@@ -64,6 +64,7 @@ pub struct Config {
     session: std::sync::Arc<()>,
     display_env: Env,
     launcher_node: Option<String>,
+    registry_user_agent: Option<String>,
     node_bin: Option<PathBuf>,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
