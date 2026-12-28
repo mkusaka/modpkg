@@ -312,7 +312,7 @@ pub fn fetch(
                     }
                 },
             )?;
-            execute(&mut source, root, command, tag, None, stdout)
+            execute(&mut source, root, command, tag, stdout)
         }
         Fetcher::Registry(package) => {
             RegistryFetcher::check_type(package)?;
@@ -322,7 +322,12 @@ pub fn fetch(
                 .ok_or("missing registry package name")?;
             let mut source = RegistryFetcher::new(&config, name, &package.raw_spec, integrity)?
                 .with_full_metadata();
-            execute(&mut source, root, command, tag, Some(spec), stdout)
+            if command == Command::Manifest {
+                let mut value = source.inspect_manifest()?;
+                value["_from"] = spec.into();
+                return Ok(Some(value));
+            }
+            execute(&mut source, root, command, tag, stdout)
         }
         _ => Err("ENOTSUP: expected a registry package or local tarball".into()),
     }
@@ -333,18 +338,11 @@ fn execute(
     root: &Path,
     command: Command<'_>,
     tag: &str,
-    from: Option<&str>,
     stdout: &mut dyn Write,
 ) -> Result<Option<Value>, String> {
     let value = match command {
         Command::Resolve => source.resolve()?.into(),
-        Command::Manifest => {
-            let mut manifest = source.manifest()?;
-            if let Some(spec) = from {
-                manifest["_from"] = spec.into();
-            }
-            manifest
-        }
+        Command::Manifest => source.manifest()?,
         Command::Packument => source.packument(tag)?,
         Command::Tarball(dest) => {
             let bytes = source.tarball()?;

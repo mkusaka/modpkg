@@ -9,6 +9,9 @@ on:
       - 'tools/identity-mtls.py'
       - 'crates/cli/src/main.rs'
       - 'crates/pacote/src/remote.rs'
+      - 'crates/pacote/src/registry.rs'
+      - 'crates/pacote/src/bin.rs'
+      - 'crates/pacote/tests/registry.rs'
       - 'crates/pacote/tests/remote.rs'
       - 'crates/libnpmexec/**'
       - 'crates/cli/tests/exec*.rs'
@@ -42,6 +45,27 @@ on:
 permissions:
   contents: read
 jobs:
+  resolve-signer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the optional signing client without invoking it
+        run: |
+          sed -i 's/"dep:sigstore-verify"/"dep:sigstore-verify", "dep:sigstore-sign"/' crates/libnpmpublish/Cargo.toml
+          cat >> crates/libnpmpublish/Cargo.toml <<'TOML'
+
+          [dependencies.sigstore-sign]
+          version = "=0.18.0"
+          default-features = false
+          features = ["rustls", "aws-lc-rs"]
+          optional = true
+          TOML
+          cargo metadata --format-version 1 --features modpkg-cli/sigstore-tuf > /dev/null
+          git diff --stat Cargo.lock
+          sed 's/^/LOCK:/' Cargo.lock
   authenticated-keys:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -77,7 +101,7 @@ jobs:
       - name: Run Arborist vulnerability snapshots
         run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Compare cached remote packuments
-        run: cargo test --locked -p modpkg-pacote --test remote
+        run: cargo test --locked -p modpkg-pacote --test remote --test registry
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --no-fail-fast --test token_upstream --test registry_accounts --test publish_scoped --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command

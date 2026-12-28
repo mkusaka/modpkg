@@ -253,12 +253,14 @@ impl Verification<'_> {
                 failure
             })?;
         }
-        self.provider.check_verified_set(entries).map_err(|reason| {
-            Failure::new(
-                "EATTESTATIONVERIFY",
-                format!("{id} failed to verify attestation: {reason}"),
-            )
-        })?;
+        self.provider
+            .check_verified_set(entries)
+            .map_err(|reason| {
+                Failure::new(
+                    "EATTESTATIONVERIFY",
+                    format!("{id} failed to verify attestation: {reason}"),
+                )
+            })?;
         Ok(records)
     }
 }

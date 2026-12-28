@@ -465,6 +465,42 @@ impl<'a> RegistryFetcher<'a> {
         }
         Ok(selected)
     }
+    /// Inspect the registry's own metadata, as in pacote manifest. An
+    /// unverified record is for display only. Never store a mismatched
+    /// identity in the cache used by resolve, tarball or extract.
+    pub fn inspect_manifest(&mut self) -> Result<Value, String> {
+        let error = match self.manifest() {
+            Ok(record) => return Ok(record.clone()),
+            Err(error) => error,
+        };
+        if self.expected.is_some()
+            || self.verification_keys.is_some()
+            || self.attestation_policy.is_some()
+            || self.mismatch.is_none()
+        {
+            return Err(error);
+        }
+        let pack = self.metadata.as_ref().ok_or_else(|| error.clone())?;
+        let (_, mut record) = pick_manifest_with_key(pack, &self.spec, &self.options)
+            .map_err(|e| format!("{}: {}", e.code, e.message))?;
+        let name = record["name"].as_str().ok_or_else(|| error.clone())?;
+        let version = record["version"].as_str().ok_or(error)?;
+        record["_id"] = format!("{name}@{version}").into();
+        let fields = record.as_object_mut().unwrap();
+        for key in [
+            "_attestationBundles",
+            "_attestations",
+            "_signatures",
+            "_resolved",
+            "_integrity",
+            "resolved",
+            "integrity",
+        ] {
+            fields.shift_remove(key);
+        }
+        Ok(record)
+    }
+
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.package.is_none() {
             let mut pkg = self.select(false)?;

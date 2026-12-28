@@ -914,3 +914,22 @@ fn lock_pin_cannot_replace_invalid_or_signed_registry_metadata() {
         f.server.join().unwrap();
     }
 }
+
+// npm/pacote test/registry.js:487. Inspection cannot authorize extraction.
+#[test]
+fn inspection_reports_the_listed_identity_without_authorizing_resolution() {
+    let f = fixture("victim", "1.0.0", ABBREV, false, &[], |pack| {
+        pack["versions"]["1.0.0"] = signed_manifest();
+        pack["versions"]["1.0.0"]["_attestationBundles"] = json!(["untrusted"]);
+    });
+    let cache = modpkg_pacote::registry::PackumentCache::new(&f.config);
+    let mut source = cache.fetcher("victim", "1.0.0", None).unwrap();
+    let record = source.inspect_manifest().unwrap();
+    assert_eq!(record["_id"], "@isaacs/namespace-test@1.0.0");
+    assert!(record.get("_attestationBundles").is_none());
+    assert_eq!(source.resolve().unwrap_err(), "EMANIFESTMISMATCH: victim");
+    assert_eq!(source.tarball().unwrap_err(), "EMANIFESTMISMATCH: victim");
+    let mut pinned = cache.fetcher("victim", "1.0.0", Some(&f.sri)).unwrap();
+    assert_eq!(pinned.inspect_manifest().unwrap_err(), "EMANIFESTMISMATCH: victim");
+    f.server.join().unwrap();
+}

@@ -122,7 +122,9 @@ impl SigstoreVerifier for Verifier {
         if value["dsseEnvelope"]["payloadType"] != "application/vnd.in-toto+json"
             || !value["verificationMaterial"]["tlogEntries"]
                 .as_array()
-                .is_some_and(|entries| entries.len() == 1 && entries[0]["inclusionProof"].is_object())
+                .is_some_and(|entries| {
+                    entries.len() == 1 && entries[0]["inclusionProof"].is_object()
+                })
         {
             return Err(INVALID.into());
         }
@@ -163,8 +165,7 @@ mod tests {
     const IDENTITY: &str =
         "https://github.com/sigstore/sigstore-js/.github/workflows/release.yml@refs/heads/main";
     const ISSUER: &str = "https://token.actions.githubusercontent.com";
-    const DIGEST: &str =
-        "sha512-RtTi90xIdzFmQAAKb9+Ki1nx4IR2Z5c+mFn3dN0xuPHgk3gTt3f7ZqKsZ9UFQP40ZAlm7un8LMyjhwgrTIXNPA==";
+    const DIGEST: &str = "sha512-RtTi90xIdzFmQAAKb9+Ki1nx4IR2Z5c+mFn3dN0xuPHgk3gTt3f7ZqKsZ9UFQP40ZAlm7un8LMyjhwgrTIXNPA==";
 
     fn policy(identity: &str, issuer: &str) -> Policy {
         let args = [
