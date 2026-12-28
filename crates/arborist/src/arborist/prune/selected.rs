@@ -263,11 +263,7 @@ fn hidden(root: &Path, tree: &Tree, removals: &[String]) -> Result<Option<Value>
 // A missing cache is recoverable only when the public lock identifies
 // every installed package which survives the filtered operation. Lock
 // locations are lookup keys, never filesystem inputs.
-fn from_public(
-    root: &Path,
-    tree: &Tree,
-    retired: impl Fn(&str) -> bool,
-) -> Option<Value> {
+fn from_public(root: &Path, tree: &Tree, retired: impl Fn(&str) -> bool) -> Option<Value> {
     let public = root.join("package-lock.json");
     if !root.join("node_modules").symlink_metadata().ok()?.is_dir()
         || !public.symlink_metadata().ok()?.is_file()
@@ -291,7 +287,10 @@ fn from_public(
         }
         let meta = if let Some(target) = &node.target {
             let meta = lock.packages.get(loc)?;
-            if !tree.is_workspace(node) || meta["link"] != true || meta["resolved"] != target.as_str() {
+            if !tree.is_workspace(node)
+                || meta["link"] != true
+                || meta["resolved"] != target.as_str()
+            {
                 return None;
             }
             meta.clone()
@@ -321,25 +320,46 @@ fn from_public(
 
 fn matches_installed(root: &Path, node: &crate::Node, meta: &Value) -> bool {
     meta["link"] != true
-        && meta.get("name").map_or(Some(node.name.as_str()), Value::as_str) == Some(node.package_name())
+        && meta
+            .get("name")
+            .map_or(Some(node.name.as_str()), Value::as_str)
+            == Some(node.package_name())
         && node.package["version"] == meta["version"]
         && node.has_install_script() == (meta["hasInstallScript"] == true)
         && modpkg_bin_links::bins(&node.package) == modpkg_bin_links::bins(meta)
-        && ["dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta"]
-            .iter()
-            .all(|&field| crate::diff::same_declarations(&node.package[field], &meta[field]))
-        && (!node.is_top() || crate::diff::same_declarations(&node.package["devDependencies"], &meta["devDependencies"]))
+        && [
+            "dependencies",
+            "optionalDependencies",
+            "peerDependencies",
+            "peerDependenciesMeta",
+        ]
+        .iter()
+        .all(|&field| crate::diff::same_declarations(&node.package[field], &meta[field]))
+        && (!node.is_top()
+            || crate::diff::same_declarations(
+                &node.package["devDependencies"],
+                &meta["devDependencies"],
+            ))
         && ["integrity", "_integrity"].iter().all(|&field| {
-            node.package.get(field).is_none_or(|v| v == &meta["integrity"])
+            node.package
+                .get(field)
+                .is_none_or(|v| v == &meta["integrity"])
         })
         && ["resolved", "_resolved"].iter().all(|&field| {
             node.package.get(field).is_none_or(|v| {
                 v == &meta["resolved"]
-                    || (meta["resolved"].as_str().is_some_and(|s| s.starts_with("file:"))
+                    || (meta["resolved"]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with("file:"))
                         && v.as_str().is_some_and(|url| {
                             crate::consistent_resolve::consistent_resolve(
-                                meta.get("resolved"), root, None, false,
-                            ).as_deref() == Some(url)
+                                meta.get("resolved"),
+                                root,
+                                None,
+                                false,
+                            )
+                            .as_deref()
+                                == Some(url)
                         }))
             })
         })

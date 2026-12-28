@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Workspace dedupe and missing lock recovery on 84e14f9
+
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52221501836/job/161488259651)
+passed 4,024 Nextest tests with zero skips and reran 46 with npm available.
+The workspace fixture compared find-dupes and dedupe for one member
+against npm 12.2.3. Preview preserved the original installation. After
+dedupe the public lock reflected the global ideal tree, while the installed
+tree and hidden lock retained the sibling member's copy. Reports normalize
+only the temporary directory prefix. Lock comparisons use raw bytes.
+
+The filtered prune comparison passed with both stale and missing hidden
+locks. When rebuilding an absent cache from a public lock, mismatched
+package identities or workspace targets prevent publication. These tests
+do not establish parity for every broken lock or workspace layout.
+
 ### Filtered prune on b8ff3f5
 
 [Linux](https://github.com/mkusaka/modpkg/actions/runs/52219691354/job/161482455558)
@@ -34,7 +49,9 @@ The root and member b keep their own extraneous children, including
 their version and extraneous flag in the hidden lock. Both locks,
 workspace links and all installed entries matched npm. A separate dry-run
 test compared the entire JSON report, including removed names, versions,
-absolute paths and funding. The formatting check reported three files.
+absolute paths and funding. [All 261 installations](https://github.com/mkusaka/modpkg/actions/runs/52219691454)
+matched npm with identical tree and lock digests to 5b4ef39.
+The formatting check reported three files.
 
 ### Placement and request tests
 

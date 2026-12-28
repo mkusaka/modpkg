@@ -268,7 +268,11 @@ fn recreate_missing_cache_from_the_public_lock_and_observed_inventory() {
         let before = lock.to_string();
         fs::write(&path, &before).unwrap();
         fs::remove_file(root.join(CACHE)).unwrap();
-        let select = |dry| arb.prune_selected(Default::default(), dry, &["a".into()], false).unwrap().0;
+        let select = |dry| {
+            arb.prune_selected(Default::default(), dry, &["a".into()], false)
+                .unwrap()
+                .0
+        };
         assert_eq!(select(true), [A]);
         assert!(!root.join(CACHE).exists());
         assert_eq!(select(false), [A]);
@@ -280,14 +284,25 @@ fn recreate_missing_cache_from_the_public_lock_and_observed_inventory() {
             assert!(packages.get(loc).is_none(), "{loc}");
         }
         assert_eq!(packages[B], json!({"version":"1.0.0","extraneous":true}));
-        assert_eq!(packages["node_modules/shared"], lock["packages"]["node_modules/shared"]);
+        assert_eq!(
+            packages["node_modules/shared"],
+            lock["packages"]["node_modules/shared"]
+        );
         assert_eq!(fs::read_to_string(path).unwrap(), before);
     }
 }
 
 #[test]
 fn mismatched_public_identity_never_seeds_a_missing_cache() {
-    for key in ["name", "version", "integrity", "resolved", "dependencies", "bin", "scripts"] {
+    for key in [
+        "name",
+        "version",
+        "integrity",
+        "resolved",
+        "dependencies",
+        "bin",
+        "scripts",
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let arb = project(root);
@@ -301,7 +316,9 @@ fn mismatched_public_identity_never_seeds_a_missing_cache() {
             _ => "other".into(),
         };
         package(root, "node_modules/shared", shared);
-        let (removed, _) = arb.prune_selected(Default::default(), false, &["a".into()], false).unwrap();
+        let (removed, _) = arb
+            .prune_selected(Default::default(), false, &["a".into()], false)
+            .unwrap();
         assert_eq!(removed, [A]);
         assert!(!root.join(CACHE).exists(), "{key}");
     }
@@ -321,12 +338,18 @@ fn recreate_cache_only_for_matching_workspace_link_destinations() {
         fs::write(public, lock.to_string()).unwrap();
         std::os::unix::fs::symlink("../packages/a", root.join("node_modules/a")).unwrap();
         fs::remove_file(root.join(CACHE)).unwrap();
-        let (removed, _) = arb.prune_selected(Default::default(), false, &["a".into()], false).unwrap();
+        let (removed, _) = arb
+            .prune_selected(Default::default(), false, &["a".into()], false)
+            .unwrap();
         assert_eq!(removed, [A]);
         assert_eq!(root.join(CACHE).is_file(), matches);
         if matches {
-            let cache: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
-            assert_eq!(cache["packages"]["node_modules/a"], lock["packages"]["node_modules/a"]);
+            let cache: Value =
+                serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
+            assert_eq!(
+                cache["packages"]["node_modules/a"],
+                lock["packages"]["node_modules/a"]
+            );
         }
     }
 }

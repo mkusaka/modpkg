@@ -111,7 +111,10 @@ fn workspace_dedupe_writes_the_ideal_lock_but_preserves_other_members_on_disk() 
     let diff = invoke(root, &registry, &["dedupe", "-w", "a"]);
     assert_eq!(diff["removed"], 1, "{diff}");
     assert!(!root.join(A).exists());
-    assert_eq!(fs::read(root.join(B).join("package.json")).unwrap(), sibling);
+    assert_eq!(
+        fs::read(root.join(B).join("package.json")).unwrap(),
+        sibling
+    );
     assert_eq!(
         fs::read(root.join("packages/b/package.json")).unwrap(),
         manifest
