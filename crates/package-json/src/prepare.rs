@@ -13,6 +13,7 @@ const SYNC: &[&str] = &[
     "_id",
     "bundledDependencies",
     "bundleDependencies",
+    "bundleDependenciesDeleteFalse",
     "overrides",
     "scriptpath",
     "normalizeData",
@@ -312,12 +313,6 @@ impl PackageJson {
             }
             Err(error) => return Err(error),
         };
-        if enabled("bundleDependenciesDeleteFalse") && pkg.content["bundleDependencies"] == false {
-            pkg.content
-                .as_object_mut()
-                .unwrap()
-                .shift_remove("bundleDependencies");
-        }
         let name = pkg.content["name"].as_str().unwrap_or_default();
         let version = pkg.content["version"].as_str().unwrap_or_default();
         let id = format!("{name}@{version}");

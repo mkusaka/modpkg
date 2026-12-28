@@ -206,9 +206,9 @@ impl Layout<'_> {
         for location in &plan.workspaces {
             packages[location] = logical["packages"][location].clone();
         }
-        // npm/cli 7acc3775 isolated-reifier.js builds local fsChildren
-        // before filtering optional edges. Their proxies are not optional.
-        // Record metadata only, without granting access or staging a link.
+        // npm/cli 7acc3775 isolated-reifier.js builds local fsChildren before
+        // filtering edges. A local proxy has neither dev/optional flags nor
+        // the alias from its logical link. Never stage a link just for metadata.
         let owners = std::iter::once("").chain(plan.workspaces.iter().map(String::as_str));
         for owner in owners {
             let Some(node) = tree.inventory.get(owner) else {
@@ -218,7 +218,7 @@ impl Layout<'_> {
                 continue;
             }
             for edge in node.edges_out.values() {
-                if !edge.optional() || !edge.spec.starts_with("file:") {
+                if edge.workspace() || !edge.spec.starts_with("file:") {
                     continue;
                 }
                 let Some(target) = edge

@@ -663,3 +663,20 @@ fn missing_root_script_has_one_json_summary_and_prefixed_terminal_lines() {
         );
     }
 }
+
+// npm/cli test/lib/commands/run.js "parseable": trim the joined block
+// before display escapes control characters, preserving internal whitespace.
+#[test]
+fn parseable_scripts_trim_ecmascript_whitespace_at_block_edges() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let scripts = json!({
+        "\u{feff} build": "echo hello  ",
+        " other": "echo test\u{85} \u{feff}"
+    });
+    manifest(root, json!({"name":"x","scripts":scripts}));
+    assert_eq!(
+        output(root, &["run", "--parseable"]),
+        "build:echo hello  \n other:echo test^E\n"
+    );
+}

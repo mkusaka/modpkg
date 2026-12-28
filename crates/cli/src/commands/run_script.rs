@@ -503,15 +503,17 @@ pub(super) fn run_selected(
                     .map(|s| format!("{s}:"))
                     .unwrap_or_default();
                 // npm trims the joined block once per package, not each line.
+                // ECMAScript trim includes BOM but excludes NEXT LINE.
+                let whitespace = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
                 for (index, (name, cmd)) in scripts.iter().enumerate() {
                     let name = if index == 0 && prefix.is_empty() {
-                        name.trim_start()
+                        name.trim_start_matches(whitespace)
                     } else {
                         name
                     };
                     let command = cmd.as_str().unwrap_or_default();
                     let command = if index + 1 == scripts.len() {
-                        command.trim_end()
+                        command.trim_end_matches(whitespace)
                     } else {
                         command
                     };

@@ -154,6 +154,41 @@ fn bundles_and_overrides() {
     );
 }
 
+// npm/package-json v8.0.0 test/prepare.js:306-346 and lib/normalize.js
+// syncSteps. The canonical key wins before false is converted or removed.
+#[test]
+fn bundle_false_is_handled_after_resolving_the_legacy_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for input in [
+        json!({"bundledDependencies":false}),
+        json!({"bundleDependencies":false,"bundledDependencies":["ignored"]}),
+    ] {
+        let data = prepare(root, input);
+        assert!(data.get("bundledDependencies").is_none());
+        assert!(data.get("bundleDependencies").is_none());
+
+        let mut pkg = PackageJson::load(root).unwrap();
+        pkg.normalize().unwrap();
+        assert_eq!(pkg.content["bundleDependencies"], json!([]));
+    }
+
+    let mut pkg = PackageJson::load(root).unwrap();
+    let mut changes = Vec::new();
+    let modifier = "bundleDependenciesDeleteFalse";
+    let steps = [modifier];
+    let selected =
+        PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| unreachable!()).unwrap();
+    assert_eq!(selected.content, pkg.content);
+    pkg.normalize_steps(&[modifier], Some(&mut changes)).unwrap();
+    assert_eq!(pkg.content["bundleDependencies"], false);
+    assert!(changes.is_empty());
+    pkg.normalize_steps(&["bundleDependencies", modifier], Some(&mut changes))
+        .unwrap();
+    assert!(pkg.content.get("bundleDependencies").is_none());
+    assert_eq!(changes, [r#""bundleDependencies" was removed"#]);
+}
+
 #[test]
 fn gyp_and_authors() {
     let dir = tempfile::tempdir().unwrap();

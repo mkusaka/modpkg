@@ -556,3 +556,92 @@ fn optional_local_metadata_survives_linked_replay() {
         }
     }
 }
+
+// npm/cli 7acc3775 createIsolatedTree and #saveLinkedHiddenLockfile.
+// Logical aliases keep the package name. The hidden lock uses the physical
+// target's name only when it differs from the folder, even for omitted dev.
+#[test]
+fn linked_local_aliases_serialize_physical_targets_without_dev_flags() {
+    use modpkg_arborist::{InstallStrategy, ReifyOptions};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut packages = json!({
+        "":{"name":"proj","version":"1.0.0","workspaces":["ws/*"],"dependencies":{"app":"*"}},
+        "node_modules/app":{"link":true,"resolved":"ws/app"},
+        "ws/app":{"version":"1.0.0"}
+    });
+    let cases = [
+        ("", "tool", "tool", false),
+        ("", "test-kit", "test-source", true),
+        ("ws/app", "lib", "lib-source", false),
+        ("ws/app", "helper", "helper", true),
+    ];
+    for (owner, name, folder, dev) in cases {
+        let alias = format!("alias-{name}");
+        let base = if owner.is_empty() { "" } else { "../../" };
+        let section = if dev {
+            "devDependencies"
+        } else {
+            "dependencies"
+        };
+        packages[owner][section][&alias] = format!("file:{base}{folder}").into();
+        let link = format!("node_modules/{alias}");
+        packages[link] = json!({"resolved":folder,"link":true});
+        let manifest = json!({"name":name,"version":"1.0.0"});
+        let dir = root.join(folder);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        packages[folder] = manifest;
+        if dev {
+            packages[folder]["dev"] = true.into();
+        }
+    }
+    let mut member = packages["ws/app"].clone();
+    member["name"] = "app".into();
+    fs::create_dir_all(root.join("ws/app")).unwrap();
+    fs::write(root.join("ws/app/package.json"), member.to_string()).unwrap();
+    fs::write(root.join("package.json"), packages[""].to_string()).unwrap();
+    let lock = json!({
+        "name":"proj","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":packages
+    });
+    let public = serde_json::to_vec(&lock).unwrap();
+    let path = root.join("package-lock.json");
+    fs::write(&path, &public).unwrap();
+    for dev in [false, true] {
+        let options = ReifyOptions {
+            ignore_scripts: true,
+            omit: Flags {
+                dev,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Arborist::new(root)
+            .with_install_strategy(InstallStrategy::Linked)
+            .reify_with_options(options, |_, _| panic!("unexpected extraction"))
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), public);
+        let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+        let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+        let entries = &hidden["packages"];
+        for (owner, name, folder, dev_only) in cases {
+            let mut expected = json!({"version":"1.0.0"});
+            if name != folder {
+                expected["name"] = name.into();
+            }
+            assert_eq!(entries[folder], expected, "{folder} omit_dev={dev}");
+            let slot = format!("{owner}/node_modules/{name}");
+            let slot = slot.trim_start_matches('/');
+            assert!(entries.get(format!("node_modules/alias-{name}")).is_none());
+            if dev && dev_only {
+                assert!(entries.get(slot).is_none());
+                assert!(!root.join(slot).is_symlink());
+            } else {
+                assert_eq!(entries[slot], json!({"resolved":folder,"link":true}));
+                assert!(root.join(slot).is_symlink());
+            }
+        }
+    }
+}

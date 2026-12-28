@@ -171,12 +171,16 @@ fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) 
     }
 }
 
-fn bundles(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>) {
+fn bundles(
+    data: &mut Map<String, Value>,
+    delete_false: bool,
+    mut changes: Option<&mut Vec<String>>,
+) {
     let Some(bundle) = data.get("bundleDependencies") else {
         return;
     };
     match bundle {
-        Value::Bool(false) => {
+        Value::Bool(false) if !delete_false => {
             change!(
                 changes,
                 r#""bundleDependencies" was changed from "false" to "[]""#
@@ -200,7 +204,7 @@ fn bundles(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>)
         }
     }
     let mut deps: Vec<String> = match bundle {
-        Value::Bool(false) => vec![],
+        Value::Bool(false) if !delete_false => vec![],
         Value::Bool(true) => data
             .get("dependencies")
             .and_then(Value::as_object)
@@ -501,7 +505,13 @@ impl PackageJson {
             data.insert("bundleDependencies".into(), value);
         }
         if has("bundleDependencies") {
-            bundles(data, changes.as_deref_mut());
+            // prepare applies this modifier after resolving the legacy
+            // spelling, and only when the bundle step itself is selected.
+            bundles(
+                data,
+                has("bundleDependenciesDeleteFalse"),
+                changes.as_deref_mut(),
+            );
         }
         if has("overrides")
             && let Some(value) = data.get("overrides")
@@ -596,7 +606,7 @@ impl PackageJson {
         fix_name(&mut next, strict, allow_legacy_case, changes.as_deref_mut())?;
         fix_version(&mut next, strict, changes.as_deref_mut())?;
         let data = next.as_object_mut().unwrap();
-        bundles(data, changes.as_deref_mut());
+        bundles(data, false, changes.as_deref_mut());
         scripts(data, true, changes.as_deref_mut());
         repository(&mut next, changes.as_deref_mut());
         dependencies(next.as_object_mut().unwrap(), changes.as_deref_mut());

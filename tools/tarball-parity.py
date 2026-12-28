@@ -1,5 +1,6 @@
 """Compare offline extraction of ordinary tar formats, file modes and ignore rules."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import io
@@ -321,8 +322,7 @@ def exercise_launchers(root, source=LAUNCHER, flags=()):
         print(root.name, Path(cmd[0]).name, "resolved installed bin, preserved argv and exit 23")
 
 
-def replay(mod, npm):
-    mask = -1 if os.name == "nt" else 0o022
+def replay_launchers(mod, npm, mask):
     probe = archive(tarfile.USTAR_FORMAT, True, cli=LAUNCHER)
     for links in (True, False):
         with tempfile.TemporaryDirectory(prefix="modpkg launcher ") as tmp:
@@ -352,6 +352,9 @@ def replay(mod, npm):
                                                          if ref.get(k) != actual.get(k)]))
                 for name in ("npm", "mod"):
                     exercise_launchers(Path(tmp) / name, source, flags)
+
+
+def gzip_samples():
     valid = archive(tarfile.USTAR_FORMAT, True)
     # A gzip member can end in a tar header or part-way through file data.
     raw = archive(tarfile.USTAR_FORMAT, False)
@@ -366,6 +369,10 @@ def replay(mod, npm):
     crc = zlib.crc32(header) & 0xffff
     checked = header + crc.to_bytes(2, "little") + valid[10:]
     bad_header = header + (crc ^ 1).to_bytes(2, "little") + valid[10:]
+    return valid, members, checked, optional, bad_header
+
+
+def replay_valid(mod, npm, mask, valid, members, checked, optional):
     for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32)),
                           ("optional-header", optional), ("large-checked-header", checked),
                           ("padding-before-junk", valid + b"\0junk")):
@@ -406,6 +413,23 @@ def replay(mod, npm):
                 assert (base / "gnu/old").read_bytes() == b"old"
                 assert (base / "gnu/guide").read_bytes() == b"contiguous member"
             print(filename, "compression sniffing and filtered devices match including hidden lock")
+
+    for kind, fmt in (("v7", None), ("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
+                      ("pax", tarfile.PAX_FORMAT)):
+        for filename in ("sample.tgz", "sample.tar"):
+            compressed = filename.endswith(".tgz")
+            payload = v7_archive(compressed) if fmt is None else archive(fmt, compressed)
+            for mask in (-1,) if os.name == "nt" else (0o022, 0o077):
+                with tempfile.TemporaryDirectory() as tmp:
+                    ref = install(Path(tmp) / "npm", npm, payload, mask, filename)
+                    actual = install(Path(tmp) / "mod", mod, payload, mask, filename)
+                    for name in sorted(ref.keys() | actual.keys()):
+                        if ref.get(name) != actual.get(name):
+                            raise AssertionError((kind, filename, oct(mask), name, ref.get(name), actual.get(name)))
+                    print(kind, filename, oct(mask), len(ref), "entries match including hidden lock")
+
+
+def replay_errors(mod, npm, mask, valid, members, bad_header):
     damaged = bytearray(members)
     damaged[-8] ^= 1
     corrupt = bytearray(valid)
@@ -463,19 +487,18 @@ def replay(mod, npm):
             if codes[0] != codes[1]:
                 raise AssertionError((route, codes))
             print(route, "install rejected corrupt gzip, matching exit", codes[0])
-    for kind, fmt in (("v7", None), ("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
-                      ("pax", tarfile.PAX_FORMAT)):
-        for filename in ("sample.tgz", "sample.tar"):
-            compressed = filename.endswith(".tgz")
-            payload = v7_archive(compressed) if fmt is None else archive(fmt, compressed)
-            for mask in (-1,) if os.name == "nt" else (0o022, 0o077):
-                with tempfile.TemporaryDirectory() as tmp:
-                    ref = install(Path(tmp) / "npm", npm, payload, mask, filename)
-                    actual = install(Path(tmp) / "mod", mod, payload, mask, filename)
-                    for name in sorted(ref.keys() | actual.keys()):
-                        if ref.get(name) != actual.get(name):
-                            raise AssertionError((kind, filename, oct(mask), name, ref.get(name), actual.get(name)))
-                    print(kind, filename, oct(mask), len(ref), "entries match including hidden lock")
+
+
+def replay(mod, npm):
+    mask = -1 if os.name == "nt" else 0o022
+    valid, members, checked, optional, bad_header = gzip_samples()
+    # The two suites share immutable bytes only. Each install owns its own
+    # home, cache and work tree. Keep each npm/mod comparison sequential.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        errors = pool.submit(replay_errors, mod, npm, mask, valid, members, bad_header)
+        replay_launchers(mod, npm, mask)
+        replay_valid(mod, npm, mask, valid, members, checked, optional)
+        errors.result()
 
 
 if __name__ == "__main__":
