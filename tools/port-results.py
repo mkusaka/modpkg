@@ -141,10 +141,15 @@ def ledgers():
         for group in row["targets"]
     ]
     # A passing regression for a documented divergence is not a passing npm case.
+    regressions = json.loads((HERE / "port-differences.json").read_text(encoding="utf-8"))
     differences = [
         (row["crate"], row["rust"], 1)
-        for row in json.loads((HERE / "port-differences.json").read_text(encoding="utf-8"))
-        if row["kind"] == "test"
+        for row in regressions if row["kind"] == "test"
+    ]
+    # Keep these separate from executable npm assertions and parity counts.
+    inactive = [
+        (row["crate"], row["rust"], 1)
+        for row in regressions if row["kind"] == "skip"
     ]
     standalone = [
         (row["crate"], group["rust"], len(group["calls"]))
@@ -153,7 +158,8 @@ def ledgers():
     ]
     return {"Literal": literal, "Dynamic": list(dynamic_targets(dynamic)),
             "Parent call": parents, "Outside call": outside,
-            "Standalone call": standalone, "Known difference regression": differences}
+            "Standalone call": standalone, "Known difference regression": differences,
+            "Upstream skip regression": inactive}
 
 
 def test_groups(ledgers):

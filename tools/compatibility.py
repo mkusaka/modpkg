@@ -891,6 +891,9 @@ def config_switches(root):
         const req = require('node:module').createRequire(process.argv[1])
         const {definitions, shorthands} = req('@npmcli/config/lib/definitions')
         const nopt = req('nopt')
+        const deprecated = Object.fromEntries(Object.entries(definitions)
+          .filter(([, d]) => d.deprecated)
+          .map(([k, d]) => [k, d.deprecated.trim().replace(/\\n +/, '\\n')]))
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
@@ -980,11 +983,14 @@ def config_switches(root):
           nopt(types, shorthands, ['--' + prefix], 0)
         }
         console.log(JSON.stringify({arrays, booleans, choices, nullableStrings, numbers, paths, strings, shorthands, special,
-                                    abbreviations, count: prefixes.size, combinations}))
+                                    abbreviations, deprecated, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(
         ["node", "-e", script, oracle[1], json.dumps(expected["special"])], text=True, timeout=20))
     expected["abbreviations"] = json.loads(fixture.with_name("config-abbreviations.json").read_text())
+    descriptions = fixture.parents[2] / "src/commands/config/deprecated.json"
+    messages = json.loads(descriptions.read_text())
+    assert actual.pop("deprecated") == messages
     count = actual.pop("count")
     combinations = actual.pop("combinations")
     assert actual == expected, (actual, expected)
@@ -1009,6 +1015,30 @@ def config_switches(root):
         pairs += 1
         return outputs[0][0]
 
+    # npm logs the key once and prefixes every line, including blank lines.
+    samples = {
+        "also": "dev", "cache-max": "17", "cache-min": "17", "dev": "true",
+        "global-style": "true", "init.author.email": "dev@example.test",
+        "init.author.name": "Example", "init.author.url": "https://example.test/",
+        "init.license": "MIT", "init.module": "./template.js", "init.version": "1.2.3",
+        "legacy-bundling": "true", "only": "prod", "optional": "true", "production": "true",
+    }
+    assert set(samples) == set(messages) - {"cert", "key"}
+    for key, value in samples.items():
+        args = ["config", "get", key, "--" + key, value]
+        lines = (key + " " + messages[key]).splitlines()
+        outputs = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                  text=True, capture_output=True)
+            expected_stderr = "".join(label + " warn config" + (" " + line if line else "") + "\n"
+                                      for line in lines)
+            assert proc.returncode == 0 and proc.stderr == expected_stderr, (proc, expected_stderr)
+            outputs.append(proc.stdout)
+        assert outputs[0] == outputs[1], (key, outputs)
+        pairs += 1
+    for level in ("silent", "error"):
+        compare("config", "get", "production", "--production", "--loglevel", level, expected="true")
     for key in ("engine-strict", "strict-peer-deps", "legacy-peer-deps", "install-links",
                 "save-peer", "ignore-patch-failures", "provenance", "include-attestations"):
         for value in ("true", "false"):

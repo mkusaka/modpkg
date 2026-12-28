@@ -1137,7 +1137,9 @@ diagnostic on an issuer error without a message.
 Five more sites are explicit skips. Two are ESM fixtures. Three are
 conditional Windows shim branches, including repeated skip labels and
 a runtime-dependent reason. They cannot all occur together. Neither
-pending titles nor skips count as passing ports. The inventory checks
+pending titles nor skips count as passing ports. The matrix separately
+requires Rust regression coverage for each of the five sites. Git Bash cwd
+checks do not establish Cygwin behavior. WSL remains outside that check. The inventory checks
 site identity and partial counts. The expansion of each loop is manually
 reviewed against its pinned source and shown by `--pending-details`.
 Outside registered tests, 81 of 81 module calls and 42 of 42 helper

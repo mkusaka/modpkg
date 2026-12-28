@@ -283,3 +283,31 @@ fn omit_dev_follows_the_linked_project_root_but_stops_at_global_children() {
     tree.inventory.global_root = Some(std::sync::Arc::new(PathBuf::from("prefix")));
     assert!(!tree.inert(options).unwrap().contains(child));
 }
+
+#[test]
+fn linked_project_root_and_global_top_stop_peer_placement() {
+    let mut tree = linked_root();
+    let target = "data/lib";
+    let consumer = "data/lib/node_modules/foo";
+    let provider = "data/lib/node_modules/foo/node_modules/peer";
+    for (location, pkg) in [
+        (target, json!({"name":"lib","peerDependencies":{"foo":"1"}})),
+        (consumer, json!({"version":"1.0.0","peerDependencies":{"peer":"1"}})),
+        (provider, json!({"version":"1.0.0"})),
+    ] {
+        tree.inventory.add(Node::new(location, pkg).unwrap());
+    }
+    tree.reload_edges().unwrap();
+    let placement = |tree: &Tree, node: &str, name: &str| {
+        tree.deepest_nesting_target(node, name).unwrap().location.clone()
+    };
+    let error = |tree: &Tree| {
+        tree.edge_error(&tree.inventory.get(consumer).unwrap().edges_out["peer"])
+    };
+    assert_eq!(placement(&tree, target, "foo"), target);
+    assert_eq!(placement(&tree, consumer, "peer"), target);
+    assert_eq!(error(&tree), Some("PEER LOCAL"));
+    tree.inventory.global_root = Some(std::sync::Arc::new(PathBuf::from("prefix")));
+    assert_eq!(placement(&tree, consumer, "peer"), consumer);
+    assert_eq!(error(&tree), None);
+}

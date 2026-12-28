@@ -99,7 +99,17 @@ fn forced_shell_requires_installed_program() {
     let empty = tempfile::tempdir().unwrap();
     let search = empty.path().as_os_str();
     let file = empty.path().join("bash.exe");
-    for program in [Path::new("cmd.exe"), file.as_path()] {
+    // Upstream line 321. Unavailable shells skip the nested plan unless
+    // WINDOWS_SHIMS_TEST requires all probes to succeed.
+    for program in [
+        Path::new("cmd.exe"),
+        Path::new("powershell.exe"),
+        Path::new("pwsh.exe"),
+        Path::new("wsl.exe"),
+        file.as_path(),
+        &empty.path().join("usr/bin/bash.exe"),
+        &empty.path().join("cygwin/bin/bash.exe"),
+    ] {
         assert_eq!(find_shell(program, search, false), Ok(None));
         assert_eq!(
             find_shell(program, search, forced).unwrap_err(),

@@ -3,7 +3,10 @@ use crate::{Edge, Node, Tree};
 
 impl Tree {
     pub(crate) fn is_global_top(&self, node: &Node) -> bool {
-        self.inventory.global_root.is_some() && node.in_node_modules() == Some("")
+        self.inventory.global_root.is_some()
+            && node.in_node_modules()
+                .and_then(|parent| self.inventory.get(parent))
+                .is_some_and(|parent| self.is_project_root(parent))
     }
 
     // Node::is_top handles physical roots. The global prefix belongs to
@@ -31,7 +34,7 @@ impl Tree {
         let mut location = start;
         loop {
             let target = self.inventory.get(location)?;
-            if location.is_empty()
+            if self.is_project_root(target)
                 || self.is_global_top(target)
                 || (location.starts_with("../") && target.is_top())
                 || !target.edges_out.get(name).is_some_and(Edge::peer)

@@ -1,5 +1,6 @@
 //! Port of npm/cli lib/commands/config.js.
 use modpkg_config::{Config, Source, valid_option};
+mod deprecated;
 mod editor;
 mod fix;
 use serde_json::Value;
@@ -709,6 +710,7 @@ pub fn config(args: &[String]) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let (cfg, fields) = parse(&args, false)?;
+    deprecated::report(&cfg);
     if cfg
         .get("location")
         .is_some_and(|v| !matches!(v, "user" | "global" | "project"))

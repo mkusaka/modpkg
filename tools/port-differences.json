@@ -148,5 +148,44 @@
       "src/commands/publish/exchange_tests/provider.rs::dry_run_keeps_identity_and_registry_offline"
     ],
     "difference": "The preview avoids issuer and registry requests. Upstream exercises the exchange with a mocked issuer."
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/windows-shims.js",
+    "line": 321,
+    "name": "skip.reason",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "skip",
+    "rust": [
+      "tests/windows_shims.rs::forced_shell_requires_installed_program"
+    ],
+    "difference": "Rust checks missing programs with optional and forced discovery. The CI matrix requires five programs and does not require Cygwin or WSL."
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/windows-shims.js",
+    "line": 331,
+    "name": "`cygwin bash` doesn't respect option `{ cwd: path }` when calling `spawnSync`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "skip",
+    "rust": [
+      "tests/windows_shims.rs::git_bash",
+      "tests/windows_shims.rs::user_git_bash"
+    ],
+    "difference": "Cygwin skips the four working directory cases. Rust exercises these arguments on both Git Bash launchers. This does not verify Cygwin."
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/windows-shims.js",
+    "line": 333,
+    "name": "`${name} runs the shim by name only`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "skip",
+    "rust": [
+      "tests/windows_shims.rs::cmd",
+      "tests/windows_shims.rs::windows_powershell",
+      "tests/windows_shims.rs::pwsh"
+    ],
+    "difference": "The Windows tests require short-name lookup on cmd and both PowerShell variants. They do not verify WSL."
   }
 ]

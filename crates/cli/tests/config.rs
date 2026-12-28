@@ -642,3 +642,22 @@ fn config_special_values_use_npm_coercions() {
         }
     }
 }
+
+#[test]
+fn config_deprecation_notices_respect_log_level() {
+    let tmp = tempfile::tempdir().unwrap();
+    let args = ["get", "production", "--production"];
+    let out = invoke(tmp.path(), &args);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"true\n");
+    assert_eq!(
+        out.stderr,
+        b"mod warn config production Use `--omit=dev` instead.\n"
+    );
+    for level in ["silent", "error"] {
+        let out = invoke(tmp.path(), &[&args[..], &["--loglevel", level]].concat());
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"true\n");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}

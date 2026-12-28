@@ -45,6 +45,9 @@ on:
       - 'crates/cli/src/commands/token/**'
       - 'crates/cli/src/commands/login/**'
       - 'crates/arborist/src/vuln.rs'
+      - 'crates/cli/src/commands/diff.rs'
+      - 'crates/cli/src/cli/npx.rs'
+      - 'crates/cli/src/commands/config/**'
       - 'crates/arborist/tests/vuln.rs'
       - 'crates/arborist/src/audit_report/**'
       - 'crates/arborist/tests/audit_nonregistry.rs'
@@ -85,11 +88,11 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Check rollback and retained package identity on partial installs
-        run: cargo test --locked -p modpkg-arborist --lib -- 'spec_from_lock::' 'reify::partial' 'reify::scheduler'
+        run: cargo test --locked -p modpkg-arborist --lib -- 'spec_from_lock::' 'reify::partial' 'reify::scheduler' 'load_actual::leaf_directories' 'tree_check::tests'
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test graph_validation --test filtered_diff --test node_graph --test isolated_omit --test prune_selected --test pruner --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+        run: MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test graph_validation --test filtered_diff --test node_graph --test isolated_omit --test prune_selected --test pruner --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Exercise assertions outside TAP registration blocks
         run: |
           cargo test --locked -p modpkg-libnpmpublish --lib provenance::signing

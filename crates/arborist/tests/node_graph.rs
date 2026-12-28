@@ -364,20 +364,49 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
             .cloned()
             .collect::<Vec<_>>()
     };
+    let snapshot = |tree: &Tree| tree.root().unwrap().edges_out.values()
+        .map(|edge| json!([edge.name, edge.kind.as_str()])).collect::<Vec<_>>();
     let original = order(&tree);
+    let mut states = vec![snapshot(&tree)];
     tree.set_workspaces(member_map(base, &["tool", "member"]), base)
         .unwrap();
     assert_eq!(
         order(&tree),
         ["tool", "member", "peer", "first", "other", "last"]
     );
+    states.push(snapshot(&tree));
     assert!(tree.root().unwrap().edges_out["tool"].workspace());
     tree.set_workspaces(member_map(base, &["other"]), base)
         .unwrap();
     assert_eq!(order(&tree), ["other", "peer", "first", "TOOL", "last"]);
+    states.push(snapshot(&tree));
     assert_eq!(tree.root().unwrap().edges_out["TOOL"].spec, "2");
     tree.set_workspaces(Default::default(), base).unwrap();
     assert_eq!(order(&tree), original);
+    states.push(snapshot(&tree));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(r#"
+                const { Node } = require('node:module').createRequire(process.argv[1])('@npmcli/arborist')
+                const { resolve } = require('node:path')
+                const root = new Node({path: process.cwd(), pkg: JSON.parse(process.argv[2])})
+                const snapshot = () => [...root.edgesOut.values()].map(e => [e.name, e.type])
+                const states = [snapshot()]
+                for (const members of [['tool', 'member'], ['other'], []]) {
+                  root.workspaces = new Map(members.map(name => [name, resolve(name)]))
+                  states.push(snapshot())
+                }
+                console.log(JSON.stringify(states))
+            "#)
+            .arg(oracle)
+            .arg(tree.root().unwrap().package.to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json!(states), expected);
+    }
 }
 
 #[test]
