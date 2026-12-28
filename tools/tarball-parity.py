@@ -106,6 +106,9 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
             # node-tar treats D as GNUDumpDir and 7 as ContiguousFile.
             for name, kind, data in (("gnu-unused", b"D", b""), ("gnu", b"D", b""),
                                      ("volume", b"V", b""),
+                                     ("acl", b"A", b"a" * 513),
+                                     ("inode", b"I", b"inode record"),
+                                     ("lib/public", b"M", b"continuation"),
                                      ("gnu/old", b"0", b"old"), ("gnu", b"D", b"Yguide\0\0"),
                                      ("gnu/guide", b"7", b"contiguous member")):
                 entry = tarfile.TarInfo("package/" + name)
@@ -321,7 +324,7 @@ def replay(mod, npm):
                 assert not os.path.lexists(base / "legacy-unused")
                 assert (base / "legacy/probe").read_bytes() == b"legacy member"
                 assert not os.path.lexists(base / "gnu-unused")
-                assert not os.path.lexists(base / "volume")
+                assert not any(os.path.lexists(base / entry) for entry in ("volume", "acl", "inode"))
                 assert (base / "gnu/old").read_bytes() == b"old"
                 assert (base / "gnu/guide").read_bytes() == b"contiguous member"
             print(filename, "compression sniffing and filtered devices match including hidden lock")
