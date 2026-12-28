@@ -8,6 +8,8 @@ on:
       - 'tools/compatibility.py'
       - 'tools/identity-mtls.py'
       - 'crates/cli/src/main.rs'
+      - 'crates/config/src/oidc/**'
+      - 'crates/npm-registry-fetch/src/oidc.rs'
       - 'crates/cli/src/commands/publish.rs'
       - 'crates/libnpmpublish/src/**'
       - 'crates/cli/tests/publish_scoped.rs'
@@ -36,6 +38,33 @@ on:
 permissions:
   contents: read
 jobs:
+  resolve-tuf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the optional TUF client against the current lock
+        run: |
+          cat >> crates/cli/Cargo.toml <<'TOML'
+
+          [features]
+          sigstore-tuf = ["dep:tough", "dep:tokio"]
+          
+          [dependencies.tough]
+          version = "=0.24.1"
+          features = ["http"]
+          optional = true
+          
+          [dependencies.tokio]
+          version = "1"
+          features = ["rt", "time", "net"]
+          optional = true
+          TOML
+          cargo metadata --format-version 1 --features modpkg-cli/sigstore-tuf --no-default-features > /dev/null
+          git diff --stat Cargo.lock
+          sed 's/^/LOCK:/' Cargo.lock
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -55,10 +84,13 @@ jobs:
         run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --no-fail-fast --test publish_scoped --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test exit_handler --test base_cmd --test unknown_command
-      - name: Check token requests against synthetic responses
+        run: cargo test --locked -p modpkg-cli --no-fail-fast --test publish_scoped --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
+      - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile
+        run: cargo test --locked -p modpkg-config oidc::
+      - name: Check tokens, profile prompts and signed fixtures
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli --bin mod -- commands::token::create commands::profile key_source commands::publish::exchange_tests
       - name: Compare option handling with npm
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only

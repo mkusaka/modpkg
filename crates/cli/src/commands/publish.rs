@@ -1,5 +1,8 @@
 //! Local directory and tarball subset of npm/cli lib/commands/publish.js.
-use modpkg_libnpmpublish::Options;
+use modpkg_config::oidc::publish::PublishSource;
+use modpkg_libnpmpublish::{Options, PackageIdentity, publish_with_identity};
+#[cfg(all(test, target_os = "linux"))]
+mod exchange_tests;
 use serde_json::Map;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +33,15 @@ fn missing_login(root: &Path, config: &modpkg_config::Config) -> Option<String> 
 }
 
 pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), String> {
+    execute_with_source(args, json, stage, None)
+}
+
+fn execute_with_source(
+    args: &[String],
+    json: bool,
+    stage: bool,
+    source: Option<&dyn PublishSource>,
+) -> Result<(), String> {
     let mut registry = None;
     let mut scoped = None;
     let mut cli = std::collections::BTreeMap::new();
@@ -274,6 +286,20 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         opts.node_version = super::run_script::engines::node_runtime().map(str::to_owned);
         opts.npm_version = Some(super::script_env::NPM_VERSION.into());
     }
+    // An identity belongs to one HTTPS publication. Never exchange during
+    // previews, for archives, or for the separate scoped-credential mode.
+    let source = source.filter(|_| {
+        upload.is_some_and(|(url, _)| url.starts_with("https://"))
+            && opts.registry_scope.is_none()
+            && !opts.provenance
+            && opts.provenance_file.is_none()
+            && paths.iter().all(|p| p.is_dir())
+    });
+    let preflight = if source.is_some() {
+        modpkg_libnpmpublish::preflight_workspace_for_exchange
+    } else {
+        modpkg_libnpmpublish::preflight_workspace
+    };
     let mut excluded = vec![false; paths.len()];
     if let (Some(destination), Some(prefix)) = (upload, &opts.workspace_prefix) {
         let prefix = prefix.canonicalize().map_err(|e| e.to_string())?;
@@ -283,7 +309,7 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
             }
             let name = name.as_deref().ok_or("Missing workspace name")?;
             excluded[i] =
-                !modpkg_libnpmpublish::preflight_workspace(root, name, &opts, destination)?;
+                !preflight(root, name, &opts, destination)?;
         }
     }
     let color = matches!(config.get("color"), Some("true" | "always"));
@@ -314,12 +340,37 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
         }
         if i > 0
             && let (Some(destination), Some(name)) = (upload, workspace)
-            && !modpkg_libnpmpublish::preflight_workspace(root, name, &opts, destination)?
+            && !preflight(root, name, &opts, destination)?
         {
             skip();
             continue;
         }
-        let data = match modpkg_libnpmpublish::publish(root, &opts, &paths, upload) {
+        let published = if let (Some(source), Some((raw, config))) = (source, upload) {
+            if root.join("package.json").is_symlink() {
+                return Err("Refusing symlinked package.json".into());
+            }
+            let manifest = modpkg_package_json::PackageJson::load(root)?.content;
+            let name = workspace
+                .as_deref()
+                .or_else(|| manifest["name"].as_str())
+                .ok_or("Missing package name")?;
+            let publisher = source.publisher(raw, name, config)?;
+            publish_with_identity(
+                root,
+                &opts,
+                &paths,
+                (raw, config),
+                PackageIdentity {
+                    name,
+                    identity: source.identity(),
+                    sigstore_available: source.sigstore_available(),
+                    publisher: publisher.as_ref(),
+                },
+            )
+        } else {
+            modpkg_libnpmpublish::publish(root, &opts, &paths, upload)
+        };
+        let data = match published {
             Err(e) if workspace.is_some() && e.starts_with("EPRIVATE") => {
                 skip();
                 continue;

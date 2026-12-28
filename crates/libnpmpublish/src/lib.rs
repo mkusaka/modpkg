@@ -166,6 +166,27 @@ pub fn preflight_workspace(
     opts: &Options,
     registry: (&str, &Config),
 ) -> Result<bool, String> {
+    check_workspace(root, name, opts, registry, false)
+}
+
+/// Validate the whole workspace selection before the first exchange.
+/// Each package must still authorize its own upload in publish_with_identity.
+pub fn preflight_workspace_for_exchange(
+    root: &Path,
+    name: &str,
+    opts: &Options,
+    registry: (&str, &Config),
+) -> Result<bool, String> {
+    check_workspace(root, name, opts, registry, true)
+}
+
+fn check_workspace(
+    root: &Path,
+    name: &str,
+    opts: &Options,
+    registry: (&str, &Config),
+    exchange: bool,
+) -> Result<bool, String> {
     if root.canonicalize().map_err(|e| e.to_string())? != root || !root.is_dir() {
         return Err("Refusing changed workspace path".into());
     }
@@ -176,7 +197,14 @@ pub fn preflight_workspace(
     if manifest["name"] != name {
         return Err("EMANIFESTMISMATCH: workspace name changed".into());
     }
-    endpoint(registry.0, registry.1, &manifest, opts.stage)?;
+    if exchange {
+        let (base, _) = destination(registry.0, registry.1, &manifest, opts.stage)?;
+        if base.scheme() != "https" {
+            return Err("EREGISTRY: identity exchange requires HTTPS".into());
+        }
+    } else {
+        endpoint(registry.0, registry.1, &manifest, opts.stage)?;
+    }
     Ok(true)
 }
 

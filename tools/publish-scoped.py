@@ -209,13 +209,14 @@ def exercise(root, server, binary, case):
         assert (project / "hooks").read_text().splitlines() == ["prepublishOnly", "publish", "postpublish"]
 
 
-with TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Registry) as server:
-    root = Path(tmp)
-    server.socket = tls(root).wrap_socket(server.socket, server_side=True)
-    worker = Thread(target=server.serve_forever, daemon=True)
-    worker.start()
-    try:
-        exercise(root, server, Path(sys.argv[1]).resolve(strict=True), sys.argv[2])
-    finally:
-        server.shutdown()
-        worker.join()
+if __name__ == "__main__":
+    with TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Registry) as server:
+        root = Path(tmp)
+        server.socket = tls(root).wrap_socket(server.socket, server_side=True)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            exercise(root, server, Path(sys.argv[1]).resolve(strict=True), sys.argv[2])
+        finally:
+            server.shutdown()
+            worker.join()

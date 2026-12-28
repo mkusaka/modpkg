@@ -75,12 +75,9 @@ pub(super) fn plan(
         Ok(value.clone())
     };
     let summary = report
-        .calculate_with_policy(
-            bulk,
-            level,
-            &mut read,
-            |name| pick_options(cfg, name).ok()?.before,
-        )
+        .calculate_with_policy(bulk, level, &mut read, |name| {
+            pick_options(cfg, name).ok()?.before
+        })
         .map_err(|e| e.to_string())?;
     let records = summary.json["vulnerabilities"].as_object().unwrap();
     let mut roots = Vec::new();
@@ -165,9 +162,7 @@ pub(super) fn plan(
 
 fn changes(cfg: &Config, tree: &Tree, next: &Tree, audit: Value) -> Result<Value, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let item = |node: &Node| {
-        json!({"name":node.name,"version":node.version,"path":cwd.join(&node.location)})
-    };
+    let item = |node: &Node| json!({"name":node.name,"version":node.version,"path":cwd.join(&node.location)});
     let mut add = Vec::new();
     let mut change = Vec::new();
     let mut remove = Vec::new();

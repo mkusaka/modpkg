@@ -60,7 +60,7 @@ pub(super) fn signing_keys(
 mod tests {
     use super::*;
 
-    struct Fixture(Result<Option<Vec<u8>>, String>);
+    struct Fixture(Result<Option<Vec<u8>>, String>, &'static str);
 
     impl SigstoreVerifier for Fixture {
         fn verify(&self, _: &Value, _: Option<&str>) -> Result<(), String> {
@@ -70,11 +70,12 @@ mod tests {
 
     impl TrustProvider for Fixture {
         fn target(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-            assert_eq!(name, "registry.example:8443/path/keys.json");
+            assert_eq!(name, self.1);
             self.0.clone()
         }
     }
 
+    const TARGET: &str = "registry.example:8443/path/keys.json";
     const URL: &str = "https://registry.example:8443/path/";
 
     #[test]
@@ -83,7 +84,7 @@ mod tests {
             {"keyId":"one","publicKey":{"rawBytes":"YQ==","validFor":{"end":"2030-01-01"}}},
             {"keyId":"two","publicKey":{"rawBytes":"Yg==","validFor":{}}}
         ]});
-        let provider = Fixture(Ok(Some(keys.to_string().into_bytes())));
+        let provider = Fixture(Ok(Some(keys.to_string().into_bytes())), TARGET);
         for registry in [URL, URL.trim_end_matches('/')] {
             let result =
                 signing_keys(registry, Some(&provider), || panic!(), |_| panic!()).unwrap();
@@ -105,7 +106,7 @@ mod tests {
             (Ok(Some(b"{}".to_vec())), "Invalid trusted registry keys"),
             (Ok(Some(b"{".to_vec())), "Invalid trusted registry keys"),
         ] {
-            let provider = Fixture(reply);
+            let provider = Fixture(reply, TARGET);
             let result = signing_keys(URL, Some(&provider), || panic!(), |_| panic!());
             assert_eq!(result.unwrap_err(), expected);
         }
@@ -113,7 +114,7 @@ mod tests {
 
     #[test]
     fn only_missing_target_warns_and_uses_direct_response() {
-        let provider = Fixture(Ok(None));
+        let provider = Fixture(Ok(None), TARGET);
         for response in [Ok(vec![json!({"keyid":"one"})]), Err("keys broke".into())] {
             let mut warning = String::new();
             let result = signing_keys(
@@ -129,6 +130,88 @@ mod tests {
                     "Fetching verification keys using TUF failed.  Fetching directly from {URL}."
                 )
             );
+        }
+    }
+
+    // npm/cli test/lib/commands/audit.js:981,1049,1271,1287,1302.
+    // The fixture represents bytes returned by an authenticated target lookup.
+    // No static keys or test providers are included in production.
+    const NPM: &str = "https://registry.npmjs.org/";
+    const NPM_TARGET: &str = "registry.npmjs.org/keys.json";
+
+    fn signed_fixture() -> Value {
+        let data = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/audit.json"
+        ));
+        serde_json::from_str(data).unwrap()
+    }
+
+    fn verify(
+        fixture: &Value,
+        keys: &[Value],
+    ) -> Result<(), modpkg_pacote::signatures::VerifyError> {
+        let pack = &fixture["packs"]["981-kms-demo"];
+        let manifest = &pack["versions"]["1.0.0"];
+        assert_eq!(manifest["dist"]["signatures"].as_array().unwrap().len(), 1);
+        let published = pack["time"]["1.0.0"].as_str().unwrap();
+        modpkg_pacote::signatures::verify(manifest, keys, Some(published))
+    }
+
+    #[test]
+    fn trusted_npm_keys_verify_the_pinned_signature_and_enforce_expiry_and_id() {
+        let fixture = signed_fixture();
+        for (case, expected) in [
+            ("981", None),
+            ("1287", Some("EEXPIREDSIGNATUREKEY")),
+            ("1302", Some("EMISSINGSIGNATUREKEY")),
+        ] {
+            let key = &fixture["keys"][case][0];
+            let mut validity = json!({"start":"1999-01-01T00:00:00.000Z"});
+            if !key["expires"].is_null() {
+                validity["end"] = key["expires"].clone();
+            }
+            let target = json!({"keys":[{
+                "keyId":key["keyid"],"keyUsage":"npm:signatures",
+                "publicKey":{
+                    "keyDetails":"PKIX_ECDSA_P256_SHA_256",
+                    "rawBytes":key["key"],"validFor":validity
+                }
+            }]});
+            let bytes = serde_json::to_vec(&target).unwrap();
+            let provider = Fixture(Ok(Some(bytes)), NPM_TARGET);
+            let keys = signing_keys(NPM, Some(&provider), || panic!(), |_| panic!()).unwrap();
+            let result = verify(&fixture, &keys);
+            match expected {
+                None => result.unwrap(),
+                Some(code) => assert_eq!(result.unwrap_err().code, code),
+            }
+        }
+    }
+
+    #[test]
+    fn missing_npm_target_checks_the_signature_with_the_legacy_response() {
+        let fixture = signed_fixture();
+        let provider = Fixture(Ok(None), NPM_TARGET);
+        for case in ["981", "1271"] {
+            let mut warnings = Vec::new();
+            let keys = signing_keys(
+                NPM,
+                Some(&provider),
+                || Ok(fixture["keys"][case].as_array().unwrap().clone()),
+                |msg| warnings.push(msg.to_owned()),
+            )
+            .unwrap();
+            let message = format!(
+                "Fetching verification keys using TUF failed.  Fetching directly from {NPM}."
+            );
+            assert_eq!(warnings, [message]);
+            let result = verify(&fixture, &keys);
+            if case == "981" {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().code, "EMISSINGSIGNATUREKEY");
+            }
         }
     }
 }

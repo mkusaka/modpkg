@@ -72,7 +72,10 @@ fn basic_auth_for_default_registry() {
     .unwrap();
     let env = [
         ("HOME".to_owned(), tmp.path().display().to_string()),
-        ("npm_config_globalconfig".to_owned(), tmp.path().join("global.npmrc").display().to_string()),
+        (
+            "npm_config_globalconfig".to_owned(),
+            tmp.path().join("global.npmrc").display().to_string(),
+        ),
     ]
     .into_iter()
     .collect();

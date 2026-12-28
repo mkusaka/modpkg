@@ -137,6 +137,7 @@ impl Drop for Exchange {
     }
 }
 
+pub mod ci;
 pub mod publish;
 
 #[cfg(test)]
