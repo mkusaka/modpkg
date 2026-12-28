@@ -297,8 +297,14 @@ fn named_project_config_limits_frozen_install_to_the_member_graph() {
     let p = Project::new(
         json!({"dependencies":{"once":"1.4.0"},"workspaces":["packages/*"]}),
         &[
-            ("a", json!({"name":"a","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}})),
-            ("b", json!({"name":"b","version":"1.0.0","dependencies":{"semver":"7.3.2"}})),
+            (
+                "a",
+                json!({"name":"a","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}}),
+            ),
+            (
+                "b",
+                json!({"name":"b","version":"1.0.0","dependencies":{"semver":"7.3.2"}}),
+            ),
         ],
     );
     p.run(&["install", "--package-lock-only"]);
@@ -326,5 +332,8 @@ fn configured_install_edits_only_the_requested_member_manifest() {
     p.layout(false, false, true);
     p.version("node_modules/a", None);
     assert_eq!(fs::read(root.join("package.json")).unwrap(), host);
-    assert_eq!(fs::read(root.join("packages/a/package.json")).unwrap(), other);
+    assert_eq!(
+        fs::read(root.join("packages/a/package.json")).unwrap(),
+        other
+    );
 }

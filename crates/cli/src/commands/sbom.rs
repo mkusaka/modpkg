@@ -253,10 +253,17 @@ fn collect<'a>(
 }
 
 pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
-    let disable = args
-        .iter()
-        .any(|s| matches!(s.as_str(), "--no-workspaces" | "--workspaces=false"));
     let selection = super::workspaces::select(args)?;
+    let root = selection
+        .workspace_prefix
+        .as_ref()
+        .or_else(|| selection.targets.first().map(|(_, path)| path))
+        .ok_or("No project root")?;
+    let cfg = modpkg_config::Config::load(root).map_err(|e| e.to_string())?;
+    let selection = selection
+        .configured_targets(args, &cfg)?
+        .unwrap_or(selection);
+    let disable = !super::workspaces::configured(args, &cfg, selection.workspace_prefix.is_some())?;
     let definitions = [
         Definition {
             key: "sbom-type",

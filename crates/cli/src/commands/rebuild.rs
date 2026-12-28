@@ -115,7 +115,9 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     let mut include_root = false;
     let mut filtered = false;
     if let Some(selection) = selection {
-        let selection = selection.configured_targets(args, &cfg)?.unwrap_or(selection);
+        let selection = selection
+            .configured_targets(args, &cfg)?
+            .unwrap_or(selection);
         if let Some(prefix) = selection.workspace_prefix {
             filtered = true;
             for (name, path) in selection.targets {

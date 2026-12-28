@@ -691,10 +691,10 @@ runner variation limits timing comparisons across jobs. The consistent
 change is the elimination of retained-file rewrites.
 
 Partial publication currently covers Linux offline installs with
-`--ignore-scripts` and up to 16 same-direction unscoped edits in a flat
+`--ignore-scripts` and up to 16 unscoped edits in a flat
 registry graph with SHA-512 pins. Direct dependencies can be added and
-development dependencies can be omitted. The limit bounds open descriptors
-during publication. Direct declarations may use exact versions or
+development dependencies can be omitted in the same transaction. Both
+directions share the descriptor limit during publication. Direct declarations may use exact versions or
 satisfying semver ranges. Every existing package must pass
 registry checks, archive integrity, file comparison and mode checks.
 Unsupported inputs continue through normal staging. The transaction
@@ -703,6 +703,19 @@ exclusive directory moves and a hidden lock exchange. The
 [rollback tests](../crates/arborist/src/arborist/reify/partial.rs) cover
 interrupted additions and removals, stale plans and conflicting changes
 to the package or lock during recovery.
+
+[Mixed edit replay on af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535232/job/161669391196)
+used two npm-generated checkout states. The first included a development
+package missing from the second installation. The second checkout added
+a required production dependency and omitted development packages.
+Before publication, corrupting the new archive had to fail with
+`EINTEGRITY`, retain the old installation and leave no transaction
+directories. With the verified archive restored, both serial and default
+mod matched npm 12.2.3 on ext4 and XFS. All eight files in the four
+unchanged packages retained their device, inode, modification time and
+size. Both locks and all installed entries matched the oracle, with no
+additional registry connections. This replay checks correctness and
+reuse separately from the timed single-direction trials.
 
 [Same-runner comparison with bounded verification](https://github.com/mkusaka/modpkg/actions/runs/52261335321/job/161615676831)
 rotated the order of npm, default mod and mod with

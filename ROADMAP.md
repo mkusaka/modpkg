@@ -25,6 +25,16 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace tests at 92ac8718](https://github.com/mkusaka/modpkg/actions/runs/52278325602/job/161672049324)
+passed 112 focused Rust cases and 68 offline comparisons. Configured
+membership now covers install, ci, prune, rebuild and dedupe. The tests
+check sibling preservation, root overrides and lifecycle selection.
+
+[Windows at d6e7c2e2](https://github.com/mkusaka/modpkg/actions/runs/52276077026/job/161664577980)
+passed all 4,448 Nextest cases, both mapped compile-fail doctests and 20
+stale-lease takeover repetitions. The macOS job at this revision was
+cancelled before starting. The aggregate mapping check did not run.
+
 [Linux at d6e7c2e2](https://github.com/mkusaka/modpkg/actions/runs/52276077026/job/161664577897)
 passed 4,668 Nextest cases, including the dry-run identity exchange and
 the extracted-cache limit, as well as both mapped compile-fail doctests.
@@ -102,7 +112,8 @@ an edited tree. These totals count allocation requests, not peak RSS.
 [macOS at 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133484/job/161644782184)
 passed 4,549 of 4,550 tests and both mapped compile-fail doctests.
 The remaining failure matches Windows. The staged source metadata change
-in e619a26e still needs verification on both systems.
+passed on Windows at d6e7c2e2. The macOS run at d92f2592 passed that
+case but still failed two disabled-workspace prune cases.
 
 [The command comparison](https://github.com/mkusaka/modpkg/actions/runs/52268717868/job/161640061316)
 exposed a source-dependent type difference. npm decodes true, false and
@@ -888,8 +899,10 @@ later retained all 48 files, with zero replacements on both filesystems.
 [The multi-package comparison](https://github.com/mkusaka/modpkg/actions/runs/52263582837/job/161623136239)
 also covered two dev changes, a retained scoped package, nested assets and
 repair after cache corruption. This Linux path supports up to 16 unscoped
-edits during an offline install with scripts disabled. Mixed additions and
-retirements are under differential verification.
+edits during an offline install with scripts disabled. [Mixed edits at af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535232/job/161669391196)
+matched npm on both ext4 and XFS, including the hidden lock. Each variant
+preserved eight files, recovered from a corrupt cached addition and made
+no network requests during offline edits.
 It requires a flat SHA-512 verified registry graph without bins, hooks or
 workspace links. Other edits still need ordinary staging.
 [Release rollback checks](https://github.com/mkusaka/modpkg/actions/runs/52264137920/job/161624950176)

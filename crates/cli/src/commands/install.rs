@@ -487,7 +487,10 @@ pub(super) fn install_with_config(
         Default::default()
     };
     if let Some(configured) = selection.configured_targets(args, &cfg)? {
-        let owner = configured.workspace_prefix.as_deref().ok_or("No workspaces found!")?;
+        let owner = configured
+            .workspace_prefix
+            .as_deref()
+            .ok_or("No workspaces found!")?;
         if owner.canonicalize().map_err(|e| e.to_string())? != project {
             return Err("EWORKSPACES: run from the project root".into());
         }

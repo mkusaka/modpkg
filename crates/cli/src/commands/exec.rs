@@ -174,7 +174,10 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         notice(notice_script(script));
     };
     let mut fetched = None;
-    for (workspace, path) in selection.targets {
+    let targets = selection
+        .configured_targets(&cli_args, &cfg)?
+        .map_or(selection.targets, |configured| configured.targets);
+    for (workspace, path) in targets {
         let location = if workspace.is_some() { &path } else { &cwd };
         let mut opts = modpkg_run_script::RunOptions::new(location, "npx");
         opts.env = env.clone();

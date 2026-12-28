@@ -5,10 +5,17 @@ use modpkg_package_json::PackageJson;
 use serde_json::json;
 
 pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+    let selection = super::workspaces::select_implicit(args)?;
+    let prefix = selection
+        .workspace_prefix
+        .as_deref()
+        .unwrap_or(&selection.targets[0].1);
+    let cfg = modpkg_config::Config::load(prefix).map_err(|e| e.to_string())?;
+    let selection = selection
+        .configured_targets(args, &cfg)?
+        .unwrap_or(selection);
     let workspace = selection.workspace_prefix.as_deref();
     let root = workspace.unwrap_or(&selection.targets[0].1);
-    let cfg = modpkg_config::Config::load(root).map_err(|e| e.to_string())?;
     let mut options = Options {
         allow_same_version: cfg.get("allow-same-version") == Some("true"),
         sign_git_tag: cfg.get("sign-git-tag") == Some("true"),

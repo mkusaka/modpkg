@@ -921,7 +921,10 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             return Ok(());
         }
         if json {
-            println!("{}", serde_json::to_string_pretty(&details.report(0)).unwrap());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&details.report(0)).unwrap()
+            );
         } else {
             for line in details.lines() {
                 println!("{line}");

@@ -590,7 +590,13 @@ fn display_layers(cfg: &Config, order: &[String]) -> BTreeMap<Source, BTreeMap<S
     for (&source, layer) in &mut layers {
         let mut update_lists = false;
         for key in [
-            "also", "dev", "include", "omit", "only", "optional", "production",
+            "also",
+            "dev",
+            "include",
+            "omit",
+            "only",
+            "optional",
+            "production",
         ] {
             if let Some(value) = layer.get(key) {
                 inputs.insert(key.to_owned(), value.clone());
@@ -915,7 +921,10 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
 pub fn config(args: &[String]) -> Result<(), String> {
     // nopt leaves everything after -- in argv.remain. Workspace checks and
     // short option expansion must not reinterpret a requested config key.
-    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    let end = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
     if args[..end].iter().any(|arg| {
         matches!(
             arg.as_str(),

@@ -39,8 +39,8 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     Arborist::load_from_shrinkwrap(lock, manifest).map_err(|e| e.to_string())
 }
 
-pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
-    let selection = super::workspaces::select_implicit(args)?;
+pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
+    let selection = super::workspaces::select_implicit(input)?;
     let mut frozen = false;
     let mut strategy = None;
     let mut global = false;
@@ -115,6 +115,8 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     } else {
         super::ci::config_at(&registry_flags, &cwd)?
     };
+    let configured = selection.configured_targets(input, &config)?;
+    let selection = configured.as_ref().unwrap_or(&selection);
     let mut releases = outdated::Releases::default();
     global |= config.get("global") == Some("true") || config.get("location") == Some("global");
     let root = if global {

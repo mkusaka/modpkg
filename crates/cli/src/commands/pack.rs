@@ -18,7 +18,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         ignore_scripts: false,
         foreground: true,
     };
-    let selection = super::workspaces::select(args)?;
+    let mut selection = super::workspaces::select(args)?;
     let mut iter = selection.args.iter().peekable();
     let mut roots = Vec::new();
     while let Some(arg) = iter.next() {
@@ -92,6 +92,10 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let (config, _) = super::config::parse_options(&registry_args)?;
+    if let Some(configured) = selection.configured_targets(args, &config)? {
+        selection.targets = configured.targets;
+        selection.workspace_prefix = configured.workspace_prefix;
+    }
     options.foreground = foreground.unwrap_or(config.get("foreground-scripts") != Some("false"));
     silent |= matches!(config.get("loglevel"), Some("silent" | "error" | "warn"));
     let unicode = config.get("unicode").map_or_else(

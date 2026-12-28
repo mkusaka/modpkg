@@ -63,6 +63,9 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
     if unknown_option || location {
         return Err(super::help::usage_error("pkg", "Unsupported pkg option"));
     }
+    let selection = selection
+        .configured_targets(args, &config)?
+        .unwrap_or(selection);
     Ok(Options {
         selection,
         json,

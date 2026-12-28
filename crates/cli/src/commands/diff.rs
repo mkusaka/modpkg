@@ -94,6 +94,9 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         return Err("EUSAGE: Can't use more than two --diff arguments.".into());
     }
     let (config, _) = super::config::parse_options(&registry_args)?;
+    let selection = selection
+        .configured_targets(args, &config)?
+        .unwrap_or(selection);
     for (workspace, mut root) in selection.targets {
         if config.get("global") == Some("true") {
             if workspace.is_some() {

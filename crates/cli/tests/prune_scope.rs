@@ -262,7 +262,11 @@ fn configured_member_prune_preserves_siblings_and_respects_root_overrides() {
     assert_eq!(plan(root, &["--no-include-workspace-root"], true), selected);
     plan(root, &[], false);
     assert!(!root.join("packages/a/node_modules/once").exists());
-    assert!(!root.join("node_modules/rootdep/node_modules/other").exists());
+    assert!(
+        !root
+            .join("node_modules/rootdep/node_modules/other")
+            .exists()
+    );
     assert!(root.join("packages/b/node_modules/abbrev").is_dir());
     assert!(root.join("node_modules/loose").is_dir());
 }
