@@ -6,6 +6,7 @@ on:
       - '.github/workflows/projects.yml'
       - 'tools/projects.txt'
       - 'tools/project-parity.py'
+      - 'tools/test-project-parity.py'
       - 'tools/tree-parity.py'
       - 'crates/cli/src/commands/ci.rs'
       - 'crates/cli/src/commands/run_script*'
@@ -34,6 +35,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
+      - run: python3 tools/test-project-parity.py
       - run: cargo build --locked --bin mod
       - name: Build and test the pinned project in a disposable checkout
         env:
@@ -53,19 +55,9 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$revision"
           git clone --quiet --no-hardlinks . "$RUNNER_TEMP/reference"
-          options=()
+          options=(--test-project "$PROJECT")
           if [[ "$PROJECT" == homebridge/homebridge-plugin-template ]]; then
-            options+=(--homebridge)
+            options=(--homebridge)
           fi
           python3 "$comparator" "${options[@]}" "$mod" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             "$RUNNER_TEMP/reference" "$PWD"
-          case "$PROJECT" in
-            actions/checkout)
-              "$mod" run build
-              test -s dist/index.js
-              "$mod" test -- --runInBand
-              ;;
-            typicode/lowdb)
-              "$mod" test
-              ;;
-          esac

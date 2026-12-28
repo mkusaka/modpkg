@@ -431,8 +431,10 @@ mod ci --ignore-scripts and ran tests through mod test.
 
 The projects workflow now installs the same Git revision in separate
 checkouts using npm and mod with lifecycle scripts enabled and HUSKY=0.
-It compares the complete module trees and checks for tracked manifest or
-lock changes before building and testing the native installation. These
+It compares the complete module trees, checks for tracked manifest and
+lock changes, and compares project files outside node_modules and .git.
+Both installations run the pinned project tests. For checkout, both run
+the build and compare generated files before running tests. These
 checks are separate from the 87-repository corpus.
 
 [Run 52104680613](https://github.com/mkusaka/modpkg/actions/runs/52104680613)
@@ -1195,3 +1197,17 @@ uses temporary config, then rechecks the bound target before running hooks.
 The Linux fixtures cover sequential PUTs, missing authorization and staged
 POSTs with a loopback CA and synthetic identity responses. The CLI does
 not yet supply a live provider. Automatic signing remains unavailable.
+
+### Linux verification at e404659
+
+[Nextest and CLI comparisons](https://github.com/mkusaka/modpkg/actions/runs/52241977575/job/161553310653)
+passed all 4,310 tests and the separate 63-case oracle suite. The earlier
+search and mixed boolean regressions passed. A subsequent differential
+check found an extra INVALID field in global why output for a linked
+directory. This run is not a green CLI gate.
+
+[Linux BOLT experiment](https://github.com/mkusaka/modpkg/actions/runs/52242432138/job/161554762793)
+on 4df337d compared the 23,933,296-byte ordinary release executable with
+a 31,238,896-byte optimized binary. Across five scoped 48-name runs,
+cold / warm medians changed from 34.638 / 17.717 ms to 34.832 / 17.122 ms.
+The size increase and mixed timings do not justify a default change.

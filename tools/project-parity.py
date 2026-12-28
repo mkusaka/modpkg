@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
 import subprocess
 import tempfile
 
@@ -23,6 +24,62 @@ def install(project, command, *, homebridge=False):
     subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", "package.json", "package-lock.json"],
                    cwd=project, check=True)
     return tree["snapshot"](project)
+
+
+def project_files(project):
+    """Capture lifecycle outputs outside the installation, including ignored files."""
+    files = {}
+
+    def fail(error):
+        raise error
+
+    for parent, dirs, names in os.walk(project, onerror=fail):
+        dirs[:] = [name for name in dirs if name not in {".git", "node_modules"}]
+        for name in dirs + names:
+            path = Path(parent, name)
+            key = path.relative_to(project).as_posix()
+            if key == ".git":
+                continue
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode):
+                with path.open("rb") as source:
+                    value = hashlib.file_digest(source, "sha256").hexdigest()
+            elif stat.S_ISLNK(mode):
+                value = os.readlink(path)
+            elif stat.S_ISDIR(mode):
+                value = None
+            else:
+                raise ValueError(f"Unexpected project file type: {key}")
+            files[key] = (oct(mode), value)
+    return files
+
+
+def compare_projects(reference, native, stage, before=None):
+    expected, actual = project_files(reference), project_files(native)
+    if expected != actual:
+        diff = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+        raise SystemExit(f"{stage}: {len(diff)} different project entries, first 20: {diff[:20]}")
+    changed = [] if before is None else sorted(
+        k for k in before.keys() | actual.keys() if before.get(k) != actual.get(k))
+    print(json.dumps({"stage": stage, "project_entries": len(actual),
+                      "project_sha256": tree["tree_digest"](actual),
+                      "changed": len(changed), "first_changes": changed[:20]}))
+    return actual
+
+
+def exercise_project(project, pairs, installed):
+    """Run the pinned build and test commands on both installations."""
+    if project == "actions/checkout":
+        for root, command in pairs:
+            subprocess.run([*command, "run", "build"], cwd=root, check=True, timeout=240)
+            for name in ("dist/index.js", "lib/main.js"):
+                output = root / name
+                if output.is_symlink() or not output.is_file() or not output.stat().st_size:
+                    raise ValueError(f"Missing compiler output: {name}")
+        compare_projects(pairs[0][0], pairs[1][0], "build", installed)
+    flags = ["--", "--runInBand"] if project == "actions/checkout" else []
+    for root, command in pairs:
+        subprocess.run([*command, "test", *flags], cwd=root, check=True, timeout=240)
 
 
 def check_template(project):
@@ -87,8 +144,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "oracle", "reference", "native"):
         parser.add_argument(name, type=Path)
-    parser.add_argument("--homebridge", action="store_true",
-                        help="Use the pinned template with install scripts disabled and compare builds")
+    exercise = parser.add_mutually_exclusive_group()
+    exercise.add_argument("--homebridge", action="store_true",
+                          help="Use the pinned template with install scripts disabled and compare builds")
+    exercise.add_argument("--test-project", choices=["actions/checkout", "typicode/lowdb"])
     args = parser.parse_args()
     if args.reference.samefile(args.native):
         parser.error("Use distinct checkouts")
@@ -96,6 +155,11 @@ def main():
              for p in (args.reference, args.native)]
     if heads[0] != heads[1]:
         parser.error("Checkouts have different revisions")
+    if args.test_project:
+        pins = Path(__file__).with_name("projects.txt").read_text().splitlines()
+        if not any(line.split()[:2] == [args.test_project, heads[0].decode()] for line in pins):
+            parser.error("Unexpected revision for project tests")
+    before = compare_projects(args.reference, args.native, "clean")
     if args.homebridge:
         check_template(args.reference)
         check_template(args.native)
@@ -109,6 +173,9 @@ def main():
         differences = sorted(k for k in expected.keys() | actual.keys()
                              if expected.get(k) != actual.get(k))
         raise SystemExit(f"{len(differences)} different entries, first 20: {differences[:20]}")
+    installed = compare_projects(args.reference, args.native, "ci", before)
+    if args.test_project:
+        exercise_project(args.test_project, [(args.reference, npm), (args.native, mod)], installed)
     if args.homebridge:
         reference = build_template(args.reference, npm, "npm")
         candidate = build_template(args.native, mod, "mod")

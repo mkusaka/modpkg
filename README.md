@@ -153,9 +153,21 @@ node tools/interop.cjs target/debug/mod "$oracle"
 
 The [project workflow](.github/workflows/projects.yml) installs pinned
 checkouts on ephemeral Linux runners and compares npm and mod installation
-trees, including both lockfiles. For actions/checkout and lowdb, install
-scripts are enabled with Husky disabled. The workflow runs the checkout
-build and both projects' test suites with mod.
+trees, including both lockfiles. It also compares project files before and
+after `ci`, including ignored outputs outside `.git` and `node_modules`.
+Regular files must match by SHA-256 and mode. Symlinks must have the same
+literal target.
+
+For actions/checkout and typicode/lowdb, install scripts are enabled with
+`HUSKY=0`. Both package managers run the checkout build and each project's
+test suite. The build comparison includes emitted JavaScript and generated
+documentation. Each test command must pass. The workflow does not compare
+test runner logs or verify Git hook installation.
+
+[Run 52104680613](https://github.com/mkusaka/modpkg/actions/runs/52104680613)
+matched 16,734 installation entries for checkout and 819 for lowdb. The mod
+runs passed 128 checkout tests and 27 lowdb tests. That run predates the
+project file comparison and the second test run with npm.
 
 For homebridge/homebridge-plugin-template, install scripts are disabled.
 Both npm and mod run the project's lint and TypeScript build commands
