@@ -252,37 +252,42 @@ impl Tree {
                 edge.to = None;
             }
         }
-        let requests: Vec<_> = self
-            .inventory
-            .iter()
-            .flat_map(|(location, node)| {
-                node.edges_out
-                    .keys()
-                    .map(move |name| (location.to_owned(), name.clone()))
-            })
-            .collect();
-        for (from, name) in requests {
-            if let Some(to) = self.resolve(&from, &name) {
-                self.inventory.nodes[&from]
-                    .edges_out
-                    .get_mut(&name)
-                    .unwrap()
-                    .to = Some(to.clone());
-                self.inventory.nodes[&to].edges_in.push((from, name));
+        // Only values change during resolution. Both IndexMaps keep their
+        // insertion order, including when an edge points back to its source.
+        let mut candidate = String::new();
+        for source in 0..self.inventory.nodes.len() {
+            for slot in 0..self.inventory.nodes[source].edges_out.len() {
+                let (from, node) = self.inventory.nodes.get_index(source).unwrap();
+                let (name, _) = node.edges_out.get_index(slot).unwrap();
+                let Some(target) = self.resolve_index(from, name, &mut candidate) else {
+                    continue;
+                };
+                let incoming = (from.clone(), name.clone());
+                self.inventory.nodes[source].edges_out[slot].to = Some(candidate.clone());
+                self.inventory.nodes[target].edges_in.push(incoming);
             }
         }
     }
 
     pub(crate) fn resolve(&self, from: &str, name: &str) -> Option<String> {
+        let mut candidate = String::new();
+        self.resolve_index(from, name, &mut candidate)?;
+        Some(candidate)
+    }
+
+    fn resolve_index(&self, from: &str, name: &str, candidate: &mut String) -> Option<usize> {
         let mut parent = from;
         loop {
-            let candidate = if parent.is_empty() {
-                format!("node_modules/{name}")
-            } else {
-                format!("{parent}/node_modules/{name}")
-            };
-            if self.inventory.get(&candidate).is_some() {
-                return Some(candidate);
+            candidate.clear();
+            candidate.reserve(parent.len() + "/node_modules/".len() + name.len());
+            if !parent.is_empty() {
+                candidate.push_str(parent);
+                candidate.push('/');
+            }
+            candidate.push_str("node_modules/");
+            candidate.push_str(name);
+            if let Some(index) = self.inventory.nodes.get_index_of(candidate.as_str()) {
+                return Some(index);
             }
             if parent.is_empty() {
                 return None;

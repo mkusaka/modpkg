@@ -197,12 +197,13 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     } else {
         super::prefix::local_prefix()?
     };
-    let mut tree = Arborist::new(&cwd)
-        .load_actual()
-        .map_err(|e| e.to_string())?;
-    if global {
-        super::query::global_edges(&mut tree)?;
+    let arborist = Arborist::new(&cwd);
+    let tree = if global {
+        arborist.load_global_actual(|_| true)
+    } else {
+        arborist.load_actual()
     }
+    .map_err(|e| e.to_string())?;
     let selected = scope.dependencies(&tree);
     let flags = tree.calc_dep_flags(Default::default());
     let root_name = cwd

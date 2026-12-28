@@ -606,6 +606,17 @@ def query_scope(root, command):
                              cwd=root.parent, env=env, timeout=30, capture_output=True, check=True)
         results[args] = json.loads(out.stdout)
         assert len(results[args]) == 1, out
+    target = root / "vendor/linked"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "package.json").write_text('{"name":"linked","version":"1.0.0"}')
+    link = root / "node_modules/linked"
+    link.symlink_to("../vendor/linked", target_is_directory=True)
+    args = ("why", "-g", "node_modules/linked", "--json")
+    out = subprocess.run([*command, "--prefix", str(root), *args],
+                         cwd=root.parent, env=env, timeout=30, capture_output=True, check=True)
+    results[args] = json.loads(out.stdout)
+    assert results[args][0]["dependents"][0]["spec"] == f"file:{target.resolve()}", out
+    link.unlink()
     return results
 
 

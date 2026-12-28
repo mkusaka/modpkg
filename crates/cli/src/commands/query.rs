@@ -39,21 +39,6 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     Arborist::load_from_shrinkwrap(lock, manifest).map_err(|e| e.to_string())
 }
 
-// Global installations belong to a synthetic root. Populate its direct edges
-// before matching selectors so descendants and incoming links agree.
-pub(super) fn global_edges(tree: &mut Tree) -> Result<(), String> {
-    let mut deps = json!({});
-    for (location, node) in tree.inventory.iter() {
-        if location.strip_prefix("node_modules/") == Some(&node.name) {
-            deps[&node.name] = json!("*");
-        }
-    }
-    let pkg = json!({"dependencies":deps});
-    tree.inventory
-        .add(modpkg_arborist::Node::new("", pkg).map_err(|e| e.to_string())?);
-    tree.reload_edges().map_err(|e| e.to_string())
-}
-
 pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     let selection = super::workspaces::select_implicit(args)?;
     let mut frozen = false;
@@ -151,14 +136,17 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     };
     let mut tree = if frozen {
         virtual_tree(&root)?
+    } else if global {
+        Arborist::new(&root)
+            .load_global_actual(|_| true)
+            .map_err(|e| e.to_string())?
     } else {
         Arborist::new(&root)
             .load_actual_force()
             .map_err(|e| e.to_string())?
     };
-    if global {
-        global_edges(&mut tree)?;
-    } else if !frozen && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+    let strategy = strategy.or_else(|| config.get("install-strategy"));
+    if !global && !frozen && strategy == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }

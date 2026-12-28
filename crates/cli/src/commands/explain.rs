@@ -96,15 +96,13 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
     };
     let arborist = Arborist::new(&root);
     let mut tree = if global {
-        arborist.load_actual_force()
+        arborist.load_global_actual(|_| true)
     } else {
         arborist.load_actual()
     }
     .map_err(|e| e.to_string())?;
     let config = modpkg_config::Config::load_with_cli(&root, &cli).map_err(|e| e.to_string())?;
-    if global {
-        super::query::global_edges(&mut tree)?;
-    } else if strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+    if !global && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }
