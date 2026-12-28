@@ -392,7 +392,7 @@ pub fn post(
     } else {
         Submission::Post(&bytes, "application/json")
     };
-    let mut body = super::submit_body(raw, c, method)?;
+    let mut body = super::submit_body(raw, c, method, None)?;
     let reader = body.with_config().limit(64 * 1024 * 1024).reader();
     select_reader(reader, path, emit)
 }

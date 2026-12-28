@@ -104,3 +104,28 @@ fn worker_limits_preserve_archive_contents_and_hidden_lock() {
         }
     }
 }
+
+#[test]
+fn empty_incremental_tree_reuses_modules_with_and_without_a_hidden_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"root","version":"1.0.0"});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let lock = json!({"lockfileVersion":3,"packages":{"":pkg}});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    let marker = modules.join(".keep");
+    fs::write(&marker, "unrelated").unwrap();
+    let hidden = modules.join(".package-lock.json");
+    let arb = Arborist::new(root);
+    for limit in [1, 4] {
+        let tree = arb.load_virtual().unwrap();
+        let (_, unchanged) = arb
+            .reify_parallel(Some(tree), options(), limit, |_, _| panic!("empty tree"))
+            .unwrap();
+        assert!(unchanged);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "unrelated");
+        assert!(hidden.is_file());
+    }
+}

@@ -1,5 +1,5 @@
 //! npm/cli publish.js:449 and stage/index.js:313, using a loopback-only
-//! registry with an ephemeral CA and a required client certificate.
+//! registry with an ephemeral CA and isolated authentication fixtures.
 #![cfg(target_os = "linux")]
 
 use serde_json::{Value, json};
@@ -20,24 +20,58 @@ fn run(command: &str) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
-#[test]
-fn publish_with_registry_client_certificate() {
+fn check_publish(method: &str) {
     assert_eq!(
-        run("publish"),
-        json!(["+ @npm/test-package@1.0.0\n", [
-            ["/team/@npm%2ftest-package", true],
-            ["PUT", "/team/@npm%2ftest-package", true]
-        ]])
+        run(method),
+        json!([
+            "+ @npm/test-package@1.0.0\n",
+            [
+                ["/team/@npm%2ftest-package", true],
+                ["PUT", "/team/@npm%2ftest-package", true]
+            ]
+        ])
+    );
+}
+
+fn check_stage(method: &str) {
+    assert_eq!(
+        run(method),
+        json!([
+            "+ @npmcli/test-package@1.0.0 (staged)\n",
+            [
+                ["/team/@npmcli%2ftest-package", true],
+                ["POST", "/team/-/stage/package/@npmcli%2ftest-package", true]
+            ]
+        ])
     );
 }
 
 #[test]
+fn publish_with_registry_client_certificate() {
+    check_publish("publish");
+}
+
+#[test]
 fn stage_with_registry_client_certificate() {
-    assert_eq!(
-        run("stage"),
-        json!(["+ @npmcli/test-package@1.0.0 (staged)\n", [
-            ["/team/@npmcli%2ftest-package", true],
-            ["POST", "/team/-/stage/package/@npmcli%2ftest-package", true]
-        ]])
-    );
+    check_stage("stage");
+}
+
+#[test]
+fn publish_with_scope_token() {
+    check_publish("token");
+}
+
+#[test]
+fn publish_with_registry_basic() {
+    check_publish("basic");
+}
+
+#[test]
+fn publish_with_scope_basic() {
+    check_publish("basic-scoped");
+}
+
+#[test]
+fn stage_with_username_and_password() {
+    check_stage("stage-basic");
 }

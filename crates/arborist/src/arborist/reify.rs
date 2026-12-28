@@ -1226,7 +1226,10 @@ impl Arborist {
             }
             #[cfg(not(windows))]
             fs::remove_file(&modules).map_err(io_error)?;
-            eprintln!("mod warn reify Removing non-directory {}", modules.display());
+            eprintln!(
+                "mod warn reify Removing non-directory {}",
+                modules.display()
+            );
         }
         // The root preinstall hook must see a clean tree. When there is
         // no such hook, keep the old installation until integrity checks

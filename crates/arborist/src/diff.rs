@@ -120,11 +120,12 @@ impl Arborist {
             return None;
         }
         let hidden = modules.join(".package-lock.json");
+        let metadata = hidden.symlink_metadata();
         // An existing empty tree may lack a hidden lock. Preserve unrelated files
         // only when the actual inventory is also empty and no bin links remain.
         if ideal.inventory.iter().len() == 1
-            && hidden
-                .symlink_metadata()
+            && metadata
+                .as_ref()
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
             return Some(
@@ -135,7 +136,7 @@ impl Arborist {
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
             );
         }
-        let metadata = hidden.symlink_metadata().ok()?;
+        let metadata = metadata.ok()?;
         if !metadata.is_file() {
             return None;
         }

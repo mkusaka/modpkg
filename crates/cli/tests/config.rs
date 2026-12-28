@@ -394,3 +394,21 @@ fn logging_shorthands_are_options_on_either_side_of_get() {
         }
     }
 }
+
+#[test]
+fn global_and_project_switches_bind_before_the_action() {
+    let dir = tempfile::tempdir().unwrap();
+    for (flag, value, key, expected) in [
+        ("--global", "false", "global", "false"),
+        ("--no-global", "false", "global", "true"),
+        ("--local", "true", "global", "false"),
+        ("--local", "false", "global", "true"),
+        ("--long", "false", "long", "false"),
+        ("--no-fund", "false", "fund", "true"),
+        ("--offline", "true", "offline", "true"),
+    ] {
+        for args in [[flag, value, "get", key], ["get", key, flag, value]] {
+            assert_eq!(ok(dir.path(), &args), format!("{expected}\n"), "{args:?}");
+        }
+    }
+}

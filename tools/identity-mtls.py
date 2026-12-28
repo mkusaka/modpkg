@@ -1,5 +1,6 @@
 """Test registry identity with ephemeral, verified, loopback-only mutual TLS."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import base64
 import json
 import os
 from pathlib import Path
@@ -39,10 +40,15 @@ class Identity(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def do_PUT(self):
+    def authorized(self):
         peer = self.connection.getpeercert(binary_form=True)
+        if self.server.expected is None:
+            return peer == self.server.client and "Authorization" not in self.headers
+        return not peer and self.headers.get_all("Authorization") == [self.server.expected]
+
+    def do_PUT(self):
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        valid = (peer == self.server.client and "Authorization" not in self.headers
+        valid = (self.authorized()
                  and payload["name"] == self.server.package
                  and payload["versions"]["1.0.0"]["name"] == self.server.package
                  and len(payload["_attachments"]) == 1)
@@ -55,8 +61,7 @@ class Identity(BaseHTTPRequestHandler):
     do_POST = do_PUT
 
     def do_GET(self):
-        peer = self.connection.getpeercert(binary_form=True)
-        valid = peer == self.server.client and "Authorization" not in self.headers
+        valid = self.authorized()
         self.server.events.append((self.path, valid))
         if valid and self.path.lower() == self.server.lookup:
             self.send_response(200)
@@ -98,7 +103,22 @@ def compare(root, server, binary):
         return proc
 
     if len(sys.argv) > 2:
-        stage = sys.argv[2] == "stage"
+        case = sys.argv[2]
+        stage = case in ("stage", "stage-basic")
+        basic = base64.b64encode(b"test-user:test-password").decode()
+        if case in ("basic", "basic-scoped", "token", "stage-basic"):
+            if case == "token":
+                settings = f"{scope}:_authToken=fixture-token\n"
+                server.expected = "Bearer fixture-token"
+            else:
+                settings = f"{scope}:_auth={basic}\n"
+                server.expected = f"Basic {basic}"
+                if stage:
+                    password = base64.b64encode(b"test-password").decode()
+                    settings = f"{scope}:username=test-user\n{scope}:_password={password}\n"
+            if case in ("token", "basic-scoped"):
+                settings += "scope=@npm\n"
+            user.write_text(common + trust + settings)
         server.package = "@npmcli/test-package" if stage else "@npm/test-package"
         server.lookup = "/team/" + server.package.replace("/", "%2f")
         manifest = {"name": server.package, "version": "1.0.0"}
@@ -130,6 +150,9 @@ def compare(root, server, binary):
 with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Identity) as server:
     root = Path(directory)
     context = credentials(root)
+    server.expected = None
+    if sys.argv[2:] and sys.argv[2] in ("basic", "basic-scoped", "token", "stage-basic"):
+        context.verify_mode = ssl.CERT_OPTIONAL
     server.client = ssl.PEM_cert_to_DER_cert((root / "client.pem").read_text())
     server.lookup = None
     server.events = []

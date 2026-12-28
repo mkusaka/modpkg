@@ -690,6 +690,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let path_command = matches!(family, Some("root" | "prefix"));
     if let Some(index) = leading_path
         && !path_command
+        && !matches!(family, Some("config" | "get"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -742,7 +743,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = selectors_only && inspect;
     let help = long_only && family == Some("help");
-    let config = json_only && matches!(family, Some("config" | "get" | "set"));
+    let config = matches!(family, Some("config" | "get")) || (json_only && family == Some("set"));
     if !usage
         && !help
         && !config
