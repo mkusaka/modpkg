@@ -14,7 +14,11 @@ const C: &str = "node_modules/c";
 // edge.js:231-268
 #[test]
 fn accept_range_and_requested_name() {
-    for (accept, alternate) in [(None, None), (Some("2.x"), Some("2.x")), (Some(""), Some("*"))] {
+    for (accept, alternate) in [
+        (None, None),
+        (Some("2.x"), Some("2.x")),
+        (Some(""), Some("*")),
+    ] {
         let mut a = json!({"version":"1.2.3","dependencies":{"b":"1.x","c":"1.x"}});
         if let Some(spec) = accept {
             a["acceptDependencies"] = json!({"c":spec});
@@ -71,7 +75,10 @@ fn effective_override_and_original_request() {
         let edge = &tree.inventory.get(A).unwrap().edges_out["c"];
         assert_eq!(edge.spec, spec);
         assert_eq!(edge.raw_spec, raw);
-        assert_eq!(tree.satisfied_by(edge, tree.inventory.get(C).unwrap()), matches);
+        assert_eq!(
+            tree.satisfied_by(edge, tree.inventory.get(C).unwrap()),
+            matches
+        );
         let why = edge.explain(Some(json!("a explanation")), false, tree.edge_error(edge));
         assert_eq!(why["spec"], spec);
         if raw == spec {
@@ -150,12 +157,19 @@ fn bundled_dependency_explanation() {
     let edge = &parent.edges_out["bundle-child"];
     let child = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
     assert!(tree.satisfied_by(edge, child));
-    assert_eq!(parent.package["bundleDependencies"], json!(["bundle-child"]));
+    assert_eq!(
+        parent.package["bundleDependencies"],
+        json!(["bundle-child"])
+    );
     assert_eq!(edge.name, "bundle-child");
     let bundled = parent.bundles(&edge.name);
     assert!(bundled);
     assert_eq!(
-        edge.explain(Some(json!("bundleParent explanation")), bundled, tree.edge_error(edge)),
+        edge.explain(
+            Some(json!("bundleParent explanation")),
+            bundled,
+            tree.edge_error(edge)
+        ),
         json!({"type":"prod","name":"bundle-child","spec":"1.2.3","bundled":true,
             "from":"bundleParent explanation"})
     );

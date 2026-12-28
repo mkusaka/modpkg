@@ -39,6 +39,7 @@ fn promote_unchanged_parents_and_collect_leaf_actions() {
     let paths = |ids: &[usize]| ids.iter().map(|&i| nodes[i].location).collect::<Vec<_>>();
     let root = &nodes[0];
     assert_eq!(root.parent, None);
+    assert_eq!(root.action, None);
     assert_eq!(
         paths(&root.children),
         [

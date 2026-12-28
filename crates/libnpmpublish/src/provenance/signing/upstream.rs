@@ -1,7 +1,7 @@
 //! npm/cli workspaces/libnpmpublish/test/publish.js:414,1019.
 //! The signing service fixture lives only in this test module. Documents
 //! assembled here stay in memory and never enter the registry transport.
-use super::{Build, Engine, STANDARD, Value, statement};
+use super::super::{Build, Engine, STANDARD, Value, statement};
 use crate::{Options, metadata_document, provenance::attach, read_tarball};
 use serde_json::json;
 use std::path::Path;
@@ -29,6 +29,7 @@ fn fixture(build: Build, env: &[(&str, &str)], provider: &str) -> Value {
             .find_map(|(name, value)| (*name == key).then(|| (*value).to_owned()))
     })
     .unwrap();
+    #[cfg(feature = "sigstore-tuf")]
     let _: sigstore_sign::types::Statement = serde_json::from_slice(&payload).unwrap();
     let bundle = json!({
         "mediaType":MEDIA,

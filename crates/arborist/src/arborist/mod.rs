@@ -100,7 +100,7 @@ pub struct Arborist {
 
 impl Default for Arborist {
     fn default() -> Self {
-        Self::new(".")
+        Self::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
     }
 }
 

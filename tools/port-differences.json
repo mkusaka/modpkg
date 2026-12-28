@@ -139,18 +139,6 @@
     "difference": "The pinned test sends an authorization header over HTTP. Rust only permits registry credentials over HTTPS."
   },
   {
-    "crate": "npm-registry-fetch",
-    "file": "test/auth.js",
-    "line": 577,
-    "name": "registry host matches, path does not, send auth",
-    "revision": "5a6de21182ce45b6add3c02ae1a3c4903ca87c7c",
-    "kind": "test",
-    "rust": [
-      "src/options.rs::same_host_does_not_expand_registry_path"
-    ],
-    "difference": "The pinned test reuses credentials elsewhere on the same host. Rust confines registry credentials to their configured path and preserves the separate cross-origin diagnostic."
-  },
-  {
     "crate": "cli",
     "file": "test/lib/commands/token.js",
     "line": 56,
@@ -158,7 +146,8 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
-      "tests/registry_accounts.rs::token_list_redacted_and_paginated"
+      "tests/registry_accounts.rs::token_list_redacted_and_paginated",
+      "src/commands/token/list.rs::list"
     ],
     "difference": "The active token listing masks key material, token values and private ranges."
   },
@@ -170,7 +159,8 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
-      "tests/registry_accounts.rs::token_list_redacted_and_paginated"
+      "tests/registry_accounts.rs::token_list_redacted_and_paginated",
+      "src/commands/token/list.rs::list_json"
     ],
     "difference": "The structured listing masks active keys, token values and private ranges."
   },
@@ -182,7 +172,8 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
-      "tests/registry_accounts.rs::token_list_redacted_and_paginated"
+      "tests/registry_accounts.rs::token_list_redacted_and_paginated",
+      "src/commands/token/list.rs::list_parseable"
     ],
     "difference": "The column order matches npm but active keys, token values and private ranges remain masked."
   },

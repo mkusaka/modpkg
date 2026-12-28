@@ -12,6 +12,21 @@ pub enum SaveType {
 }
 use SaveType::*;
 
+impl std::str::FromStr for SaveType {
+    type Err = crate::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "dev" => Ok(Dev),
+            "optional" => Ok(Optional),
+            "prod" => Ok(Prod),
+            "peerOptional" => Ok(PeerOptional),
+            "peer" => Ok(Peer),
+            _ => Err(crate::Error::new("EUSAGE", format!("Invalid saveType {value}"))),
+        }
+    }
+}
+
 impl SaveType {
     pub fn section(self) -> &'static str {
         match self {

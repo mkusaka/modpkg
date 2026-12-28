@@ -1,0 +1,9 @@
+[
+  [
+    "npm-registry-fetch",
+    "test/auth.js",
+    577,
+    "registry host matches, path does not, send auth",
+    "src/options.rs::scoped_registry_account_is_separate_from_transport_authorization"
+  ]
+]

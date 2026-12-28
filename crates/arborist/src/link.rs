@@ -27,10 +27,13 @@ impl<'a> Link<'a> {
     }
 
     pub fn resolved(&self) -> Option<String> {
-        let base = Path::new(&self.node.location).parent()?;
-        let rel = modpkg_npm_package_arg::relative(base, Path::new(&self.target.location));
-        Some(format!("file:{}", rel.to_string_lossy().replace('\\', "/")))
+        resolved_link(Some(Path::new(&self.node.location)), Path::new(&self.target.location))
     }
+}
+
+fn resolved_link(path: Option<&Path>, target: &Path) -> Option<String> {
+    let rel = modpkg_npm_package_arg::relative(path?.parent()?, target);
+    Some(format!("file:{}", rel.to_string_lossy().replace('\\', "/")))
 }
 
 impl Tree {
@@ -100,6 +103,12 @@ impl PendingLink {
             target: Some(Node::new(realpath, package)?),
             fallback: json!({}),
         })
+    }
+
+    /// Resolve the provisional target relative to its proposed install path.
+    /// A pathless link cannot yet supply a relative file spec.
+    pub fn resolved_at(&self, path: Option<&Path>) -> Option<String> {
+        resolved_link(path, Path::new(&self.realpath))
     }
 
     pub fn realpath(&self) -> &str {

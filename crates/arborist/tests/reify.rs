@@ -1848,7 +1848,11 @@ fn root_metadata_change_refreshes_only_the_hidden_header() {
         ..Default::default()
     };
     p.0.reify_incremental(p.0.load_virtual().unwrap(), opts, |_, dest| {
-        fs::write(dest.join("package.json"), r#"{"name":"a","version":"1.0.0"}"#).unwrap();
+        fs::write(
+            dest.join("package.json"),
+            r#"{"name":"a","version":"1.0.0"}"#,
+        )
+        .unwrap();
         Ok(())
     })
     .unwrap();

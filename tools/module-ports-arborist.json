@@ -1,6 +1,81 @@
 [
   {
     "crate": "arborist",
+    "file": "test/arborist/index.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            12,
+            1,
+            "equal"
+          ],
+          [
+            13,
+            1,
+            "equal"
+          ],
+          [
+            14,
+            1,
+            "match"
+          ],
+          [
+            21,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/module_index.rs::constructor_paths_and_tree_operations"
+        ]
+      },
+      {
+        "calls": [
+          [
+            25,
+            1,
+            "throws"
+          ]
+        ],
+        "rust": [
+          "tests/module_index.rs::reject_unknown_save_type"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/diff.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            194,
+            1,
+            "equal"
+          ],
+          [
+            195,
+            1,
+            "equal"
+          ],
+          [
+            196,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/diff_branches.rs::promote_unchanged_parents_and_collect_leaf_actions"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
     "file": "test/edge.js",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "targets": [
@@ -174,6 +249,153 @@
         ],
         "rust": [
           "tests/edge_module.rs::bundled_dependency_explanation"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/isolated-mode.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            53,
+            7,
+            "ok"
+          ],
+          [
+            72,
+            9,
+            "ok"
+          ],
+          [
+            108,
+            9,
+            "ok"
+          ],
+          [
+            142,
+            11,
+            "notOk"
+          ],
+          [
+            199,
+            9,
+            "ok"
+          ]
+        ],
+        "rust": [
+          "cli:tests/isolated_mode.rs::simple_dependency"
+        ]
+      },
+      {
+        "calls": [
+          [
+            87,
+            9,
+            "ok"
+          ],
+          [
+            206,
+            9,
+            "same"
+          ]
+        ],
+        "rust": [
+          "cli:tests/isolated_mode.rs::circular_dependencies"
+        ]
+      },
+      {
+        "calls": [
+          [
+            158,
+            9,
+            "same"
+          ],
+          [
+            183,
+            7,
+            "ok"
+          ]
+        ],
+        "rust": [
+          "cli:tests/isolated_mode.rs::peer_dependency"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/link.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            50,
+            1,
+            "throws"
+          ],
+          [
+            58,
+            1,
+            "equal"
+          ],
+          [
+            61,
+            1,
+            "equal"
+          ],
+          [
+            63,
+            1,
+            "equal"
+          ]
+        ],
+        "rust": [
+          "tests/module_index.rs::link_requires_realpath_and_resolves_against_current_path"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/node.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            427,
+            1,
+            "throws"
+          ]
+        ],
+        "rust": [
+          "tests/detached_node.rs::name_from_path_or_realpath"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/signals.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "targets": [
+      {
+        "calls": [
+          [
+            6,
+            3,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "src/signal_handling.rs::darwin",
+          "src/signal_handling.rs::linux",
+          "src/signal_handling.rs::win32"
         ]
       }
     ]

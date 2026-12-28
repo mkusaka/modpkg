@@ -6,7 +6,10 @@ mod revs;
 mod which;
 pub use lines_to_revs::{RevDoc, Revs, lines_to_revs, valid_sha};
 pub use retry::{RetryEvent, RetryOptions, RetryPolicy};
-pub use revs::{SpawnOptions, revs, spawn, spawn_configured, spawn_with_options, spawn_with_retry, validate_remote};
+pub use revs::{
+    SpawnOptions, revs, spawn, spawn_configured, spawn_with_options, spawn_with_retry,
+    validate_remote,
+};
 pub use which::{GitBinary, NoGit, which, which_in};
 mod archive;
 pub use archive::checkout as clone;

@@ -954,7 +954,15 @@ checks the complete request header subset and both snapshots with one
 request across anonymous and named fetchers. The JS launcher passes its
 Node version. A standalone binary identifies itself as modpkg.
 
-The reviewed literal count is 4,707 of 4,730, leaving 23 unmapped.
+[Registry account and CLI checks](https://github.com/mkusaka/modpkg/actions/runs/52257318675/job/161602457763)
+match npm's scoped account lookup for same-host tarball URLs and cross-host
+diagnostics. The HTTP transport still restricts actual credential headers to
+the configured HTTPS path. Token row formatters match the synthetic npm
+inputs. CLI listings redact active credentials before formatting.
+[Project checks at fbc23946](https://github.com/mkusaka/modpkg/actions/runs/52256623518)
+passed on actions/checkout, lowdb and the Homebridge template.
+
+The reviewed literal count is 4,708 of 4,730, leaving 22 unmapped.
 304 dynamic sites have 3,253 reviewed cases tracked separately.
 Of 310 dynamic sites, 6 are unreviewed and 0 are partial with 0 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 2 test

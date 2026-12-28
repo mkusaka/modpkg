@@ -81,9 +81,10 @@ jobs:
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test module_index --test diff_branches --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Exercise assertions outside TAP registration blocks
         run: |
+          cargo test --locked -p modpkg-libnpmpublish --lib provenance::signing
           cargo test --locked -p modpkg-git --test index
           cargo test --locked -p modpkg-config --test nerf_dart --test type_defs
           cargo test --locked -p modpkg-package-json --test normalize_data --test changes

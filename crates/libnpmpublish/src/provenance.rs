@@ -1,6 +1,6 @@
 //! Structural validation of explicitly supplied npm provenance bundles.
 //! These checks cannot establish authenticity. Publishing still requires a trusted verifier.
-#[cfg(feature = "sigstore-tuf")]
+#[cfg(any(test, feature = "sigstore-tuf"))]
 mod signing;
 mod statement;
 #[cfg(feature = "sigstore-tuf")]

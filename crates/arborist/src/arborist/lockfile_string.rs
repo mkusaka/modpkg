@@ -5,6 +5,15 @@ use std::{fs, path::Path};
 
 impl Arborist {
     pub fn from_options(path: impl AsRef<Path>, options: &Value) -> Result<Self, Error> {
+        match &options["saveType"] {
+            Value::Null | Value::Bool(false) => {}
+            Value::Number(n) if n.as_f64() == Some(0.0) => {}
+            Value::String(s) if s.is_empty() => {}
+            Value::String(s) => {
+                s.parse::<crate::add_rm_pkg_deps::SaveType>()?;
+            }
+            other => return Err(Error::new("EUSAGE", format!("Invalid saveType {other}"))),
+        }
         let mut arb = if options["global"] == true {
             if options["workspaces"]
                 .as_array()

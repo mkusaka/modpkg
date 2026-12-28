@@ -7,6 +7,7 @@ on:
       - '.github/workflows/materialization.yml'
       - 'tools/bench.py'
       - 'tools/bench-incremental.py'
+      - 'tools/bench-buffering.py'
       - 'tools/bench-startup.py'
       - 'tools/measure-command.py'
       - 'tools/tree-parity.py'
@@ -33,6 +34,16 @@ jobs:
         run: cargo build --release --locked --bin mod
       - name: Measure startup of the release CLI
         run: python3 tools/bench-startup.py target/release/mod
+      - name: Sample concurrent registry snapshots before extraction
+        run: |
+          python3 tools/bench-buffering.py target/release/mod | tee "$RUNNER_TEMP/buffers.jsonl"
+          {
+            echo "### Concurrent archive buffering"
+            echo '~~~json'
+            cat "$RUNNER_TEMP/buffers.jsonl"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
       - name: Count metadata lookups for eight private files copied to eight aliases
