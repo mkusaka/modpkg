@@ -383,13 +383,7 @@ impl Arborist {
                     && (tree.incomplete_bundle(source, true)?
                         || self.linked && tree.implicit_bundle(source)?)
                 {
-                    tree.load_bundle(
-                        &from,
-                        extract,
-                        false,
-                        Some(&mut replacements),
-                        &mut loads,
-                    )?;
+                    tree.load_bundle(&from, extract, false, Some(&mut replacements), &mut loads)?;
                     requests = crate::place_dep::Requests::default();
                     mutated = true;
                 }

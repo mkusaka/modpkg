@@ -288,15 +288,6 @@ fn publish_package(
 /// Mirror package-json's prepare step without mixing files from after postpack
 /// into the registry document. Leave the tarball and upload policy unchanged.
 fn prepare_directory_metadata(archive: &mut Archive) -> Result<(), String> {
-    if !archive.manifest["author"].is_null() || archive.manifest["contributors"].is_array() {
-        let mut pkg = PackageJson::from_content(archive.manifest.clone())?;
-        pkg.normalize_steps(&["normalizeData"], None)?;
-        for key in ["author", "contributors"] {
-            if let Some(value) = pkg.content.get(key) {
-                archive.manifest[key] = value.clone();
-            }
-        }
-    }
     let mut files = archive.contents["files"]
         .as_array()
         .into_iter()
@@ -312,7 +303,7 @@ fn prepare_directory_metadata(archive: &mut Archive) -> Result<(), String> {
             text.lines()
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && !s.starts_with('#'))
-                .map(|name| json!({"name":name}))
+                .map(Value::from)
                 .collect(),
         );
     }
@@ -336,6 +327,33 @@ fn prepare_directory_metadata(archive: &mut Archive) -> Result<(), String> {
     {
         archive.manifest["readme"] = text.into();
         archive.manifest["readmeFilename"] = (*name).into();
+    }
+    // npm prepares directory metadata after loading AUTHORS and README.
+    // Normalize only these fields so packing cannot rewrite unrelated metadata.
+    if !archive.manifest["author"].is_null()
+        || archive.manifest["contributors"].is_array()
+        || archive.manifest["readme"].is_string()
+    {
+        let mut fields = json!({});
+        for key in [
+            "name",
+            "version",
+            "author",
+            "contributors",
+            "readme",
+            "description",
+        ] {
+            if let Some(value) = archive.manifest.get(key) {
+                fields[key] = value.clone();
+            }
+        }
+        let mut pkg = PackageJson::from_content(fields)?;
+        pkg.normalize_steps(&["normalizeData"], None)?;
+        for key in ["author", "contributors", "description"] {
+            if let Some(value) = pkg.content.get_mut(key) {
+                archive.manifest[key] = value.take();
+            }
+        }
     }
     Ok(())
 }

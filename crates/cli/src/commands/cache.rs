@@ -27,7 +27,7 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
     let (cfg, rest) = super::config::parse_options(&rest)?;
     if let [action, specs @ ..] = rest.as_slice() {
         match action.as_str() {
-            "ls" | "list" => return list(&cfg, specs, json),
+            "ls" | "list" => return list(&cfg, specs),
             "add" if specs.is_empty() => {
                 return Err("EUSAGE: First argument to `add` is required".into());
             }
@@ -207,7 +207,7 @@ fn visible(key: &str) -> bool {
     !key.contains("://") && !key.contains("token")
 }
 
-fn list(cfg: &Config, specs: &[String], json: bool) -> Result<(), String> {
+fn list(cfg: &Config, specs: &[String]) -> Result<(), String> {
     let path = cfg.cache();
     let entries = entry_index::ls(&path).map_err(|e| e.to_string())?;
     let mut results = BTreeSet::new();
@@ -266,12 +266,9 @@ fn list(cfg: &Config, specs: &[String], json: bool) -> Result<(), String> {
     }
     let mut results: Vec<_> = results.into_iter().filter(|s| visible(s)).collect();
     results.sort_by(|a, b| modpkg_arborist::printable::compare_english(a, b));
-    if json {
-        println!("{}", serde_json::to_string_pretty(&results).unwrap());
-    } else {
-        for key in results {
-            println!("{key}");
-        }
+    // npm emits standard output per key, even when --json is set.
+    for key in results {
+        println!("{key}");
     }
     Ok(())
 }

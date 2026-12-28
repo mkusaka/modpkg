@@ -451,8 +451,9 @@ fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
     for key in [&bare, &scoped, &custom] {
         put(&cache, key, b"fixture", Default::default()).unwrap();
     }
-    let list = |spec: &str| {
-        let out = command(root).args(["cache", "ls", spec]).output().unwrap();
+    let run = |spec: &str, flags: &[&str]| {
+        let args = ["cache", "ls", spec];
+        let out = command(root).args(args).args(flags).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
             let reference = Command::new("node")
@@ -462,7 +463,8 @@ fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
                 .env("npm_config_offline", "true")
                 .env("npm_config_update_notifier", "false")
                 .arg(oracle)
-                .args(["cache", "ls", spec])
+                .args(args)
+                .args(flags)
                 .output()
                 .unwrap();
             assert!(reference.status.success(), "{reference:?}");
@@ -470,8 +472,10 @@ fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
         }
         String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
     };
+    let list = |spec: &str| run(spec, &[]);
     assert_eq!(list("foo"), format!("{bare}\n"));
     assert!(list("@team/foo").is_empty());
+    assert!(run("@team/foo", &["--json"]).is_empty());
 
     let key = format!("{base}/@team%2ffoo");
     let url = scoped.strip_prefix(HTTP_KEY).unwrap();
@@ -484,6 +488,7 @@ fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
     )
     .unwrap();
     assert_eq!(list("@team/foo@^1"), format!("{scoped}\n{key}\n"));
+    assert_eq!(run("@team/foo@^1", &["--json"]), list("@team/foo@^1"));
     assert_eq!(list("@team/foo@^2"), format!("{key}\n"));
     assert_eq!(list("foo"), format!("{bare}\n"));
 }

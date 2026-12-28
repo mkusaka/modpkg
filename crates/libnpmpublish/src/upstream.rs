@@ -168,3 +168,60 @@ fn other_error_code() {
     assert!(http.message().contains("go away"));
     assert!(!err.to_string().contains("go away"));
 }
+
+#[test]
+fn directory_metadata_uses_only_packed_authors_and_readme() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let readme = "# Example\n\nA packed\nsummary.\n\nDetails.\n";
+    let authors = "  # Contributors\r\nTaylor <taylor@example.org> (https://example.org/)\r\n";
+    let pack = |manifest: Value| {
+        std::fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        std::fs::write(root.join("README.md"), readme).unwrap();
+        std::fs::write(root.join("AUTHORS"), authors).unwrap();
+        let options = PackOptions {
+            dry_run: true,
+            destination: root.to_owned(),
+            ignore_scripts: true,
+            foreground: false,
+            workspace_prefix: None,
+            global_ignore_file: None,
+        };
+        let mut archive = Package::load(root).unwrap().archive(&options, &[]).unwrap();
+        let bytes = archive.data.clone();
+        std::fs::write(root.join("README.md"), "Edited after packing").unwrap();
+        std::fs::remove_file(root.join("AUTHORS")).unwrap();
+        prepare_directory_metadata(&mut archive).unwrap();
+        assert_eq!(archive.data, bytes);
+        metadata_document(
+            &Url::parse("https://registry.example/").unwrap(),
+            &archive,
+            &Options::default(),
+            "latest",
+            "public",
+        )
+        .unwrap()
+    };
+    let doc = pack(json!({"name":"demo","version":"1.0.0"}));
+    let version = &doc["versions"]["1.0.0"];
+    assert_eq!(doc["description"], "A packed summary.");
+    assert_eq!(version["description"], doc["description"]);
+    assert_eq!(version["readme"], readme);
+    assert_eq!(version["readmeFilename"], "README.md");
+    assert_eq!(
+        version["contributors"],
+        json!([{"name":"Taylor","email":"taylor@example.org","url":"https://example.org/"}])
+    );
+
+    let explicit = pack(json!({
+        "name":"demo","version":"1.0.0","description":"Explicit","readme":"Existing",
+        "contributors":["Alex <alex@example.org>"]
+    }));
+    let version = &explicit["versions"]["1.0.0"];
+    assert_eq!(explicit["description"], "Explicit");
+    assert_eq!(version["readme"], "Existing");
+    assert_eq!(
+        version["contributors"],
+        json!([{"name":"Alex","email":"alex@example.org"}])
+    );
+}

@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Results on 870ac90
+
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52208847606/job/161447659041)
+passed 3,986 Nextest tests with no skips and reran 39 tests with the npm
+oracle available. Direct comparisons cover scoped cache keys and workspace
+script color flags. The [project jobs](https://github.com/mkusaka/modpkg/actions/runs/52208847706)
+matched 50,999 entries and passed checkout's 128 tests, lowdb's 27 tests
+and the Homebridge build and registration check. The [Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52208847722)
+matched npm on 261 installations with unchanged tree and lock digests
+from b4a87ef. Formatting reported four files.
+
 ### Results on 49d3edb
 
 [Linux and Windows](https://github.com/mkusaka/modpkg/actions/runs/52206492635)
@@ -41,6 +52,9 @@ passed 3,980 and 3,858 Nextest tests respectively, with no skips. Formatting,
 Clippy and doctests passed. The [inventory](https://github.com/mkusaka/modpkg/actions/runs/52204521723)
 passed. All 261 [Linux comparisons](https://github.com/mkusaka/modpkg/actions/runs/52204521703)
 matched npm. All tree and lock digests also matched the previous baseline.
+[Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52204521715)
+matched 82,974 and 82,572 entries respectively in nine comparisons each.
+Each platform had seven matching hidden locks and two matching absences.
 
 ### Results on 227e918
 
@@ -552,6 +566,17 @@ general speed ratio.
 | actions/checkout | Seeded | 10,893.6 | 106,281.2 |
 | actions/checkout | Empty | 12,135.7 | 119,809.2 |
 
+[macOS on 227e918](https://github.com/mkusaka/modpkg/actions/runs/52202846541/job/161428415895)
+matched 818 entries for lowdb and 16,741 for checkout in both modes.
+Compare times within each platform. File counts vary across platforms.
+
+| Project | Cache | mod (ms) | npm 12.2.3 (ms) |
+| --- | --- | ---: | ---: |
+| typicode/lowdb | Seeded | 357.2 | 1,013.9 |
+| typicode/lowdb | Empty | 447.2 | 1,482.7 |
+| actions/checkout | Seeded | 2,254.3 | 4,020.0 |
+| actions/checkout | Empty | 3,686.9 | 6,152.6 |
+
 ## Upstream inventory
 
 The reviewed
@@ -627,7 +652,9 @@ timer entries. The remaining entries are two constructor timings,
 idealTree:userRequests and the reify subphases loadBundles,
 loadTrees, save and unretire. The CLI separately measures loadTrees and
 save during actual input loading, staging and publication. Retirement measures old directory checks and
-moves across workspaces. Trash measures committed backup cleanup. The inventory keeps
+moves across workspaces. Trash measures committed backup cleanup.
+Archive hydration now reports loadBundles once across multiple depths.
+Dependency hook timers wrap actual dispatch, including failures. The inventory keeps
 the site open until the timing behavior also matches.
 
 Some ports cover library behavior before CLI integration. The notification

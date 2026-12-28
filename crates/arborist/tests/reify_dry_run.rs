@@ -42,7 +42,10 @@ fn inputs() -> Value {
     serde_json::from_str(include_str!("fixtures/reify-dry-inputs.json")).unwrap()
 }
 
-fn observe_reify() -> (modpkg_arborist::timing::Guard, std::sync::mpsc::Receiver<String>) {
+fn observe_reify() -> (
+    modpkg_arborist::timing::Guard,
+    std::sync::mpsc::Receiver<String>,
+) {
     let (tx, rx) = std::sync::mpsc::channel();
     let guard = modpkg_arborist::timing::listen(move |phase, _| {
         if let Some(name) = phase.strip_prefix("reify:") {

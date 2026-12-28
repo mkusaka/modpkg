@@ -417,7 +417,11 @@ fn filesystem_metadata_precedes_normalize_data() {
     let root = dir.path();
     let author = "Taylor <taylor@example.org> (https://example.org/)";
     let readme = "# Project\n\nThe first\nparagraph.\n\nDetails.\n";
-    write(root, "AUTHORS", &format!("  # comment\r\n {author} \r\n\r\n"));
+    write(
+        root,
+        "AUTHORS",
+        &format!("  # comment\r\n {author} \r\n\r\n"),
+    );
     write(root, "README.md", readme);
     let data = prepare(root, json!({}));
     assert_eq!(data["description"], "The first paragraph.");
