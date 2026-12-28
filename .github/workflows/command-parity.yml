@@ -170,6 +170,7 @@ jobs:
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test view forbidden_registry_labels
       - name: Compare local directory and named link selection with pinned npm
+        if: ${{ !cancelled() }}
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test link_missing_preflight
@@ -180,15 +181,17 @@ jobs:
           cargo test --locked -p modpkg-cli --bin mod -- 'commands::global::retained::tests::'
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test ideal_global
+      # Both oidc:: suites live in src/lib.rs. The full Rust matrix still
+      # runs all integration targets without this unit-test name filter.
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-config 'oidc::'
+        run: cargo test --locked -p modpkg-config --lib 'oidc::'
       - name: Check registry and issuer destination boundaries
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-npm-registry-fetch 'oidc::'
+        run: cargo test --locked -p modpkg-npm-registry-fetch --lib 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::run_script::did_you_mean::' 'utils::cmd_list::' 'commands::pkg::inspect::' commands::ci::process_contract commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
+        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::run_script::did_you_mean::' 'utils::cmd_list::' 'commands::pkg::inspect::' commands::ci::process_contract 'commands::ci::archive_warnings::' 'commands::link::batch::' commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
       - name: Check exec argument preparation
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture
@@ -196,6 +199,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash tools/smoke-npm.sh "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare option handling with npm
+        env:
+          MODPKG_CONFIG_JOBS: "2"
         if: ${{ !cancelled() }}
         run: python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --options-only
       - name: Compare composite install and test commands

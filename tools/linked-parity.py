@@ -333,7 +333,7 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
 
 def optional_workspace_links(base, commands):
     # A root dependency keeps node_modules and its hidden lock present even
-    # when every peer is omitted. Each case starts with a clean project.
+    # when every peer is omitted. Each omit policy starts with a clean project.
     members = {
         "kit": {},
         "regular": {"dependencies": {"kit": "*"}},
@@ -342,26 +342,42 @@ def optional_workspace_links(base, commands):
         "optional-peer": {"peerDependencies": {"kit": "*"},
                           "peerDependenciesMeta": {"kit": {"optional": True}}},
     }
-    for case, omit in enumerate([(), ("peer",), ("optional",), ("peer", "optional")]):
+    policies = [(), ("peer",), ("optional",), ("peer", "optional")]
+    steps = [(omit, "install", False) for omit in policies]
+    steps.extend((omit, "ci", True) for omit in policies)
+    # Switching back must remove the old peer symlinks from both members.
+    steps.append((("peer", "optional"), "ci", False))
+    for omit, action, legacy in steps:
         expected = {"node_modules/regular": "ws/regular", "ws/regular/node_modules/kit": "ws/kit"}
-        if "peer" not in omit:
+        # npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties:
+        # legacy mode resolves already present peer providers as ordinary
+        # dependencies after omit filtering, even for an optional peer.
+        if legacy or "peer" not in omit:
             expected["ws/peer/node_modules/kit"] = "ws/kit"
+        if legacy:
+            expected["ws/optional-peer/node_modules/kit"] = "ws/kit"
         roots, snapshots = [], []
         for label, command in zip(("npm", "mod"), commands):
-            home = base / "optional-workspace" / str(case) / label
+            home = base / "optional-workspace" / ("-".join(omit) or "all") / label
             root = home / "proj"
             roots.append(root)
-            project = {"workspaces": ["ws/*"], "dependencies": {"regular": "*"}}
-            for name, fields in {"proj": project, **members}.items():
-                path = root if name == "proj" else root / "ws" / name
-                path.mkdir(parents=True)
-                manifest = {"name": name, "version": VERSION, **fields}
-                (path / "package.json").write_text(json.dumps(manifest) + "\n")
+            if action == "install":
+                project = {"workspaces": ["ws/*"], "dependencies": {"regular": "*"}}
+                for name, fields in {"proj": project, **members}.items():
+                    path = root if name == "proj" else root / "ws" / name
+                    path.mkdir(parents=True)
+                    manifest = {"name": name, "version": VERSION, **fields}
+                    (path / "package.json").write_text(json.dumps(manifest) + "\n")
+            lock = root / "package-lock.json"
+            before = lock.read_bytes() if action == "ci" else None
             env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
                        npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
-            subprocess.run([*command, "install", "--install-strategy=linked", "--offline",
+            flags = ["--legacy-peer-deps"] if legacy else []
+            subprocess.run([*command, action, "--install-strategy=linked", "--offline", *flags,
                             "--ignore-scripts", "--no-fund", "--no-audit", *(f"--omit={k}" for k in omit)],
                            cwd=root, env=env, check=True, timeout=60)
+            if before is not None and lock.read_bytes() != before:
+                raise AssertionError((label, omit, legacy, "ci changed the public lock"))
             # snapshot walks actual member node_modules as well as the root,
             # recording file hashes, modes and symlink text without following links.
             entries = tree["snapshot"](root)
@@ -371,21 +387,21 @@ def optional_workspace_links(base, commands):
                 packages = json.loads((root / key).read_bytes())["packages"]
                 actual = {k: v["resolved"] for k, v in packages.items() if v.get("link")}
                 if actual != links:
-                    raise AssertionError((label, omit, key, links, actual))
+                    raise AssertionError((label, action, legacy, omit, key, links, actual))
             for member in members:
                 slot = f"ws/{member}/node_modules/kit"
                 if (slot in entries) != (slot in expected):
-                    raise AssertionError((label, omit, slot, entries.get(slot)))
+                    raise AssertionError((label, action, legacy, omit, slot, entries.get(slot)))
             for slot, target in expected.items():
                 path = root / slot
                 if not path.is_symlink() or path.resolve(strict=True) != root / target:
-                    raise AssertionError((label, omit, slot, target))
+                    raise AssertionError((label, action, legacy, omit, slot, target))
         a, b = snapshots
         changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
         if changes:
             locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
-            raise AssertionError(("optional workspace", omit, locks, changes[:12]))
-        print("optional workspace", omit, tree["summary"](a), flush=True)
+            raise AssertionError(("optional workspace", action, legacy, omit, locks, changes[:12]))
+        print("optional workspace", action, legacy, omit, tree["summary"](a), flush=True)
 
 
 def workspace_cycle(base, commands, server):

@@ -3382,22 +3382,53 @@ with tempfile.TemporaryDirectory() as alias_root:
     # Independent config comparisons can run even after one mismatch.
     # Keep the tracebacks and make every failure fatal to the CI step.
     import traceback
-    failed = []
-    for check in (config_switches, config_path_bases, config_json_types, cache_clean_diagnostics,
-                  config_path_operands, config_diagnostic_options, config_before_overrides, config_replace_host, config_lockfile_version, config_load_options, config_invalid_reads,
-                  config_workspace_sources, config_unknown_reads, config_usage_errors,
-                  config_warning_order, config_set_choices,
-                  config_array_types, config_derived_fields, config_editor_args, config_write_order,
-                  config_public_defaults, config_short_listing, config_long_listing,
-                  workspace_save_booleans):
+    from concurrent.futures import ThreadPoolExecutor
+
+    checks = (
+        config_switches,
+        config_path_bases,
+        config_json_types,
+        cache_clean_diagnostics,
+        config_path_operands,
+        config_diagnostic_options,
+        config_before_overrides,
+        config_replace_host,
+        config_lockfile_version,
+        config_load_options,
+        config_invalid_reads,
+        config_workspace_sources,
+        config_unknown_reads,
+        config_usage_errors,
+        config_warning_order,
+        config_set_choices,
+        config_array_types,
+        config_derived_fields,
+        config_editor_args,
+        config_write_order,
+        config_public_defaults,
+        config_short_listing,
+        config_long_listing,
+        workspace_save_booleans,
+    )
+
+    def compare_config(check):
         directory = Path(alias_root) / check.__name__
         if check is config_switches:
             directory.mkdir()
         try:
             check(directory)
         except Exception:
-            traceback.print_exc()
-            failed.append(check.__name__)
+            return traceback.format_exc()
+
+    # Each check owns its project and environment. Keep the subprocesses
+    # within a single comparison sequential and report failures in input order.
+    failed = []
+    workers = int(os.environ.get("MODPKG_CONFIG_JOBS", "1"))
+    with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
+        for check, error in zip(checks, pool.map(compare_config, checks), strict=True):
+            if error:
+                print(error, file=sys.stderr, end="")
+                failed.append(check.__name__)
     if failed:
         raise AssertionError(f"Config comparisons failed: {', '.join(failed)}")
     command_aliases(Path(alias_root))

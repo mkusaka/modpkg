@@ -112,7 +112,9 @@ jobs:
       - name: Compare lifecycle numbers and PATH handling with npm
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
-          cargo build --locked -p modpkg-run-script --example lifecycle-env
+          # Use the workspace feature set from the main build for both
+          # parity helpers. Keep the named examples out of the OS matrix.
+          cargo build --locked --workspace --example lifecycle-env --example lock-render
           node tools/lifecycle-env.cjs target/debug/examples/lifecycle-env "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare workspace records, dependency paths and script options with pinned npm
         if: ${{ !cancelled() && runner.os != 'Linux' && steps.oracle.outcome == 'success' }}
@@ -170,6 +172,8 @@ jobs:
         run: |
           python3 tools/bench.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --compare-workers --count 24 --runs 1 --delay-ms 10 --extra-files 4 --file-bytes 8192 --resources
       - name: Compare native CLI with npm 12.2.3
+        env:
+          MODPKG_CONFIG_JOBS: "2"
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
@@ -202,7 +206,6 @@ jobs:
       - name: Compare npm lock rendering across upstream fixtures
         if: runner.os == 'Linux'
         run: |
-          cargo build --locked -p modpkg-arborist --example lock-render
           node tools/lock-render.cjs target/debug/examples/lock-render \
             "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" "$RUNNER_TEMP/npm-reference"
       - name: Compare ci --omit=dev trees and hidden locks

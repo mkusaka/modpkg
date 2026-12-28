@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Full Linux comparison on d5076d81](https://github.com/mkusaka/modpkg/actions/runs/52389394470)
+passed 261 installations of 87 projects across four shards. All
+2,880,906 entries and 261 public locks matched. The hidden lock matched
+in 256 installations and was absent from both trees in the remaining five.
+
+[Platform comparison on 04e54572](https://github.com/mkusaka/modpkg/actions/runs/52390592788)
+matched nine installations per host, with 82,974 Windows entries and
+82,572 macOS entries. Seven installations on each host had hidden locks.
+[Windows Rust](https://github.com/mkusaka/modpkg/actions/runs/52390592726/job/162053825907)
+passed 5,296 Nextest cases, 20 stress iterations and 97 oracle tests.
+The macOS Rust job was cancelled.
+
 Linux stable Nextest passed 669 selected cases on 7c84e21 (231 filtered
 out). Its [workspace flag](https://github.com/mkusaka/modpkg/actions/runs/52392201744)
 and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52392201819)
@@ -65,9 +77,11 @@ installs and rechecking directory grants on each invocation.
 [Archive and lifecycle checks](https://github.com/mkusaka/modpkg/actions/runs/52390592719/job/162053824974)
 passed 55 Rust tests, 19 malformed archive comparisons and the two
 compression detection fixtures with both ignore-file collision orders.
-The latter check installed paths, contents and locks. Matching npm's
-TAR_ENTRY_ERROR warnings remains open, including suppression by log level
-and translating staging paths to the final installed locations.
+Those fixtures checked installed paths, contents and locks. [Linux on dbac5aa7](https://github.com/mkusaka/modpkg/actions/runs/52394188021/job/162066076314)
+passed 55 Rust tests and matched npm 12.2.3 TAR_ENTRY_ERROR warnings
+for final paths and ordering on both compressed and plain archives.
+The silent and error log level suppression checks also passed. Diagnostics from npm's
+private cache staging paths are outside that comparison.
 [The workspace suite at this revision](https://github.com/mkusaka/modpkg/actions/runs/52390592707/job/162054576747)
 also matched all 206 offline installations and four nested init cases.
 
@@ -2871,9 +2885,11 @@ over version and range requests. Otherwise the last non-wildcard request
 wins. Conflicting distinct tags are rejected before installation since
 upstream order depends on asynchronous resolution. Multiple missing registry names are staged together. An unavailable
 second package leaves neither the first package nor its binaries installed.
-A late conflict rolls back the staged entries already published. Mixed
-directory registrations, local link placement and manifest saves still
-need a common rollback boundary. The Emacs viewer uses an
+A late conflict rolls back the staged entries already published. As of dbac5aa7,
+directory registrations, local links and manifest saves share a rollback
+boundary. It excludes registry packages already published to the global
+prefix before a later local failure. Source executable changes and empty
+parent directories can also remain. The Emacs viewer uses an
 escaped Lisp string and the upstream literal spelling remains unmapped.
 
 The inventory workflow separately validates 26 CycloneDX and 16 SPDX
