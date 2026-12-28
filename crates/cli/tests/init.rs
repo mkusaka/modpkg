@@ -1025,7 +1025,9 @@ fn init_rejects_tarball_with_one_json_summary_and_npx_guidance() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     let message = summary.replace('\n', "\nmod error ");
     assert!(
-        stderr.contains(&format!("mod error code EUNSUPPORTED\nmod error {message}\n")),
+        stderr.contains(&format!(
+            "mod error code EUNSUPPORTED\nmod error {message}\n"
+        )),
         "{stderr}"
     );
     assert!(!root.join("package.json").exists());

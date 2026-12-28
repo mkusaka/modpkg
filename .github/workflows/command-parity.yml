@@ -12,6 +12,12 @@ on:
       - 'tools/usage-parity.py'
       - 'tools/installed-help.py'
       - 'tools/cache-url-parity.py'
+      - 'crates/cli/src/commands/init.rs'
+      - 'crates/cli/src/commands/run_script.rs'
+      - 'crates/cli/src/commands/script_env.rs'
+      - 'crates/cli/tests/init.rs'
+      - 'crates/cli/tests/run_color.rs'
+      - 'crates/init-package-json/**'
       - 'crates/cli/src/commands/cache.rs'
       - 'crates/cli/src/commands/link.rs'
       - 'crates/cli/tests/link_missing_preflight.rs'
@@ -145,6 +151,12 @@ jobs:
         run: |
           cargo test --locked -p modpkg-pacote --lib concatenated_members
           cargo test --locked -p modpkg-pacote --test remote --test registry
+      - name: Check initializer defaults and script colors with pinned npm
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p modpkg-init-package-json --test default_input
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-cli --no-fail-fast --test init --test run_color
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test ideal_global --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_defaults --test install_lifecycle --test run_upstream --test log_file --test npm_dispatch --test arborist_module --test bin_cli --test update_notifier --test diff --test diff_upstream --test help --test npm_shim --test npm_launcher --test cache --test cache_file --test cache_file_policy --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test npm_loading --test prefix --test pkg --test queryable --test unknown_command

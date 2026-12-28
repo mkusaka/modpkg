@@ -60,7 +60,7 @@ jobs:
         run: |
           cargo test --locked -p modpkg-cli -p modpkg-pacote --lib -- \
             gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors \
-            truncated_tar_body v7_tar_checks ignore_rename_keeps old_gnu_path gnu_metadata concatenated_members archive_destinations nested_paths_still_normalize
+            truncated_tar_body v7_tar_checks ignore_rename_keeps old_gnu_path old_pax_records gnu_metadata concatenated_members archive_destinations nested_paths_still_normalize
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test remote
