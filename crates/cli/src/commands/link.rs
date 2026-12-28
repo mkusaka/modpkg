@@ -41,13 +41,24 @@ pub(super) fn directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| e.to_string())
 }
 
-pub(super) fn place(
+fn place(
     source: &Path,
     modules: &Path,
     global: bool,
     bins: bool,
     dry: bool,
 ) -> Result<String, String> {
+    place_with_status(source, modules, global, bins, dry).map(|(name, _)| name)
+}
+
+/// Return whether the plan adds a link, including in dry-run mode.
+pub(super) fn place_with_status(
+    source: &Path,
+    modules: &Path,
+    global: bool,
+    bins: bool,
+    dry: bool,
+) -> Result<(String, bool), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
     let manifest = PackageJson::load(&source)?.content;
     let name = manifest["name"]
@@ -59,13 +70,13 @@ pub(super) fn place(
         return Err("EINVALIDLOCATION".into());
     }
     if dest.is_symlink() && dest.canonicalize().ok().as_ref() == Some(&source) {
-        return Ok(name.to_owned());
+        return Ok((name.to_owned(), false));
     }
     if dest.symlink_metadata().is_ok() {
         return Err(format!("EEXIST: {}", dest.display()));
     }
     if dry {
-        return Ok(name.to_owned());
+        return Ok((name.to_owned(), true));
     }
     directory(modules)?;
     directory(dest.parent().ok_or("Invalid link target")?)?;
@@ -101,7 +112,7 @@ pub(super) fn place(
         let _ = fs::remove_dir(&dest);
         return Err(e.to_string());
     }
-    Ok(name.to_owned())
+    Ok((name.to_owned(), true))
 }
 
 fn global_base(prefix: &Path) -> PathBuf {

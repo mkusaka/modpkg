@@ -123,15 +123,15 @@ fn install_tree(
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
             let package = modpkg_package_json::PackageJson::load(source)?;
             super::run_script::engines::check(&package.content, cfg, false, false)?;
-            return super::link::place(
+            return super::link::place_with_status(
                 source,
                 &base.join("node_modules"),
                 true,
                 cfg.get("bin-links") != Some("false"),
                 dry,
             )
-            .map(|name| {
-                if let Some(report) = report {
+            .map(|(name, added)| {
+                if let Some(report) = report.filter(|_| added) {
                     let path = base.join("node_modules").join(&name);
                     report.record(&path, &name, None, package.content["version"].as_str());
                 }

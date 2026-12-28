@@ -6,7 +6,7 @@ use std::{fs, path::Path, process::Command};
 
 const PACKAGES: [&str; 4] = ["hook-dep", "hook.denied", "hook.dep", "hook_dep"];
 
-fn archive(name: &str) -> Vec<u8> {
+fn archive(name: &str, fail_at: Option<&str>) -> Vec<u8> {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let mut pkg = json!({
@@ -17,7 +17,10 @@ fn archive(name: &str) -> Vec<u8> {
             "postinstall":"node probe.cjs"
         }
     });
-    if name != "hook.denied" {
+    if let Some(event) = fail_at {
+        pkg["bin"] = json!({"modpkg-optional-probe":"bin.cjs"});
+        pkg["scripts"][event] = json!("node probe.cjs fail");
+    } else if name != "hook.denied" {
         pkg["bin"] = json!({"modpkg-hook-probe":"bin.cjs"});
     }
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
@@ -27,6 +30,7 @@ fn archive(name: &str) -> Vec<u8> {
 const path = require('node:path')
 const e = process.env
 const row = [e.npm_lifecycle_event, e.npm_package_name, e.NODE_ENV, e.npm_command]
+if (process.argv[2] === 'fail') process.exitCode = 23
 fs.appendFileSync(path.join(e.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
 "#,
     )
@@ -73,6 +77,20 @@ fn run(root: &Path, mut command: Command, args: &[&str]) {
     assert!(result.status.success(), "{args:?}: {result:?}");
 }
 
+fn native() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_mod"))
+}
+
+fn oracle() -> Option<impl Fn() -> Command> {
+    std::env::var_os("MODPKG_NPM_ORACLE").map(|path| {
+        move || {
+            let mut cmd = Command::new("node");
+            cmd.arg(&path);
+            cmd
+        }
+    })
+}
+
 #[test]
 fn approved_foreground_hooks_and_shared_bin_use_english_path_order() {
     let fixture = tempfile::tempdir().unwrap();
@@ -84,17 +102,10 @@ fn approved_foreground_hooks_and_shared_bin_use_english_path_order() {
         let spec = format!("file:{name}.tgz");
         project["allowScripts"][spec.as_str()] = json!(name != "hook.denied");
         project["dependencies"][name] = spec.into();
-        fs::write(seed.join(format!("{name}.tgz")), archive(name)).unwrap();
+        fs::write(seed.join(format!("{name}.tgz")), archive(name, None)).unwrap();
     }
     fs::write(seed.join("package.json"), project.to_string()).unwrap();
-    let native = || Command::new(env!("CARGO_BIN_EXE_mod"));
-    let oracle = std::env::var_os("MODPKG_NPM_ORACLE").map(|path| {
-        move || {
-            let mut cmd = Command::new("node");
-            cmd.arg(&path);
-            cmd
-        }
-    });
+    let oracle = oracle();
     run(
         seed,
         oracle.as_ref().map_or_else(native, |npm| npm()),
@@ -152,6 +163,89 @@ fn approved_foreground_hooks_and_shared_bin_use_english_path_order() {
         assert_eq!(actual.0, expected, "{action}");
         if let Some(npm) = &oracle {
             assert_eq!(actual, replay(npm), "{action}");
+        }
+    }
+}
+
+#[test]
+fn failed_optional_hooks_retire_their_own_bin_and_preserve_required_siblings() {
+    let oracle = oracle();
+    for phase in ["preinstall", "install", "postinstall"] {
+        let fixture = tempfile::tempdir().unwrap();
+        let seed = fixture.path();
+        let app = json!({
+            "name":"app","version":"1.0.0",
+            "dependencies":{"hook-good":"file:good.tgz"},
+            "optionalDependencies":{"hook-bad":"file:bad.tgz"},
+            "allowScripts":{"file:good.tgz":true,"file:bad.tgz":true}
+        });
+        fs::write(seed.join("package.json"), app.to_string()).unwrap();
+        fs::write(seed.join("bad.tgz"), archive("hook-bad", Some(phase))).unwrap();
+        fs::write(seed.join("good.tgz"), archive("hook-good", None)).unwrap();
+        run(
+            seed,
+            oracle.as_ref().map_or_else(native, |npm| npm()),
+            &["install", "--package-lock-only", "--ignore-scripts"],
+        );
+        let lock = fs::read(seed.join("package-lock.json")).unwrap();
+        for action in ["ci", "install"] {
+            let replay = |command: Command| {
+                let tmp = tempfile::tempdir().unwrap();
+                let root = tmp.path();
+                for name in ["package.json", "package-lock.json", "bad.tgz", "good.tgz"] {
+                    fs::copy(seed.join(name), root.join(name)).unwrap();
+                }
+                run(
+                    root,
+                    command,
+                    &[
+                        action,
+                        "--foreground-scripts",
+                        "--strict-allow-scripts",
+                        "--omit=dev",
+                    ],
+                );
+                assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+                let modules = root.join("node_modules");
+                assert!(modules.join("hook-good/package.json").is_file());
+                assert!(modules.join("hook-bad").symlink_metadata().is_err());
+                let bins = modules.join(".bin");
+                assert!(bins.join("modpkg-hook-probe").is_file());
+                for suffix in ["", ".cmd", ".ps1"] {
+                    let retired = bins.join(format!("modpkg-optional-probe{suffix}"));
+                    assert!(retired.symlink_metadata().is_err(), "{retired:?}");
+                }
+                let hidden = fs::read(modules.join(".package-lock.json")).unwrap();
+                let data: Value = serde_json::from_slice(&hidden).unwrap();
+                assert_eq!(data["packages"]["node_modules/hook-good"]["version"], "1.0.0");
+                assert!(data["packages"].get("node_modules/hook-bad").is_none());
+                let events: Vec<Value> = fs::read_to_string(root.join("events"))
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                (events, hidden)
+            };
+            let mut expected = Vec::new();
+            let mut active = true;
+            for event in ["preinstall", "install", "postinstall"] {
+                if active {
+                    expected.push(json!([event, "hook-bad", "production", action]));
+                    active = event != phase;
+                    if event == "install" && active {
+                        expected.push(json!(["bin", "hook-good", "hook-bad"]));
+                    }
+                }
+                expected.push(json!([event, "hook-good", "production", action]));
+                if event == "install" {
+                    expected.push(json!(["bin", "hook-good", "hook-good"]));
+                }
+            }
+            let actual = replay(native());
+            assert_eq!(actual.0, expected, "{action} {phase}");
+            if let Some(npm) = &oracle {
+                assert_eq!(actual, replay(npm()), "{action} {phase}");
+            }
         }
     }
 }

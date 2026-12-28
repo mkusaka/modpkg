@@ -599,3 +599,30 @@ fn edit_argument_json_and_update_depth_warning() {
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
     assert!(root.join("node_modules/a/package.json").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn repeated_global_directory_install_has_no_additions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"project","version":"1.0.0"}));
+    let prefix = root.join("global");
+    let target = global_modules(&prefix).join("project");
+    fs::create_dir_all(global_modules(&prefix)).unwrap();
+    let path = prefix.to_str().unwrap();
+    for (dry, count) in [(true, 1), (false, 1), (true, 0), (false, 0)] {
+        let mut args = vec!["install", "-g", "--prefix", path, "--json"];
+        if dry {
+            args.push("--dry-run");
+        }
+        let output = run(root, &args, true);
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["added"], count);
+        assert_eq!(report["changed"], 0);
+        if dry && count == 1 {
+            assert!(!target.is_symlink());
+        } else {
+            assert_eq!(target.canonicalize().unwrap(), root.canonicalize().unwrap());
+        }
+    }
+}
