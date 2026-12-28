@@ -162,6 +162,37 @@ fn subset_matrix_with_preparsed_inputs() {
     }
 }
 
+// Extend npm/node-semver 10745038 classes/comparator.js and classes/range.js
+// coverage for string equality at the JavaScript numeric precision boundary.
+#[test]
+fn normalized_comparators_distinguish_equal_precedence_prereleases() {
+    let a = "1.0.0-9007199254740992";
+    let b = "1.0.0-9007199254740993";
+    assert_eq!(SemVer::parse(a).unwrap(), SemVer::parse(b).unwrap());
+    let options = Options::default();
+    for (x, y, expected) in [
+        (a, b, false),
+        (b, a, false),
+        (a, a, true),
+        ("1.0.0+x", "1.0.0+y", true),
+    ] {
+        let left = format!("<={x}");
+        let right = format!(">={y}");
+        let low = Comparator::parse_with(&left, options).unwrap();
+        let high = Comparator::parse_with(&right, options).unwrap();
+        assert_eq!(low.intersects(&high, options), expected);
+        assert_eq!(high.intersects(&low, options), expected);
+        let lhs = Range::parse(&left).unwrap();
+        let rhs = Range::parse(&right).unwrap();
+        assert_eq!(lhs.intersects(&rhs), expected);
+        assert_eq!(rhs.intersects(&lhs), expected);
+    }
+    let distinct = format!(">={a} >={b}");
+    assert_eq!(Range::parse(&distinct).unwrap().to_string(), distinct);
+    let duplicate = Range::parse(">=1.0.0+x >=1.0.0+y").unwrap();
+    assert_eq!(duplicate.to_string(), ">=1.0.0");
+}
+
 #[test]
 fn intersects_with_comparator_and_range_objects() {
     for loose in [false, true] {

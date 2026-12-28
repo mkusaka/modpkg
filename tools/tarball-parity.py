@@ -443,8 +443,10 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
     block = header.tobuf(format=tarfile.USTAR_FORMAT)
     corrupt_block = bytes([block[0] ^ 1]) + block[1:] + bytes(1024)
     nameless = tarfile.TarInfo("").tobuf(format=tarfile.USTAR_FORMAT) + bytes(1024)
-    for have, needed, buffered in ((16, 1536, 16), (513, 1023, 0)):
-        truncated = block + bytes(have)
+    for size, have, needed, buffered in ((1025, 16, 1536, 16), (1025, 513, 1023, 0),
+                                         (1025, 1025, 511, 0), (4, 511, 512, 511)):
+        header.size = size
+        truncated = header.tobuf(format=tarfile.USTAR_FORMAT) + bytes(have)
         summary = f"TAR_BAD_ARCHIVE: Truncated input (needed {needed} more bytes, only {buffered} available)"
         for payload in (truncated, gzip.compress(truncated, mtime=0)):
             with tempfile.TemporaryDirectory() as tmp:
@@ -517,6 +519,9 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
             if codes[0] != codes[1]:
                 raise AssertionError((kind, codes))
             print(kind, "both rejected, exit", codes[0], "and public locks unchanged")
+
+
+def replay_install_errors(mod, npm):
     for route in ("direct", "declared", "global"):
         with tempfile.TemporaryDirectory() as tmp:
             codes = [reject_install(Path(tmp) / name, command, route)
@@ -535,6 +540,7 @@ def replay(mod, npm):
         errors = pool.submit(replay_errors, mod, npm, mask, valid, members, bad_header)
         replay_launchers(mod, npm, mask)
         replay_valid(mod, npm, mask, valid, members, checked, optional)
+        replay_install_errors(mod, npm)
         errors.result()
 
 

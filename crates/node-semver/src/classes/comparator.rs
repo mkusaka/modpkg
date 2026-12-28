@@ -53,6 +53,15 @@ impl Comparator {
             _ => v == target,
         }
     }
+    // node-semver compares normalized version strings here. Distinct large
+    // prerelease numbers can have equal precedence after JS Number conversion.
+    pub(super) fn same_version(&self, other: &Self) -> bool {
+        match (&self.semver, &other.semver) {
+            (Some(a), Some(b)) => a.core() == b.core() && a.prerelease == b.prerelease,
+            (None, None) => true,
+            _ => false,
+        }
+    }
     pub fn try_intersects(&self, other: Option<&Self>, options: Options) -> Result<bool, Error> {
         Ok(self.intersects(other.ok_or(Error::MissingComparator)?, options))
     }
@@ -82,7 +91,9 @@ impl Comparator {
         }
         let increasing = self.operator.starts_with('>');
         increasing == other.operator.starts_with('>')
-            || (a == b && self.operator.ends_with('=') && other.operator.ends_with('='))
+            || (self.operator.ends_with('=')
+                && other.operator.ends_with('=')
+                && self.same_version(other))
             || (if increasing { a < b } else { a > b })
     }
 }

@@ -406,7 +406,7 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
             }
         }
     }
-    let mut out = Vec::new();
+    let mut out: Vec<Comparator> = Vec::new();
     for s in list {
         if s == if o.include_prerelease {
             ">=0.0.0-0"
@@ -419,7 +419,10 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
         if null_set(&c) {
             return Ok(vec![c]);
         }
-        if !out.contains(&c) {
+        if !out
+            .iter()
+            .any(|prev| prev.operator == c.operator && prev.same_version(&c))
+        {
             out.push(c);
         }
     }

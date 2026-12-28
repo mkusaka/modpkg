@@ -366,6 +366,16 @@ fn visit_archive(reader: impl io::Read, dest: &Path, mode: ArchiveMode) -> io::R
     visit_entries(reader, dest, mode, &mut saw_entry).map(drop)
 }
 
+// node-tar parse.js MAYBEEND counts padding. CONSUMEBODY buffers
+// fewer than 512 bytes before its first write.
+fn truncated_member(expected: u64, available: u64) -> Error {
+    let buffered = if available < 512 { available } else { 0 };
+    let needed = expected.next_multiple_of(512) - (available - buffered);
+    let message =
+        format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
+    Error::new(ErrorKind::UnexpectedEof, message)
+}
+
 // Comparison uses the same name normalization, entry policy and decode limits
 // as extraction. Never create, remove or repair files while comparing.
 fn visit_entries(
@@ -374,7 +384,11 @@ fn visit_entries(
     mut mode: ArchiveMode,
     saw_entry: &mut bool,
 ) -> io::Result<ArchiveContents> {
-    let mut archive = tar::Archive::new(reader);
+    // tar-rs skips padding when advancing to the next header. Count
+    // decoded bytes so a short skip after a complete file can be reported.
+    let mut archive = tar::Archive::new(io::Read::take(reader, u64::MAX));
+    let mut padding = None;
+    let mut next_error = None;
     let mut remaining = 1024_u64 * 1024 * 1024;
     let mut dirs = HashSet::new();
     let mut files = HashSet::new();
@@ -384,7 +398,14 @@ fn visit_entries(
     let mut old_long_path = None;
     let mut skipped_special = false;
     for entry in archive.entries()? {
-        let mut entry = entry?;
+        let mut entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                next_error = Some(error);
+                break;
+            }
+        };
+        padding = None;
         if !*saw_entry && !mode.is_checkout() && entry.path_bytes().is_empty() {
             return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
         }
@@ -588,15 +609,25 @@ fn visit_entries(
                     "truncated archive entry",
                 ));
             }
-            // node-tar parse.js MAYBEEND reports the padded member size.
-            // CONSUMEBODY buffers fewer than 512 bytes before the first
-            // write. Once a block is available it consumes the whole chunk.
-            let buffered = if written < 512 { written } else { 0 };
-            let needed = expected.next_multiple_of(512) - (written - buffered);
-            let message =
-                format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
-            return Err(Error::new(ErrorKind::UnexpectedEof, message));
+            return Err(truncated_member(expected, written));
         }
+        if !mode.is_checkout() && !expected.is_multiple_of(512) {
+            padding = Some((entry.raw_file_position(), expected));
+        }
+    }
+    let reader = archive.into_inner();
+    if let Some((start, size)) = padding {
+        let available = (u64::MAX - reader.limit()).saturating_sub(start);
+        if available < size.next_multiple_of(512)
+            && next_error
+                .as_ref()
+                .is_none_or(|e| matches!(e.kind(), ErrorKind::Other | ErrorKind::UnexpectedEof))
+        {
+            return Err(truncated_member(size, available));
+        }
+    }
+    if let Some(error) = next_error {
+        return Err(error);
     }
     if skipped_special && files.is_empty() {
         return Err(Error::new(
@@ -606,7 +637,7 @@ fn visit_entries(
     }
     // tar stops at its end marker. Read the gzip trailer as well, so a
     // missing trailer or failed CRC cannot pass as a successful extraction.
-    let mut trailer = std::io::Read::take(archive.into_inner(), remaining + 1);
+    let mut trailer = std::io::Read::take(reader, remaining + 1);
     if io::copy(&mut trailer, &mut io::sink())? > remaining {
         return Err(Error::other("unpacked size limit exceeded"));
     }
@@ -642,9 +673,16 @@ mod tests {
         let mut header = tar::Header::new_ustar();
         header.set_path("package/package.json").unwrap();
         header.set_mode(0o644);
-        header.set_size(1025);
-        header.set_cksum();
-        for (have, needed, buffered) in [(0, 1536, 0), (16, 1536, 16), (513, 1023, 0)] {
+        for (size, have, needed, buffered) in [
+            (1025, 0, 1536, 0),
+            (1025, 16, 1536, 16),
+            (1025, 513, 1023, 0),
+            (1025, 1025, 511, 0),
+            (4, 5, 512, 5),
+            (4, 511, 512, 511),
+        ] {
+            header.set_size(size);
+            header.set_cksum();
             let dir = tempfile::tempdir().unwrap();
             let mut bytes = header.as_bytes().to_vec();
             bytes.resize(512 + have, 0);

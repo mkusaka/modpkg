@@ -71,6 +71,11 @@ fn stringify_author(pkg: &mut Value) {
     pkg["author"] = author.into();
 }
 
+// ECMAScript \s includes BOM and excludes NEXT LINE.
+fn input_whitespace(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 const NO_TEST: &str = "echo \"Error: no test specified\" && exit 1";
 
 fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String> {
@@ -83,14 +88,22 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         .filter(|s| !s.is_empty())
         .unwrap_or(basename);
     let name = raw.strip_prefix("node-").unwrap_or(raw);
-    let mut name = name
+    let name = name
         .strip_suffix(".js")
         .or_else(|| name.strip_suffix("-js"))
-        .unwrap_or(name)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join("-")
-        .to_lowercase();
+        .unwrap_or(name);
+    // getName replaces each whitespace run, including runs exposed at the
+    // edges by removing node- and .js. Do not trim the suggested name.
+    let mut suggestion = String::with_capacity(name.len());
+    let mut in_space = false;
+    for c in name.chars() {
+        let space = input_whitespace(c);
+        if !space || !in_space {
+            suggestion.push(if space { '-' } else { c });
+        }
+        in_space = space;
+    }
+    let mut name = suggestion.to_lowercase();
     if let Some(scope) = cfg.get("scope").filter(|s| !s.is_empty()) {
         name = format!(
             "@{}/{}",
@@ -290,7 +303,7 @@ pub fn prepare_with_feedback(
                 "keywords" => {
                     data["keywords"] = json!(
                         value
-                            .split(|c: char| c.is_whitespace() || c == ',')
+                            .split(|c| input_whitespace(c) || c == ',')
                             .filter(|s| !s.is_empty())
                             .collect::<Vec<_>>()
                     )

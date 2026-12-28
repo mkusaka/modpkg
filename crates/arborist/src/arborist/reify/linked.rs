@@ -209,15 +209,20 @@ impl Layout<'_> {
         // npm/cli 7acc3775 isolated-reifier.js builds local fsChildren before
         // filtering edges. A local proxy has neither dev/optional flags nor
         // the alias from its logical link. Never stage a link just for metadata.
-        let owners = std::iter::once("").chain(plan.workspaces.iter().map(String::as_str));
-        for owner in owners {
+        // An omitted local owner can itself declare another local target.
+        // Follow only validated in-project file links in the ideal inventory,
+        // without adding directories to the physical publication plan.
+        let mut owners: Vec<_> = std::iter::once("")
+            .chain(plan.workspaces.iter().map(String::as_str))
+            .collect();
+        let mut seen = HashSet::new();
+        while let Some(owner) = owners.pop() {
+            if !seen.insert(owner) {
+                continue;
+            }
             let Some(node) = tree.inventory.get(owner) else {
                 continue;
             };
-            // A planned local directory can itself own an aliased file:
-            // dependency. Only the root and real workspaces contribute
-            // metadata for targets outside the physical plan.
-            let include_unlinked = owner.is_empty() || tree.is_workspace(node);
             for edge in node.edges_out.values() {
                 if edge.workspace() || !edge.spec.starts_with("file:") {
                     continue;
@@ -232,14 +237,14 @@ impl Layout<'_> {
                     continue;
                 };
                 let loc = target.location.as_str();
-                if (include_unlinked || plan.workspaces.contains(loc))
-                    && target.is_top()
+                if target.is_top()
                     && !target.inert()
                     && !tree.is_workspace(target)
                     && !loc.is_empty()
                     && crate::arborist::isolated_reifier::check_local(loc).is_ok()
                 {
                     packages[loc] = crate::Shrinkwrap::meta_from_node(target, Default::default())?;
+                    owners.push(loc);
                 }
             }
         }

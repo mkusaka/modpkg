@@ -708,3 +708,74 @@ fn linked_local_owner_uses_physical_metadata_for_its_aliased_child() {
         assert!(entries.get("node_modules/alias-child").is_none());
     }
 }
+
+// npm/cli 7acc3775 makeIdealGraph creates fsChildren before edge omission.
+// An optional alias under a dev-only directory never becomes a physical link,
+// but its target stays in the hidden lock even when the owner is omitted.
+#[test]
+fn linked_omitted_local_owner_keeps_nested_optional_target_metadata() {
+    use modpkg_arborist::{InstallStrategy, ReifyOptions};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let packages = json!({
+        "":{"name":"proj","version":"1.0.0","workspaces":["ws/*"],"dependencies":{"app":"*"}},
+        "node_modules/app":{"resolved":"ws/app","link":true},
+        "ws/app":{"version":"1.0.0","devDependencies":{"kit":"file:../../kit"}},
+        "node_modules/kit":{"resolved":"kit","link":true},
+        "kit":{"version":"1.0.0","dev":true,"optionalDependencies":{"alias-addon":"file:../addon"}},
+        "node_modules/alias-addon":{"resolved":"addon","link":true},
+        "addon":{"name":"addon","version":"1.0.0","dev":true,"optional":true}
+    });
+    for (loc, name) in [
+        ("", "proj"),
+        ("ws/app", "app"),
+        ("kit", "kit"),
+        ("addon", "addon"),
+    ] {
+        let mut manifest = packages[loc].clone();
+        let fields = manifest.as_object_mut().unwrap();
+        fields.remove("dev");
+        fields.remove("optional");
+        manifest["name"] = name.into();
+        let dir = root.join(loc);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    }
+    let lock = json!({
+        "name":"proj","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":packages
+    });
+    let path = root.join("package-lock.json");
+    let public = serde_json::to_vec(&lock).unwrap();
+    fs::write(&path, &public).unwrap();
+    for (dev, optional) in [(false, false), (true, false), (false, true), (true, true)] {
+        let options = ReifyOptions {
+            ignore_scripts: true,
+            omit: Flags {
+                dev,
+                optional,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Arborist::new(root)
+            .with_install_strategy(InstallStrategy::Linked)
+            .reify_with_options(options, |_, _| panic!("unexpected extraction"))
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), public);
+        let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+        let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+        let entries = &hidden["packages"];
+        assert_eq!(entries["addon"], json!({"version":"1.0.0"}));
+        assert_eq!(entries["kit"]["version"], "1.0.0");
+        assert!(entries["kit"].get("dev").is_none());
+        let slot = "ws/app/node_modules/kit";
+        assert_eq!(entries.get(slot).is_some(), !dev);
+        assert_eq!(root.join(slot).is_symlink(), !dev);
+        for alias in ["node_modules/alias-addon", "kit/node_modules/addon"] {
+            assert!(entries.get(alias).is_none());
+            assert!(!root.join(alias).is_symlink());
+        }
+    }
+}

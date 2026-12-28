@@ -100,6 +100,8 @@ fn default_package_names() {
     for (dir, expected) in [
         ("name with spaces", "name-with-spaces"),
         ("node-package.js", "package"),
+        ("node-  Demo  .js", "-demo-"),
+        ("Foo\u{feff}Bar.js", "foo-bar"),
         (
             "capital letters and  multiple   spaces",
             "capital-letters-and-multiple-spaces",
@@ -107,6 +109,21 @@ fn default_package_names() {
     ] {
         assert_eq!(Fixture::new(dir).yes(&[])["name"], expected);
     }
+}
+
+// npm/init-package-json v9.0.0 lib/default-input.js getName and keywords.
+// A leading hyphen requires a new answer when accepting the suggestion.
+#[test]
+fn retry_suggested_name_and_split_keywords_with_javascript_whitespace() {
+    let f = Fixture::new("node-   Foo  -js");
+    let answers = [
+        ("package name", ""),
+        ("package name", "new-name"),
+        ("keywords", "a\u{feff}b,c\u{85}d"),
+    ];
+    let pkg = f.interactive(&[], &answers);
+    assert_eq!(pkg["name"], "new-name");
+    assert_eq!(pkg["keywords"], json!(["a", "b", "c\u{85}d"]));
 }
 
 #[test]

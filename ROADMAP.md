@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The four Linux shards on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069409)
+matched all 261 installations across 87 projects. All public locks matched,
+256 hidden locks matched and five were absent on both sides. The compared
+trees contained 2,548,277 files, 326,645 directories and 5,984 symlinks.
+[Archive checks on 60a21d29](https://github.com/mkusaka/modpkg/actions/runs/52404456266)
+matched the pinned npm rejection and unchanged public lock for bad USTAR
+checksums, partial first headers and nameless entries in plain and gzip
+streams, plus gzip containing non-tar data. Its
+[workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52404456316)
+also passed. The Rust matrix on that revision was superseded before testing.
+
 [Linux archive checks on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069420/job/162096839466)
 passed the Git subdirectory test that failed on cdcef732. The fetcher
 rejects ambiguous raw subdirectory attributes before using the shorter
