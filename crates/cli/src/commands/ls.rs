@@ -424,7 +424,21 @@ pub fn ls(
     if let Some(version) = &root.version {
         output["version"] = json!(version);
     }
-    if display_name && !root_name.is_empty() {
+    // A global store reached through a symlink is an Arborist Link.
+    // Its resolved spec is relative to the logical root's parent.
+    if cfg!(unix)
+        && global
+        && json
+        && !lock_only
+        && let Ok(target) = cwd.canonicalize()
+        && target != cwd
+    {
+        let resolved = link_resolved(&cwd.to_string_lossy(), &target.to_string_lossy());
+        output["resolved"] = json!(resolved);
+        if long {
+            output["name"] = json!(root_name);
+        }
+    } else if display_name && !root_name.is_empty() {
         output["name"] = json!(root_name);
     }
     if long && json {

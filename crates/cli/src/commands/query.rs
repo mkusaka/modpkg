@@ -201,6 +201,13 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             .load_actual_force()
             .map_err(|e| e.to_string())?
     };
+    // Children of a linked global root belong to the physical target.
+    // Resolve only after loadActual so missing prefixes keep their lstat error.
+    let root = if cfg!(unix) && global && !frozen {
+        root.canonicalize().map_err(|e| e.to_string())?
+    } else {
+        root
+    };
     let strategy = strategy.or_else(|| config.get("install-strategy"));
     if !global_tree && !frozen && strategy == Some("linked") {
         tree.synthesize_workspace_links()

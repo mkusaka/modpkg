@@ -126,3 +126,31 @@ fn explicit_workspace_is_still_rejected_in_global_mode() {
         compare(name, None, true);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn linked_global_prefix_reports_the_target_and_its_physical_children() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fixture(&root);
+    fs::rename(root.join("store"), root.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", root.join("store")).unwrap();
+    for name in ["ls", "query"] {
+        let run = |cmd| execute(cmd, &root, name, None, false);
+        let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")));
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            assert_eq!(actual, run(npm), "{name}");
+        }
+        if name == "ls" {
+            assert_eq!(actual["resolved"], "file:../real/lib");
+            assert!(actual.get("name").is_none());
+            assert_eq!(actual["dependencies"]["demo"]["version"], "3.0.0");
+        } else {
+            let path = serde_json::json!(root.join("real/lib/node_modules/demo"));
+            assert_eq!(actual[0]["path"], path);
+            assert_eq!(actual[0]["realpath"], path);
+        }
+    }
+}
