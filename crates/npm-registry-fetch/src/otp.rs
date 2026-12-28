@@ -33,19 +33,23 @@ pub fn post_profile_with_otp_prompt(
     prompt: impl FnOnce() -> io::Result<Option<String>>,
 ) -> io::Result<Vec<u8>> {
     let url = checked_url(raw)?;
-    let registry = config.get("registry").ok_or_else(|| Error::other("missing registry"))?;
+    let registry = config
+        .get("registry")
+        .ok_or_else(|| Error::other("missing registry"))?;
     let target = super::endpoint(registry, "-/npm/v1/user").map_err(Error::other)?;
     if url != target || auth::authorization(&url, config)?.is_none() {
         return Err(Error::other("unauthorized profile change"));
     }
     challenge("POST", &url, config, prompt, |headers| {
-        let mut req = agent_for(&url, config)?.post(url.as_str())
+        let mut req = agent_for(&url, config)?
+            .post(url.as_str())
             .header("content-type", "application/json")
             .header("accept", "application/json");
         for (key, value) in headers {
             req = req.header(key.clone(), value.clone());
         }
-        req.send(payload).map_err(|_| Error::other("registry request failed"))
+        req.send(payload)
+            .map_err(|_| Error::other("registry request failed"))
     })
 }
 
@@ -59,7 +63,7 @@ fn exchange(
 }
 
 fn challenge(
-    method: &str,
+    method: &'static str,
     url: &Url,
     config: &Config,
     prompt: impl FnOnce() -> io::Result<Option<String>>,

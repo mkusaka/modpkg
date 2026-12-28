@@ -177,6 +177,28 @@ mod tests {
     }
 
     #[test]
+    fn missing_signed_metadata_never_selects_the_registry_fallback() {
+        let data = tempfile::tempdir().unwrap();
+        let metadata = Url::from_directory_path(data.path()).unwrap();
+        let root = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/tuf/metadata/1.root.json"
+        ));
+        let cache = data.path().join("cache");
+        let session = Session::load(root, metadata.clone(), metadata, &cache);
+        let provider = Provider::new(false);
+        assert!(provider.session.set(session).is_ok());
+        let error = super::super::key_source::signing_keys(
+            "https://registry.example/",
+            Some(&provider),
+            || panic!("unexpected registry fallback"),
+            |_| panic!("unexpected fallback warning"),
+        )
+        .unwrap_err();
+        assert_eq!(error, REFRESH);
+    }
+
+    #[test]
     fn signed_reference_repository_distinguishes_absent_and_unreadable_targets() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tuf");
         let data = tempfile::tempdir().unwrap();
@@ -193,9 +215,31 @@ mod tests {
         let session = Session::load(&root, metadata, targets, &cache).unwrap();
         let provider = Provider::new(false);
         assert!(provider.session.set(Ok(session)).is_ok());
+        assert!(provider.attestations().is_none());
         assert_eq!(provider.target("absent.json").unwrap(), None);
-        assert_eq!(provider.target("file1.txt").unwrap(), Some(original));
+        // Only authenticated absence may select registry keys.
+        let registry = "https://registry.example/";
+        let mut warnings = Vec::new();
+        let fallback = super::super::key_source::signing_keys(
+            registry,
+            Some(&provider),
+            || Ok(Vec::new()),
+            |message| warnings.push(message.to_string()),
+        )
+        .unwrap();
+        assert!(fallback.is_empty());
+        assert_eq!(
+            warnings,
+            [format!(
+                "Fetching verification keys using TUF failed.  Fetching directly from {registry}."
+            )]
+        );
+        let key = "file1.txt";
+        assert_eq!(provider.target(key).unwrap().as_ref(), Some(&original));
+        // The same size alone is insufficient. Require full stream verification.
+        fs::write(&file, vec![0; original.len()]).unwrap();
+        assert_eq!(provider.target(key).unwrap_err(), TARGET);
         fs::remove_file(file).unwrap();
-        assert_eq!(provider.target("file1.txt").unwrap_err(), TARGET);
+        assert_eq!(provider.target(key).unwrap_err(), TARGET);
     }
 }

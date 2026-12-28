@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,680 of 4,730, leaving 50 unmapped.
+The reviewed literal count is 4,682 of 4,730, leaving 48 unmapped.
 302 dynamic sites have 3,248 reviewed cases tracked separately.
 Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test
@@ -1338,3 +1338,9 @@ registry. The production exchange transport only accepts the public npm
 origin. Automatic provenance signing, custom live issuers and implicit registry
 selection remain separate gaps. This run also passed script approvals,
 exec cache metadata and local directory comparisons against pinned npm.
+
+[Staging and sequential exchange tests](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587378916)
+passed. Previews still avoid network requests, unlike the upstream identity
+exchange preview. [The optional TUF provider](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587379235)
+passed signed offline fixtures and Clippy. This verifies registry key
+retrieval separately from provenance and bundle verification.
