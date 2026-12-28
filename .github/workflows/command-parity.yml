@@ -87,7 +87,7 @@ jobs:
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test filtered_diff --test node_graph --test isolated_omit --test prune_selected --test pruner --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test graph_validation --test filtered_diff --test node_graph --test isolated_omit --test prune_selected --test pruner --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Exercise assertions outside TAP registration blocks
         run: |
           cargo test --locked -p modpkg-libnpmpublish --lib provenance::signing
@@ -113,7 +113,7 @@ jobs:
         run: cargo test --locked -p modpkg-npm-registry-fetch 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- 'utils::cmd_list::' commands::ci::process_contract commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
+        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::run_script::did_you_mean::' 'utils::cmd_list::' commands::ci::process_contract commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
       - name: Check exec argument preparation
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture

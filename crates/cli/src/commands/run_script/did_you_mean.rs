@@ -20,13 +20,16 @@ static DESCRIPTIONS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
     descriptions
 });
 
-fn close(input: &str, candidate: &str) -> bool {
-    // Bound the cost of comparing long script names from a manifest.
-    if input.is_empty() || input.len() > 256 || candidate.len() > 512 {
+fn close(input: &[u16], candidate: &str, distances: &mut [usize]) -> bool {
+    // npm uses UTF-16 lengths and a strict distance < length * 0.4.
+    // Reject impossible lengths before filling the reusable work row.
+    let limit = (input.len() * 2 - 1) / 5;
+    if candidate.len() > 512 || input.len().abs_diff(candidate.encode_utf16().count()) > limit {
         return false;
     }
-    let input = input.encode_utf16().collect::<Vec<_>>();
-    let mut distances: Vec<usize> = (0..=input.len()).collect();
+    for (i, distance) in distances.iter_mut().enumerate() {
+        *distance = i;
+    }
     for (i, c) in candidate.encode_utf16().enumerate() {
         let mut diagonal = distances[0];
         distances[0] = i + 1;
@@ -36,13 +39,18 @@ fn close(input: &str, candidate: &str) -> bool {
             diagonal = old;
         }
     }
-    distances[input.len()] * 5 < input.len() * 2
+    distances[input.len()] <= limit
 }
 
 pub fn suggest(pkg: &Value, event: &str) -> String {
+    if event.is_empty() || event.len() > 256 {
+        return String::new();
+    }
+    let input = event.encode_utf16().collect::<Vec<_>>();
+    let mut distances = vec![0; input.len() + 1];
     let mut best = vec![];
     for (cmd, desc) in DESCRIPTIONS.iter() {
-        if cmd != event && close(event, cmd) {
+        if cmd != event && close(&input, cmd, &mut distances) {
             best.push(format!("  mod {cmd} # {desc}"));
         }
     }
@@ -51,15 +59,38 @@ pub fn suggest(pkg: &Value, event: &str) -> String {
             break;
         }
         if let Some(fields) = pkg[field].as_object() {
-            for name in fields
-                .keys()
-                .filter(|name| !name.chars().any(char::is_control) && close(event, name))
-            {
+            // Object.keys enumerates array indices before ordinary strings.
+            // Keep only three numeric and three insertion-order candidates.
+            let mut indices = Vec::with_capacity(4);
+            let mut names = Vec::with_capacity(3);
+            for name in fields.keys() {
+                let index = if name.starts_with('+') || (name.starts_with('0') && name.len() > 1) {
+                    None
+                } else {
+                    name.parse::<u32>().ok().filter(|&number| number != u32::MAX)
+                };
+                if (index.is_none() && names.len() == 3)
+                    || name.chars().any(char::is_control)
+                    || !close(&input, name, &mut distances)
+                {
+                    continue;
+                }
+                if let Some(index) = index {
+                    indices.push((index, name));
+                    indices.sort_unstable();
+                    indices.truncate(3);
+                } else if field != "scripts"
+                    || !matches!(name.as_str(), "stop" | "start" | "test" | "restart")
+                {
+                    names.push(name);
+                }
+            }
+            for name in indices.into_iter().map(|(_, name)| name).chain(names) {
                 if field == "bin" {
                     best.push(format!(
                         "  mod exec {name} # run the \"{name}\" command from either this or a remote npm package"
                     ));
-                } else if !matches!(name.as_str(), "stop" | "start" | "test" | "restart") {
+                } else {
                     best.push(format!(
                         "  mod run {name} # run the \"{name}\" package script"
                     ));
@@ -101,6 +132,21 @@ mod tests {
         assert!(binary.contains("mod exec npx"));
         assert!(binary.ends_with("from either this or a remote npm package"));
         assert_eq!(suggest(&pkg, "qwuijbo"), "");
+    }
+
+    #[test]
+    fn index_keys_precede_insertion_order_and_distance_uses_utf16() {
+        let pkg = json!({"scripts":{"123x":"x","1239":"x","1232":"x","1230":"x"}});
+        let suggestions = suggest(&pkg, "1234");
+        let labels: Vec<_> = suggestions
+            .lines()
+            .filter_map(|line| line.strip_prefix("  mod run "))
+            .map(|line| line.split_once(' ').unwrap().0)
+            .collect();
+        assert_eq!(labels, ["1230", "1232", "1239"]);
+        let pkg = json!({"scripts":{"🦀b":"x","ab":"x"}});
+        assert!(suggest(&pkg, "🦀a").contains("mod run 🦀b"));
+        assert!(!suggest(&pkg, "aa").contains("mod run ab"));
     }
 
     #[test]

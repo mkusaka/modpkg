@@ -79,6 +79,23 @@ def check(binary, oracle, root):
             raise AssertionError((prefix, status, stderr))
     print("Matched missing script diagnostics and exit status for 12 forms")
 
+    scripts = {key: "exit 7" for key in ("123x", "1239", "1232", "1230", "🦀b", "ab", "posttest")}
+    manifest = root / "package.json"
+    original = manifest.read_bytes()
+    manifest.write_text(json.dumps({"name": "suggestions", "scripts": scripts}))
+    try:
+        for event in ("1234", "🦀a", "aa", "sttest"):
+            args = ["run", event, "--json"]
+            code, out, err = missing(["node", oracle], args)
+            expected = (code, out.replace("  npm ", "  mod "),
+                        err.replace("npm error", "mod error").replace("  npm ", "  mod "))
+            actual = missing([binary], args)
+            if actual != expected or code != 1:
+                raise AssertionError((args, expected, actual))
+    finally:
+        manifest.write_bytes(original)
+    print("Matched numeric, Unicode, threshold and lifecycle suggestions")
+
     failed = []
     names = [[name] for name in commands + aliases] + nested
     for parts in names:

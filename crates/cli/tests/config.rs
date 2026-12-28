@@ -604,3 +604,23 @@ fn query_repeated_config_arrays_preserve_order() {
         assert_eq!(result.trim(), "dev,optional", "{key}");
     }
 }
+
+#[test]
+fn config_paths_resolve_from_home_and_project_without_filesystem_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let root = tmp.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let root = tmp.path().to_path_buf();
+    for key in ["edit-dir", "node-gyp", "init-module", "provenance-file"] {
+        let flag = format!("--{key}");
+        for (value, path) in [
+            ("./missing/../tool", root.join("project/tool")),
+            ("~/missing/../tool", root.join("tool")),
+            ("../missing/../tool", root.join("tool")),
+        ] {
+            let out = ok(&root, &["get", key, &flag, value]);
+            assert_eq!(Path::new(out.trim()), path, "{key} {value}");
+        }
+    }
+}

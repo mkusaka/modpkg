@@ -1048,3 +1048,40 @@ fn npmjs_reads_original_packuments_on_loopback() {
 fn always_reads_original_packuments_on_loopback() {
     replay_host_metadata("always", false);
 }
+
+#[test]
+fn cache_add_validates_direct_archives_before_recording_them() {
+    use modpkg_cacache::entry_index::{HTTP_KEY, ls, read_entry};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let data = archive(root);
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let host = server.local_addr().unwrap();
+    let url = format!("http://{host}/sample.tgz");
+    let cache = root.join("cache/_cacache");
+    let key = format!("{HTTP_KEY}{url}");
+    let denied = run(root, &["cache", "add", "--allow-remote=none", &url], false);
+    assert!(denied.contains("EALLOWREMOTE"), "{denied}");
+    assert!(!ls(&cache).unwrap().contains_key(&key));
+
+    let args = ["cache", "add", "--allow-remote=root", &url];
+    let invalid = serve(
+        server.try_clone().unwrap(),
+        "/sample.tgz",
+        b"invalid".to_vec(),
+    );
+    run(root, &args, false);
+    invalid.join().unwrap();
+    assert!(!ls(&cache).unwrap().contains_key(&key));
+
+    let worker = serve(server, "/sample.tgz", data.clone());
+    run(root, &args, true);
+    worker.join().unwrap();
+    let entries = ls(&cache).unwrap();
+    let item = &entries[&key];
+    assert_eq!(item["size"], data.len());
+    assert_eq!(read_entry(&cache, item).unwrap(), data);
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}

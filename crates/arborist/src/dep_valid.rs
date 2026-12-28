@@ -405,7 +405,16 @@ impl Tree {
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);
         };
-        if self.is_archive_member(target) {
+        // A virtual tree can describe an archive's bundle dependencies
+        // before inBundle metadata is available. Only consult this graph
+        // for its own nodes. A proposed replacement can share a location
+        // without sharing the installed package's incoming edges.
+        let bundled = target.location.contains("/node_modules/")
+            && self.inventory.get(&target.location)
+                .is_some_and(|node| std::ptr::eq(node, target))
+            && self.bundler(&target.location)
+                .is_some_and(|owner| !owner.location.is_empty());
+        if self.is_archive_member(target) || bundled {
             return satisfies(&edge.raw_spec);
         }
         satisfies(&edge.spec) || (satisfies(&edge.raw_spec) && !satisfies(key))

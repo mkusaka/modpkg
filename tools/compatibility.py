@@ -894,6 +894,13 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        const path = require('node:path')
+        const paths = Object.keys(types).filter(k => [].concat(types[k]).includes(path)).sort()
+        for (const key of paths) {
+          const parsed = nopt(types, shorthands, ['--' + key, './missing/../demo', 'get'], 0)
+          assert.equal(parsed[key], path.resolve('demo'), key)
+          assert.deepEqual(parsed.argv.remain, ['get'])
+        }
         const arrays = Object.keys(types).filter(k => [].concat(types[k]).includes(Array)).sort()
         for (const key of arrays) {
           const parsed = nopt(types, shorthands, ['--' + key + '=dev', '--' + key, 'optional', 'get'], 0)
@@ -962,7 +969,7 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({arrays, booleans, choices, nullableStrings, numbers, strings, shorthands,
+        console.log(JSON.stringify({arrays, booleans, choices, nullableStrings, numbers, paths, strings, shorthands,
                                     abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
@@ -1234,6 +1241,28 @@ def version_boundaries(root):
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
 
 
+def config_path_bases(root):
+    """Exercise npm path.resolve semantics with distinct cwd and home directories."""
+    project = root / "project"
+    home = root / "home"
+    home.mkdir(parents=True)
+    project.mkdir()
+    (project / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for key in ("cache", "cafile", "edit-dir", "global-ignore-file", "globalconfig",
+                "init-module", "node-gyp", "prefix", "provenance-file", "userconfig"):
+        target = key + "-target"
+        for value, base in (("./missing/../" + target, project), ("~/missing/../" + target, home),
+                            ("../missing/../" + target, root)):
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, "config", "get", key, "--" + key, value],
+                                     cwd=project, env=env, capture_output=True, text=True, timeout=15)
+                assert (out.returncode, out.stdout, out.stderr) == (
+                    0, str(base / target) + "\n", ""), out
+    print("Matched npm resolution of 30 paths across cwd, home and parent bases", flush=True)
+
+
 def all_alias_depth(root):
     """Compare exact tree output and make depth observable on a nested dependency."""
     packages = (
@@ -1322,6 +1351,7 @@ def npx_boundaries():
 npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
     config_switches(Path(alias_root))
+    config_path_bases(Path(alias_root) / "paths")
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")

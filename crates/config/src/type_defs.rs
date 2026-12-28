@@ -27,14 +27,28 @@ pub(crate) fn resolve_path(value: &str, home: &Path, cwd: &Path) -> PathBuf {
 }
 
 pub(crate) fn platform_path(value: &str, home: &Path, cwd: &Path, windows: bool) -> PathBuf {
-    if let Some(v) = value
+    let path = if let Some(v) = value
         .strip_prefix("~/")
         .or_else(|| value.strip_prefix("~\\").filter(|_| windows))
     {
         home.join(v)
     } else {
         cwd.join(value)
+    };
+    // Node's path.resolve is lexical. Do not canonicalize through symlinks
+    // or require intermediate directories to exist.
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir if normalized.file_name().is_some() => {
+                normalized.pop();
+            }
+            std::path::Component::ParentDir if normalized.has_root() => {}
+            other => normalized.push(other),
+        }
     }
+    normalized
 }
 
 /// Shared validators exposed by both the module and the Config entry point.

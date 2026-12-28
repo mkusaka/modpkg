@@ -1,229 +1,14 @@
 //! Pure argument rewrite from npm/cli bin/npx-cli.js (ISC). Accept only the
 //! arguments after the executable. Return an exec invocation, never run it.
 //! Downstream validation and installation consent remain the caller's job.
+pub use modpkg_config::typed_field::{
+    npm_array, npm_boolean, npm_choices, npm_number, npm_string, nullable_number, nullable_string,
+};
 use std::collections::VecDeque;
 
-/// Boolean definitions in the pinned @npmcli/config plus npx switches.
-const SWITCHES: &[&str] = &[
-    "all",
-    "allow-same-version",
-    "allow-scripts-pending",
-    "allow-scripts-pin",
-    "allow-unused-patches",
-    "audit",
-    "bin-links",
-    "browser",
-    "bypass-2fa",
-    "color",
-    "commit-hooks",
-    "dangerously-allow-all-scripts",
-    "description",
-    "dev",
-    "diff-ignore-all-space",
-    "diff-name-only",
-    "diff-no-prefix",
-    "diff-text",
-    "dry-run",
-    "engine-strict",
-    "expect-results",
-    "force",
-    "foreground-scripts",
-    "format-package-lock",
-    "fund",
-    "git-tag-version",
-    "global",
-    "global-style",
-    "h",
-    "help",
-    "if-present",
-    "ignore-existing",
-    "ignore-extension",
-    "ignore-patch-failures",
-    "ignore-scripts",
-    "include-attestations",
-    "include-staged",
-    "include-workspace-root",
-    "init-private",
-    "install-links",
-    "json",
-    "keep-edit-dir",
-    "legacy-bundling",
-    "legacy-peer-deps",
-    "link",
-    "long",
-    "no-install",
-    "offline",
-    "omit-lockfile-registry-resolved",
-    "optional",
-    "package-lock",
-    "package-lock-only",
-    "packages-all",
-    "parseable",
-    "prefer-dedupe",
-    "prefer-offline",
-    "prefer-online",
-    "production",
-    "progress",
-    "provenance",
-    "q",
-    "quiet",
-    "read-only",
-    "rebuild-bundle",
-    "save",
-    "save-bundle",
-    "save-dev",
-    "save-exact",
-    "save-optional",
-    "save-peer",
-    "save-prod",
-    "sign-git-commit",
-    "sign-git-tag",
-    "strict-allow-scripts",
-    "strict-npmrc",
-    "strict-peer-deps",
-    "strict-ssl",
-    "timing",
-    "unicode",
-    "update-notifier",
-    "usage",
-    "v",
-    "version",
-    "versions",
-    "workspaces",
-    "workspaces-update",
-    "yes",
-];
-
-/// Repeated occurrences of Array definitions retain argument order.
-pub fn npm_array(name: &str) -> bool {
-    matches!(
-        name,
-        "allow-scripts"
-            | "ca"
-            | "cidr"
-            | "diff"
-            | "include"
-            | "min-release-age-exclude"
-            | "noproxy"
-            | "omit"
-            | "orgs"
-            | "package"
-            | "packages"
-            | "scopes"
-            | "workspace"
-    )
-}
-
-/// Closed option sets from npm's definitions. The literal "null"
-/// corresponds to the nullable choice accepted by nopt.
-pub fn npm_choices(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name {
-        "access" => &["null", "restricted", "public", "private"],
-        "allow-directory" | "allow-file" | "allow-git" | "allow-remote" => &["all", "none", "root"],
-        "also" => &["null", "dev", "development"],
-        "audit-level" => &[
-            "null", "info", "low", "moderate", "high", "critical", "none",
-        ],
-        "auth-type" => &["legacy", "web"],
-        "install-strategy" => &["hoisted", "nested", "shallow", "linked"],
-        "location" => &["global", "user", "project"],
-        "loglevel" => &[
-            "silent", "error", "warn", "notice", "http", "info", "verbose", "silly",
-        ],
-        "only" => &["null", "prod", "production"],
-        "orgs-permission" => &["null", "read-only", "read-write", "no-access"],
-        "packages-and-scopes-permission" => &[
-            "null",
-            "read-only",
-            "read-write",
-            "read-write-stage-only",
-            "no-access",
-        ],
-        "sbom-format" => &["cyclonedx", "spdx"],
-        "sbom-type" => &["library", "application", "framework"],
-        _ => return None,
-    })
-}
-
-/// Nullable string keys use the array-type lookahead, not the plain String rule.
-pub fn nullable_string(name: &str) -> bool {
-    matches!(
-        name,
-        "_auth"
-            | "cert"
-            | "cpu"
-            | "key"
-            | "libc"
-            | "name"
-            | "node-options"
-            | "os"
-            | "otp"
-            | "password"
-            | "script-shell"
-            | "to"
-            | "token-description"
-    )
-}
-
-/// Number and [null, Number] definitions in the pinned npm CLI.
-pub fn npm_number(name: &str) -> bool {
-    nullable_number(name)
-        || matches!(
-            name,
-            "cache-max"
-                | "cache-min"
-                | "diff-unified"
-                | "fetch-retries"
-                | "fetch-retry-factor"
-                | "fetch-retry-maxtimeout"
-                | "fetch-retry-mintimeout"
-                | "fetch-timeout"
-                | "logs-max"
-                | "maxsockets"
-                | "searchlimit"
-                | "searchstaleness"
-        )
-}
-
-pub fn nullable_number(name: &str) -> bool {
-    matches!(
-        name,
-        "depth" | "expect-result-count" | "expires" | "min-release-age" | "which"
-    )
-}
-
-/// Only a plain String definition releases a following option in nopt.
-/// Union types that contain String have different lookahead rules.
-pub fn npm_string(name: &str) -> bool {
-    matches!(
-        name,
-        "call"
-            | "diff-dst-prefix"
-            | "diff-src-prefix"
-            | "editor"
-            | "git"
-            | "heading"
-            | "init-author-email"
-            | "init-author-name"
-            | "init-license"
-            | "init-type"
-            | "init.author.email"
-            | "init.author.name"
-            | "init.license"
-            | "message"
-            | "pack-destination"
-            | "patches-dir"
-            | "preid"
-            | "save-prefix"
-            | "scope"
-            | "searchexclude"
-            | "searchopts"
-            | "shell"
-            | "tag"
-            | "tag-version-prefix"
-            | "user-agent"
-            | "viewer"
-    )
+/// npx adds these switches to npm's boolean definitions.
+fn switch(key: &str) -> bool {
+    matches!(key, "h" | "help" | "no-install" | "q" | "quiet" | "v") || npm_boolean(key)
 }
 
 /// Resolve the string-valued aliases without interpreting inline values.
@@ -237,11 +22,6 @@ pub fn string_flag(flag: &str) -> bool {
         [only] => npm_string(only.trim_start_matches('-')),
         _ => false,
     }
-}
-
-/// npm definitions accepting Boolean, excluding adapter-only switches.
-pub fn npm_boolean(name: &str) -> bool {
-    !matches!(name, "h" | "help" | "no-install" | "q" | "quiet" | "v") && SWITCHES.contains(&name)
 }
 
 fn shorthand(name: &str) -> &'static [&'static str] {
@@ -331,7 +111,7 @@ pub fn normalize(args: &[String]) -> Invocation {
             "package" | "p" | "cache" | "userconfig" | "call" | "c" | "shell"
         );
         let consume = suffix.is_empty()
-            && !SWITCHES.contains(&key)
+            && !switch(key)
             && (takes_value || pending.front().is_some_and(|v| !v.starts_with('-')));
         argv.push(match key {
             "p" => format!("--package{suffix}"),
@@ -372,7 +152,7 @@ pub fn completion_takes_value(flag: &str) -> bool {
         _ => return false,
     };
     !key.starts_with("no-")
-        && !SWITCHES.contains(&key)
+        && !switch(key)
         && modpkg_config::Config::definition_names().any(|name| name == key)
 }
 
@@ -413,7 +193,7 @@ fn completion_key(flag: &str) -> Option<&str> {
 /// nopt also consumes a separate true/false after boolean definitions.
 /// A shorthand expanding to a value pair already has its own operand.
 pub fn completion_boolean(flag: &str) -> bool {
-    completion_key(flag).is_some_and(|key| SWITCHES.contains(&key))
+    completion_key(flag).is_some_and(switch)
 }
 
 pub fn boolean_operand(flag: &str, value: &str) -> bool {

@@ -13,9 +13,7 @@ pub(crate) fn parse_field(
     let value = env_replace(value.trim(), env);
     match key {
         "cafile" if value.is_empty() => value,
-        "userconfig" | "globalconfig" | "prefix" | "cache" | "cafile" | "logs-dir"
-        | "init-module" | "init.module" | "global-ignore-file" | "extension-file"
-        | "provenance-file" => crate::type_defs::resolve_path(&value, home, cwd)
+        _ if crate::typed_field::npm_path(key) => crate::type_defs::resolve_path(&value, home, cwd)
             .to_string_lossy()
             .into_owned(),
         "init-version" | "init.version" => modpkg_node_semver::valid(&value).unwrap_or(value),

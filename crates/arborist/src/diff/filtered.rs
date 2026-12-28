@@ -237,12 +237,16 @@ impl FilteredDiff {
                         // that package passes the filter. A selected nested
                         // node cannot reopen an excluded branch. Filesystem
                         // tops such as workspace folders have no diff action.
-                        set.contains(*loc) && loc.match_indices("/node_modules/").all(|(i, _)| {
-                            let parent = &loc[..i];
-                            set.contains(parent) || actual.inventory.get(parent)
-                                .or_else(|| ideal.inventory.get(parent))
-                                .is_none_or(|node| node.in_node_modules().is_none())
-                        })
+                        set.contains(*loc)
+                            && loc.match_indices("/node_modules/").all(|(i, _)| {
+                                let parent = &loc[..i];
+                                set.contains(parent)
+                                    || actual
+                                        .inventory
+                                        .get(parent)
+                                        .or_else(|| ideal.inventory.get(parent))
+                                        .is_none_or(|node| node.in_node_modules().is_none())
+                            })
                     })
             })
             .map(|(loc, _)| loc)

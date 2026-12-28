@@ -51,6 +51,27 @@ fn manifest_with_pin(
             .map_err(|e| e.to_string())?;
         return super::file::manifest_from_bytes(Path::new("."), &data, resolved);
     }
+    fetch_unpinned(config, resolved, headers).map(|(pkg, _, _)| pkg)
+}
+
+/// An explicit cache add is a root request. Record only after the package
+/// was validated and stored. This listing is not a trusted resolution pin.
+pub fn cache_add(config: &Config, spec: &PackageSpec) -> Result<(), String> {
+    let url = spec
+        .fetch_spec
+        .as_deref()
+        .filter(|_| spec.kind == Kind::Remote)
+        .ok_or("EINVALIDSPEC: expected a tarball URL")?;
+    let (_, integrity, size) = fetch_unpinned(config, url, &[])?;
+    modpkg_cacache::entry_index::record(&config.cache(), url, &integrity, size)
+        .map_err(|e| e.to_string())
+}
+
+fn fetch_unpinned(
+    config: &Config,
+    resolved: &str,
+    headers: &[(&str, &str)],
+) -> Result<(Value, Integrity, usize), String> {
     allowed(config, resolved).map_err(|e| e.to_string())?;
     let data = modpkg_npm_registry_fetch::get_remote_with_headers(resolved, config, headers)
         .map_err(|e| e.to_string())?;
@@ -62,7 +83,7 @@ fn manifest_with_pin(
     )
     .map_err(|e| e.to_string())?;
     modpkg_cacache::write(&config.cache(), &sri, &data).map_err(|e| e.to_string())?;
-    Ok(pkg)
+    Ok((pkg, sri, data.len()))
 }
 /// An explicit, operation-scoped cache for remote packument lookups through
 /// the selected registry. Never persist URL-to-digest bindings or share them

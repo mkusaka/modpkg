@@ -82,6 +82,21 @@
     "workspaces-update",
     "yes"
   ],
+  "paths": [
+    "cache",
+    "cafile",
+    "edit-dir",
+    "extension-file",
+    "global-ignore-file",
+    "globalconfig",
+    "init-module",
+    "init.module",
+    "logs-dir",
+    "node-gyp",
+    "prefix",
+    "provenance-file",
+    "userconfig"
+  ],
   "arrays": [
     "allow-scripts",
     "ca",

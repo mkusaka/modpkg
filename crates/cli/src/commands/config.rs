@@ -212,7 +212,9 @@ fn read_flag(
         cli.insert(flag.into(), value.into());
         return Ok(true);
     }
-    if matches!(flag, "location" | "prefix" | "registry" | "before") {
+    if modpkg_config::typed_field::npm_path(flag)
+        || matches!(flag, "location" | "registry" | "before")
+    {
         let value = inline
             .or_else(|| iter.next().map(String::as_str))
             .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -819,6 +821,19 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        let mut paths: Vec<_> = Config::definition_names()
+            .filter(|key| modpkg_config::typed_field::npm_path(key))
+            .collect();
+        paths.sort_unstable();
+        assert_eq!(serde_json::json!(paths), fixture["paths"]);
+        for key in paths {
+            let mut cli = BTreeMap::new();
+            let args = ["./missing/../demo".to_owned(), "get".to_owned()];
+            let mut iter = args.iter().peekable();
+            assert!(read_flag(&format!("--{key}"), &mut iter, &mut cli).unwrap());
+            assert_eq!(cli[key], "./missing/../demo");
+            assert_eq!(iter.next().unwrap(), "get");
+        }
         let mut arrays: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_cli::npx::npm_array(key))
             .collect();

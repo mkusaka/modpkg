@@ -298,12 +298,16 @@ fn add(cfg: &Config, specs: &[String]) -> Result<(), String> {
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
         // Like pacote, use the alias target for registry selection and cache keys.
         let arg = arg.sub_spec.as_deref().unwrap_or(&arg);
+        if arg.kind == Kind::Remote {
+            modpkg_pacote::remote::cache_add(cfg, arg)?;
+            continue;
+        }
         if arg.kind == Kind::File {
             add_archive(cfg, arg)?;
             continue;
         }
         if !matches!(arg.kind, Kind::Version | Kind::Range | Kind::Tag) {
-            return Err("ENOTSUP: cache add requires a registry package or local tarball".into());
+            return Err("ENOTSUP: cache add requires a registry package, local tarball or direct tarball URL".into());
         }
         let name = arg.name.as_deref().ok_or("missing package name")?;
         let escaped = arg.escaped_name.as_deref().ok_or("invalid package name")?;

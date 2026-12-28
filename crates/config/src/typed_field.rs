@@ -116,6 +116,93 @@ impl Parser<'_> {
     }
 }
 
+/// Options resolved relative to the current directory or home.
+pub fn npm_path(name: &str) -> bool {
+    PATHS.contains(&name)
+}
+
+/// CLI and npmrc boolean types share a single definition table.
+pub fn npm_boolean(name: &str) -> bool {
+    BOOLEANS.contains(&name)
+}
+
+/// Repeated occurrences of Array definitions retain argument order.
+pub fn npm_array(name: &str) -> bool {
+    LISTS.contains(&name)
+}
+
+/// Closed option sets from npm's definitions. The literal "null"
+/// corresponds to the nullable choice accepted by nopt.
+pub fn npm_choices(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "access" => &["null", "restricted", "public", "private"],
+        "allow-directory" | "allow-file" | "allow-git" | "allow-remote" => &["all", "none", "root"],
+        "also" => &["null", "dev", "development"],
+        "audit-level" => &[
+            "null", "info", "low", "moderate", "high", "critical", "none",
+        ],
+        "auth-type" => &["legacy", "web"],
+        "install-strategy" => &["hoisted", "nested", "shallow", "linked"],
+        "location" => &["global", "user", "project"],
+        "loglevel" => &[
+            "silent", "error", "warn", "notice", "http", "info", "verbose", "silly",
+        ],
+        "only" => &["null", "prod", "production"],
+        "orgs-permission" => &["null", "read-only", "read-write", "no-access"],
+        "packages-and-scopes-permission" => &[
+            "null",
+            "read-only",
+            "read-write",
+            "read-write-stage-only",
+            "no-access",
+        ],
+        "sbom-format" => &["cyclonedx", "spdx"],
+        "sbom-type" => &["library", "application", "framework"],
+        _ => return None,
+    })
+}
+
+/// Nullable string keys use the array-type lookahead, not the plain String rule.
+pub fn nullable_string(name: &str) -> bool {
+    matches!(
+        name,
+        "_auth"
+            | "cert"
+            | "cpu"
+            | "key"
+            | "libc"
+            | "name"
+            | "node-options"
+            | "os"
+            | "otp"
+            | "password"
+            | "script-shell"
+            | "to"
+            | "token-description"
+    )
+}
+
+/// Number and `[null, Number]` definitions in the pinned npm CLI.
+pub fn npm_number(name: &str) -> bool {
+    NUMBERS.contains(&name)
+}
+
+pub fn nullable_number(name: &str) -> bool {
+    matches!(
+        name,
+        "depth" | "expect-result-count" | "expires" | "min-release-age" | "which"
+    )
+}
+
+/// Only a plain String definition releases a following option in nopt.
+/// Union types that contain String have different lookahead rules.
+pub fn npm_string(name: &str) -> bool {
+    STRINGS.contains(&name)
+        && !nullable_string(name)
+        && !npm_array(name)
+        && !matches!(name, "browser" | "replace-registry-host")
+}
+
 // Type memberships in the pinned workspaces/config/lib/definitions/definitions.js.
 const LISTS: &[&str] = &[
     "allow-scripts",

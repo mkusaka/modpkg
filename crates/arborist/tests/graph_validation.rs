@@ -483,3 +483,30 @@ fn removing_root_override_restores_original_request() {
     assert_eq!(request(&tree).spec, "1");
     assert!(!tree.edge_valid(&request(&tree)));
 }
+
+#[test]
+fn override_checks_follow_bundle_owners_before_lock_metadata_is_written() {
+    let tree = graph(json!({
+        "":{"name":"project","dependencies":{"host":"1"},
+            "overrides":{"child":"2.x","shared":"2.x","other":"2.x"}},
+        "node_modules/host":{"version":"1.0.0","dependencies":{"child":"1.x","other":"1.x"},
+            "bundleDependencies":["child"]},
+        "node_modules/host/node_modules/child":{"version":"1.0.0","dependencies":{"shared":"1.x"}},
+        "node_modules/host/node_modules/shared":{"version":"1.0.0"},
+        "node_modules/host/node_modules/other":{"version":"1.0.0"}
+    }));
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    for (source, name, bundled) in [(host, "child", true), (child, "shared", true), (host, "other", false)] {
+        let edge = &tree.inventory.get(source).unwrap().edges_out[name];
+        assert_eq!(edge.raw_spec, "1.x");
+        assert_eq!(edge.spec, "2.x");
+        let node = tree.inventory.get(edge.to.as_deref().unwrap()).unwrap();
+        assert!(node.package.get("inBundle").is_none());
+        assert_eq!(tree.bundler(&node.location).is_some(), bundled, "{name}");
+        assert_eq!(tree.satisfied_by(edge, node), bundled, "{name}");
+
+        let replacement = Node::new(&node.location, json!({"version":"2.0.0"})).unwrap();
+        assert!(tree.satisfied_by(edge, &replacement), "{name}");
+    }
+}
