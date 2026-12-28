@@ -42,8 +42,6 @@ impl Tree {
             for edge in node.edges_out.values() {
                 let target = edge.to.as_ref().and_then(|path| deps.get_index_of(path));
                 let Some(target) = target else { continue };
-                    continue;
-                };
                 if !excluded[target] && filter(edge) {
                     excluded[target] = true;
                     queue.push(target);
