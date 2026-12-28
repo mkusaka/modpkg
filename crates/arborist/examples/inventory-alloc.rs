@@ -244,6 +244,48 @@ fn actual_tree() {
     check("actual_stale", true, &lock);
 }
 
+fn reload_hoisted_edges() {
+    const COUNT: usize = 1_000;
+    const PROVIDER: &str = "node_modules/provider";
+    let mut packages = json!({
+        "":{"name":"root","version":"1.0.0","dependencies":{}},
+        "node_modules/provider":{"version":"1.0.0"}
+    });
+    for i in 0..COUNT {
+        let name = format!("group-{i}");
+        packages[""]["dependencies"][&name] = json!("1.0.0");
+        packages[format!("node_modules/{name}")] = json!({
+            "version":"1.0.0", "dependencies":{"leaf":"1.0.0"}
+        });
+        packages[format!("node_modules/{name}/node_modules/leaf")] = json!({
+            "version":"1.0.0", "dependencies":{"provider":"1.0.0"},
+            "optionalDependencies":{"absent":"1.0.0"}
+        });
+    }
+    let raw = json!({"lockfileVersion":3,"packages":packages});
+    let lock = Shrinkwrap::from_json(raw).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let nodes = COUNT * 2 + 2;
+    assert_eq!(tree.inventory.iter().len(), nodes);
+    // Count only the production refresh after the first resolution.
+    measure("reload_hoisted", nodes, COUNT + 3, || {
+        tree.reload_edges().unwrap();
+    });
+    let incoming = &tree.inventory.get(PROVIDER).unwrap().edges_in;
+    assert_eq!(incoming.len(), COUNT);
+    for (i, (location, name)) in incoming.iter().enumerate() {
+        let group = format!("node_modules/group-{i}");
+        let leaf = format!("{group}/node_modules/leaf");
+        assert_eq!(location, &leaf);
+        assert_eq!(name, "provider");
+        let parent = tree.inventory.get(&group).unwrap();
+        assert_eq!(parent.edges_out["leaf"].to.as_ref(), Some(&leaf));
+        let node = tree.inventory.get(location).unwrap();
+        assert_eq!(node.edges_out["provider"].to.as_deref(), Some(PROVIDER));
+        assert!(node.edges_out["absent"].to.is_none());
+    }
+}
+
 fn main() {
     secondary_indexes(10_000);
     secondary_indexes(1_000);
@@ -251,4 +293,5 @@ fn main() {
     lockfile(2);
     lockfile(3);
     actual_tree();
+    reload_hoisted_edges();
 }
