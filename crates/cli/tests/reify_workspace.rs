@@ -494,6 +494,29 @@ fn shared_optional_project() -> Project {
     )
 }
 
+fn linked_preview(
+    p: &Project,
+    mut cmd: Command,
+    action: &str,
+    flags: &[&str],
+    json: bool,
+) -> Vec<u8> {
+    let root = p.dir.path();
+    let out = cmd
+        .current_dir(root)
+        .env("HOME", root)
+        .env("npm_config_update_notifier", "false")
+        .args([action, "--dry-run", "--install-strategy=linked"])
+        .args(json.then_some("--json"))
+        .args(["--registry", &p.registry.url, "--cache", "cache"])
+        .args(["--offline", "--ignore-scripts", "--no-fund", "--no-audit"])
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{action} {flags:?}: {out:?}");
+    out.stdout
+}
+
 #[test]
 fn linked_workspace_previews_report_only_reachable_store_packages() {
     let p = shared_optional_project();
@@ -507,27 +530,16 @@ fn linked_workspace_previews_report_only_reachable_store_packages() {
     ];
     let snapshot = || files.map(|name| fs::read(root.join(name)).unwrap());
     let before = snapshot();
-    let preview = |mut cmd: Command, action: &str, flags: &[&str], json: bool| {
-        let out = cmd
-            .current_dir(root)
-            .env("HOME", root)
-            .env("npm_config_update_notifier", "false")
-            .args([action, "--dry-run", "--install-strategy=linked"])
-            .args(json.then_some("--json"))
-            .args(["--registry", &p.registry.url, "--cache", "cache"])
-            .args(["--offline", "--ignore-scripts", "--no-fund", "--no-audit"])
-            .args(flags)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{action} {flags:?}: {out:?}");
+    let preview = |cmd: Command, action: &str, flags: &[&str], json: bool| {
+        let stdout = linked_preview(&p, cmd, action, flags, json);
         assert_eq!(snapshot(), before);
         for path in ["node_modules", "packages/a/node_modules"] {
             assert!(root.join(path).symlink_metadata().is_err(), "{path}");
         }
         if json {
-            return serde_json::from_slice::<Value>(&out.stdout).unwrap();
+            return serde_json::from_slice::<Value>(&stdout).unwrap();
         }
-        Value::String(plain_preview(out.stdout))
+        Value::String(plain_preview(stdout))
     };
     let mut reports = Vec::new();
     let mut expected = Vec::new();
@@ -630,20 +642,10 @@ fn linked_preview_distinguishes_wrong_store_targets_from_unchanged_links() {
         .unwrap();
     assert!(slot.starts_with("semver@7.3.2-"));
 
-    let preview = |mut cmd: Command, action: &str| {
-        let out = cmd
-            .current_dir(root)
-            .env("HOME", root)
-            .env("npm_config_update_notifier", "false")
-            .args([action, "--dry-run", "--install-strategy=linked"])
-            .args(["--registry", &p.registry.url, "--cache", "cache"])
-            .args(["--offline", "--ignore-scripts", "--no-fund", "--no-audit"])
-            .args(["-w", "a", "--omit=optional"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{action}: {out:?}");
+    let preview = |cmd: Command, action: &str| {
+        let stdout = linked_preview(&p, cmd, action, &["-w", "a", "--omit=optional"], false);
         assert_eq!(snapshot(), before);
-        plain_preview(out.stdout)
+        plain_preview(stdout)
     };
     for swapped in [false, true] {
         if swapped {
@@ -674,6 +676,185 @@ fn linked_preview_distinguishes_wrong_store_targets_from_unchanged_links() {
                 (&original, &other)
             };
             assert_eq!((&first, &second), expected_targets);
+        }
+    }
+}
+
+#[test]
+fn linked_preview_visits_owner_links_before_transitive_store_links() {
+    let p = Project::new(
+        json!({"workspaces":["packages/*"]}),
+        &[(
+            "a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"once":"1.4.0"}}),
+        )],
+    );
+    p.run(&["install", "--package-lock-only"]);
+    let root = p.dir.path();
+    let public = fs::read(root.join("package-lock.json")).unwrap();
+    let preview = |cmd: Command, action: &str| {
+        let stdout = linked_preview(&p, cmd, action, &["-w", "a"], false);
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("packages/a/node_modules").exists());
+        plain_preview(stdout)
+    };
+    for action in ["ci", "install"] {
+        let native = preview(Command::new(env!("CARGO_BIN_EXE_mod")), action);
+        let lines: Vec<_> = native.lines().collect();
+        assert_eq!(lines.len(), 7, "{native}");
+        assert!(lines[0].starts_with("add once@1.4.0-"), "{native}");
+        assert!(lines[1].starts_with("add wrappy@1.0.2-"), "{native}");
+        assert_eq!(
+            lines[2..],
+            [
+                "add wrappy 1.0.2",
+                "add once 1.4.0",
+                "add a 1.0.0",
+                "",
+                "added 2 packages",
+            ]
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(native, preview(npm, action), "{action}");
+        }
+    }
+}
+
+#[test]
+fn local_workspace_preview_uses_isolated_proxy_keys() {
+    let p = Project::new(
+        json!({"workspaces":["packages/*"],"dependencies":{"a":"1.0.0"}}),
+        &[
+            (
+                "a",
+                json!({"name":"a","version":"1.0.0","dependencies":{"b":"2.0.0"}}),
+            ),
+            ("b", json!({"name":"b","version":"2.0.0"})),
+        ],
+    );
+    p.run(&["install", "--package-lock-only"]);
+    let root = p.dir.path();
+    let before = fs::read(root.join("package-lock.json")).unwrap();
+    let mut reports = Vec::new();
+    let mut expected = Vec::new();
+    for action in ["ci", "install"] {
+        for flags in [
+            vec!["-w", "a"],
+            vec!["-w", "a", "--include-workspace-root"],
+            vec![],
+        ] {
+            let preview = |cmd: Command| {
+                let stdout = linked_preview(&p, cmd, action, &flags, false);
+                assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
+                for path in [
+                    "node_modules",
+                    "packages/a/node_modules",
+                    "packages/b/node_modules",
+                ] {
+                    assert!(root.join(path).symlink_metadata().is_err(), "{path}");
+                }
+                plain_preview(stdout)
+            };
+            let native = preview(Command::new(env!("CARGO_BIN_EXE_mod")));
+            assert!(native.starts_with("add b@undefined-"), "{native}");
+            assert!(native.ends_with("\n\nup to date"), "{native}");
+            assert_eq!(
+                native.contains("add a@undefined-"),
+                flags.is_empty() || flags.contains(&"--include-workspace-root"),
+                "{native}"
+            );
+            if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+                let mut npm = Command::new("node");
+                npm.arg(oracle);
+                expected.push((action, flags.clone(), preview(npm)));
+                reports.push((action, flags, native));
+            }
+        }
+    }
+    assert_eq!(reports, expected);
+}
+
+#[test]
+fn linked_root_selection_follows_declared_workspaces_without_selecting_every_member() {
+    let install = |cmd: &mut Command, action: &str, flags: &[&str]| {
+        let p = Project::new(
+            json!({"name":"project","version":"1.0.0","workspaces":["packages/*"],
+                "dependencies":{"a":"1.0.0"}}),
+            &[
+                (
+                    "a",
+                    json!({"name":"a","version":"1.0.0","dependencies":{"b":"2.0.0"}}),
+                ),
+                ("b", json!({"name":"b","version":"2.0.0"})),
+                (
+                    "c",
+                    json!({"name":"c","version":"3.0.0","dependencies":{"a":"1.0.0"}}),
+                ),
+                ("d", json!({"name":"d","version":"4.0.0"})),
+            ],
+        );
+        p.run(&["install", "--package-lock-only"]);
+        let root = p.dir.path();
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("npm_config_update_notifier", "false")
+            .args([action, "--install-strategy=linked"])
+            .args(["--registry", &p.registry.url, "--cache", "cache"])
+            .args(["--offline", "--ignore-scripts", "--no-fund", "--no-audit"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{action} {flags:?}: {out:?}");
+        let paths = [
+            "node_modules/a",
+            "packages/a/node_modules/b",
+            "packages/c/node_modules/a",
+            "node_modules/b",
+            "node_modules/c",
+            "node_modules/d",
+        ];
+        let base = root.canonicalize().unwrap();
+        let links = paths.map(|path| {
+            let path = root.join(path);
+            if path.symlink_metadata().is_err() {
+                return None;
+            }
+            let resolved = path.canonicalize().unwrap();
+            Some(resolved.strip_prefix(&base).unwrap().to_owned())
+        });
+        (
+            links,
+            fs::read(root.join("package-lock.json")).unwrap(),
+            fs::read(root.join("node_modules/.package-lock.json")).unwrap(),
+        )
+    };
+    for action in ["ci", "install"] {
+        for flags in [
+            &["--workspaces=false"][..],
+            &["-w", "d", "--include-workspace-root"],
+        ] {
+            let expected = [
+                Some(std::path::PathBuf::from("packages/a")),
+                Some(std::path::PathBuf::from("packages/b")),
+                None,
+                None,
+                None,
+                None,
+            ];
+            let oracle = std::env::var_os("MODPKG_NPM_ORACLE").map(|path| {
+                let npm = install(Command::new("node").arg(path), action, flags);
+                assert_eq!(npm.0, expected, "npm {action} {flags:?}");
+                npm
+            });
+            let actual = install(&mut Command::new(env!("CARGO_BIN_EXE_mod")), action, flags);
+            assert_eq!(actual.0, expected, "mod {action} {flags:?}");
+            if let Some(npm) = oracle {
+                assert_eq!(actual, npm, "{action} {flags:?}");
+            }
         }
     }
 }

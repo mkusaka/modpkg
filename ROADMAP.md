@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The Rust matrix on b4993866](https://github.com/mkusaka/modpkg/actions/runs/52304926044)
+passed 4,772 Linux, 4,670 macOS and 4,538 Windows Nextest cases,
+formatting, Clippy, doctests and the combined inventory check.
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52304926130)
+and [platform](https://github.com/mkusaka/modpkg/actions/runs/52304926000)
+comparisons matched on all 279 installations including both lockfiles.
+[Scoped checks on 38e2459b](https://github.com/mkusaka/modpkg/actions/runs/52306951176/job/161767622416)
+passed 196 Rust tests and 88 complete installations. These include
+fresh and swapped-link previews. [Script checks](https://github.com/mkusaka/modpkg/actions/runs/52306951183/job/161767622472)
+matched ten modern, five invalid or corrected and seven legacy lifecycle
+selectors. [The three real project jobs](https://github.com/mkusaka/modpkg/actions/runs/52306951290)
+also passed.
+
 [Linux on 0aad2901](https://github.com/mkusaka/modpkg/actions/runs/52303053021)
 matched 261 installations across 87 projects. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52303052935)
 each matched nine installations across three projects. In total, 279

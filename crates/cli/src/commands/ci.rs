@@ -568,12 +568,13 @@ pub(super) fn reify_selected(
             frozen = arb.load_virtual_for_install().map_err(|e| e.to_string())?;
             &frozen
         };
-        let omit = if install_strategy == modpkg_arborist::InstallStrategy::Linked {
+        let linked = install_strategy == modpkg_arborist::InstallStrategy::Linked;
+        let omit = if linked {
             options.omit
         } else {
             modpkg_arborist::Flags::default()
         };
-        if let Some(paths) = scope.dependencies_with_omit(tree, omit) {
+        if let Some(paths) = scope.install_dependencies(tree, omit, linked) {
             let mut selected: std::collections::HashSet<String> = tree
                 .inventory
                 .iter()
@@ -591,7 +592,7 @@ pub(super) fn reify_selected(
             // diff, but leave any surviving unselected consumers alone.
             if ideal.is_some()
                 && let Some(previous) = &actual
-                && let Some(old) = scope.dependencies_with_omit(previous, omit)
+                && let Some(old) = scope.install_dependencies(previous, omit, linked)
             {
                 if command == "install" {
                     selected.extend(tree.removed_workspace_packages(previous, &scope.requested));
@@ -783,30 +784,36 @@ pub(super) fn reify_selected(
             // Store keys include absolute file: paths. Use the same base
             // as the physical reifier, including Windows verbatim prefixes.
             let base = cwd.canonicalize().map_err(|e| e.to_string())?;
-            let plan = if let Some(inert) = &inert {
-                tree.isolated_tree_with_options(&base, options, inert)
+            let empty = Default::default();
+            let excluded = inert.as_ref().unwrap_or(&empty);
+            let (plan, local_keys) = if show_diff {
+                tree.isolated_diff(&base, options, excluded)
             } else {
-                tree.isolated_tree_with_options(&base, options, &Default::default())
+                tree.isolated_tree_with_options(&base, options, excluded)
+                    .map(|plan| (plan, Default::default()))
             }
             .map_err(|e| e.to_string())?;
             // All linked dependencies are root children in npm's isolated
             // diff. Its depth traversal visits links before store packages.
             // Links produce action lines but do not count toward the totals.
+            let root_selected = scope
+                .as_ref()
+                .is_none_or(|s| !s.filtered() || s.includes_root());
             if show_diff {
-                let root_selected = scope
-                    .as_ref()
-                    .is_none_or(|s| !s.filtered() || s.includes_root());
                 let slots: std::collections::HashSet<_> = plan
                     .packages
                     .iter()
                     .filter(|(_, source)| !omitted(source))
                     .filter_map(|(path, _)| path.rsplit_once("/node_modules/").map(|(p, _)| p))
                     .collect();
-                for (link, target) in plan.links.iter().rev() {
-                    let Some(source) = plan.packages.get(target) else {
-                        continue;
-                    };
+                for (link, target) in plan.ordered_links().into_iter().rev() {
                     let owner = link.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+                    // Root workspace links occupy their workspace's diff
+                    // position, even when a dependency proxy shares the path.
+                    if owner.is_empty() && plan.workspaces.contains(target) {
+                        continue;
+                    }
+                    let source = plan.packages.get(target).map_or(target, String::as_str);
                     let selected = if owner.is_empty() {
                         root_selected
                     } else if owner.starts_with("node_modules/.store/") {
@@ -819,15 +826,18 @@ pub(super) fn reify_selected(
                     let matched = actual
                         .as_ref()
                         .and_then(|old| old.inventory.get(link))
-                        .and_then(|node| node.target.as_ref())
+                        .and_then(|node| node.target.as_deref())
                         == Some(target);
                     if !selected || omitted(source) || matched {
                         continue;
                     }
-                    if let Some(node) = tree.inventory.get(source)
-                        && let Some(slot) = target.strip_prefix("node_modules/.store/")
-                        && let Some((key, _)) = slot.split_once('/')
-                    {
+                    let key = local_keys.get(target).map(String::as_str).or_else(|| {
+                        target
+                            .strip_prefix("node_modules/.store/")?
+                            .split('/')
+                            .next()
+                    });
+                    if let (Some(node), Some(key)) = (tree.inventory.get(source), key) {
                         let version = node.version.as_deref().unwrap_or("undefined");
                         println!("add {key} {version}");
                     }
@@ -872,22 +882,30 @@ pub(super) fn reify_selected(
                     let Some(edge) = tree.root().and_then(|root| root.edges_out.get(name)) else {
                         continue;
                     };
-                    if omitted(loc)
-                        || edge.kind != modpkg_arborist::EdgeType::Workspace
-                        || scope.as_ref().is_some_and(|s| !s.accepts(edge))
-                    {
+                    if omitted(loc) || edge.kind != modpkg_arborist::EdgeType::Workspace {
                         continue;
                     }
                     let mut path = format!("node_modules/{name}");
-                    if !plan.links.contains_key(&path) {
+                    let label = if plan.links.get(&path) == Some(loc) {
+                        if !root_selected {
+                            continue;
+                        }
+                        local_keys.get(loc).map_or(name, String::as_str)
+                    } else {
+                        if scope.as_ref().is_some_and(|s| !s.accepts(edge)) {
+                            continue;
+                        }
                         path = format!("{loc}/{path}");
-                    }
+                        name
+                    };
                     if actual
                         .as_ref()
-                        .is_none_or(|old| old.inventory.get(&path).is_none())
+                        .and_then(|old| old.inventory.get(&path))
+                        .and_then(|node| node.target.as_ref())
+                        != Some(loc)
                     {
                         let version = node.version.as_deref().unwrap_or("undefined");
-                        println!("add {name} {version}");
+                        println!("add {label} {version}");
                     }
                 }
             }

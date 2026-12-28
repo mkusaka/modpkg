@@ -318,3 +318,40 @@ fn invalid_dependency_type_warns_without_losing_valid_values_or_exposing_secrets
     assert!(err.contains("invalid config omit=(protected)"));
     assert!(!err.contains("private-value"));
 }
+
+#[test]
+fn explicit_run_config_sets_hook_policy_before_changing_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("package.json"),
+        r#"{"scripts":{"pretest":"echo before","test":"echo main","posttest":"echo after"}}"#,
+    )
+    .unwrap();
+    let user = "ignore-scripts=true\nif-present=true\n";
+    fs::write(root.join("start"), user).unwrap();
+    fs::write(root.join("stop"), "ignore-scripts=false\n").unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--userconfig", "start", "--prefix", "app"])
+            .args(args)
+            .args(["--globalconfig", "stop", "--silent"])
+            .output()
+            .unwrap()
+    };
+    let out = invoke(&["test"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "main");
+    assert!(invoke(&["run", "missing"]).status.success());
+    let missing = invoke(&["run", "missing", "--no-if-present"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    let out = invoke(&["test", "--no-ignore-scripts"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+        "before\nmain\nafter\n"
+    );
+}

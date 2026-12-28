@@ -313,14 +313,12 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     end
 }
 
-fn bind_local_option(args: &mut Vec<String>, index: usize) -> Result<(), String> {
+fn bind_local_option(args: &mut Vec<String>, index: usize, registry: bool) -> Result<(), String> {
     let (flag, inline) = args[index]
         .split_once('=')
         .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
-    if !matches!(
-        flag,
-        "--userconfig" | "--globalconfig" | "--cache" | "--registry"
-    ) {
+    let path_option = matches!(flag, "--userconfig" | "--globalconfig" | "--cache");
+    if !(path_option || (registry && flag == "--registry")) {
         return Ok(());
     }
     let value = inline
@@ -1330,7 +1328,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         // Resolve grouped options before locating exec's first positional.
         // Never expand a group after that positional or a literal separator.
         let local_config = matches!(command.as_str(), "root" | "prefix" | "pkg");
-        if command == "exec" || local_config {
+        if command == "exec" || local_config || run {
             // Bind leading JSON or configuration operands as well. Recompute
             // prefix ranges after folding any separate values.
             i = 0;
@@ -1348,8 +1346,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if local_config {
-                bind_local_option(args, end)?;
+            if local_config || run {
+                bind_local_option(args, end, local_config)?;
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
@@ -1765,10 +1763,9 @@ mod tests {
             .map(String::from)
             .to_vec();
         normalize(&mut args).unwrap();
-        assert_eq!(
-            args,
-            ["run", "--offline", "--cache", "i", "t", "--", "--help"]
-        );
+        let cache = std::path::absolute("i").unwrap();
+        let flag = format!("--cache={}", cache.display());
+        assert_eq!(args, ["run", "--offline", &flag, "t", "--", "--help"]);
     }
 
     #[test]

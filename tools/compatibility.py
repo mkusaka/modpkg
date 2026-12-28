@@ -1296,6 +1296,55 @@ def command_aliases(root):
           f"{ambiguous} ambiguous)", flush=True)
 
 
+def lifecycle_config_paths(root):
+    """Resolve CLI config operands from cwd, independently of the target package."""
+    app = root / "app"
+    app.mkdir(parents=True)
+    home = root / "home"
+    home.mkdir()
+    events = ["pretest", "test", "posttest"]
+    source = json.dumps({"name": "project", "scripts": {key: "node hook.cjs" for key in events}})
+    (app / "package.json").write_text(source)
+    (app / "hook.cjs").write_text("""
+        const e = process.env
+        const record = [e.npm_lifecycle_event, e.npm_config_userconfig, e.npm_config_globalconfig,
+                        e.npm_config_cache, process.argv.slice(2)]
+        require('node:fs').appendFileSync('hooks', JSON.stringify(record) + '\\n')
+    """)
+    (root / "start").write_text("ignore-scripts=true\nif-present=true\n")
+    (root / "stop").write_text("ignore-scripts=false\nif-present=false\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    marker = app / "hooks"
+    tail = ["--cache", "literal", "--userconfig=literal", "--ignore-scripts"]
+    for rc, args, expected, status in (
+        ("", ["test"], ["test"], 0),
+        ("", ["run", "test", "--no-ignore-scripts"], events, 0),
+        ("ignore-scripts=false\n", ["t"], events, 0),
+        ("ignore-scripts=false\n", ["tst", "--ignore-scripts"], ["test"], 0),
+        ("", ["run", "missing"], [], 0),
+        ("", ["run", "missing", "--if-present=false"], [], 1),
+        ("if-present=false\n", ["run", "missing"], [], 1),
+        ("if-present=false\n", ["run", "missing", "--if-present"], [], 0),
+    ):
+        (app / ".npmrc").write_text(rc)
+        results = []
+        for command in (oracle, [binary]):
+            marker.unlink(missing_ok=True)
+            argv = [*command, "--userconfig", "start", "--prefix", "app", *args,
+                    "--globalconfig=stop", "--cache", "cache", "--silent", "--", *tail]
+            out = subprocess.run(argv, cwd=root, env=env, capture_output=True, timeout=20)
+            assert out.returncode == status, (args, out)
+            data = marker.read_bytes() if marker.exists() else b""
+            rows = [json.loads(line) for line in data.splitlines()]
+            assert [row[0] for row in rows] == expected, (args, rows)
+            assert all(row[-1] == (tail if row[0] == "test" else []) for row in rows), rows
+            assert (app / "package.json").read_text() == source and not (app / "package-lock.json").exists()
+            results.append((out.stdout, out.stderr, data))
+        assert results[0] == results[1], (args, results)
+    print("Matched eight layered run config and lifecycle file checks", flush=True)
+
+
 def lifecycle_omit_options(root):
     """Compare build artifacts from hooks, including repeated dependency selectors."""
     root.mkdir()
@@ -1979,6 +2028,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
     lifecycle_omit_options(Path(alias_root) / "omit-hooks")
+    lifecycle_config_paths(Path(alias_root) / "config-hooks")
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

@@ -181,7 +181,10 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                         .clone(),
                 );
             }
-            s if s.starts_with("--node-gyp=")
+            s if s.starts_with("--cache=")
+                || s.starts_with("--userconfig=")
+                || s.starts_with("--globalconfig=")
+                || s.starts_with("--node-gyp=")
                 || s.starts_with("--script-shell=")
                 || s.starts_with("--loglevel=") =>
             {

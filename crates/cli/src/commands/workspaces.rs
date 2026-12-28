@@ -455,15 +455,16 @@ impl Scope {
         &self,
         tree: &'a modpkg_arborist::Tree,
     ) -> Option<std::collections::HashSet<&'a str>> {
-        self.dependencies_with_omit(tree, modpkg_arborist::Flags::default())
+        self.install_dependencies(tree, modpkg_arborist::Flags::default(), false)
     }
 
     // An isolated diff is filtered after npm removes omitted edges from
     // workspace and project owners. Registry packages keep their own edges.
-    pub(super) fn dependencies_with_omit<'a>(
+    pub(super) fn install_dependencies<'a>(
         &self,
         tree: &'a modpkg_arborist::Tree,
         omit: modpkg_arborist::Flags,
+        linked: bool,
     ) -> Option<std::collections::HashSet<&'a str>> {
         use modpkg_arborist::EdgeType;
         if self.enabled && self.names.is_empty() {
@@ -482,7 +483,17 @@ impl Scope {
         while let Some(node) = pending.pop() {
             let owner = omit_edges
                 && (node.location.is_empty() || workspaces.contains(node.location.as_str()));
-            for edge in node.edges_out.values().filter(|edge| self.accepts(edge)) {
+            for edge in node.edges_out.values() {
+                // The isolated root's dependency proxies include declared
+                // member links even if member selection itself is disabled.
+                let declared = linked
+                    && self.include_root
+                    && node.location.is_empty()
+                    && edge.kind == EdgeType::Workspace
+                    && root.declares_isolated_dependency(&edge.name, omit);
+                if !declared && !self.accepts(edge) {
+                    continue;
+                }
                 if owner
                     && (omit.dev && edge.kind == EdgeType::Dev
                         || omit.peer && edge.peer()
@@ -499,6 +510,7 @@ impl Scope {
                     continue;
                 };
                 if !self.enabled
+                    && !linked
                     && workspaces.contains(dep.target.as_deref().unwrap_or(&dep.location))
                 {
                     continue;

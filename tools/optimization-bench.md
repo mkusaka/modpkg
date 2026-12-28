@@ -1147,6 +1147,15 @@ It neither writes a persistent cache nor selects a candidate automatically.
 The caller owns retention and supplies a directory descriptor. The CLI
 continues to use the per-install cache by default.
 
+[The public API run on 38e2459b](https://github.com/mkusaka/modpkg/actions/runs/52306951213/job/161767621788)
+also called the bounded implementation from an independent reader.
+It reused the one-file candidate and rejected the 256-file candidate.
+Both outputs passed byte and mutation checks. On this AMD EPYC 7763
+runner, the two-file bounded medians were 3.999 to 2.732 ms on ext4 and
+3.632 to 1.696 ms on XFS. Unrestricted 256-file replay again took longer
+than fresh extraction, 15.964 versus 11.027 ms on ext4 and 37.861 versus
+14.222 ms on XFS.
+
 #### Paired archive pins
 
 ```sh

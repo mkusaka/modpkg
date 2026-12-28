@@ -103,15 +103,19 @@ fn check_version(version: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn declared(root: &Node, name: &str, omit: Flags) -> bool {
-    [
-        ("dependencies", false),
-        ("devDependencies", omit.dev),
-        ("optionalDependencies", omit.optional),
-        ("peerDependencies", omit.peer),
-    ]
-    .iter()
-    .any(|(field, skip)| !*skip && root.package[*field].get(name).is_some())
+impl Node {
+    /// Automatic workspace edges are visible to the linked root only when
+    /// the root declares a dependency in a section retained by omit.
+    pub fn declares_isolated_dependency(&self, name: &str, omit: Flags) -> bool {
+        [
+            ("dependencies", false),
+            ("devDependencies", omit.dev),
+            ("optionalDependencies", omit.optional),
+            ("peerDependencies", omit.peer),
+        ]
+        .iter()
+        .any(|(field, skip)| !*skip && self.package[*field].get(name).is_some())
+    }
 }
 
 fn resolved(node: &Node, base: &Path) -> String {
@@ -173,9 +177,58 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
     format!(
         "{}@{}-{}{suffix}",
         graph[start].package_name,
-        node.version.as_deref().unwrap_or(""),
+        if node.is_top() {
+            "undefined"
+        } else {
+            node.version.as_deref().unwrap_or("")
+        },
         URL_SAFE_NO_PAD.encode(digest)
     )
+}
+
+impl IsolatedTree {
+    /// Return link actions in isolated-reifier.js processEdges order. Each
+    /// target's outgoing edges precede its incoming link, and shared targets
+    /// (including cycles) are expanded only once. The physical plan keeps
+    /// its insertion order independently of the CLI's depth-first diff.
+    pub fn ordered_links(&self) -> Vec<(&str, &str)> {
+        enum Step<'a> {
+            Visit(&'a str),
+            Emit(&'a str, &'a str),
+        }
+        let mut outgoing: HashMap<_, Vec<_>> = HashMap::new();
+        for (link, target) in &self.links {
+            let owner = link.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+            outgoing
+                .entry(owner)
+                .or_default()
+                .push((link.as_str(), target.as_str()));
+        }
+        let mut result = Vec::with_capacity(self.links.len());
+        let mut stack: Vec<_> = self
+            .workspaces
+            .iter()
+            .rev()
+            .map(|path| Step::Visit(path))
+            .collect();
+        stack.push(Step::Visit(""));
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Emit(link, target) => result.push((link, target)),
+                Step::Visit(owner) => {
+                    let Some(edges) = outgoing.remove(owner) else {
+                        continue;
+                    };
+                    for (link, target) in edges.into_iter().rev() {
+                        stack.push(Step::Emit(link, target));
+                        let slot = target.rsplit_once("/node_modules/");
+                        stack.push(Step::Visit(slot.map_or(target, |(path, _)| path)));
+                    }
+                }
+            }
+        }
+        result
+    }
 }
 
 impl Tree {
@@ -232,7 +285,39 @@ impl Tree {
         })
     }
 
+    /// Generate the proxy identities used in npm's text diff. Local links
+    /// have no store directory from which the caller can read their key.
+    pub fn isolated_diff(
+        &self,
+        base: &Path,
+        options: ReifyOptions,
+        inert: &IndexSet<String>,
+    ) -> Result<(IsolatedTree, HashMap<String, String>), Error> {
+        let (plan, graph) =
+            self.project_isolated(base, options.omit, inert, options.ignore_scripts, None, None)?;
+        let mut keys = HashMap::new();
+        for target in plan.links.values() {
+            if !plan.packages.contains_key(target) && !keys.contains_key(target) {
+                keys.insert(target.clone(), get_key(&graph, target));
+            }
+        }
+        Ok((plan, keys))
+    }
+
     pub(super) fn isolated_layout(
+        &self,
+        base: &Path,
+        omit: Flags,
+        inert: &IndexSet<String>,
+        ignore_scripts: bool,
+        diagnostics: Option<&mut Vec<Error>>,
+        omitted_links: Option<&mut Vec<OmittedLink>>,
+    ) -> Result<IsolatedTree, Error> {
+        self.project_isolated(base, omit, inert, ignore_scripts, diagnostics, omitted_links)
+            .map(|(plan, _)| plan)
+    }
+
+    fn project_isolated(
         &self,
         base: &Path,
         omit: Flags,
@@ -240,7 +325,7 @@ impl Tree {
         ignore_scripts: bool,
         mut diagnostics: Option<&mut Vec<Error>>,
         mut omitted_links: Option<&mut Vec<OmittedLink>>,
-    ) -> Result<IsolatedTree, Error> {
+    ) -> Result<(IsolatedTree, Graph<'_>), Error> {
         let root = self
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing project root"))?;
@@ -416,7 +501,10 @@ impl Tree {
                     }
                     continue;
                 }
-                if loc.is_empty() && edge.workspace() && !declared(root, &edge.name, omit) {
+                if loc.is_empty()
+                    && edge.workspace()
+                    && !root.declares_isolated_dependency(&edge.name, omit)
+                {
                     continue;
                 }
                 if bundled.contains(&edge.name) {
@@ -550,6 +638,6 @@ impl Tree {
                 plan.links.insert(link, target.clone());
             }
         }
-        Ok(plan)
+        Ok((plan, graph))
     }
 }
