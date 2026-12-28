@@ -106,6 +106,22 @@ enum Case {
     MixedRejected,
 }
 
+fn command(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    for (key, _) in std::env::vars_os() {
+        let lower = key.to_string_lossy().to_ascii_lowercase();
+        if lower.starts_with("npm_config_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_cache", root.join("cache"))
+        .env("NO_PROXY", "*");
+    cmd
+}
+
 fn exercise(case: Case) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -182,19 +198,8 @@ fn exercise(case: Case) {
     fs::write(&path, lock.to_string()).unwrap();
     let reject = matches!(case, Case::Rejected | Case::MixedRejected);
     let worker = serve(server, replies, bulk, reject);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
-    for (key, _) in std::env::vars_os() {
-        let lower = key.to_string_lossy().to_ascii_lowercase();
-        if lower.starts_with("npm_config_") {
-            cmd.env_remove(key);
-        }
-    }
-    cmd.current_dir(root)
-        .env("HOME", root)
-        .env("USERPROFILE", root)
-        .env("npm_config_cache", root.join("cache"))
-        .env("NO_PROXY", "*")
-        .args(["audit", "fix", "--json", "--fetch-retries=0", "--registry"])
+    let mut cmd = command(root);
+    cmd.args(["audit", "fix", "--json", "--fetch-retries=0", "--registry"])
         .arg(registry);
     if case == Case::Preview {
         cmd.arg("--dry-run");
@@ -310,4 +315,106 @@ fn independent_transitive_repairs_share_one_verification() {
 fn mixed_direct_and_transitive_repairs_commit_together() {
     exercise(Case::Mixed);
     exercise(Case::MixedRejected);
+}
+
+// npm/cli workspaces/arborist/test/arborist/audit.js:69. Both workspaces
+// initially share a child but have separate copies of its parent.
+#[test]
+fn selected_workspace_repair_preserves_the_other_members_resolution() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let registry = format!("http://{addr}/");
+    let pkg = json!({
+        "name":"root","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"p":"1"}
+    });
+    let mut packages = json!({"":pkg});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for name in ["a", "b"] {
+        let member = json!({"name":name,"version":"1.2.3","dependencies":{"p":"^0.5.0"}});
+        let loc = format!("packages/{name}");
+        let dir = root.join(&loc);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), member.to_string()).unwrap();
+        packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":loc});
+        packages[loc] = member;
+    }
+    let mut replies = HashMap::new();
+    let mut histories = json!({
+        "p":{
+            "0.5.0":{"dependencies":{"c":"0.0.8"}},
+            "0.5.5":{"dependencies":{"c":"^1.2.5"}},
+            "1.0.0":{}
+        },
+        "c":{"0.0.8":{},"1.2.5":{}}
+    });
+    for (name, versions) in histories.as_object_mut().unwrap() {
+        for (version, manifest) in versions.as_object_mut().unwrap() {
+            manifest["name"] = json!(name);
+            manifest["version"] = json!(version);
+            let data = archive(root, manifest);
+            let path = format!("/{name}/-/{name}-{version}.tgz");
+            let url = format!("http://{addr}{path}");
+            let pin = modpkg_ssri::from_data(&data, "sha512").unwrap().to_string();
+            let mut installed = manifest.clone();
+            installed["resolved"] = json!(url);
+            installed["integrity"] = json!(pin);
+            match version.as_str() {
+                "1.0.0" => packages["node_modules/p"] = installed,
+                "0.0.8" => packages["node_modules/c"] = installed,
+                "0.5.0" => {
+                    packages["packages/a/node_modules/p"] = installed.clone();
+                    packages["packages/b/node_modules/p"] = installed;
+                }
+                _ => {}
+            }
+            manifest["dist"] = json!({"tarball":url,"integrity":pin});
+            replies.insert(path, data);
+        }
+        let pack = json!({"name":name,"versions":versions});
+        replies.insert(format!("/{name}"), pack.to_string().into_bytes());
+    }
+    let path = root.join("package-lock.json");
+    let lock = json!({"lockfileVersion":3,"requires":true,"packages":packages});
+    fs::write(&path, lock.to_string()).unwrap();
+    let bulk = json!({"c":[{"id":1,"severity":"low","vulnerable_versions":"<0.2.1"}]});
+    let worker = serve(listener, replies, bulk, false);
+    let initial = command(root)
+        .args(["ci", "--no-audit", "--ignore-scripts", "--registry"])
+        .arg(&registry)
+        .output()
+        .unwrap();
+    assert!(initial.status.success(), "{initial:?}");
+    let untouched = root.join("packages/a/node_modules/p/package.json");
+    let original = fs::read(&untouched).unwrap();
+    let out = command(root)
+        .args(["audit", "fix", "--json", "-w", "b", "--registry"])
+        .arg(&registry)
+        .output()
+        .unwrap();
+    drop(TcpStream::connect(addr).unwrap());
+    let payloads = worker.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        payloads,
+        [
+            json!({"p":["0.5.0"],"c":["0.0.8"]}),
+            json!({"p":["0.5.5"],"c":["1.2.5"]})
+        ]
+    );
+    assert_eq!(fs::read(untouched).unwrap(), original);
+    for path in [path, root.join("node_modules/.package-lock.json")] {
+        let lock: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let packages = &lock["packages"];
+        assert_eq!(packages["node_modules/p"]["version"], "1.0.0");
+        assert_eq!(packages["node_modules/c"]["version"], "0.0.8");
+        for (name, version) in [("a", "0.5.0"), ("b", "0.5.5")] {
+            let loc = format!("packages/{name}/node_modules/p");
+            assert_eq!(packages[&loc]["version"], version);
+            let bytes = fs::read(root.join(loc).join("package.json")).unwrap();
+            let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(manifest["version"], version);
+        }
+    }
 }

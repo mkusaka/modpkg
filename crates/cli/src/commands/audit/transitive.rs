@@ -1,10 +1,60 @@
 //! Rebuild a transitive advisory branch, including repairs that retire children.
+use super::super::workspaces::Scope;
 use super::{AuditReport, Value, fix, history, json, query};
-use modpkg_arborist::{Arborist, Error, Node, Tree};
+use modpkg_arborist::{Arborist, Error, Node, Tree, audit_report::AuditOptions};
 use modpkg_config::Config;
 use modpkg_node_semver::Range;
 use modpkg_pacote::registry::{from_packument, pick_options};
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, HashSet, btree_map::Entry};
+
+fn scoped_report<'a>(cfg: &'a Config, tree: &'a Tree, scope: &Scope) -> AuditReport<'a> {
+    let selected = scope.dependencies(tree);
+    let options = AuditOptions {
+        omit: cfg.get_all("omit"),
+        ..Default::default()
+    };
+    AuditReport::with_selection(Some(tree), options, |key| {
+        selected.as_ref().is_none_or(|set| set.contains(key))
+    })
+}
+
+// A hoisted package may belong to both a selected and an unselected branch.
+// Validate everything reachable from excluded root edges, including links.
+fn check_retained(scope: &Scope, tree: &Tree, next: &Tree) -> Result<(), String> {
+    if !scope.filtered() {
+        return Ok(());
+    }
+    let mut pending = Vec::new();
+    let mut seen = HashSet::new();
+    for edge in tree.root().unwrap().edges_out.values() {
+        if !scope.accepts(edge) {
+            pending.extend(edge.to.as_deref());
+        }
+    }
+    let conflict = "EAUDIT: repair would modify an unselected dependency";
+    while let Some(key) = pending.pop() {
+        if !seen.insert(key) {
+            continue;
+        }
+        let old = tree.inventory.get(key).ok_or(conflict)?;
+        let new = next.inventory.get(key).ok_or(conflict)?;
+        if old.version != new.version
+            || old.target != new.target
+            || old.package["integrity"] != new.package["integrity"]
+            || old.package["resolved"] != new.package["resolved"]
+        {
+            return Err(conflict.into());
+        }
+        pending.extend(old.target.as_deref());
+        for (name, edge) in &old.edges_out {
+            if new.edges_out.get(name).and_then(|e| e.to.as_deref()) != edge.to.as_deref() {
+                return Err(conflict.into());
+            }
+            pending.extend(edge.to.as_deref());
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn plan(
     cfg: &Config,
@@ -12,8 +62,9 @@ pub(super) fn plan(
     tree: &mut Tree,
     bulk: &Value,
     level: usize,
+    scope: &Scope,
 ) -> Result<Option<(Value, bool)>, String> {
-    let report = AuditReport::new(tree, cfg.get_all("omit"));
+    let report = scoped_report(cfg, tree, scope);
     let mut histories = BTreeMap::<String, Option<Value>>::new();
     let mut read = |name: &str| -> Result<Option<Value>, Error> {
         let entry = histories.entry(name.to_owned());
@@ -24,9 +75,12 @@ pub(super) fn plan(
         Ok(value.clone())
     };
     let summary = report
-        .calculate_with_policy(bulk, level, &mut read, |name| {
-            pick_options(cfg, name).ok()?.before
-        })
+        .calculate_with_policy(
+            bulk,
+            level,
+            &mut read,
+            |name| pick_options(cfg, name).ok()?.before,
+        )
         .map_err(|e| e.to_string())?;
     let records = summary.json["vulnerabilities"].as_object().unwrap();
     let mut roots = Vec::new();
@@ -41,7 +95,10 @@ pub(super) fn plan(
         {
             return Ok(None);
         }
-        if record["isDirect"] == true {
+        let parent = record["via"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(Value::is_string));
+        if record["isDirect"] == true && !(scope.filtered() && parent) {
             // Preserve the direct repair planner's compatibility and
             // dependency-shape checks for mixed direct/transitive fixes.
             let Some(path) = record["nodes"][0].as_str() else {
@@ -66,7 +123,7 @@ pub(super) fn plan(
         }
         roots.push(name.as_str());
     }
-    if roots.len() == direct.len() {
+    if roots.is_empty() || !scope.filtered() && roots.len() == direct.len() {
         return Ok(None);
     }
     let invalid = || Error::new("EAUDIT", "Invalid registry repair metadata");
@@ -89,7 +146,8 @@ pub(super) fn plan(
     let next = arb
         .build_audit_updates_with(draft, &summary, &roots, resolve)
         .map_err(|e| e.to_string())?;
-    let projected = AuditReport::new(&next, cfg.get_all("omit"));
+    check_retained(scope, tree, &next)?;
+    let projected = scoped_report(cfg, &next, scope);
     let verification = query(cfg, &projected)?;
     let check = |data: &Value| {
         let result = projected.report(data, level).map_err(|e| e.to_string())?;
@@ -107,7 +165,9 @@ pub(super) fn plan(
 
 fn changes(cfg: &Config, tree: &Tree, next: &Tree, audit: Value) -> Result<Value, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let item = |node: &Node| json!({"name":node.name,"version":node.version,"path":cwd.join(&node.location)});
+    let item = |node: &Node| {
+        json!({"name":node.name,"version":node.version,"path":cwd.join(&node.location)})
+    };
     let mut add = Vec::new();
     let mut change = Vec::new();
     let mut remove = Vec::new();

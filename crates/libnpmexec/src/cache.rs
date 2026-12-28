@@ -189,6 +189,7 @@ impl RegistryCache<'_> {
             root["allowScripts"] = self.policy.allow_scripts.clone();
         }
         let mut names = Vec::new();
+        let mut refresh_range = false;
         for raw in packages {
             let spec = npa(raw, cache).map_err(|e| e.to_string())?;
             let name = spec
@@ -198,6 +199,7 @@ impl RegistryCache<'_> {
             if names.contains(&name) || raw.chars().any(char::is_control) {
                 return Err("Invalid registry package request".into());
             }
+            refresh_range |= spec.kind == Kind::Range && spec.raw_spec != "*";
             root["dependencies"][&name] = spec.raw_spec.into();
             names.push(name);
         }
@@ -268,11 +270,6 @@ impl RegistryCache<'_> {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => PackageJson::create(&install),
                 _ => return Err(io::Error::other("Expected ordinary cache manifest")),
             };
-            manifest.content = saved;
-            if lost.load(Ordering::Acquire) {
-                return Err(io::Error::other("ECOMPROMISED"));
-            }
-            manifest.save()?;
             let modules = install.join("node_modules");
             let reuse = opts.ignore_scripts
                 && modules.symlink_metadata().is_ok_and(|m| m.is_dir())
@@ -287,6 +284,27 @@ impl RegistryCache<'_> {
                             .all(|p| p.symlink_metadata().is_ok_and(|m| m.is_dir()))
                             && verify(node, &path)
                     });
+            // missingFromTree treats a repeated range as a new request.
+            // On a verified exact hit npm leaves the prior save prefix
+            // intact even when today's CLI flags would save differently.
+            if reuse && !refresh_range {
+                for name in &names {
+                    let previous = &manifest.content["dependencies"][name];
+                    let node = tree.inventory.get(&format!("node_modules/{name}"));
+                    if let Some(version) = node.and_then(|node| node.version.as_deref())
+                        && let Some(range) = previous.as_str()
+                        && range.ends_with(version)
+                        && modpkg_node_semver::satisfies(version, range)
+                    {
+                        saved["dependencies"][name] = previous.clone();
+                    }
+                }
+            }
+            manifest.content = saved;
+            if lost.load(Ordering::Acquire) {
+                return Err(io::Error::other("ECOMPROMISED"));
+            }
+            manifest.save()?;
             let materialize = |node: &Node, path: &Path| {
                 if lost.load(Ordering::Acquire) {
                     return Err(Error::new("ECOMPROMISED", "Lock compromised"));
@@ -302,7 +320,8 @@ impl RegistryCache<'_> {
                     let path = install.join(&location);
                     let pkg = PackageJson::load(&path).map_err(io::Error::other)?;
                     let bin = &pkg.content["bin"];
-                    if names.len() == 1
+                    if !refresh_range
+                        && names.len() == 1
                         && bin.as_object().is_some_and(|entries| entries.len() > 1)
                         && let Ok(lock) = modpkg_arborist::Shrinkwrap::load_hidden(&install, &tree)
                         && let Some(entry) = lock.packages.get(&location)

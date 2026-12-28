@@ -32,8 +32,10 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     if rest == ["signatures"] {
         return signatures::audit(&cfg, &selection, args, json);
     }
-    if rest == ["fix"] && selection.workspace_prefix.is_some() {
-        return Err("ENOTSUP: workspace audit repairs unavailable".into());
+    if rest == ["fix"]
+        && let Some(root) = &selection.workspace_prefix
+    {
+        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
     }
     if rest == ["fix"] && !lock.unwrap_or(cfg.get("package-lock") != Some("false")) {
         return Err("EUSAGE: fix cannot be used without a package-lock".into());
@@ -82,16 +84,19 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
             fix::Mode::Apply
         };
         let records = result["vulnerabilities"].as_object().unwrap();
-        let rebuilt = if selected.is_none()
-            && has_dependents(&tree, &result)
-            && records.values().any(|entry| entry["isDirect"] == false)
-        {
-            transitive::plan(&cfg, &arborist, &mut tree, &bulk, level)?
+        let scoped = scope.filtered() && !records.is_empty();
+        let indirect = has_dependents(&tree, &result)
+            && records.values().any(|entry| entry["isDirect"] == false);
+        let rebuilt = if scoped || indirect {
+            transitive::plan(&cfg, &arborist, &mut tree, &bulk, level, &scope)?
         } else {
             None
         };
         let (summary, fail) = match rebuilt {
             Some(plan) => plan,
+            None if scoped => {
+                return Err("EAUDIT: no compatible workspace repair".into());
+            }
             None => fix::plan(&cfg, &mut tree, &bulk, &result, level, mode)?,
         };
         let additions = summary["add"].as_array().unwrap().len();
@@ -123,7 +128,8 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                     .filter_map(|row| row["to"]["path"].as_str())
                     .filter(|path| !std::path::Path::new(path).join("package.json").is_file())
                     .count();
-                super::ci::reify_quiet(&cfg, Some(tree), false, true, "audit")?;
+                let scope = Some(scope);
+                super::ci::reify_selected(&cfg, Some(tree), false, true, "audit", scope, None)?;
             }
             staged.persist(path).map_err(|e| e.to_string())?;
         }

@@ -293,21 +293,21 @@ impl Arborist {
         let root = lock.root().ok_or_else(invalid)?;
         let project = root.package.clone();
         let mut affected = std::collections::BTreeMap::new();
-        let mut retired = Vec::new();
+        let mut retired = std::collections::BTreeSet::new();
         for &name in names {
             let record = &summary.json["vulnerabilities"][name];
             let raw = record["range"].as_str().ok_or_else(invalid)?;
             let range = Range::parse(raw).map_err(|_| invalid())?;
             let locations = record["nodes"].as_array().ok_or_else(invalid)?;
-            let direct = root.edges_out.contains_key(name);
-            if record["name"] != name || record["isDirect"] != direct || locations.is_empty() {
+            let direct = record["isDirect"].as_bool().ok_or_else(invalid)?;
+            if record["name"] != name || locations.is_empty() {
                 return Err(invalid());
             }
             for location in locations {
                 let key = location.as_str().ok_or_else(invalid)?;
                 let node = lock.inventory.get(key).ok_or_else(invalid)?;
                 let version = SemVer::parse(node.version()).map_err(|_| invalid())?;
-                if !key.starts_with("node_modules/")
+                if !(key.starts_with("node_modules/") || key.contains("/node_modules/"))
                     || node.name != name
                     || node.package_name() != name
                     || node.target.is_some()
@@ -317,14 +317,14 @@ impl Arborist {
                 {
                     return Err(invalid());
                 }
-                retired.push(key);
+                retired.insert(key);
             }
             affected.insert(name, (raw, range));
         }
         if retired.is_empty() {
             return Err(invalid());
         }
-        for key in retired {
+        for key in &retired {
             lock.inventory.delete(key);
         }
         lock.resolve_edges();
@@ -334,9 +334,20 @@ impl Arborist {
             if manifest["name"] != edge.name {
                 return Err(invalid());
             }
+            if let Some((_, range)) = affected.get(edge.name.as_str()) {
+                let raw = manifest["version"].as_str().ok_or_else(invalid)?;
+                let version = SemVer::parse(raw).map_err(|_| invalid())?;
+                if range.test(&version) {
+                    return Err(Error::new("EAUDIT", "No compatible repair"));
+                }
+            }
             Ok(manifest)
         })?;
+        // Unselected workspaces may retain their own copy of the package.
         for (_, node) in tree.inventory.iter() {
+            if !retired.contains(&node.location.as_str()) {
+                continue;
+            }
             let Some((_, range)) = affected.get(node.package_name()) else {
                 continue;
             };

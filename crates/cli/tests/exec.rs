@@ -275,7 +275,16 @@ fn registry_requires_yes_and_uses_persistent_cache() {
             "--save-prefix",
             "~",
             "--",
-            "demo@1",
+            "demo@1.0.0",
+            "a b",
+            "--json",
+        ],
+        vec![
+            "--yes",
+            "--offline",
+            "--save-exact",
+            "--",
+            "demo@1.0.0",
             "a b",
             "--json",
         ],
@@ -297,7 +306,7 @@ fn registry_requires_yes_and_uses_persistent_cache() {
         assert!(log.contains("mod notice run app@1.0.0 npx"), "{log}");
         #[cfg(unix)]
         {
-            let bin = if args.contains(&"--offline") && args.contains(&"demo@1") {
+            let bin = if args.contains(&"--save-exact") && args.contains(&"demo@1.0.0") {
                 "alias"
             } else {
                 "example"
@@ -310,15 +319,17 @@ fn registry_requires_yes_and_uses_persistent_cache() {
         assert!(!log.contains("_npx"), "{log}");
         assert_eq!(data[0], "app");
         let hash = if args.contains(&"demo@1") {
-            "9381359718393ae9"
+            "9381359718393ae9".to_owned()
+        } else if args.contains(&"demo@1.0.0") {
+            modpkg_libnpmexec::cache::cache_key(&["demo@1.0.0".into()])
         } else {
-            "26c669cd0814ac40"
+            "26c669cd0814ac40".to_owned()
         };
-        let dir = root.join("cache/_npx").join(hash);
+        let dir = root.join("cache/_npx").join(&hash);
         let metadata: Value =
             serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
         assert!(metadata.get("private").is_none());
-        let saved = if args.contains(&"demo@1") {
+        let saved = if !args.contains(&"--package=demo") {
             "~1.0.0"
         } else {
             "1.0.0"

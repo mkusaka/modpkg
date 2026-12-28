@@ -1,5 +1,6 @@
 """Exercise explicitly scoped publish and stage against a private TLS fixture."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import base64
 import json
 import os
 from pathlib import Path
@@ -29,11 +30,12 @@ class Registry(BaseHTTPRequestHandler):
         self.wfile.write(b"{}")
 
     def authorized(self):
-        return self.headers.get_all("Authorization") == ["Bearer " + TOKEN]
+        expected = getattr(self.server, "auth", "Bearer " + TOKEN)
+        return self.headers.get_all("Authorization") == [expected]
 
     def do_GET(self):
         if not getattr(self.server, "removing", None):
-            self.respond(404 if self.authorized() and self.path == LOOKUP else 403)
+            self.respond(404 if self.authorized() and self.path == getattr(self.server, "lookup", LOOKUP) else 403)
             return
         if not self.authorized() or self.path != self.server.target + "?write=true":
             self.respond(403)
@@ -110,6 +112,20 @@ def exercise(root, server, binary, case):
                                 capture_output=True, text=True, timeout=20)
         assert TOKEN not in result.stdout + result.stderr
         return result
+
+    if case == "default-basic":
+        # Keep the default root path, replacing only the transport origin.
+        basic = base64.b64encode(b"test-user:test-password").decode()
+        server.auth = f"Basic {basic}"
+        server.lookup = "/@npmcli%2ftest-package"
+        server.config = None
+        settings += f"{host}:_auth={basic}\n"
+        result = invoke(["publish", "--registry", "https:" + host], PACKAGE, None)
+        assert basic not in result.stdout + result.stderr
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        assert result.stdout == "+ @npmcli/test-package@1.0.0\n"
+        assert server.events == [("GET", server.lookup, 404), ("PUT", server.lookup, 201)]
+        return
 
     if case.startswith("unpublish-"):
         scoped = case == "unpublish-scope"

@@ -369,13 +369,8 @@ fn cached(
     } else {
         None
     };
-    let save_prefix = if cfg.get("save-exact") == Some("true") {
-        ""
-    } else {
-        cfg.get("save-prefix").unwrap_or("^")
-    };
     cache.with_verified_command(
-        (specs, save_prefix),
+        (specs, cfg.flat_save_prefix()),
         |edge| {
             if edge.from.is_empty()
                 && let Some((_, _, pkg)) =

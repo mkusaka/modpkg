@@ -389,6 +389,22 @@ impl Config {
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+    /// npm flattens save-exact and save-prefix together for each layer.
+    /// Disabling exact saves alone does not restore a lower prefix after
+    /// a previous layer has replaced it with the empty string.
+    pub fn flat_save_prefix(&self) -> &str {
+        let mut prefix = "^";
+        for layer in self.layers.values() {
+            let last = |key: &str| layer.get(key).and_then(|values| values.last());
+            if last("save-exact").is_some_and(|value| value == "true") {
+                prefix = "";
+            } else if let Some(value) = last("save-prefix") {
+                prefix = value;
+            }
+        }
+        prefix
+    }
+
     /// npm passes flattened options to Arborist separately from selecting
     /// the prefix. A location of global sets the flag while flattening each
     /// layer. A later local location changes the prefix but does not undo
@@ -489,6 +505,22 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn save_prefix_tracks_flattened_layer_precedence() {
+        let mut cfg = Config::default();
+        for (source, key, value, expected) in [
+            (Source::User, "save-prefix", "~", "~"),
+            (Source::Project, "save-exact", "true", ""),
+            (Source::Environment, "save-exact", "false", ""),
+            (Source::Cli, "save-prefix", "^", "^"),
+        ] {
+            let layer = Layer::from([(key.into(), vec![value.into()])]);
+            cfg.insert_layer(source, layer).unwrap();
+            assert_eq!(cfg.flat_save_prefix(), expected);
+            assert_eq!(cfg.flat_at(0)["savePrefix"], expected);
+        }
+    }
+
     #[test]
     fn node_prefix() {
         let env = Env::new();
