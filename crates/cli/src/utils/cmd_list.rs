@@ -225,6 +225,7 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
     let (key, negated) = match key {
         "-p" => ("parseable", false),
         "-y" => ("yes", false),
+        "-n" | "--no" => ("yes", true),
         "-E" => ("save-exact", false),
         "-S" => ("save", false),
         _ => {
@@ -686,6 +687,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut first_value = None;
     let mut usage_only = None;
     let mut leading_install = None;
+    let mut leading_exec = None;
     let mut leading_location = None;
     let mut leading_path = None;
     let mut leading_pack = None;
@@ -701,6 +703,22 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         expand_prefix(&mut args[i..]);
         modpkg_config::normalize_cli_flag(&mut args[i])?;
         bind_workspace_switch(args, i);
+        // Keep exec-only aliases and boolean operands together while
+        // looking for the command. Retain the previous boundary elsewhere.
+        if let Some(("yes", _, width)) = exec_switch(&args[i..]) {
+            match args[i].as_str() {
+                "--yes" | "-y" if width == 2 => {
+                    leading_exec.get_or_insert(i + 1);
+                }
+                "--yes" | "-y" => (),
+                flag if flag.starts_with("--") && flag.contains('=') => (),
+                _ => {
+                    leading_exec.get_or_insert(i);
+                }
+            }
+            i += width;
+            continue;
+        }
         let a = &mut args[i];
         if project_boolean(a) || inspection_boolean(a) {
             i += 1;
@@ -752,8 +770,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 leading_path.get_or_insert(i);
                 i += 1;
             }
-            "-s" | "--silent" | "--long" | "-l" | "-y" | "--yes" | "--timing" | "--no-timing"
-            | "--dry-run" => i += 1,
+            "-s" | "--silent" | "--long" | "-l" | "--timing" | "--no-timing" | "--dry-run" => {
+                i += 1
+            }
+            s if s.starts_with("-c=") => {
+                leading_exec.get_or_insert(i);
+                i += 1;
+            }
             flag if help_flag(flag) => {
                 i += 1;
                 if args.get(i).is_some_and(|value| value == "true") {
@@ -845,6 +868,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         family = None;
         i = index;
         prefixes.retain(|(range, _)| range.end <= i);
+    }
+    if let Some(index) = leading_exec
+        && family != Some("exec")
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_diff
         && family != Some("diff")
@@ -1286,6 +1314,8 @@ mod tests {
         for (flag, key, value) in [
             ("-p", "parseable", false),
             ("--no-yes", "yes", true),
+            ("-n", "yes", true),
+            ("--no", "yes", true),
             ("--no-offline", "offline", true),
             ("--ignore-scripts", "ignore-scripts", false),
         ] {

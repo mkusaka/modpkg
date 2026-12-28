@@ -133,7 +133,9 @@ fn with_key_fallback_to_legacy_api() {
 fn errors_when_tuf_errors() {
     let mut run = Run::default();
     let message = "error refreshing TUF metadata";
-    let error = run.execute("1205", Err(message.into()), vec![]).unwrap_err();
+    let error = run
+        .execute("1205", Err(message.into()), vec![])
+        .unwrap_err();
     assert_eq!(error, message);
     assert!(run.warnings.is_empty());
     assert!(run.requests.is_empty());

@@ -712,12 +712,19 @@ fn mirror_session_reuses_remote_packument_across_names() {
         ("npm-scope", "@npmcli"),
         ("not-referer", "http://example.com"),
     ];
-    assert_eq!(session.packument(&anonymous, "latest", &headers).unwrap(), expected);
+    assert_eq!(
+        session.packument(&anonymous, "latest", &headers).unwrap(),
+        expected
+    );
     let request = server.join().unwrap();
     for (key, value) in headers {
         assert!(request.contains(&format!("\r\n{key}: {value}\r\n")));
     }
     assert_eq!(session.packument(&named, "latest", &[]).unwrap(), expected);
     // No process-wide or disk index may pin a mutable URL to a stale digest.
-    assert!(RegistryMirror::new(&cfg).packument(&named, "latest", &[]).is_err());
+    assert!(
+        RegistryMirror::new(&cfg)
+            .packument(&named, "latest", &[])
+            .is_err()
+    );
 }

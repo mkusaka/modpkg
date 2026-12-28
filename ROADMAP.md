@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,685 of 4,730, leaving 45 unmapped.
+The reviewed literal count is 4,687 of 4,730, leaving 43 unmapped.
 302 dynamic sites have 3,248 reviewed cases tracked separately.
 Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test
@@ -1347,3 +1347,9 @@ passed. Previews still avoid network requests, unlike the upstream identity
 exchange preview. [The optional TUF provider](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587379235)
 passed signed offline fixtures and Clippy. This verifies registry key
 retrieval separately from provenance and bundle verification.
+
+[The focused CLI comparison](https://github.com/mkusaka/modpkg/actions/runs/52253713124/job/161590744403)
+passed the initial eleven npm x argument cases, eight npx rewrite cases and
+structured revoke output. JSON and parseable reports identify the revoked
+records only after the batch succeeds. Active listings and previews still
+mask full identifiers. The remaining token differences are tracked separately.

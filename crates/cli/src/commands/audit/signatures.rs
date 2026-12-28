@@ -140,7 +140,9 @@ impl Results {
             }
             let word = paint(word, 91);
             if items.len() == 1 {
-                lines.push(format!("\n1 package has {article} {word} {kind}{reason}:\n"));
+                lines.push(format!(
+                    "\n1 package has {article} {word} {kind}{reason}:\n"
+                ));
             } else {
                 lines.push(format!(
                     "\n{} packages have {word} {kind}s{reason}:\n",

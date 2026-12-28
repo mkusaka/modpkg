@@ -541,18 +541,31 @@ def offline_argv(root, command, registry):
         stderr = result.stderr.replace("npm notice run ", "mod notice run ")
         outputs.append((actual, stderr))
     boundaries = {}
-    for options in (("-p",), ("--parseable",), ("--offline", "false"),
-                    ("--offline=true",), ("--no-offline", "false"),
-                    ("--ignore-scripts", "false"), ("--json", "false"),
-                    ("--dry-run", "false"), ("--no-save", "false"),
-                    ("--prefer-offline", "false"), ("--no-yes", "false")):
-        args = ["x", *options, "--", "argv-probe", "--offline", "false", "--", "-p"]
+    forwarded = ["--offline", "false", "--", "-p"]
+    switches = [
+        ("-p",), ("--parseable",), ("--offline", "false"),
+        ("--offline=true",), ("--no-offline", "false"),
+        ("--ignore-scripts", "false"), ("--json", "false"),
+        ("--dry-run", "false"), ("--no-save", "false"),
+        ("--prefer-offline", "false"), ("--no-yes", "false"),
+        ("-n", "false"), ("--no", "true"), ("-y=false",),
+        ("--porcelain", "false"),
+    ]
+    commands = [["x", *options, "--", "argv-probe", *forwarded] for options in switches]
+    commands.extend([
+        ["-y", "false", "x", "--", "argv-probe", *forwarded],
+        ["--no-yes", "x", "--", "argv-probe", *forwarded],
+        ["--json", "false", "x", "--", "argv-probe", *forwarded],
+        ["x", "-c=argv-probe " + " ".join(forwarded)],
+        ["-c=argv-probe " + " ".join(forwarded), "x"],
+    ])
+    for args in commands:
         result = subprocess.run(command + args, cwd=root, env=env,
                                 timeout=20, text=True, capture_output=True)
         if command == oracle:
-            assert result.returncode == 0 and json.loads(result.stdout) == args[-4:], result
-        boundaries[options] = (result.returncode, result.stdout,
-                               result.stderr.replace("npm notice run ", "mod notice run "))
+            assert result.returncode == 0 and json.loads(result.stdout) == forwarded, result
+        boundaries[tuple(args)] = (result.returncode, result.stdout,
+                                   result.stderr.replace("npm notice run ", "mod notice run "))
     return outputs, boundaries
 
 

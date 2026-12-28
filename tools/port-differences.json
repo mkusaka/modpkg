@@ -284,5 +284,101 @@
       "src/options.rs::same_host_does_not_expand_registry_path"
     ],
     "difference": "The pinned test reuses credentials elsewhere on the same host. Rust confines registry credentials to their configured path and preserves the separate cross-origin diagnostic."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 56,
+    "name": "token list",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/registry_accounts.rs::token_list_redacted_and_paginated"
+    ],
+    "difference": "The active token listing masks key material, token values and private ranges."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 76,
+    "name": "token list json output",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/registry_accounts.rs::token_list_redacted_and_paginated"
+    ],
+    "difference": "The structured listing masks active keys, token values and private ranges."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 94,
+    "name": "token list parseable output",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/registry_accounts.rs::token_list_redacted_and_paginated"
+    ],
+    "difference": "The column order matches npm but active keys, token values and private ranges remain masked."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 190,
+    "name": "token revoke by token",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/token_upstream.rs::usage"
+    ],
+    "difference": "Only record IDs are accepted. The CLI avoids sending credential values in DELETE request URLs."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 229,
+    "name": "token revoke unknown token",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "tests/token_upstream.rs::unknown_token_does_not_echo_the_argument"
+    ],
+    "difference": "Invalid input is rejected before a registry request and the diagnostic does not repeat potential credentials."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 376,
+    "name": "token create json output",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/token/create/tests.rs::response_never_reflects_password_or_private_key"
+    ],
+    "difference": "The response omits passwords even when the registry echoes them."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/token.js",
+    "line": 413,
+    "name": "token create parseable output",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/token/create/tests.rs::response_never_reflects_password_or_private_key"
+    ],
+    "difference": "The response omits passwords even when the registry echoes them."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/publish.js",
+    "line": 1540,
+    "name": "dry-run can be used to check oidc config but not publish",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/publish/exchange_tests/provider.rs::dry_run_keeps_identity_and_registry_offline"
+    ],
+    "difference": "The preview avoids issuer and registry requests. Upstream exercises the exchange with a mocked issuer."
   }
 ]

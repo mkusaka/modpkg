@@ -66,7 +66,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         rest = tail;
         match arg.as_str() {
             "--" => break,
-            "--no" | "-n" | "--no-install" => yes = Some(false),
+            "--no-install" => yes = Some(false),
             "--save-prefix" => {
                 let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
                 cli.insert("save-prefix".into(), prefix.clone());
@@ -130,6 +130,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             }
             s if s.starts_with("--package=") => packages.push(s[10..].to_owned()),
             s if s.starts_with("--call=") => call = Some(&s[7..]),
+            s if s.starts_with("-c=") => call = Some(&s[3..]),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported exec option {s}")),
             _ => {
                 rest = original;

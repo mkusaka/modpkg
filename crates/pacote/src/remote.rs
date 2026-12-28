@@ -75,7 +75,10 @@ pub struct RegistryMirror<'a> {
 
 impl<'a> RegistryMirror<'a> {
     pub fn new(config: &'a Config) -> Self {
-        Self { config, digests: Default::default() }
+        Self {
+            config,
+            digests: Default::default(),
+        }
     }
 
     pub fn packument(
@@ -92,7 +95,9 @@ impl<'a> RegistryMirror<'a> {
             fetcher = fetcher.with_integrity(pin);
         }
         let result = fetcher.packument(tag)?;
-        let digest = fetcher.manifest()?["_integrity"].as_str().ok_or("Missing archive digest")?;
+        let digest = fetcher.manifest()?["_integrity"]
+            .as_str()
+            .ok_or("Missing archive digest")?;
         self.digests.insert(key, digest.to_owned());
         Ok(result)
     }
