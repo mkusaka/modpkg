@@ -434,7 +434,9 @@ for file in files:
             inactive["sites"] += 1
             if "rust" in record or "cases" in record:
                 inactive["reviewed"] += 1
-        if status == "unmapped" or (status == "dynamic" and not record.get("cases")):
+        # Partially mapped loops can still have a documented incompatibility.
+        # Remove the evidence when the last pending input obtains a port.
+        if status == "unmapped" or (status == "dynamic" and "pending_titles" in record):
             evidence = differences.pop((*key, file["revision"], record["kind"]), None)
             if evidence:
                 record["difference"] = evidence

@@ -27,7 +27,10 @@ impl ForceAuth<'_> {
         } else if let Some(encoded) = self.auth.filter(|s| !s.is_empty()) {
             format!("Basic {encoded}")
         } else {
-            let user = self.username.filter(|s| !s.is_empty()).ok_or_else(invalid)?;
+            let user = self
+                .username
+                .filter(|s| !s.is_empty())
+                .ok_or_else(invalid)?;
             let password = self.password.ok_or_else(invalid)?;
             let mut bytes = format!("{user}:").into_bytes();
             bytes.extend(STANDARD.decode(password).map_err(|_| invalid())?);

@@ -136,3 +136,39 @@ fn filter_set_snapshot() {
     assert!(entries.get("fixture-top").is_none());
     assert_eq!(entries["fixture-target"]["range"], "0.4.1 - 0.5.1");
 }
+
+// audit-report.js:101
+#[test]
+fn removed_packages_do_not_return_via_details() {
+    let tree = load(json!({
+        "":{"dependencies":{"fooo":""}},
+        "node_modules/fooo":{"version":"1.2.3"}
+    }));
+    let result = summary(AuditReport::new(&tree, &[]), Repair::Available(false));
+    assert!(result.top_vulns.is_empty());
+    let entries = result.json["vulnerabilities"].as_object().unwrap();
+    assert!(entries.is_empty());
+    assert!(!entries.contains_key("fixture-top"));
+    assert!(!entries.contains_key("fixture-target"));
+}
+
+// audit-report.js:130
+#[test]
+fn pinned_replacement_is_not_a_major_update() {
+    let tree = load(json!({
+        "":{"dependencies":{"fixture-target":"0.5.1"}},
+        "node_modules/fixture-target":{"version":"0.5.1",
+            "dependencies":{"fixture-child":"0.0.8"}},
+        "node_modules/fixture-child":{"version":"0.0.8"}
+    }));
+    let result = summary(
+        AuditReport::new(&tree, &[]),
+        Repair::Update {
+            name: "fixture-target",
+            version: "0.5.5",
+            major: false,
+        },
+    );
+    assert_eq!(result.json, fixture()["pinned"]);
+    assert_eq!(result.top_vulns.len(), 1);
+}

@@ -877,10 +877,13 @@ registry selection is equivalent.
 
 The forceAuth tests use a loopback HTTPS fixture with a temporary CA and
 check the actual request headers, TLS peer and unchanged config after GET.
+The scope test exercises both forms of the scope name and verifies
+the token on each request. Ordinary metadata GETs still do not carry user
+client certificates. Keep auth.js:406 open for that difference.
 The offline audit snapshots use supplied relationship and repair data.
 Their upstream end-to-end cases remain open.
 
-The reviewed literal count is 4,615 of 4,730, leaving 115 unmapped.
+The reviewed literal count is 4,616 of 4,730, leaving 114 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1124,3 +1127,11 @@ The executable was 23,913,128 bytes. Median / p95 in milliseconds were
 1.116 / 1.169 for version, 1.130 / 1.182 for help, 1.393 / 1.595 for
 install help and 1.864 / 2.043 for an empty offline install.
 These are baselines for PERF-016. They exclude the JavaScript launcher.
+
+### HTTP negotiation and fallback
+
+[Linux loopback transport run](https://github.com/mkusaka/modpkg/actions/runs/52241138229/job/161550652222)
+measured ten pairs per condition. With UDP available, HTTP/2 and HTTP/3
+medians were 3.91 and 4.95 ms. On the TCP-only endpoint, HTTP/2 took
+4.27 ms and the HTTP/3 attempt with fallback took 53.79 ms. This
+experiment uses curl and Caddy. Native registry transport remains unchanged.

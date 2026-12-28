@@ -190,6 +190,16 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
             cli.insert(name.into(), (enabled == (name == key)).to_string());
             continue;
         }
+        if validate && matches!(key, "description" | "no-description" | "desc" | "no-parseable") {
+            let enabled = boolean_operand(value, &mut iter)?;
+            let name = if key == "no-parseable" {
+                "parseable"
+            } else {
+                "description"
+            };
+            cli.insert(name.into(), (enabled != key.starts_with("no-")).to_string());
+            continue;
+        }
         let value = match key {
             "strict-npmrc" | "json" | "dry-run" | "package-lock-only" | "ignore-scripts"
             | "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"

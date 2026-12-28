@@ -734,16 +734,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         || dedupe
         || matches!(
             family,
-            Some("root" | "prefix" | "outdated" | "query" | "explain" | "diff" | "rebuild")
+            Some("root" | "prefix" | "outdated" | "query" | "diff" | "rebuild")
         );
     if let Some(index) = leading_path
         && !path_command
+        && family != Some("explain")
         && !matches!(family, Some("config" | "get" | "set" | "pkg" | "ls" | "ll"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_location
         && !path_command
+        && family != Some("explain")
         && !matches!(family, Some("config" | "get" | "set" | "pkg" | "ls" | "ll"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));

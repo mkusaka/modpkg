@@ -153,5 +153,74 @@
       "169": "fixture-child",
       "172": "fixture-target"
     }
+  },
+  "pinned": {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+      "fixture-child": {
+        "name": "fixture-child",
+        "severity": "low",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1179,
+            "name": "fixture-child",
+            "dependency": "fixture-child",
+            "title": "Prototype Pollution",
+            "url": "https://npmjs.com/advisories/1179",
+            "severity": "low",
+            "range": "<0.2.1 || >=1.0.0 <1.2.3"
+          }
+        ],
+        "effects": [
+          "fixture-target"
+        ],
+        "range": "<0.2.1 || >=1.0.0 <1.2.3",
+        "nodes": [
+          "node_modules/fixture-child"
+        ],
+        "fixAvailable": {
+          "name": "fixture-target",
+          "version": "0.5.5",
+          "isSemVerMajor": false
+        }
+      },
+      "fixture-target": {
+        "name": "fixture-target",
+        "severity": "low",
+        "isDirect": true,
+        "via": [
+          "fixture-child"
+        ],
+        "effects": [],
+        "range": "0.4.1 - 0.5.1",
+        "nodes": [
+          "node_modules/fixture-target"
+        ],
+        "fixAvailable": {
+          "name": "fixture-target",
+          "version": "0.5.5",
+          "isSemVerMajor": false
+        }
+      }
+    },
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 2,
+        "moderate": 0,
+        "high": 0,
+        "critical": 0,
+        "total": 2
+      },
+      "dependencies": {
+        "prod": 3,
+        "dev": 0,
+        "optional": 0,
+        "peer": 0,
+        "peerOptional": 0,
+        "total": 2
+      }
+    }
   }
 }

@@ -10,7 +10,8 @@ on:
       - 'crates/arborist/src/**'
       - 'crates/arborist/tests/ideal_tap.rs'
       - 'crates/arborist/tests/ideal_audit.rs'
-      - 'crates/arborist/tests/audit_selection.rs'
+      - 'crates/arborist/tests/audit_*.rs'
+      - 'crates/arborist/tests/fixtures/audit-*.json'
       - 'crates/arborist/tests/reify_bin_paths.rs'
       - 'crates/arborist/tests/reify_invalid_registry.rs'
       - 'crates/arborist/tests/inventory.rs'
@@ -71,7 +72,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo test --locked -p modpkg-arborist --no-fail-fast \
-            --test inventory --test audit_selection --test ideal_audit --test reify_invalid_registry --test reify_bin_paths
+            --test inventory --test ideal_audit --test reify_invalid_registry --test reify_bin_paths
+      - name: Verify offline audit requests, formatting and snapshot parity
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p modpkg-arborist --no-fail-fast \
+            --test audit_selection --test audit_aliases --test audit_report \
+            --test audit_snapshots --test audit_nonregistry
       - name: Check extraction destination guards in both execution modes
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-arborist --lib arborist::reify::scheduler::tests

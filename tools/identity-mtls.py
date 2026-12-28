@@ -184,9 +184,14 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.expected = None
     if sys.argv[2:] and sys.argv[2] in ("basic", "basic-scoped", "token", "stage-basic"):
         context.verify_mode = ssl.CERT_OPTIONAL
-    if sys.argv[1] in ("force-basic", "force-token"):
+    fixture = sys.argv[1] in ("force-basic", "force-token", "always-auth", "scope-auth")
+    if fixture:
         server.mutual = sys.argv[1] == "force-basic"
         server.expected = "Basic dXNlcjpwYXNz" if server.mutual else "Bearer cafebad"
+        if sys.argv[1] == "always-auth":
+            server.expected = "Bearer deadbeef"
+        if sys.argv[1] == "scope-auth":
+            server.expected = "Bearer c0ffee"
         if not server.mutual:
             context.verify_mode = ssl.CERT_OPTIONAL
         server.timeout = 20
@@ -197,15 +202,23 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.events = []
     server.redirect = False
     server.socket = context.wrap_socket(server.socket, server_side=True)
-    if sys.argv[1] in ("force-basic", "force-token"):
+    if fixture:
         scope = f"//127.0.0.1:{server.server_port}/team/"
         (root / "user.npmrc").write_text(
             f"registry=https:{scope}\n{scope}:_authToken=c0ffee\n"
             f"{scope}:certfile={root}/other.pem\n{scope}:keyfile={root}/other.key\n"
             f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=5000\n")
+        if sys.argv[1] == "always-auth":
+            (root / "user.npmrc").write_text(
+                "registry=https://registry.example/here/\nalways-auth=true\n"
+                f"//registry.example/here/:_authToken=c0ffee\n{scope}:_authToken=deadbeef\n"
+                f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=5000\n")
         print(root, flush=True)
-        server.handle_request()
-        assert server.events == [("/team/hello", True)]
+        print(f"https:{scope}", flush=True)
+        count = 2 if sys.argv[1] == "scope-auth" else 1
+        for _ in range(count):
+            server.handle_request()
+        assert server.events == [("/team/hello", True)] * count
         sys.exit(0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
