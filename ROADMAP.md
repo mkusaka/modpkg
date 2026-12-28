@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux at d6e7c2e2](https://github.com/mkusaka/modpkg/actions/runs/52276077026/job/161664577897)
+passed 4,668 Nextest cases, including the dry-run identity exchange and
+the extracted-cache limit, as well as both mapped compile-fail doctests.
+The separate config comparison failed on save-prefix ordering.
+[Workspace checks at af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535256/job/161669392152)
+matched seven npm inspection variants and all 68 complete offline trees.
+
+Global removal now plans all requested targets before retiring any path.
+The command comparison covers a dry run, removal with a nested dependency
+and a repeated removal. Its JSON output still needs oracle verification.
+
 [The 44833f9a workspace run](https://github.com/mkusaka/modpkg/actions/runs/52276357770/job/161666349932)
 passed 108 focused tests and 68 offline tree comparisons, including
 disabled workspace conflicts. [All three project jobs](https://github.com/mkusaka/modpkg/actions/runs/52276357759)
@@ -877,7 +888,8 @@ later retained all 48 files, with zero replacements on both filesystems.
 [The multi-package comparison](https://github.com/mkusaka/modpkg/actions/runs/52263582837/job/161623136239)
 also covered two dev changes, a retained scoped package, nested assets and
 repair after cache corruption. This Linux path supports up to 16 unscoped
-dev changes in one direction during an offline install with scripts disabled.
+edits during an offline install with scripts disabled. Mixed additions and
+retirements are under differential verification.
 It requires a flat SHA-512 verified registry graph without bins, hooks or
 workspace links. Other edits still need ordinary staging.
 [Release rollback checks](https://github.com/mkusaka/modpkg/actions/runs/52264137920/job/161624950176)

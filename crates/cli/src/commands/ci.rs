@@ -227,7 +227,7 @@ pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, S
         std::env::set_current_dir(root).map_err(|e| e.to_string())?;
     }
     let cfg = config(&selection.args)?;
-    let scope = selection.configured_scope(args, &cfg)?;
+    let scope = selection.effective_scope(args, &cfg)?;
     reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(|_| cfg)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.

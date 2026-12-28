@@ -438,7 +438,14 @@ fn install_tree(
     }
     Ok((name, false))
 }
-fn remove_one(base: &Path, name: &str, dry: bool, local: Option<&Path>) -> Result<bool, String> {
+fn plan_removal(
+    base: &Path,
+    name: &str,
+    local: Option<&Path>,
+    paths: &mut Vec<PathBuf>,
+    details: &mut crate::utils::reify_output::diff::Details,
+) -> Result<usize, String> {
+    use crate::utils::reify_output::diff::Package;
     super::link::check(name)?;
     let modules = base.join("node_modules");
     let path = modules.join(name);
@@ -455,19 +462,38 @@ fn remove_one(base: &Path, name: &str, dry: bool, local: Option<&Path>) -> Resul
         }
     }
     if !path.try_exists().map_err(io_error)? {
-        return Ok(false);
+        return Ok(0);
     }
     let pkg = PackageJson::load(&path)?.content;
     if pkg["name"] != name {
         return Err("Package name mismatch".into());
     }
-    let mut paths = modpkg_bin_links::owned_paths(&path, &pkg).map_err(io_error)?;
-    if dry {
-        return Ok(true);
+    paths.extend(modpkg_bin_links::owned_paths(&path, &pkg).map_err(io_error)?);
+    details.remove(Package {
+        name,
+        version: pkg["version"].as_str(),
+        path: &path,
+    });
+    let mut count = 1;
+    // Removing a workspace link never removes the linked project's tree.
+    if !path.is_symlink() && path.join("node_modules").is_dir() {
+        let tree = Arborist::new_global(base, &[])
+            .and_then(|arb| arb.load_global_actual(|candidate| candidate == name))
+            .map_err(|e| e.to_string())?;
+        let prefix = format!("node_modules/{name}/node_modules/");
+        for (location, node) in tree.inventory.iter() {
+            if location.starts_with(&prefix) {
+                details.remove(Package {
+                    name: &node.name,
+                    version: node.version.as_deref(),
+                    path: &base.join(location),
+                });
+                count += 1;
+            }
+        }
     }
     paths.push(path);
-    replace(base, &paths, || Ok(()))?;
-    Ok(true)
+    Ok(count)
 }
 
 fn replace(
@@ -873,21 +899,35 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if cmd == "uninstall" {
+        use crate::utils::reify_output;
+        let start = std::time::Instant::now();
+        let dry = cfg.get("dry-run") == Some("true");
+        let json = cfg.get("json") == Some("true");
+        let long = cfg.get("long") == Some("true");
+        let mut details = reify_output::diff::Details::new(dry, long, json);
         let mut removed = 0;
+        let mut paths = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for name in specs {
-            if remove_one(
-                &base,
-                name,
-                cfg.get("dry-run") == Some("true"),
-                local.as_deref(),
-            )? {
-                removed += 1;
+            if seen.insert(name) {
+                removed += plan_removal(&base, name, local.as_deref(), &mut paths, &mut details)?;
             }
         }
-        if cfg.get("json") == Some("true") {
-            println!("{}", json!({"removed":removed}));
+        // Validate all selected packages before retiring any package or bin.
+        if !dry && !paths.is_empty() {
+            replace(&base, &paths, || Ok(()))?;
+        }
+        if cfg.get("loglevel") == Some("silent") {
+            return Ok(());
+        }
+        if json {
+            println!("{}", serde_json::to_string_pretty(&details.report(0)).unwrap());
         } else {
-            println!("removed {removed} packages");
+            for line in details.lines() {
+                println!("{line}");
+            }
+            let elapsed = start.elapsed().as_millis();
+            println!("{}", reify_output::summary(0, removed, 0, 0, elapsed));
         }
         return Ok(());
     }

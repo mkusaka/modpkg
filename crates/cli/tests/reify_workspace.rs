@@ -291,3 +291,40 @@ fn project_config_and_cli_switches_select_the_same_frozen_and_editable_trees() {
         }
     }
 }
+
+#[test]
+fn named_project_config_limits_frozen_install_to_the_member_graph() {
+    let p = Project::new(
+        json!({"dependencies":{"once":"1.4.0"},"workspaces":["packages/*"]}),
+        &[
+            ("a", json!({"name":"a","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}})),
+            ("b", json!({"name":"b","version":"1.0.0","dependencies":{"semver":"7.3.2"}})),
+        ],
+    );
+    p.run(&["install", "--package-lock-only"]);
+    let root = p.dir.path();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
+    p.run(&["ci"]);
+    p.version("node_modules/abbrev", Some("1.1.1"));
+    p.version("node_modules/semver", None);
+    p.version("node_modules/once", None);
+    assert!(root.join("node_modules/a/package.json").is_file());
+    p.version("node_modules/b", None);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}
+
+#[test]
+fn configured_install_edits_only_the_requested_member_manifest() {
+    let p = Project::mkdirp(false);
+    let root = p.dir.path();
+    let host = fs::read(root.join("package.json")).unwrap();
+    let other = fs::read(root.join("packages/a/package.json")).unwrap();
+    fs::write(root.join(".npmrc"), "workspace[]=b\n").unwrap();
+    p.run(&["install", "mkdirp@0.5.0"]);
+    p.declaration("b", Some("^0.5.0"));
+    p.layout(false, false, true);
+    p.version("node_modules/a", None);
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), host);
+    assert_eq!(fs::read(root.join("packages/a/package.json")).unwrap(), other);
+}

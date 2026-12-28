@@ -486,6 +486,13 @@ pub(super) fn install_with_config(
     } else {
         Default::default()
     };
+    if let Some(configured) = selection.configured_targets(args, &cfg)? {
+        let owner = configured.workspace_prefix.as_deref().ok_or("No workspaces found!")?;
+        if owner.canonicalize().map_err(|e| e.to_string())? != project {
+            return Err("EWORKSPACES: run from the project root".into());
+        }
+        selection = configured;
+    }
     let scope = (!members.is_empty())
         .then(|| selection.configured_scope(args, &cfg))
         .transpose()?;

@@ -523,3 +523,60 @@ fn conflicting_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
     assert!(!once.join("local").exists());
     tmp
 }
+
+#[test]
+fn global_uninstall_reports_the_whole_removed_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("once");
+    let child = parent.join("node_modules/wrappy");
+    let registry = json!([]);
+    let seed = || {
+        write_package(
+            &parent,
+            &json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}}),
+        );
+        write_package(&child, &json!({"name":"wrappy","version":"1.0.2"}));
+    };
+    let check = |oracle: Option<&Path>| {
+        seed();
+        let mut reports = Vec::new();
+        for (preview, count) in [(true, 2), (false, 2), (false, 0)] {
+            let mut args = vec!["uninstall", "once", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["removed"], count, "{report}");
+            assert_eq!(report["remove"].as_array().unwrap().len(), count);
+            assert_eq!(report["added"], 0);
+            assert_eq!(report["changed"], 0);
+            assert_eq!(parent.exists(), preview);
+            assert_eq!(child.exists(), preview);
+            reports.push(report);
+        }
+        reports
+    };
+    let actual = check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        assert_eq!(actual, check(Some(Path::new(&oracle))));
+    }
+}
+
+#[test]
+fn global_uninstall_validates_all_targets_before_retiring_any() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = modules(root);
+    let once = modules.join("once");
+    let other = modules.join("second");
+    write_package(&once, &json!({"name":"once","version":"1.4.0"}));
+    write_package(&other, &json!({"name":"unexpected","version":"1.0.0"}));
+    let args = ["uninstall", "once", "second"];
+    let out = run(root, &json!([]), &args, true);
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(version(&once), "1.4.0");
+    assert_eq!(version(&other), "1.0.0");
+}

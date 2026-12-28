@@ -581,8 +581,49 @@ fn legacy_auth(key: &str) -> bool {
 
 // lib/npm.js normalizes only the active scope, preserving the source and
 // any lower-priority values shown as overridden in the long listing.
-fn display_layers(cfg: &Config) -> BTreeMap<Source, BTreeMap<String, Value>> {
+fn display_layers(cfg: &Config, order: &[String]) -> BTreeMap<Source, BTreeMap<String, Value>> {
     let mut layers = cfg.display_layers();
+    // buildOmitList and the legacy strategy flatteners also materialize
+    // public settings on the calling layer. Never flatten registry settings
+    // or authentication data into a printable object.
+    let mut inputs = serde_json::Map::new();
+    for (&source, layer) in &mut layers {
+        let mut update_lists = false;
+        for key in [
+            "also", "dev", "include", "omit", "only", "optional", "production",
+        ] {
+            if let Some(value) = layer.get(key) {
+                inputs.insert(key.to_owned(), value.clone());
+                update_lists = true;
+            }
+        }
+        if source == Source::Default {
+            continue;
+        }
+        if update_lists {
+            modpkg_config::flatten(&mut inputs, &mut serde_json::Map::new());
+            for key in ["omit", "include"] {
+                if let Some(value) = inputs.get(key) {
+                    layer.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
+        if layer.contains_key("legacy-bundling") || layer.contains_key("global-style") {
+            let mut flags = serde_json::Map::new();
+            visit_loaded_keys(cfg, source, order, |key| {
+                if matches!(key, "legacy-bundling" | "global-style")
+                    && let Some(value) = layer.get(key)
+                {
+                    flags.insert(key.to_owned(), value.clone());
+                }
+            });
+            let mut flat = serde_json::Map::new();
+            modpkg_config::flatten(&mut flags, &mut flat);
+            if let Some(value) = flat.remove("installStrategy") {
+                layer.insert("install-strategy".into(), value);
+            }
+        }
+    }
     // npm's save-exact flattener writes save-prefix back onto the current
     // layer. A derived key follows the explicitly loaded keys in that layer.
     let mut prefix = Value::Null;
@@ -658,7 +699,9 @@ fn list_json(
             }
             append("npm-version");
         } else {
-            visit_loaded_keys(cfg, source, order, append);
+            visit_loaded_keys(cfg, source, order, &mut append);
+            append("omit");
+            append("include");
         }
         public.extend(layer);
     }
@@ -672,12 +715,15 @@ fn list_json(
 fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
     let mut public = BTreeMap::new();
     let mut groups = BTreeMap::new();
-    let layers = display_layers(cfg);
-    let prefix_source = layers
-        .iter()
-        .rev()
-        .find(|(_, layer)| layer.contains_key("save-prefix"))
-        .map_or(Source::Default, |(&source, _)| source);
+    let layers = display_layers(cfg, order);
+    let mut derived = BTreeMap::new();
+    for (&source, layer) in &layers {
+        for key in ["save-prefix", "install-strategy", "include", "omit"] {
+            if layer.contains_key(key) {
+                derived.insert(key, source);
+            }
+        }
+    }
     for (source, mut layer) in layers {
         if !json && source == Source::Default && cfg.get("long") != Some("true") {
             continue;
@@ -703,8 +749,8 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
             }
             let effective = if version {
                 Source::Default
-            } else if key == "save-prefix" {
-                prefix_source
+            } else if let Some(&source) = derived.get(key.as_str()) {
+                source
             } else {
                 cfg.source(&key).unwrap_or(Source::Default)
             };
@@ -867,7 +913,10 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     Ok(())
 }
 pub fn config(args: &[String]) -> Result<(), String> {
-    if args.iter().any(|arg| {
+    // nopt leaves everything after -- in argv.remain. Workspace checks and
+    // short option expansion must not reinterpret a requested config key.
+    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    if args[..end].iter().any(|arg| {
         matches!(
             arg.as_str(),
             "-w" | "-ws" | "--workspace" | "--workspaces" | "--workspaces=true"
@@ -875,7 +924,7 @@ pub fn config(args: &[String]) -> Result<(), String> {
     }) {
         return Err("ENOWORKSPACES: This command does not support workspaces.".into());
     }
-    let args = args
+    let mut normalized = args[..end]
         .iter()
         .map(|a| match a.as_str() {
             "-g" => "--global".into(),
@@ -885,8 +934,9 @@ pub fn config(args: &[String]) -> Result<(), String> {
             _ => a.clone(),
         })
         .collect::<Vec<_>>();
+    normalized.extend_from_slice(&args[end..]);
     let mut order = Vec::new();
-    let (cfg, fields) = parse(&args, false, &mut order)?;
+    let (cfg, fields) = parse(&normalized, false, &mut order)?;
     deprecated::report(&cfg, &order);
     if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
@@ -915,7 +965,7 @@ pub fn config(args: &[String]) -> Result<(), String> {
         _ => return Err(usage.into()),
     }
     let mut lines = Vec::new();
-    let layers = display_layers(&cfg);
+    let layers = display_layers(&cfg, &order);
     for key in keys {
         let found = layers.values().rev().find_map(|layer| layer.get(key));
         if key.chars().any(char::is_control)

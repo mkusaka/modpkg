@@ -244,3 +244,25 @@ fn disabled_project_rejects_named_members_before_running_the_command() {
     );
     assert!(!root.join("package-lock.json").exists());
 }
+
+#[test]
+fn configured_member_prune_preserves_siblings_and_respects_root_overrides() {
+    let temp = fixture();
+    let root = temp.path();
+    let selected = plan(root, &["--workspace=a"], true);
+    let included = plan(root, &["--workspace=a", "--include-workspace-root"], true);
+    let sibling = plan(root, &["--workspace=b", "--include-workspace-root"], true);
+    fs::write(
+        root.join(".npmrc"),
+        "workspace[]=a\ninclude-workspace-root=true\n",
+    )
+    .unwrap();
+    assert_eq!(plan(root, &[], true), included);
+    assert_eq!(plan(root, &["--workspace=b"], true), sibling);
+    assert_eq!(plan(root, &["--no-include-workspace-root"], true), selected);
+    plan(root, &[], false);
+    assert!(!root.join("packages/a/node_modules/once").exists());
+    assert!(!root.join("node_modules/rootdep/node_modules/other").exists());
+    assert!(root.join("packages/b/node_modules/abbrev").is_dir());
+    assert!(root.join("node_modules/loose").is_dir());
+}

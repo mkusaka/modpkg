@@ -64,26 +64,16 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
 
 pub fn rebuild(args: &[String]) -> Result<(), String> {
     let global = crate::utils::cmd_list::global_requested(args);
-    let mut names = Vec::new();
-    let mut include_root = false;
-    let mut filtered = false;
-    let normalized = if global {
-        args.to_owned()
+    let selection = if global {
+        None
     } else {
         let selection = super::workspaces::select_implicit(args)?;
         if let Some(root) = &selection.workspace_prefix {
             std::env::set_current_dir(root).map_err(|e| e.to_string())?;
-            filtered = true;
-            for (name, path) in selection.targets {
-                if path == *root {
-                    include_root = true;
-                } else if let Some(name) = name {
-                    names.push(name);
-                }
-            }
         }
-        selection.args
+        Some(selection)
     };
+    let normalized = selection.as_ref().map_or(args, |s| s.args.as_slice());
     let mut flags = Vec::new();
     let mut specs = Vec::new();
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -121,8 +111,23 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     } else {
         (super::ci::config(&flags)?, cwd.clone())
     };
-    if !global && !super::workspaces::configured(args, &cfg, filtered)? {
-        filtered = true;
+    let mut names = Vec::new();
+    let mut include_root = false;
+    let mut filtered = false;
+    if let Some(selection) = selection {
+        let selection = selection.configured_targets(args, &cfg)?.unwrap_or(selection);
+        if let Some(prefix) = selection.workspace_prefix {
+            filtered = true;
+            for (name, path) in selection.targets {
+                if path == prefix {
+                    include_root = true;
+                } else if let Some(name) = name {
+                    names.push(name);
+                }
+            }
+        } else {
+            filtered = !super::workspaces::configured(args, &cfg, false)?;
+        }
     }
     let arb = if global {
         let policy = policy(&cfg, &root, Mode::Global)?;

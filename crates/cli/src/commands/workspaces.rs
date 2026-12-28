@@ -255,24 +255,24 @@ impl Selection {
         Ok(self.scope_with(args, enabled))
     }
 
-    /// npm dispatches inspection commands to execWorkspaces when the
-    /// effective config selects members, even without a CLI selector.
-    pub(super) fn inspection_scope(
+    /// Resolve configured selectors with the same declared paths as -w.
+    /// Keep explicit CLI targets unless config adds the root to the set.
+    pub(super) fn configured_targets(
         &self,
         args: &[String],
         cfg: &modpkg_config::Config,
-    ) -> Result<Scope, String> {
-        let mut scope = self.configured_scope(args, cfg)?;
+    ) -> Result<Option<Self>, String> {
+        let enabled = configured(args, cfg, self.workspace_prefix.is_some())?;
         let filters = cfg.get_all("workspace");
-        if !scope.enabled && !filters.is_empty() {
+        if !enabled && !filters.is_empty() {
             return Err(WORKSPACE_CONFLICT.into());
         }
-        if !scope.enabled
+        if !enabled
             || self.workspace_prefix.is_none()
                 && filters.is_empty()
                 && cfg.get("workspaces") != Some("true")
         {
-            return Ok(scope);
+            return Ok(None);
         }
         if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
             return Err("Workspaces not supported for global packages".into());
@@ -280,9 +280,19 @@ impl Selection {
         let include_root = options(args, false)?
             .include_root
             .unwrap_or_else(|| cfg.get("include-workspace-root") == Some("true"));
-        if self.workspace_prefix.is_some() {
-            scope.include_root = include_root;
-            return Ok(scope);
+        if let Some(prefix) = &self.workspace_prefix {
+            if !include_root || self.targets.iter().any(|(_, path)| path == prefix) {
+                return Ok(None);
+            }
+            let pkg = PackageJson::load(prefix)?;
+            let name = pkg.content["name"].as_str().unwrap_or("undefined");
+            let mut targets = self.targets.clone();
+            targets.insert(0, (Some(name.to_owned()), prefix.clone()));
+            return Ok(Some(Self {
+                workspace_prefix: Some(prefix.clone()),
+                args: self.args.clone(),
+                targets,
+            }));
         }
 
         let (_, prefix) = self.targets.first().ok_or("No workspaces found!")?;
@@ -292,8 +302,20 @@ impl Selection {
             effective.push("--include-workspace-root".into());
         }
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let selected = select_at(&effective, false, prefix.clone(), &cwd)?;
-        Ok(selected.scope_with(&effective, true))
+        let mut selected = select_at(&effective, false, prefix.clone(), &cwd)?;
+        selected.args.clone_from(&self.args);
+        Ok(Some(selected))
+    }
+
+    pub(super) fn effective_scope(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<Scope, String> {
+        self.configured_targets(args, cfg)?
+            .as_ref()
+            .unwrap_or(self)
+            .configured_scope(args, cfg)
     }
 
     fn scope_with(&self, args: &[String], enabled: bool) -> Scope {

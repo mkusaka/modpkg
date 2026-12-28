@@ -782,6 +782,15 @@ fn list_resolves_node_once_and_reuses_the_launcher_version() {
 }
 
 #[test]
+fn config_get_keeps_option_shaped_keys_after_the_delimiter() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(
+        ok(tmp.path(), &["get", "--", "-g", "-l", "--workspace", "tag"]),
+        "-g=undefined\n-l=undefined\n--workspace=undefined\ntag=latest\n"
+    );
+}
+
+#[test]
 fn read_scope_and_force_from_the_active_layer() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -993,6 +1002,32 @@ fn json_lists_use_layer_then_insertion_order_after_redaction() {
     assert_eq!(inherited, "~\n");
     let exact = ok(root, &["get", "save-prefix", "--save-exact"]);
     assert_eq!(exact, "\n");
+}
+
+#[test]
+fn flattened_dependency_flags_are_visible_in_both_config_views() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let options = [
+        "--omit=dev",
+        "--omit=peer",
+        "--omit=peer",
+        "--include=dev",
+        "--legacy-bundling",
+        "--silent",
+    ];
+    let mut get = vec!["get", "omit", "include", "install-strategy"];
+    get.extend(options);
+    assert_eq!(
+        ok(root, &get),
+        "omit=peer\ninclude=dev\ninstall-strategy=nested\n"
+    );
+    let mut list = vec!["ls", "--json"];
+    list.extend(options);
+    let json: Value = serde_json::from_str(&ok(root, &list)).unwrap();
+    assert_eq!(json["omit"], serde_json::json!(["peer"]));
+    assert_eq!(json["include"], serde_json::json!(["dev"]));
+    assert_eq!(json["install-strategy"], "nested");
 }
 
 #[test]

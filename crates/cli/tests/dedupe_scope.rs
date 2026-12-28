@@ -177,3 +177,22 @@ fn disabled_workspaces_keep_nested_copies_outside_the_physical_diff() {
         }
     }
 }
+
+#[test]
+fn configured_dedupe_matches_named_preview_and_preserves_unselected_files() {
+    let (temp, registry) = fixture();
+    let root = temp.path();
+    let explicit = invoke(root, &registry, &["find-dupes", "-w", "a"]);
+    let sibling = invoke(root, &registry, &["find-dupes", "-w", "b"]);
+    fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
+    let configured = invoke(root, &registry, &["find-dupes"]);
+    assert_eq!(configured["remove"], explicit["remove"]);
+    assert_eq!(configured["removed"], 1);
+    let override_b = invoke(root, &registry, &["find-dupes", "-w", "b"]);
+    assert_eq!(override_b["remove"], sibling["remove"]);
+    let diff = invoke(root, &registry, &["dedupe"]);
+    assert_eq!(diff["removed"], 1);
+    assert!(!root.join(A).exists());
+    assert!(root.join(B).join("package.json").is_file());
+    assert_eq!(lock(root, HIDDEN)["packages"][B]["version"], "1.0.0");
+}

@@ -57,6 +57,17 @@ fn workspace_rebuild_visits_hoisted_shared_and_nested_packages() {
             String::from_utf8_lossy(&out.stderr)
         );
     };
+    fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
+    run(&[]);
+    for path in visited {
+        let marker = root.join(path).join("marker");
+        assert!(marker.is_file(), "{path}");
+        fs::remove_file(marker).unwrap();
+    }
+    for path in skipped {
+        assert!(!root.join(path).join("marker").exists(), "{path}");
+    }
+    fs::remove_file(root.join(".npmrc")).unwrap();
     run(&["-w", "a"]);
     for path in visited {
         assert!(root.join(path).join("marker").exists(), "{path}");

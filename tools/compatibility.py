@@ -1020,6 +1020,10 @@ def config_switches(root):
         pairs += 1
         return outputs[0][0]
 
+    for command in (["config", "get"], ["get"]):
+        compare(*command, "--", "-g", "-l", "--workspace", "tag",
+                expected="-g=undefined\n-l=undefined\n--workspace=undefined\ntag=latest")
+
     # The second option is the offending key, regardless of definition
     # order. Explicitly false options still select an exclusive sibling.
     for group in ({"expect-results": "false", "expect-result-count": "2"},
@@ -1442,6 +1446,32 @@ def config_public_defaults(root):
     print("Matched full ordered npm config JSON for defaults and five override layers", flush=True)
 
 
+def config_derived_fields(root):
+    """Compare options written back to the current layer by npm flatteners."""
+    home = root / "home"
+    home.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    fields = ["omit", "include", "install-strategy"]
+    for flags in (["--production"], ["--no-production"], ["--no-optional"],
+                  ["--global-style"], ["--legacy-bundling"],
+                  ["--omit=dev", "--omit=peer", "--omit=peer", "--include=dev"]):
+        for args in (["get", *fields], ["list", "--json"]):
+            results = []
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, "config", *args, "--silent", *flags],
+                                     cwd=root, env=env, text=True, capture_output=True, timeout=15)
+                assert out.returncode == 0 and not out.stderr, out
+                if args[0] == "list":
+                    doc = json.loads(out.stdout)
+                    results.append({key: doc[key] for key in fields})
+                else:
+                    results.append(out.stdout)
+            assert results[0] == results[1], (flags, args, results)
+    print("Matched npm config dependency filters and derived install strategies", flush=True)
+
+
 def config_array_types(root):
     """Distinguish INI scalar conversion from list conversion in parseField."""
     home = root / "home"
@@ -1761,7 +1791,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     failed = []
     for check in (config_switches, config_path_bases, config_json_types,
                   config_load_options, config_warning_order, config_set_choices,
-                  config_array_types, config_editor_args, config_write_order,
+                  config_array_types, config_derived_fields, config_editor_args, config_write_order,
                   config_public_defaults, config_short_listing, config_long_listing):
         directory = Path(alias_root) / check.__name__
         if check is config_switches:

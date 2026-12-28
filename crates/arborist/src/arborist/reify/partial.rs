@@ -471,7 +471,10 @@ mod tests {
         );
         assert_eq!(current.join(LOCK).metadata().unwrap().ino(), next);
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
-        assert_eq!(current.join("stable/asset").metadata().unwrap().ino(), original);
+        assert_eq!(
+            current.join("stable/asset").metadata().unwrap().ino(),
+            original
+        );
         assert_eq!(
             fs::read_to_string(current.join("production/asset")).unwrap(),
             "installed"
@@ -490,9 +493,9 @@ mod tests {
                 staged.join(added).join("asset"),
             ];
             let snapshot = || {
-                paths.each_ref().map(|path| {
-                    (path.metadata().unwrap().ino(), fs::read(path).unwrap())
-                })
+                paths
+                    .each_ref()
+                    .map(|path| (path.metadata().unwrap().ino(), fs::read(path).unwrap()))
             };
             let before = snapshot();
             let failure = plan.publish(&current, &staged, || {
@@ -518,7 +521,10 @@ mod tests {
             .insert(current.clone(), stamp(&current).unwrap());
         let result = plan.publish(&current, &staged, || panic!("unexpected commit"));
         assert_eq!(result.unwrap_err().code, "EIO");
-        assert_eq!(current.join("development/asset").metadata().unwrap().ino(), original);
+        assert_eq!(
+            current.join("development/asset").metadata().unwrap().ino(),
+            original
+        );
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
         assert_eq!(
             fs::read_to_string(current.join("production/foreign")).unwrap(),

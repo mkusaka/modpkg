@@ -27,7 +27,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let (cfg, fields) = super::config::parse_options(&selection.args)?;
     let scope = if fields.is_empty() {
-        selection.inspection_scope(args, &cfg)?
+        selection.effective_scope(args, &cfg)?
     } else {
         selection.configured_scope(args, &cfg)?
     };
