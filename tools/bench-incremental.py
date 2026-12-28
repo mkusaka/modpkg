@@ -160,7 +160,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
-        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False):
+        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -169,7 +169,14 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
         # Direct production parents request every shared leaf.
         names = [f"stable-{i:04}" for i in range(max(2 + leaves, args.count))]
         shared_edges = {parent: dict.fromkeys(names[-leaves:], "^1.0.0") for parent in names[:-leaves]}
-        if cycle:
+        if chain:
+            # Both direct parents enter at one end. Reversed lexical order
+            # makes an accidental dependency on inventory order observable.
+            path = names[-leaves:][::-1]
+            shared_edges = {parent: {path[0]: "^1.0.0"} for parent in names[:-leaves]}
+            for parent, child in zip(path, path[1:]):
+                shared_edges[parent] = {child: "^1.0.0"}
+        elif cycle:
             # Only the first hoist has an incoming request from the project parents.
             for deps in shared_edges.values():
                 del deps[names[-1]]
@@ -508,7 +515,9 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 phase = "alias-" + phase
             if shared:
                 phase = ("hoisted-" if hoisted else "shared-") + phase
-                if cycle:
+                if chain:
+                    phase = f"{leaves}-chain-" + phase
+                elif cycle:
                     phase = "cycle-" + phase
                 elif leaves > 1:
                     phase = f"{leaves}-leaves-{phase}"
@@ -523,9 +532,16 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=24)
     parser.add_argument("--bytes", type=int, default=65536)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--chain", type=int, metavar="DEPTH",
+                        help="Run only the reverse-ordered hoisted chain comparison")
     args = parser.parse_args()
     if min(args.runs, args.count, args.bytes) < 1:
         parser.error("runs, count and bytes must be positive")
+    if args.chain is not None:
+        if args.chain < 2:
+            parser.error("chain depth must be at least two")
+        run(args, shared=True, hoisted=True, leaves=args.chain, chain=True)
+        raise SystemExit(0)
     run(args)
     # Additional untimed assertions for nested payloads and semver declarations.
     run(args, nested=True)

@@ -174,6 +174,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     } else {
         root
     };
+    let physical_count = tree.inventory.iter().len();
     let strategy = config.get("install-strategy");
     if !global_tree && !frozen && strategy == Some("linked") {
         tree.synthesize_workspace_links()
@@ -303,25 +304,23 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
             if frozen {
                 incoming.sort_by_key(|p| links.get(p));
             } else {
-                // loadActual reads children by directory before the workspace
-                // pass, which reloads the root edges ahead of workspace edges.
                 incoming.sort_unstable();
                 incoming.sort_by_key(|p| {
-                    if p.is_empty() {
-                        return if workspace_root {
-                            (2, 0, false)
-                        } else {
-                            (0, 0, false)
-                        };
-                    }
-                    if let Some(name) = p.strip_prefix("node_modules/") {
-                        return (
-                            1,
-                            name.matches("/node_modules/").count(),
-                            name.starts_with('@'),
-                        );
-                    }
-                    (3, 0, false)
+                    let phase = if workspace_root {
+                        tree.workspace_parent_phase(p, physical_count)
+                    } else if p.is_empty() {
+                        0
+                    } else if p.starts_with("node_modules/") {
+                        1
+                    } else {
+                        2
+                    };
+                    let name = p.strip_prefix("node_modules/").unwrap_or_default();
+                    (
+                        phase,
+                        name.matches("/node_modules/").count(),
+                        name.starts_with('@'),
+                    )
                 });
             }
             item["from"] = json!(incoming);

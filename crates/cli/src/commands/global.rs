@@ -343,12 +343,14 @@ fn install_tree(
         let mut placement = retained::Placement::new();
         let named_complete = matches!(refresh, Refresh::NamedComplete);
         // The legacy update-all comparison accepts independent leaves.
-        // Shared siblings and missing requests need the same graph
+        // Shared or scoped siblings and missing requests require graph
         // checks even when scripts have been disabled explicitly.
         let plain_parent = (!options.ignore_scripts
             || (matches!(refresh, Refresh::All)
                 && actual.inventory.iter().any(|(location, node)| {
-                    (location.starts_with(&prefix) && !node.edges_out.is_empty())
+                    location
+                        .strip_prefix(&prefix)
+                        .is_some_and(|child| child.starts_with('@') || !node.edges_out.is_empty())
                         || (location == top
                             && node
                                 .edges_out
@@ -369,7 +371,7 @@ fn install_tree(
                 .is_err_and(|err| err.kind() == io::ErrorKind::NotFound);
         let addition_count = match &refresh {
             Refresh::Named(repairs) if plain_parent => {
-                retained::script_free_additions(&prefix, &actual, &ideal, repairs, true)
+                retained::script_free_additions(&prefix, &actual, &ideal, repairs)
             }
             // With no installed siblings, update-all and a named update
             // have identical missing production requests. A dangling link
@@ -381,7 +383,7 @@ fn install_tree(
                         .keys()
                         .map(|key| (top.clone(), key.clone()))
                         .collect();
-                    retained::script_free_additions(&prefix, &actual, &ideal, &requests, true)
+                    retained::script_free_additions(&prefix, &actual, &ideal, &requests)
                 })
             }
             _ => None,
@@ -526,7 +528,7 @@ fn install_tree(
                     &top,
                     &actual,
                     &ideal,
-                    preserve.as_ref(),
+                    preserve.as_mut(),
                     checked_leaves.is_some(),
                 ));
         if !compare_sources {

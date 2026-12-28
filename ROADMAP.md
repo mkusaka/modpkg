@@ -49,6 +49,20 @@ regular configuration file in the same test directory. It compares that
 file's contents and permissions together with the rest of .gitconfig.
 This change still needs a live replay.
 
+A Linux stable run on the local integration snapshot before the d9357bf
+rebase passed 5,466 Nextest cases with zero skips (1,215 library, 2,784
+CLI and 1,467 Arborist) and 13 doctests. The pinned npm 12.2.3 oracle was
+enabled. The eight disjoint logs matched 4,736 of 4,743 literal mappings
+and 3,219 of 3,255 dynamic inputs. Two more literal targets passed as
+compile-fail doctests. Five literal and 36 dynamic entries still need
+platform evidence outside Linux. All nine difference regressions passed,
+which confirms the recorded deviations. It does not close those gaps.
+
+Subsequent local Ohm builds passed 54 focused tests for global updates,
+workspace parent order and CLI options, then 27 for scoped offers, query
+values and workspace resets. All 18 lifecycle selection comparisons matched
+the pinned client. The full Linux results above predate these changes.
+
 Local Linux checks covered numeric dependency ordering, linked nodes,
 scoped global updates and listing diagnostics. The development builds
 passed 15 Node and reify-link tests and 14 focused CLI checks. Stable
@@ -1788,6 +1802,30 @@ file replacement and do not establish a latency improvement. Run
 `tools/bench-incremental.py` with `--count 4 --bytes 4096 --runs 3` and
 inspect the six `hoisted-` rows to repeat the comparison.
 
+### PERF-008 reverse-ordered indirect dependencies
+
+Two direct parents depend on the same 16-package chain. The dependency
+names run in descending order, so an ascending scan encounters the tail
+first. This Linux development run used npm 12.2.3 and the local Ohm build
+before the integration of a3c9d23. Three rotated offline trials per client
+matched the npm snapshots including both locks. No measured operation
+opened a registry connection. Both npm and mod kept all 36 production
+files. The control replaced 36 files (75,233 bytes) on each operation.
+
+| Median under concurrent builds | npm | mod | Forced restage |
+| --- | ---: | ---: | ---: |
+| Omit dev | 2,423.90 ms | 445.49 ms | 143.77 ms |
+| Restore dev | 4,081.83 ms | 143.46 ms | 321.11 ms |
+
+Omission was slower with reuse in this run. Repeat on an idle release
+runner before drawing timing conclusions. Reproduce from the project root
+with the paths to the native executable and the pinned npm entry point.
+
+```sh
+python3 tools/bench-incremental.py "$MOD" "$NPM_CLI" --chain 16 --count 18 --runs 3 --bytes 4096 > chain.jsonl
+python3 tools/check-perf-probes.py incremental --chain 16 --count 18 --runs 3 chain.jsonl
+```
+
 ### PERF-008 macOS volume and incremental checks
 
 [The native macOS job on 26e82e22](https://github.com/mkusaka/modpkg/actions/runs/52352819127/job/161924598983)
@@ -2579,7 +2617,7 @@ before publication. A hook omitted from the packument must cause the
 new script-free path to abort without running it or modifying the prefix.
 
 Named updates with scripts enabled also repair missing, script-free
-registry dependencies at flat, unscoped locations. The CLI checks each
+registry dependencies at flat locations, including scoped packages. The CLI checks each
 production request, counts a shared addition once and validates every
 staged manifest before replacing the parent. The
 [global update tests](crates/cli/tests/ideal_global.rs) exercise these
@@ -2602,6 +2640,13 @@ For complete graphs, npm also changed sibling event order across
 runs with shared, hoisted or cyclic requests. The tests compare the
 parent first and every child record, and require the native preview
 and write to follow one fixed order.
+
+A further 18 local comparisons began with npm 12.2.3 installs containing
+scoped packages. These covered missing directories, new and existing
+scopes, retained edits, shared requests, complete trees and
+`--ignore-scripts`. Both reports and the complete prefix matched for
+all 18. The CLI checks scope membership before moving packages, rejects
+linked scopes and rolls back earlier transfers on a later move failure.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record without installing into

@@ -37,6 +37,12 @@ class Reports(unittest.TestCase):
                 rows.append(dict(phase=phase, cli=cli, runs=3, retained_files=8, connections=0,
                                  median=sample, samples=[dict(sample) for _ in range(3)]))
         check = probe["incremental"]
+        chain = [dict(row, phase="2-chain-" + row["phase"]) for row in rows
+                 if row["phase"].startswith("hoisted-")]
+        check(chain, 3, 2, 2)
+        for subset, depth in [(chain, 1), (chain, 3), (chain[:-1], 2), (chain + chain, 2)]:
+            self.assertRaises(ValueError, check, subset, 3, 2, depth)
+        self.assertRaises(ValueError, check, chain, 3, 5, 2)
         check(rows, 3, 4)
         for bad in (rows[:-1], rows + rows[-1:], rows[:-1] + rows[:1]):
             self.assertRaises(ValueError, check, bad, 3, 4)

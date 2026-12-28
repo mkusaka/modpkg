@@ -99,3 +99,63 @@ fn linked_member_and_prefix_override() {
         );
     }
 }
+
+#[test]
+fn nullable_workspace_options_and_missing_selectors() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for cmd in ["root", "prefix"] {
+        let baseline = run(root, &[cmd], &[]);
+        assert!(baseline.status.success());
+        for args in [
+            vec!["--workspaces", "null", cmd],
+            vec![cmd, "--workspaces=null"],
+            vec![cmd, "--no-workspaces", "null"],
+            vec![cmd, "--no-workspaces=bad"],
+        ] {
+            let output = run(root, &args, &[]);
+            assert!(output.status.success(), "{args:?} {output:?}");
+            assert_eq!(output.stdout, baseline.stdout);
+            assert!(output.stderr.is_empty());
+        }
+        for flag in ["-w", "--workspace", "--workspaces=bad"] {
+            let output = run(root, &[cmd, "--json", "--silent", flag], &[]);
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stderr.is_empty());
+            let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(json["error"]["code"], "ENOWORKSPACES");
+        }
+    }
+}
+
+#[test]
+fn path_commands_validate_only_the_final_location() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for cmd in ["root", "prefix"] {
+        let baseline = run(root, &[cmd], &[]);
+        for (arg, display) in [
+            ("--location=bad", r#""bad""#),
+            ("--location", "true"),
+            ("--no-location", "false"),
+        ] {
+            let output = run(root, &[cmd, arg], &[]);
+            assert!(output.status.success(), "{cmd} {arg} {output:?}");
+            assert_eq!(output.stdout, baseline.stdout);
+            assert_eq!(
+                String::from_utf8(output.stderr).unwrap(),
+                format!(
+                    "mod warn invalid config location={display} set in command line options\nmod warn invalid config Must be one of: global, user, project\n"
+                )
+            );
+        }
+        for arg in ["--location=project", "--silent"] {
+            let output = run(root, &[cmd, "--location=bad", arg], &[]);
+            assert!(output.status.success());
+            assert_eq!(output.stdout, baseline.stdout);
+            assert!(output.stderr.is_empty());
+        }
+    }
+}

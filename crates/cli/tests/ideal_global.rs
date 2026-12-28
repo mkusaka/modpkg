@@ -3529,6 +3529,22 @@ fn named_repair_rejects_a_missing_leaf_with_an_unexpected_install_hook() {
 }
 
 #[test]
+fn update_all_rechecks_a_scoped_archive_before_replacing_a_complete_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"@scope/keep":"1"}});
+    let keep = json!({"name":"@scope/keep","version":"1.0.0"});
+    for base in [root, &root.join("untouched")] {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &outer);
+        let child = parent.join("node_modules/@scope/keep");
+        write_package(&child, &keep);
+        fs::write(child.join("local"), "edit").unwrap();
+    }
+    reject_unexpected_hook(root, json!([outer, keep]), "@scope/keep", false);
+}
+
+#[test]
 fn update_all_keeps_partial_siblings_when_an_archive_contains_an_unexpected_hook() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -4271,6 +4287,118 @@ fn named_update_adds_a_new_scope_for_a_shared_request_once() {
         &[],
         true,
     );
+}
+
+#[test]
+fn named_update_preserves_an_edited_sibling_in_an_existing_scope() {
+    grouped_update_with_options(
+        &["@scope/keep"],
+        &[("outer", &["@scope/keep", "@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_scoped_sibling() {
+    grouped_update_with_options(&["@scope/keep"], &[], &[], &[], true);
+}
+
+#[test]
+fn named_update_retains_two_complete_scoped_siblings() {
+    grouped_update_with_options(&["@scope/keep", "@scope/tool"], &[], &[], &[], true);
+}
+
+#[test]
+fn update_all_refreshes_a_complete_script_free_scoped_child() {
+    run_grouped_update(&["@scope/keep"], &[], &[], &[], true, false);
+}
+
+#[test]
+fn update_all_restores_a_new_scope_and_refreshes_an_unscoped_sibling() {
+    run_grouped_update(
+        &["keep"],
+        &[("outer", &["keep", "@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_restores_a_new_scope_and_refreshes_the_requesting_owner() {
+    run_grouped_update(
+        &["keep"],
+        &[("keep", &["@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_restores_a_shared_scope_request_once() {
+    run_grouped_update(
+        &["keep"],
+        &[
+            ("outer", &["keep", "@scope/tool"]),
+            ("keep", &["@scope/tool"]),
+        ],
+        &["@scope/tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_adds_a_missing_member_of_a_scope_and_refreshes_its_sibling() {
+    run_grouped_update(
+        &["@scope/keep"],
+        &[("outer", &["@scope/keep", "@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn named_update_retains_complete_scoped_siblings_with_scripts_disabled() {
+    grouped_update(&["@scope/keep"], &[], &[]);
+}
+
+#[test]
+fn update_all_refreshes_a_complete_scoped_sibling_with_scripts_disabled() {
+    run_grouped_update(&["@scope/keep"], &[], &[], &[], false, false);
+}
+
+#[test]
+fn named_update_adds_to_an_existing_scope_with_scripts_disabled() {
+    grouped_update(
+        &["@scope/keep"],
+        &[("outer", &["@scope/keep", "@scope/tool"])],
+        &["@scope/tool"],
+    );
+}
+
+#[test]
+fn named_update_keeps_an_older_scoped_sibling_when_restoring_a_missing_member() {
+    grouped_update_with_options(
+        &["@scope/keep"],
+        &[("outer", &["@scope/keep", "@scope/tool"])],
+        &["@scope/tool"],
+        &["@scope/keep"],
+        true,
+    );
+}
+
+#[test]
+fn named_update_keeps_an_older_scoped_sibling_in_a_complete_graph() {
+    grouped_update_with_options(&["@scope/keep"], &[], &[], &["@scope/keep"], true);
 }
 
 fn run_grouped_update(

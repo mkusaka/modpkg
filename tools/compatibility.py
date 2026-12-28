@@ -2032,7 +2032,34 @@ def lifecycle_workspace_filters(root):
             assert list(data) == (names or ["error"]), (argv, data)
             results.append((out.stdout, out.stderr))
         assert results[0] == results[1], (flags, results)
-    print("Matched npm run workspace root inclusion and unmatched filter diagnostics")
+
+    # Null is a reset, distinct from both true and false. Preserve the
+    # inherited process variable even as the CLI changes target selection.
+    (root / ".npmrc").unlink()
+    for folder in (root, child):
+        manifest = folder / "package.json"
+        data = json.loads(manifest.read_text())
+        data["scripts"]["check"] = "node probe.cjs"
+        manifest.write_text(json.dumps(data))
+        (folder / "probe.cjs").write_text(
+            "console.log(JSON.stringify([process.env.npm_package_name,process.env.npm_config_workspaces]))"
+        )
+    for inherited in ("true", "false"):
+        for cwd, args, target in (
+            (root, ["run", "check", "--workspaces=null"], "project"),
+            (root, ["--workspaces", "null", "run", "check", "-w", "child"], "child"),
+            (child, ["run", "check", "--no-workspaces=null"], "child"),
+            (root, ["run", "check", "--workspaces=false", "--workspaces=null"], "project"),
+        ):
+            results = []
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, "--silent", *args], cwd=cwd, timeout=30,
+                                     env=dict(env, npm_config_workspaces=inherited), capture_output=True)
+                assert out.returncode == 0 and not out.stderr, (args, out)
+                assert json.loads(out.stdout) == [target, inherited], (args, out)
+                results.append(out.stdout)
+            assert results[0] == results[1], (args, results)
+    print("Matched npm run workspace root inclusion, unmatched filter diagnostics and nullable selection")
 
 
 def lifecycle_package_config_order(root):
@@ -3427,6 +3454,19 @@ def prefix_paths(root, command):
             result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
                                     capture_output=True, check=True)
             paths[args] = result.stdout
+        for args in (("--workspaces", "null", name), (name, "--no-workspaces=null"),
+                     (name, "--no-workspaces=bad"), (name, "--silent", "--json", "-w"),
+                     (name, "--silent", "--json", "--workspaces=bad"),
+                     (name, "--silent", "--json", "--workspaces=null", "--workspace=x")):
+            result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
+                                    capture_output=True)
+            paths[args] = (result.returncode, result.stdout, result.stderr)
+        for args in (("--location=bad", name), (name, "--location"), (name, "--no-location"),
+                     (name, "--location=bad", "--location=project"),
+                     (name, "--location=bad", "--silent"), (name, "--no-location=project")):
+            result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
+                                    capture_output=True, check=True)
+            paths[args] = (result.stdout, result.stderr.replace(b"npm warn ", b"mod warn "))
     for args in (("--dry-run", "false", "ls", "--json"), ("ls", "--dry-run=true", "--json")):
         result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
                                 capture_output=True, check=True)

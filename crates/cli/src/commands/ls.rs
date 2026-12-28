@@ -60,7 +60,7 @@ impl InspectionOptions {
             .split_once('=')
             .map_or((raw, None), |(k, v)| (k, Some(v)));
         let (key, negated) = modpkg_cli::npx::npm_negation(flag);
-        if let ("global" | "location", Some(value)) = (flag, inline) {
+        if let ("global", Some(value)) = (flag, inline) {
             cli.insert(flag.into(), value.into());
             return Ok(true);
         }
@@ -115,7 +115,7 @@ impl InspectionOptions {
         }
         let list = matches!(key, "include" | "omit");
         let nullable_scalar = matches!(key, "only" | "also");
-        let scalar = nullable_scalar || key == "install-strategy";
+        let scalar = nullable_scalar || matches!(key, "install-strategy" | "location");
         if !list && !scalar && !matches!(key, "production" | "optional" | "dev" | "install-links") {
             return Ok(false);
         }
@@ -198,6 +198,13 @@ impl InspectionOptions {
         if matches!(config.get("loglevel"), Some("silent" | "error")) {
             return Ok(());
         }
+        self.report_invalid();
+        super::script_env::report_legacy(config, args);
+        super::config::report_dependency_sources(config);
+        Ok(())
+    }
+
+    pub(super) fn report_invalid(self) {
         for (key, value) in self.invalid {
             let requirement = if modpkg_config::typed_field::nullable_number(&key) {
                 "one of: null, numeric value".into()
@@ -209,9 +216,6 @@ impl InspectionOptions {
             eprintln!("mod warn invalid config {key}={value} set in command line options");
             eprintln!("mod warn invalid config Must be {requirement}");
         }
-        super::script_env::report_legacy(config, args);
-        super::config::report_dependency_sources(config);
-        Ok(())
     }
 }
 
@@ -598,7 +602,12 @@ pub fn ls(
             .into_iter()
             .map(|(name, (node, edge))| {
                 let label = node.map_or_else(
-                    || format!("{name}@{}", edge.map_or("", |e| e.spec.as_str())),
+                    || {
+                        format!(
+                            "{name}@{}",
+                            edge.map(|e| e.display_spec(&cwd)).unwrap_or_default()
+                        )
+                    },
                     id,
                 );
                 (label, name, node, edge)
@@ -748,21 +757,14 @@ pub fn ls(
                 );
                 label = format!("{message} {label}");
                 if !e.optional() {
-                    let required = if e.kind == EdgeType::Workspace {
-                        format!(
-                            "file:{}",
-                            cwd.join(e.spec.trim_start_matches("file:")).display()
-                        )
-                    } else {
-                        e.spec.clone()
-                    };
+                    let required = e.display_spec(&cwd);
                     if first_missing {
                         // mapEdgesToNodes keeps the unmodified pkgid in
                         // diagnostics, but defaults an empty request to '*'.
                         output["required"] = json!(if required.is_empty() {
                             "*"
                         } else {
-                            required.as_str()
+                            required.as_ref()
                         });
                     }
                     output["missing"] = json!(true);

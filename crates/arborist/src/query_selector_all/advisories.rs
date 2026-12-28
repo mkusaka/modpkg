@@ -80,7 +80,7 @@ impl Advisories<'_> {
             let mut packages = BTreeMap::<&str, Vec<&str>>::new();
             for &i in current.iter() {
                 let node = &query.items[i].node;
-                if i == query.root || node.package["private"] == true {
+                if i == query.root || super::attribute::truthy(&node.package["private"]) {
                     continue;
                 }
                 if let Some(version) = node.version.as_deref() {

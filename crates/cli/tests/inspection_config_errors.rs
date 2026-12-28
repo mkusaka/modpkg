@@ -1890,3 +1890,104 @@ fn query_orders_numeric_dependencies_per_manifest_group_in_actual_and_virtual_tr
         assert_eq!(result[0]["to"], json!(expected));
     }
 }
+
+#[test]
+fn actual_parent_order_distinguishes_physical_and_synthetic_workspace_links() {
+    let tmp = workspace();
+    let root = tmp.path().canonicalize().unwrap();
+    let member = root.join("packages/lib");
+    let dep = root.join("node_modules/dep");
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(root.join("package.json"),r#"{"name":"app","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"dep":"1"}}"#).unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","dependencies":{"dep":"1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dep.join("package.json"),
+        r#"{"name":"dep","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let check = |expected: &[&str]| {
+        let query: serde_json::Value =
+            serde_json::from_slice(&checked(&root, &["query", "#dep"], 0)).unwrap();
+        assert_eq!(query[0]["from"], json!(expected));
+        let why: serde_json::Value =
+            serde_json::from_slice(&checked(&root, &["why", "dep", "--json"], 0)).unwrap();
+        let dependents = why[0]["dependents"].as_array().unwrap();
+        assert_eq!(dependents.len(), expected.len());
+        for (edge, location) in dependents.iter().zip(expected) {
+            if location.is_empty() {
+                assert!(Path::new(edge["from"]["location"].as_str().unwrap()).is_absolute());
+            } else {
+                assert_eq!(edge["from"]["location"], *location);
+            }
+        }
+    };
+    check(&["", "packages/lib"]);
+    fs::write(root.join(".npmrc"), "install-strategy=linked\n").unwrap();
+    check(&["", "packages/lib"]);
+    fs::write(root.join(".npmrc"), "").unwrap();
+    let link = root.join("node_modules/lib");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&member, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&member, &link).unwrap();
+    check(&["packages/lib", ""]);
+}
+
+#[test]
+fn query_private_matches_truthy_flags_across_manifest_value_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut app = json!({"name":"app","version":"1.0.0","dependencies":{}});
+    let flags = json!({"odd":"false","zero":0,"one":1,"nested":{},"list":[],"no":false,"yes":true,"empty":"","nil":null});
+    for (name, value) in flags.as_object().unwrap() {
+        app["dependencies"][name] = json!("1");
+        let dir = root.join("node_modules").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            json!({"name":name,"version":"1.0.0","private":value}).to_string(),
+        )
+        .unwrap();
+    }
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    for (selector, expected) in [
+        (":private", ["list", "nested", "odd", "one", "yes"]),
+        (":not(:private)", ["app", "empty", "nil", "no", "zero"]),
+    ] {
+        let results: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", selector], 0)).unwrap();
+        let names = results
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected);
+    }
+}
+
+#[test]
+fn missing_member_uses_an_absolute_workspace_request_in_query_and_ls() {
+    let tmp = workspace();
+    let root = tmp.path().canonicalize().unwrap();
+    let data: Vec<serde_json::Value> =
+        serde_json::from_slice(&checked(&root, &["query", ":missing[version^=file]"], 0)).unwrap();
+    assert_eq!(data.len(), 1);
+    let version = data[0]["version"].as_str().unwrap();
+    let path = Path::new(version.strip_prefix("file:").unwrap());
+    assert!(path.is_absolute());
+    assert_eq!(path.canonicalize().unwrap(), root.join("packages/lib"));
+    let expected = format!("lib@{version}");
+    assert_eq!(data[0]["_id"], expected);
+    assert_eq!(data[0]["pkgid"], expected);
+    let text = String::from_utf8(checked(&root, &["ls", "--no-json", "--no-color"], 1)).unwrap();
+    assert!(
+        text.contains(&format!("UNMET DEPENDENCY {expected}")),
+        "{text}"
+    );
+    let listing: serde_json::Value =
+        serde_json::from_slice(&checked(&root, &["ls", "--json"], 1)).unwrap();
+    assert_eq!(listing["dependencies"]["lib"]["required"], version);
+}

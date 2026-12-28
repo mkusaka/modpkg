@@ -415,6 +415,13 @@ fn bind_workspace_switch(args: &mut Vec<String>, index: usize) {
         _ => return,
     };
     let value = inline.or_else(|| args.get(index + 1).map(String::as_str));
+    // Only workspaces has a nullable boolean definition. Bind null so
+    // subsequent command parsers cannot treat it as a package or event.
+    if name == "workspaces" && value == Some("null") && inline.is_none() {
+        args[index] = "--workspaces=null".into();
+        args.remove(index + 1);
+        return;
+    }
     let Some(value @ ("true" | "false")) = value else {
         return;
     };
@@ -2598,9 +2605,23 @@ fn missing_workspace_operand_binding_is_limited_to_inspections() {
 
 #[cfg(test)]
 #[test]
+fn nullable_workspace_switches_consume_their_operand() {
+    for cmd in ["prefix", "root", "install", "run"] {
+        for flag in ["--workspaces", "--no-workspaces"] {
+            let mut actual = Vec::from([flag, "null", cmd].map(String::from));
+            normalize(&mut actual).unwrap();
+            assert_eq!(actual, [cmd, "--workspaces=null"]);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn workspace_switches_do_not_bind_child_arguments_or_option_values() {
     for args in [
         ["exec", "tool", "--workspaces", "false"],
+        ["exec", "tool", "--workspaces", "null"],
+        ["run", "--", "--workspaces", "null"],
         ["run", "--", "--workspaces", "false"],
         ["docs", "--registry", "--workspaces", "false"],
     ] {

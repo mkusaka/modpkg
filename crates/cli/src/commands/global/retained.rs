@@ -41,6 +41,9 @@ struct Commands {
 
 enum Action {
     Keep,
+    // A named update can fetch a newer sibling solely for staging.
+    // Verify that offer separately from the retained installation.
+    KeepScopedOffer(String),
     Replace {
         version: String,
         require_unpinned: bool,
@@ -65,7 +68,7 @@ impl Leaf {
 
     fn retained(&self) -> bool {
         match &self.action {
-            Action::Keep => true,
+            Action::Keep | Action::KeepScopedOffer(_) => true,
             Action::Replace { .. } => false,
             Action::Executable(bin) => !bin.missing,
         }
@@ -215,8 +218,8 @@ pub(super) fn script_free_parent(pkg: &Value, path: &Path) -> bool {
         && script_free(pkg, Some(path))
 }
 
-// A scope is part of one package name. It can be added only when
-// the enclosing scope directory is absent (see check_missing).
+// A scope is part of one package name. Its physical directory must
+// be absent or contain only validated retained members.
 fn direct_slot(name: &str, allow_scope: bool) -> bool {
     !name.contains('/')
         || (allow_scope
@@ -233,7 +236,6 @@ pub(super) fn script_free_additions(
     actual: &Tree,
     ideal: &Tree,
     repairs: &BTreeSet<(String, String)>,
-    allow_scopes: bool,
 ) -> Option<usize> {
     if repairs.is_empty() {
         return None;
@@ -241,7 +243,7 @@ pub(super) fn script_free_additions(
     for (from, key) in repairs {
         let request = actual.inventory.get(from)?.edges_out.get(key)?;
         let added = ideal.inventory.get(&format!("{prefix}{key}"))?;
-        if !direct_slot(key, allow_scopes)
+        if !direct_slot(key, true)
             || actual.inventory.get(&added.location).is_some()
             || actual.edge_error(request) != Some("MISSING")
             || !registry_request(ideal, added, from, key)
@@ -255,15 +257,14 @@ pub(super) fn script_free_additions(
         let Some(name) = location.strip_prefix(prefix) else {
             continue;
         };
-        if !direct_slot(name, allow_scopes) || !names.insert(name.to_ascii_lowercase()) {
+        if !direct_slot(name, true) || !names.insert(name.to_ascii_lowercase()) {
             return None;
         }
         if let Some(old) = actual.inventory.get(location) {
             // A newer offer need not displace a satisfying sibling in a
             // named repair. The retention plan separately checks the
             // installed version against every request before moving it.
-            if name.contains('/')
-                || !node.package["bin"].is_null()
+            if !node.package["bin"].is_null()
                 || !ordinary_manifest(&old.package)
                 || (old.version != node.version
                     && (!same_incoming(old, node)
@@ -341,8 +342,8 @@ pub(super) fn script_free_leaves(
             return None;
         }
     }
-    let leaves = reachable_siblings(parent, top, actual, false)?;
-    if !complete_leaves(parent, top, actual, ideal, Some(&leaves), false) {
+    let mut leaves = reachable_siblings(parent, top, actual, false)?;
+    if !complete_leaves(parent, top, actual, ideal, Some(&mut leaves), false) {
         return None;
     }
     for (name, leaf) in &leaves {
@@ -391,7 +392,7 @@ pub(super) fn partial_script_free(
             }
         }
     }
-    let count = script_free_additions(&prefix, actual, ideal, &repairs, false)?;
+    let count = script_free_additions(&prefix, actual, ideal, &repairs)?;
     let (installed, order) = plan(parent, &prefix, actual, ideal)?;
     if count == 0 || order.len() != count || !script_free_files(parent, &installed).ok()? {
         return None;
@@ -439,16 +440,28 @@ pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, 
             .file_name()
             .into_string()
             .map_err(|_| "EINVALIDLOCATION")?;
-        let Some(leaf) = leaves.get(&name) else {
-            return Ok(false);
+        let scoped;
+        let members = if name.starts_with('@') {
+            if !known_scope(leaves, &name) {
+                return Ok(false);
+            }
+            scoped = scope_members(&modules, &name).ok_or("EINVALIDLOCATION: changed scope")?;
+            scoped.as_slice()
+        } else {
+            std::slice::from_ref(&name)
         };
-        let path = entry.path();
-        if !leaf_manifest(&path, &name, &leaf.version)?.is_some_and(|pkg| {
-            same_runtime_entries(&pkg, &leaf.dependencies) && script_free_parent(&pkg, &path)
-        }) {
-            return Ok(false);
+        for key in members {
+            let Some(leaf) = leaves.get(key) else {
+                return Ok(false);
+            };
+            let path = modules.join(key);
+            if !leaf_manifest(&path, key, &leaf.version)?.is_some_and(|pkg| {
+                same_runtime_entries(&pkg, &leaf.dependencies) && script_free_parent(&pkg, &path)
+            }) {
+                return Ok(false);
+            }
+            count += 1;
         }
-        count += 1;
     }
     Ok(count == leaves.len())
 }
@@ -688,7 +701,7 @@ pub(super) fn complete_leaves(
     top: &str,
     actual: &Tree,
     ideal: &Tree,
-    siblings: Option<&Leaves>,
+    mut siblings: Option<&mut Leaves>,
     checked_bin_dir: bool,
 ) -> bool {
     let named_complete = siblings.is_some();
@@ -729,7 +742,30 @@ pub(super) fn complete_leaves(
         {
             continue;
         }
-        if !siblings.map_or_else(
+        if name.starts_with('@') {
+            let Some(known) = siblings
+                .as_deref_mut()
+                .filter(|leaves| known_scope(leaves, &name))
+            else {
+                return false;
+            };
+            let Some(keys) = scope_members(&modules, &name) else {
+                return false;
+            };
+            for key in keys {
+                let Some(member) = known.get_mut(&key) else {
+                    return false;
+                };
+                let Some(verified) = scoped_leaf(&modules.join(&key), &prefix, &key, actual, ideal)
+                else {
+                    return false;
+                };
+                *member = verified;
+                count += 1;
+            }
+            continue;
+        }
+        if !siblings.as_deref().map_or_else(
             || deps.contains_key(&name),
             |known| known.contains_key(&name),
         ) || super::super::link::check(&name).is_err()
@@ -758,7 +794,9 @@ pub(super) fn complete_leaves(
         // incoming requests and the same outgoing declarations resolve
         // to the same physical packages, even around a cycle.
         if before.version != after.version
-            && (!siblings.is_some_and(|leaves| contains(leaves, &name))
+            && (!siblings
+                .as_deref()
+                .is_some_and(|leaves| contains(leaves, &name))
                 || !same_incoming(before, after))
         {
             return false;
@@ -775,7 +813,7 @@ pub(super) fn complete_leaves(
         }
         count += 1;
     }
-    count == siblings.map_or(deps.len(), Leaves::len)
+    count == siblings.map_or(deps.len(), |leaves| leaves.len())
 }
 
 fn same_incoming(before: &Node, after: &Node) -> bool {
@@ -1427,6 +1465,58 @@ pub(super) fn plan_conflict(
     Some((leaves, order))
 }
 
+// Enumerate only real directories. An empty scope is not an installed
+// package and cannot authorize a parent replacement.
+fn scope_members(modules: &Path, scope: &str) -> Option<Vec<String>> {
+    let dir = modules.join(scope);
+    if !dir.symlink_metadata().ok()?.is_dir() {
+        return None;
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let key = format!("{scope}/{}", entry.file_name().into_string().ok()?);
+        if !direct_slot(&key, true) || !entry.file_type().ok()?.is_dir() {
+            return None;
+        }
+        names.push(key);
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+fn scoped_leaf(dir: &Path, prefix: &str, key: &str, actual: &Tree, ideal: &Tree) -> Option<Leaf> {
+    let path = format!("{prefix}{key}");
+    let old = actual.inventory.get(&path)?;
+    let new = ideal.inventory.get(&path)?;
+    let top = prefix.strip_suffix("/node_modules/")?;
+    if old.target.is_some()
+        || !old.errors.is_empty()
+        || !ideal.satisfied_by(ideal.inventory.get(top)?.edges_out.get(key)?, old)
+        || old.edges_in.len() != 1
+        || !registry_request(actual, old, top, key)
+        || !same_incoming(old, new)
+        || !staged_package(ideal, new)
+        || !no_runtime_entries(&new.package)
+        || !no_runtime_entries(&old.package)
+        || !script_free(&new.package, None)
+        || !script_free_parent(&old.package, dir)
+    {
+        return None;
+    }
+    let leaf = Leaf {
+        version: old.version.clone()?,
+        dependencies: old.package["dependencies"].clone(),
+        hoisted: true,
+        nested: None,
+        action: if old.version == new.version {
+            Action::Keep
+        } else {
+            Action::KeepScopedOffer(new.version.clone()?)
+        },
+    };
+    leaf.matches(dir, key).ok()?.then_some(leaf)
+}
+
 /// Retain only validated ordinary directories and their checked children.
 pub(super) fn plan(
     parent: &Path,
@@ -1447,6 +1537,13 @@ pub(super) fn plan(
     for entry in fs::read_dir(&modules).ok()? {
         let entry = entry.ok()?;
         let key = entry.file_name().into_string().ok()?;
+        if key.starts_with('@') {
+            for name in scope_members(&modules, &key)? {
+                let leaf = scoped_leaf(&modules.join(&name), prefix, &name, actual, ideal)?;
+                leaves.insert(name, leaf);
+            }
+            continue;
+        }
         super::super::link::check(&key).ok()?;
         let location = format!("{prefix}{key}");
         let old = actual.inventory.get(&location)?;
@@ -1490,6 +1587,14 @@ pub(super) fn plan(
     Some((leaves, order))
 }
 
+fn known_scope(leaves: &Leaves, scope: &str) -> bool {
+    let prefix = format!("{scope}/");
+    leaves
+        .range(prefix.clone()..)
+        .next()
+        .is_some_and(|(key, _)| key.starts_with(&prefix))
+}
+
 fn check_missing(modules: &Path, leaves: &Leaves, order: &Placement) -> Option<()> {
     let mut missing = BTreeMap::new();
     let direct = leaves
@@ -1507,17 +1612,26 @@ fn check_missing(modules: &Path, leaves: &Leaves, order: &Placement) -> Option<(
             }
             continue;
         }
-        // Never inspect a child through an existing scope. Publication
+        if !direct_slot(name, order.contains_key(name)) || super::super::link::check(name).is_err()
+        {
+            return None;
+        }
+        // Never inspect a child through an untracked scope. Publication
         // rechecks the entire directory before moving any sibling.
-        let slot = name
-            .split_once('/')
-            .map_or(name.as_str(), |(scope, _)| scope);
-        if !direct_slot(name, order.contains_key(name))
-            || super::super::link::check(name).is_err()
-            || !modules
-                .join(slot)
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        let mut slot = name.as_str();
+        if let Some((scope, _)) = name.split_once('/') {
+            if known_scope(leaves, scope) {
+                if !modules.join(scope).symlink_metadata().ok()?.is_dir() {
+                    return None;
+                }
+            } else {
+                slot = scope;
+            }
+        }
+        if !modules
+            .join(slot)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
         {
             return None;
         }
@@ -1566,6 +1680,39 @@ pub(super) fn validate_publication(
             .into_string()
             .map_err(|_| "EINVALIDLOCATION")?;
         if key == ".bin" && has_commands && entry.file_type().map_err(io_error)?.is_dir() {
+            continue;
+        }
+        if key.starts_with('@') {
+            if !known_scope(leaves, &key) {
+                return Err("EEXIST: untracked global scope".into());
+            }
+            let names = scope_members(&installed, &key).ok_or("EINVALIDLOCATION: changed scope")?;
+            if !staged
+                .join(&key)
+                .symlink_metadata()
+                .map_err(io_error)?
+                .is_dir()
+            {
+                return Err("EINVALIDLOCATION: changed staged scope".into());
+            }
+            for name in names {
+                let leaf = leaves.get(&name).ok_or("EEXIST: global scope changed")?;
+                let disposable = staged.join(&name);
+                let verified = match &leaf.action {
+                    Action::Keep => leaf.matches(&disposable, &name)?,
+                    Action::KeepScopedOffer(version) => leaf_manifest(&disposable, &name, version)?
+                        .is_some_and(|pkg| {
+                            no_runtime_entries(&pkg) && script_free_parent(&pkg, &disposable)
+                        }),
+                    _ => false,
+                };
+                if !verified || !leaf.matches(&installed.join(&name), &name)? {
+                    return Err("EINVALIDLOCATION: changed scope member".into());
+                }
+                remaining = remaining
+                    .checked_sub(1)
+                    .ok_or("EEXIST: global scope changed")?;
+            }
             continue;
         }
         let leaf = leaves.get(&key).ok_or("EEXIST: global subtree changed")?;
@@ -1693,6 +1840,19 @@ fn publish_with(
         for key in retained() {
             let previous = old.join("node_modules").join(key);
             let current = installed.join(key);
+            if let Some((scope, _)) = key.split_once('/')
+                && (!old
+                    .join("node_modules")
+                    .join(scope)
+                    .symlink_metadata()?
+                    .is_dir()
+                    || !installed.join(scope).symlink_metadata()?.is_dir()
+                    || !current
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
+            {
+                return Err(std::io::Error::other("global scope changed"));
+            }
             move_leaf(&previous, &current)?;
             moved.push((previous, current));
             if let Some(nested) = &leaves[key].nested
@@ -1756,7 +1916,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn scoped_slots_require_an_absent_scope_and_a_single_valid_name() {
+    fn scoped_slots_require_explicit_support_and_a_single_valid_name() {
         assert!(direct_slot("@scope/tool", true));
         assert!(!direct_slot("@scope/tool", false));
         for name in [
@@ -1940,6 +2100,106 @@ mod tests {
             let mut pkg = json!({"name":"util","version":"1.0.0"});
             pkg[field] = json!("file:../util");
             assert!(!ordinary_manifest(&pkg), "{field}");
+        }
+    }
+
+    #[test]
+    fn scoped_publication_distinguishes_the_offer_from_the_retained_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let installed = tmp.path().join("old");
+        let staged = tmp.path().join("new");
+        let key = "@scope/keep";
+        let write = |base: &Path, version: &str| {
+            let dir = base.join("node_modules").join(key);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("package.json"),
+                json!({"name":key,"version":version}).to_string(),
+            )
+            .unwrap();
+        };
+        let leaves = Leaves::from([(
+            key.to_owned(),
+            Leaf {
+                version: "1.0.0".into(),
+                dependencies: Value::Null,
+                hoisted: true,
+                nested: None,
+                action: Action::KeepScopedOffer("1.1.0".into()),
+            },
+        )]);
+        write(&installed, "1.0.0");
+        write(&staged, "1.0.0");
+        assert!(validate_publication(&installed, &staged, &leaves).is_err());
+        write(&staged, "1.1.0");
+        validate_publication(&installed, &staged, &leaves).unwrap();
+        write(&installed, "1.1.0");
+        assert!(validate_publication(&installed, &staged, &leaves).is_err());
+    }
+
+    #[test]
+    fn scoped_publication_rechecks_membership_and_rolls_back_prior_siblings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("outer");
+        let staged = tmp.path().join("next");
+        let mut leaves = Leaves::new();
+        let modules = target.join("node_modules");
+        let scope = modules.join("@scope");
+        for name in ["@scope/a", "@scope/b"] {
+            for root in [&target, &staged] {
+                let dir = root.join("node_modules").join(name);
+                fs::create_dir_all(&dir).unwrap();
+                fs::write(
+                    dir.join("package.json"),
+                    json!({"name":name, "version":"1.0.0"}).to_string(),
+                )
+                .unwrap();
+            }
+            fs::write(modules.join(name).join("edit"), name).unwrap();
+            leaves.insert(
+                name.to_owned(),
+                Leaf {
+                    version: "1.0.0".into(),
+                    dependencies: Value::Null,
+                    hoisted: true,
+                    nested: None,
+                    action: Action::Keep,
+                },
+            );
+        }
+        let order = Placement::from([("@scope/tool".into(), 0)]);
+        assert!(check_missing(&modules, &leaves, &order).is_some());
+        let tool = scope.join("tool");
+        fs::create_dir(&tool).unwrap();
+        assert!(check_missing(&modules, &leaves, &order).is_none());
+        assert!(validate_publication(&target, &staged, &leaves).is_err());
+        fs::remove_dir(&tool).unwrap();
+        fs::create_dir(staged.join("node_modules/@scope/tool")).unwrap();
+        #[cfg(unix)]
+        for dir in [&scope, &staged.join("node_modules/@scope")] {
+            let saved = tmp.path().join("saved");
+            fs::rename(dir, &saved).unwrap();
+            std::os::unix::fs::symlink(&saved, dir).unwrap();
+            assert!(validate_publication(&target, &staged, &leaves).is_err());
+            fs::remove_file(dir).unwrap();
+            fs::rename(saved, dir).unwrap();
+        }
+        let mut moved = 0;
+        let result = publish_with(tmp.path(), &target, &staged, &leaves, |from, to| {
+            moved += 1;
+            if moved == 2 {
+                return Err(std::io::Error::other("interrupted scope transfer"));
+            }
+            fs::rename(from, to)
+        });
+        assert!(result.is_err());
+        assert_eq!(moved, 2);
+        assert!(!tool.exists());
+        for name in leaves.keys() {
+            assert_eq!(
+                fs::read_to_string(modules.join(name).join("edit")).unwrap(),
+                name.as_str()
+            );
         }
     }
 

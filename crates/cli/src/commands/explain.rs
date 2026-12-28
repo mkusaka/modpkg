@@ -143,7 +143,7 @@ pub fn explain(
     } else {
         root.clone()
     };
-    let explain = Explainer::new(&tree, &origin);
+    let explain = Explainer::new(&tree, &origin).with_actual_order(indexed_len);
     let current = std::env::current_dir().map_err(|e| e.to_string())?;
     let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
     for &arg in &args {

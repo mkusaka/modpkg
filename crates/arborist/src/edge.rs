@@ -176,6 +176,18 @@ impl Edge {
     pub fn workspace(&self) -> bool {
         self.kind == EdgeType::Workspace
     }
+
+    /// map-workspaces gives npm a native absolute path. Keep the graph's
+    /// portable relative spec and expand only the user-facing request.
+    pub fn display_spec(&self, project: &std::path::Path) -> std::borrow::Cow<'_, str> {
+        let (true, Some(path)) = (self.workspace(), self.spec.strip_prefix("file:")) else {
+            return self.spec.as_str().into();
+        };
+        #[cfg(windows)]
+        let path = path.replace('/', "\\");
+        format!("file:{}", project.join(path).display()).into()
+    }
+
     pub fn prod(&self) -> bool {
         self.kind == EdgeType::Prod
     }

@@ -165,7 +165,10 @@ impl Tree {
                         logical
                     }
                 } else if edge.missing() {
-                    let mut missing = Node::new("", json!({"name":edge.name,"version":edge.spec}))?;
+                    let version = project.map_or(Cow::Borrowed(edge.spec.as_str()), |base| {
+                        edge.display_spec(base)
+                    });
+                    let mut missing = Node::new("", json!({"name":edge.name,"version":version}))?;
                     missing
                         .edges_in
                         .push((edge.from.clone(), edge.name.clone()));
@@ -482,9 +485,11 @@ impl Query<'_> {
                             Predicate::Scope => Scope::Node(i) == scope,
                             Predicate::Empty => n.edges_out.is_empty(),
                             Predicate::Outdated => {
-                                i != self.root && n.package["private"] != true && outdated(n, args)?
+                                i != self.root
+                                    && !attribute::truthy(&n.package["private"])
+                                    && outdated(n, args)?
                             }
-                            Predicate::Private => n.package["private"] == true,
+                            Predicate::Private => attribute::truthy(&n.package["private"]),
                             Predicate::Extraneous => item.flags.extraneous,
                             Predicate::Link => {
                                 n.target.is_some() || n.is_top() && i != self.root && !item.missing

@@ -94,10 +94,16 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     let unknown = crate::utils::cmd_list::cli_unknowns(command, args);
     let mut cli = std::collections::BTreeMap::new();
     let mut it = args.iter().peekable();
+    let mut options = super::ls::InspectionOptions::default();
     while let Some(arg) = it.next() {
         let (key, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        if matches!(key, "--location" | "--no-location")
+            && options.dependency(arg, &mut it, &mut cli, |_| {})?
+        {
+            continue;
+        }
         let switch = match key {
             "-g" | "--global" => Some(("global", true)),
             "--no-global" | "--local" => Some(("global", false)),
@@ -126,19 +132,26 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
         };
         if let Some((name, positive)) = switch {
             let color = key == "--color";
+            let workspaces = name == "workspaces";
             let operand = inline.or_else(|| {
                 it.next_if(|next| {
-                    matches!(next.as_str(), "true" | "false") || (color && *next == "always")
+                    matches!(next.as_str(), "true" | "false")
+                        || (color && *next == "always")
+                        || (workspaces && *next == "null")
                 })
                 .map(String::as_str)
             });
-            if color && operand == Some("always") {
-                cli.insert(name.to_owned(), "always".into());
+            if let Some(literal) =
+                operand.filter(|v| (color && *v == "always") || (workspaces && *v == "null"))
+            {
+                cli.insert(name.to_owned(), literal.into());
                 continue;
             }
             let value = match operand {
                 None | Some("true") => positive,
                 Some("false") => !positive,
+                // nopt leaves other values as unused path command positionals.
+                Some(_) if workspaces => positive,
                 _ => return Err(format!("EUSAGE: invalid boolean for {key}")),
             };
             cli.insert(name.to_owned(), value.to_string());
@@ -152,7 +165,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             s if s.starts_with("--loglevel=") => ("loglevel", &s[11..]),
             "--workspace" | "-w" => (
                 "workspace",
-                it.next().ok_or("EUSAGE: missing workspace")?.as_str(),
+                it.next_if(|s| *s != "--").map_or("true", String::as_str),
             ),
             s if s.starts_with("--workspace=") => ("workspace", &s[12..]),
             s if s.starts_with("-w=") => ("workspace", &s[3..]),
@@ -162,20 +175,18 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             s if s.starts_with("--registry=") => ("registry", &s[11..]),
             s if s.starts_with("--userconfig=") => ("userconfig", &s[13..]),
             s if s.starts_with("--globalconfig=") => ("globalconfig", &s[15..]),
-            "--location" => ("location", it.next().ok_or("Missing location")?.as_str()),
-            s if s.starts_with("--location=") => ("location", &s[11..]),
             // Neither command consumes positionals. Defer unknown flags
             // until workspace selection and config loading are complete.
             s if !s.starts_with('-') || !unknown.is_empty() => continue,
             _ => return Err("EUSAGE: mod prefix | root [--global] [--prefix path]".into()),
         };
-        if key == "location" && !matches!(value, "global" | "user" | "project") {
-            return Err("Invalid location".into());
-        }
         cli.insert(key.to_owned(), value.to_owned());
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let (cfg, global_prefix) = global_prefix::load(&cwd, std::env::vars_os(), &cli)?;
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        options.report_invalid();
+    }
     crate::base_cmd::warn_force(&cfg);
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     if cfg.get("workspaces") == Some("false") && !cfg.get_all("workspace").is_empty() {

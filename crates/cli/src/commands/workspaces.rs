@@ -21,8 +21,7 @@ pub(super) fn requested(args: &[String], cfg: &modpkg_config::Config) -> Result<
     let cli = options(args, global)?;
     let filters = !cli.filters.is_empty() || !cfg.get_all("workspace").is_empty();
     let enabled = configured(args, cfg, filters)?;
-    let selected =
-        enabled && (filters || cli.all == Some(true) || cfg.get("workspaces") == Some("true"));
+    let selected = enabled && (filters || effective_switch(args, cfg) == Some(true));
     if selected && global {
         return Err("Workspaces not supported for global packages".into());
     }
@@ -89,14 +88,16 @@ fn parse_options(args: &[String], global: bool, scripts: bool) -> Result<Options
     let mut rest = vec![];
     let mut it = args.iter();
     while let Some(arg) = it.next() {
+        if let Some(value) = switch_value(arg) {
+            all = value.parse().ok();
+            continue;
+        }
         match arg.as_str() {
             "--" => {
                 rest.push(arg.clone());
                 rest.extend(it.cloned());
                 break;
             }
-            "--workspaces" | "--workspaces=true" | "-ws" => all = Some(true),
-            "--no-workspaces" | "--workspaces=false" => all = Some(false),
             "--include-workspace-root" | "--include-workspace-root=true" => {
                 include_root = Some(true)
             }
@@ -550,7 +551,7 @@ impl Selection {
         if !enabled
             || self.workspace_prefix.is_none()
                 && filters.is_empty()
-                && cfg.get("workspaces") != Some("true")
+                && effective_switch(args, cfg) != Some(true)
         {
             return Ok(None);
         }
@@ -821,6 +822,20 @@ mod arborist_cmd {
     use std::fs;
 
     #[test]
+    fn nullable_workspace_switches_reset_prior_selection() {
+        for flag in ["--workspaces=null", "--no-workspaces=null"] {
+            let args =
+                ["--no-workspaces", flag, "-w", "app", "--", "--workspaces"].map(String::from);
+            let parsed = options(&args, false).unwrap();
+            assert_eq!(parsed.all, None);
+            assert_eq!(parsed.filters, ["app"]);
+            assert_eq!(parsed.rest, ["--", "--workspaces"]);
+            assert_eq!(explicit_switch(&args), None);
+            assert!(enabled(&args));
+        }
+    }
+
+    #[test]
     fn literal_workspace_switches_never_change_tree_selection() {
         for (before, after, expected) in [
             ("--workspaces", "--no-workspaces", true),
@@ -936,21 +951,39 @@ pub(super) fn configured(
     cfg: &modpkg_config::Config,
     selected: bool,
 ) -> Result<bool, String> {
-    let enabled = explicit_switch(args).unwrap_or_else(|| cfg.get("workspaces") != Some("false"));
+    let enabled = effective_switch(args, cfg) != Some(false);
     if selected && !enabled {
         return Err(WORKSPACE_CONFLICT.into());
     }
     Ok(enabled)
 }
 
+// An explicit null restores implicit workspace selection even when an
+// npmrc or environment layer explicitly enables or disables workspaces.
+fn effective_switch(args: &[String], cfg: &modpkg_config::Config) -> Option<bool> {
+    match explicit_value(args) {
+        Some(value) => value.parse().ok(),
+        None => cfg.get("workspaces").and_then(|v| v.parse().ok()),
+    }
+}
+
 pub(super) fn explicit_switch(args: &[String]) -> Option<bool> {
+    explicit_value(args).and_then(|v| v.parse().ok())
+}
+
+fn switch_value(flag: &str) -> Option<&'static str> {
+    match flag {
+        "--no-workspaces" | "--workspaces=false" => Some("false"),
+        "--workspaces" | "--workspaces=true" | "-ws" => Some("true"),
+        "--workspaces=null" | "--no-workspaces=null" => Some("null"),
+        _ => None,
+    }
+}
+
+fn explicit_value(args: &[String]) -> Option<&'static str> {
     let end = args
         .iter()
         .position(|arg| arg == "--")
         .unwrap_or(args.len());
-    args[..end].iter().rev().find_map(|arg| match arg.as_str() {
-        "--no-workspaces" | "--workspaces=false" => Some(false),
-        "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
-        _ => None,
-    })
+    args[..end].iter().rev().find_map(|arg| switch_value(arg))
 }

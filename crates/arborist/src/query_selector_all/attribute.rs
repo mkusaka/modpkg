@@ -3,7 +3,7 @@ use crate::Error;
 use modpkg_node_semver as semver;
 use serde_json::Value;
 
-fn truthy(val: &Value) -> bool {
+pub(super) fn truthy(val: &Value) -> bool {
     !val.is_null() && val != false && val.as_f64() != Some(0.0) && val != ""
 }
 

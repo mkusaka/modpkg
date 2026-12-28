@@ -210,3 +210,37 @@ fn detached_missing_nodes_retain_constructor_flags_and_pending_combinators() {
         assert_eq!(names, expected, "{selector}");
     }
 }
+
+#[test]
+fn private_package_selection_and_provider_inputs_use_the_same_truthiness() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"app","version":"1.0.0","dependencies":{"internal":"1","public":"1"}},
+        "node_modules/internal":{"version":"1.0.0","private":"false"},
+        "node_modules/public":{"version":"1.0.0","private":0}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let mut names = Vec::new();
+    let selected = tree
+        .query_with_outdated(":outdated", "", |node, _| {
+            names.push(node.name.clone());
+            Ok(false)
+        })
+        .unwrap();
+    assert!(selected.is_empty());
+    assert_eq!(names, ["public"]);
+    let mut body = None;
+    let selected = tree
+        .query_with_providers(
+            ":vuln",
+            "",
+            |_, _| unreachable!(),
+            |payload| {
+                body = Some(payload.clone());
+                Ok(json!({}))
+            },
+        )
+        .unwrap();
+    assert!(selected.is_empty());
+    assert_eq!(body, Some(json!({"public":["1.0.0"]})));
+}

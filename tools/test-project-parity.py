@@ -8,6 +8,17 @@ parity = runpy.run_path(str(Path(__file__).with_name("project-parity.py")))
 
 
 class LifecycleOutputTests(unittest.TestCase):
+    def test_checkout_diagnostics_hide_configuration_values(self):
+        explain = parity["scratch_difference"]
+        def group(role="config", mode="0o100600", digest="private", count=1):
+            return {("fixture", ((role, mode, digest),)): count}
+        self.assertIsNone(explain(group(), group()))
+        for change, reason in [(group(count=2), "bundle counts"),
+                               (group(role="key"), "file roles or pairing"),
+                               (group(mode="0o100644"), "file modes"),
+                               (group(digest="other"), "file contents or pairing")]:
+            self.assertEqual(explain(group(), change), "fixture differs in " + reason)
+
     def test_checkout_only_normalizes_new_uuid_names_and_preserves_pairs(self):
         folder = "__test__/_temp/git-auth-helper/example/runner-temp/"
         a, b, c = (f"00000000-0000-4000-8000-{n:012}" for n in range(3))

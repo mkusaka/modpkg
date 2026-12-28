@@ -29,18 +29,23 @@ def check_samples(row, case, changed):
             raise ValueError(f"Incorrect median for {key}: {case}")
 
 
-def incremental(rows, runs, count):
+def incremental(rows, runs, count, chain=None):
     edits = ("omit-one", "restore-one")
     expected = {(cli, phase) for cli in ("npm", "mod", "mod-serial")
                 for phase in ("unchanged", "version", *edits)}
     expected.update((cli, prefix + phase) for cli in ("npm", "mod", "mod-restage")
                     for prefix in ("alias-", "shared-", "hoisted-", "2-leaves-hoisted-", "cycle-hoisted-") for phase in edits)
+    if chain is not None:
+        if chain < 2:
+            raise ValueError("Chain depth must be at least two")
+        expected = {(cli, f"{chain}-chain-hoisted-{phase}")
+                    for cli in ("npm", "mod", "mod-restage") for phase in edits}
     for row in rows:
         case = row["cli"], row["phase"]
         if case not in expected:
             raise ValueError(f"Duplicate or unexpected incremental result: {case}")
         expected.remove(case)
-        minimum = 1
+        minimum = chain + 2 if chain is not None else 1
         if row["phase"].startswith(("2-leaves-hoisted-", "cycle-hoisted-")):
             minimum = 4
         elif row["phase"].startswith(("shared-", "hoisted-")):
@@ -94,6 +99,7 @@ if __name__ == "__main__":
     edits = modes.add_parser("incremental")
     edits.add_argument("--runs", required=True, type=int)
     edits.add_argument("--count", required=True, type=int)
+    edits.add_argument("--chain", type=int, metavar="DEPTH")
     for command in (edits, modes.add_parser("actual"), modes.add_parser("locations")):
         command.add_argument("report", type=Path)
     args = parser.parse_args()
@@ -105,4 +111,4 @@ if __name__ == "__main__":
     else:
         if min(args.runs, args.count) < 1:
             parser.error("runs and count must be positive")
-        incremental(rows, args.runs, args.count)
+        incremental(rows, args.runs, args.count, args.chain)

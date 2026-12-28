@@ -52,12 +52,39 @@ struct Reference {
     installing: Value,
 }
 
+impl Tree {
+    /// loadActual first reads node_modules, including physical link targets.
+    /// setWorkspaces rebuilds the root edges before loading any remaining
+    /// member directories. Synthetic links cannot move those parents earlier.
+    pub fn workspace_parent_phase(&self, source: &str, physical_count: usize) -> u8 {
+        if source.is_empty() {
+            return 2;
+        }
+        if source.starts_with("node_modules/") {
+            return 0;
+        }
+        if self.inventory.query("realpath", Some(source)).any(|node| {
+            node.target.is_some()
+                && self
+                    .inventory
+                    .nodes
+                    .get_index_of(&node.location)
+                    .is_some_and(|index| index < physical_count)
+        }) {
+            1
+        } else {
+            3
+        }
+    }
+}
+
 pub struct Explainer<'a> {
     tree: &'a Tree,
     base: &'a Path,
     source: Option<Reference>,
     cache: RefCell<HashMap<String, Rc<Value>>>,
     remaining: Cell<usize>,
+    workspace_pass: Option<usize>,
 }
 
 impl<'a> Explainer<'a> {
@@ -68,7 +95,20 @@ impl<'a> Explainer<'a> {
             source: None,
             cache: RefCell::new(HashMap::new()),
             remaining: Cell::new(100_000),
+            workspace_pass: None,
         }
+    }
+
+    /// Preserve the actual workspace loading phases when rendering a command.
+    pub fn with_actual_order(mut self, physical_count: usize) -> Self {
+        if self
+            .tree
+            .root()
+            .is_some_and(|node| node.package.get("workspaces").is_some())
+        {
+            self.workspace_pass = Some(physical_count);
+        }
+        self
     }
 
     /// A peer group uses the real source's explanation at its virtual root.
@@ -230,7 +270,12 @@ impl<'a> Explainer<'a> {
             // traversal order. Explain parents in package insertion order,
             // as if npm had attached each Node to the root in turn.
             let mut incoming: Vec<_> = node.edges_in.iter().collect();
-            incoming.sort_by_key(|(source, _)| tree.inventory.nodes.get_index_of(source));
+            incoming.sort_by_key(|(source, _)| {
+                let phase = self
+                    .workspace_pass
+                    .map_or(0, |count| tree.workspace_parent_phase(source, count));
+                (phase, tree.inventory.nodes.get_index_of(source))
+            });
             for (source, key) in incoming {
                 let Some(parent) = tree.inventory.get(source) else {
                     continue;
@@ -245,13 +290,7 @@ impl<'a> Explainer<'a> {
                 let from = self.visit(parent, seen, None, details)?;
                 let mut why = parent.explain_edge(edge, Some(from), error);
                 if edge.workspace() {
-                    if let Some(path) = edge.spec.strip_prefix("file:") {
-                        // map-workspaces supplies a native absolute path to
-                        // npm's workspace edge, not a lockfile location.
-                        #[cfg(windows)]
-                        let path = path.replace('/', "\\");
-                        why["spec"] = json!(format!("file:{}", self.base.join(path).display()));
-                    }
+                    why["spec"] = json!(edge.display_spec(self.base));
                 }
                 dependents.push(why);
             }

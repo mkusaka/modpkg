@@ -122,13 +122,31 @@ def checkout_scratch(files, before, root=None):
     return groups
 
 
+def scratch_difference(left, right):
+    """Report the first differing fixture without logging config data or hashes."""
+    def summary(groups, parent, fields):
+        counts = {}
+        for (fixture, entries), count in groups.items():
+            if fixture == parent:
+                key = tuple(entry[:fields] for entry in entries) if fields else ()
+                counts[key] = counts.get(key, 0) + count
+        return counts
+
+    for parent in sorted({key[0] for key in left.keys() | right.keys()}):
+        for fields, reason in enumerate(("bundle counts", "file roles or pairing",
+                                         "file modes", "file contents or pairing"), start=0):
+            if summary(left, parent, fields) != summary(right, parent, fields):
+                return f"{parent} differs in {reason}"
+    return None
+
+
 def compare_projects(reference, native, stage, before=None, *, checkout_test=False):
     expected, actual = project_files(reference), project_files(native)
     if checkout_test:
         left = checkout_scratch(expected, before, reference)
         right = checkout_scratch(actual, before, native)
         if left != right:
-            raise SystemExit("Checkout test temporary file counts, pairs, modes or bytes differ")
+            raise SystemExit(f"Checkout test temporary files: {scratch_difference(left, right)}")
         print(json.dumps({"stage": "checkout-scratch", "temporary_entries": sum(
             len(entries) * count for (_, entries), count in left.items())}))
     if expected != actual:
