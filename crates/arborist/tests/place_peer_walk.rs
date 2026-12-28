@@ -106,13 +106,15 @@ fn peer_conflict_outside_project_ownership() {
     let edge = tree.inventory.get(OWNER).unwrap().edges_out["d"].clone();
     let mut warnings = Vec::new();
     let base = Path::new("/some/path");
-    let (path, report) = tree
+    let placements = tree
         .place_transitive_peer_conflict(&edge, &group, base, |peer, warning| {
             assert_eq!(peer.from, LOCAL);
             assert_eq!(peer.to.as_deref(), Some(P));
             warnings.push(warning);
         })
         .unwrap();
+    assert_eq!(placements.len(), 1);
+    let (path, report) = &placements[0];
     assert_eq!(path, LOCAL);
     assert_eq!(report.placement, Placement::Conflict);
     assert_eq!(report.own, Placement::Ok);

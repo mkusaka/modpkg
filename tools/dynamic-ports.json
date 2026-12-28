@@ -418,6 +418,64 @@
           1411
         ],
         "rust": "tests/place_overlapping_peers.rs::replacement_for_conflicted_entry"
+      },
+      {
+        "name": "warn ERESOLVE on less deep peer dep, step 2, override, no current",
+        "inputs": [
+          1780
+        ],
+        "rust": "tests/place_deep_peers.rs::add_override_with_one_consumer"
+      },
+      {
+        "name": "warn ERESOLVE on deep peer dep, step 2, override, no current",
+        "inputs": [
+          1756
+        ],
+        "rust": "tests/place_deep_peers.rs::add_override_with_two_consumers"
+      },
+      {
+        "name": "warn ERESOLVE on deep peer dep, step 2, but with override",
+        "inputs": [
+          1733
+        ],
+        "rust": "tests/place_deep_peers.rs::keep_existing_peer_override"
+      },
+      {
+        "name": "warn ERESOLVE on deep peer dep, step 2",
+        "inputs": [
+          1710
+        ],
+        "rust": "tests/place_deep_peers.rs::revisit_deep_peer_conflict"
+      },
+      {
+        "name": "warn ERESOLVE on deep peer dep",
+        "inputs": [
+          1682
+        ],
+        "rust": "tests/place_deep_peers.rs::place_partial_chain_before_transitive_warning"
+      },
+      {
+        "name": "fail with ERESOLVE on deep peer dep, legacyPeerDeps",
+        "inputs": [
+          1648,
+          107
+        ],
+        "rust": "tests/place_deep_peers.rs::project_rejects_deep_peer_conflict"
+      },
+      {
+        "name": "fail with ERESOLVE on deep peer dep, force",
+        "inputs": [
+          1648,
+          100
+        ],
+        "rust": "tests/place_deep_peers.rs::project_rejects_deep_peer_conflict"
+      },
+      {
+        "name": "fail with ERESOLVE on deep peer dep",
+        "inputs": [
+          1648
+        ],
+        "rust": "tests/place_deep_peers.rs::project_rejects_deep_peer_conflict"
       }
     ],
     "expectedCases": 75
@@ -9848,5 +9906,71 @@
       }
     ],
     "expectedCases": 2
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/oidc.js",
+    "line": 74,
+    "expression": "`restores credentials before ${failure}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "restores credentials before exchange failure",
+        "rust": "config:src/oidc/tests.rs::restore_before_failure"
+      },
+      {
+        "name": "restores credentials before missing exchange token",
+        "rust": "config:src/oidc/tests.rs::restore_before_failure"
+      },
+      {
+        "name": "restores credentials before missing identity token",
+        "rust": "config:src/oidc/tests.rs::restore_before_failure"
+      },
+      {
+        "name": "restores credentials before unsupported CI",
+        "rust": "config:src/oidc/tests.rs::restore_before_failure"
+      },
+      {
+        "name": "restores credentials before missing GitHub permissions",
+        "rust": "config:src/oidc/tests.rs::restore_before_failure"
+      },
+      {
+        "name": "restores credentials before GitHub identity request failure",
+        "rust": "config:src/oidc/tests.rs::restore_before_failure"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/utils/oidc.js",
+    "line": 110,
+    "expression": "`preserves ${source} credentials when reusing flat options`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "preserves user credentials when reusing flat options",
+        "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
+      },
+      {
+        "name": "preserves global credentials when reusing flat options",
+        "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
+      },
+      {
+        "name": "preserves project credentials when reusing flat options",
+        "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
+      },
+      {
+        "name": "preserves env credentials when reusing flat options",
+        "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
+      },
+      {
+        "name": "preserves cli credentials when reusing flat options",
+        "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
+      },
+      {
+        "name": "preserves none credentials when reusing flat options",
+        "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
+      }
+    ]
   }
 ]

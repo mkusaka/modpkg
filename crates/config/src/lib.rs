@@ -11,6 +11,7 @@ pub use flatten::flatten;
 mod env_replace;
 mod loader;
 pub use loader::{ConfigLoader, ReadDiagnostic};
+pub mod oidc;
 mod save;
 mod set_envs;
 mod sources;

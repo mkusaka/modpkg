@@ -206,38 +206,6 @@
     ]
   },
   {
-    "crate": "cli",
-    "file": "test/lib/utils/oidc.js",
-    "line": 74,
-    "name": "`restores credentials before ${failure}`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "restores credentials before exchange failure",
-      "restores credentials before missing exchange token",
-      "restores credentials before missing identity token",
-      "restores credentials before unsupported CI",
-      "restores credentials before missing GitHub permissions",
-      "restores credentials before GitHub identity request failure"
-    ]
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/utils/oidc.js",
-    "line": 110,
-    "name": "`preserves ${source} credentials when reusing flat options`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "preserves user credentials when reusing flat options",
-      "preserves global credentials when reusing flat options",
-      "preserves project credentials when reusing flat options",
-      "preserves env credentials when reusing flat options",
-      "preserves cli credentials when reusing flat options",
-      "preserves none credentials when reusing flat options"
-    ]
-  },
-  {
     "crate": "config",
     "file": "test/index.js",
     "line": 842,
@@ -278,14 +246,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "fail with ERESOLVE on deep peer dep",
-      "fail with ERESOLVE on deep peer dep, force",
-      "fail with ERESOLVE on deep peer dep, legacyPeerDeps",
-      "warn ERESOLVE on deep peer dep",
-      "warn ERESOLVE on deep peer dep, step 2",
-      "warn ERESOLVE on deep peer dep, step 2, but with override",
-      "warn ERESOLVE on deep peer dep, step 2, override, no current",
-      "warn ERESOLVE on less deep peer dep, step 2, override, no current",
       "clobber and nest a peer set in favor of a root dep",
       "clobber and nest a peer set in favor of a root dep, step 2",
       "clobber and nest a non-peer dep in favor of a root dep peer",
@@ -297,32 +257,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        1648
-      ],
-      [
-        1648,
-        100
-      ],
-      [
-        1648,
-        107
-      ],
-      [
-        1682
-      ],
-      [
-        1710
-      ],
-      [
-        1733
-      ],
-      [
-        1756
-      ],
-      [
-        1780
-      ],
       [
         1804
       ],

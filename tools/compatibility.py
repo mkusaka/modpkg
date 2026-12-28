@@ -265,6 +265,15 @@ def exercise(root, command, url):
         result.append(report)
         assert (root / "package.json").read_text() == files["package.json"]
     modules = root / "node_modules"
+    for cmd in ("install", "ci"):
+        for opts in (["--save-prefix", "--dry-run"], ["--dry-run", "--save-prefix"]):
+            run(cmd, "--offline", *opts)
+            assert not modules.exists()
+        conflict = subprocess.run(command + [cmd, "--offline", "-D", "--no-save-optional"],
+                                  cwd=root, env=env, text=True, capture_output=True, timeout=40)
+        assert conflict.returncode != 0 and not modules.exists(), conflict
+        assert "--save-optional cannot be provided when using --save-dev" in conflict.stderr, conflict
+        assert all((root / name).read_text() == content for name, content in files.items())
     preview = json.loads(run("ci", "--offline", "--dry-run", "--json"))
     assert not modules.exists()
     for change in preview["add"]:
@@ -288,6 +297,7 @@ def exercise(root, command, url):
     (root / "package.json").write_text(json.dumps(manifest))
     for args in [("install", "demo@1.0.0"), ("install", "--offline"),
                  ("--install-strategy", "hoisted", "i", "--offline"), ("uninstall", "demo"),
+                 ("install", "demo@1", "--save-prefix"),
                  ("install", "demo@1", "--save-prefix", "~"),
                  ("install", "demo@~1.0.0"), ("install", "alias@npm:demo@1")]:
         run(*args, "--cache", str(root / "cache"))

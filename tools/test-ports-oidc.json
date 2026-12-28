@@ -1,0 +1,10 @@
+[
+  ["cli", "test/lib/utils/oidc.js", 135, "does not restore an earlier exchange token after multiple successes", "config:src/oidc/tests.rs::repeated_success"],
+  ["cli", "test/lib/utils/oidc.js", 148, "clears the previous token before starting another exchange", "config:src/oidc/tests.rs::clear_before_exchange"],
+  ["cli", "test/lib/utils/oidc.js", 163, "clears the previous registry token when switching registries", "config:src/oidc/tests.rs::switch_registry"],
+  ["cli", "test/lib/utils/oidc.js", 181, "preserves credentials explicitly replaced after an exchange", "config:src/oidc/tests.rs::preserve_explicit_updates"],
+  ["cli", "test/lib/utils/oidc.js", 192, "preserves a runtime credential replaced independently of OIDC", "config:src/oidc/tests.rs::preserve_runtime_update"],
+  ["cli", "test/lib/utils/oidc.js", 202, "saving config during an exchange never persists the OIDC token", "config:src/oidc/tests.rs::never_save_runtime_token"],
+  ["cli", "test/lib/utils/oidc.js", 220, "the next invocation clears the token even with a different config", "config:src/oidc/tests.rs::switch_config"],
+  ["cli", "test/lib/utils/oidc.js", 231, "does not copy package-specific fallback options into the next package", "config:src/oidc/tests.rs::isolate_packages"]
+]

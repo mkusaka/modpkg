@@ -171,3 +171,36 @@ fn trailing_prefix_and_explicit_booleans_are_applied_before_install() {
     assert!(!dir.path().join("package-lock.json").exists());
     assert!(!run(&["--dry-run=maybe"]).status.success());
 }
+
+#[test]
+fn bare_save_prefix_preserves_dry_run_and_conflicting_save_flags_fail_early() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let manifest = r#"{"name":"example","version":"1.0.0"}"#;
+    let lock = format!(r#"{{"lockfileVersion":3,"packages":{{"":{manifest}}}}}"#);
+    fs::write(root.join("package.json"), manifest).unwrap();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    let run = |command: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([command, "--offline", "--ignore-scripts", "--no-audit"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for command in ["install", "ci"] {
+        let before = ["--save-prefix", "--dry-run"];
+        let after = ["--dry-run", "--save-prefix"];
+        for args in [before, after] {
+            let out = run(command, &args);
+            assert!(out.status.success(), "{out:?}");
+        }
+        let out = run(command, &["-D", "--no-save-optional"]);
+        assert!(!out.status.success(), "{out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(error.contains("--save-optional cannot be provided when using --save-dev"));
+        assert!(!root.join("node_modules").exists());
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), manifest);
+        assert_eq!(fs::read_to_string(root.join("package-lock.json")).unwrap(), lock);
+    }
+}

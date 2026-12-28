@@ -13,11 +13,15 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
 pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::Config, String> {
     let mut cli = BTreeMap::new();
     let mut unknown = vec![];
+    let mut save_flag = None;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         let (key, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        if super::install::checked_save_type(key, &mut save_flag)?.is_some() {
+            continue;
+        }
         if arg == "--no-update-notifier" {
             continue;
         }

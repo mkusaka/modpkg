@@ -711,14 +711,16 @@ Compare times within each platform. File counts vary across platforms.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,563 of 4,730, leaving 167 unmapped.
-292 dynamic sites have 3,191 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 19 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 64 test
-inputs across 16 active sites, including 19 in partial groups.
+literal count is 4,571 of 4,730, leaving 159 unmapped.
+294 dynamic sites have 3,211 reviewed cases tracked separately.
+Of 310 dynamic sites, 16 are unreviewed and 3 are partial with 11 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 44 test
+inputs across 14 active sites, including 11 in partial groups.
+The OIDC utility tests use injected identity and registry responses. They
+cover transient config and option restoration, not live provider integration.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-58 have mapped cases. The 17 pending entries include source lines for the
+66 have mapped cases. The 9 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
 The lockfile matrix checks 29 snapshot names. External packages require

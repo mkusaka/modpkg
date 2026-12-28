@@ -30,7 +30,8 @@ impl Tree {
                 .iter()
                 .any(|(request, _)| request.from.is_empty());
         if edge != entry
-            || edge.to.as_deref() != Some(slot.as_str())
+            || edge.to.as_ref().is_some_and(|path| path != &slot)
+            || edge.peer() && edge.to.is_none()
             || !(edge.prod() && edge.from.is_empty() || direct)
             || !self.flat_registry_set()
             || !group.flat_registry_set()
@@ -49,7 +50,9 @@ impl Tree {
                 return Err(conflict());
             }
         } else if report.placement != Placement::Conflict {
-            return Err(conflict());
+            if !force || edge.to.is_some() || group.inventory.iter().len() != 2 {
+                return Err(conflict());
+            }
         } else if !force || report.own == Placement::Conflict {
             if force && !edge.peer() {
                 return Err(conflict());
@@ -68,7 +71,7 @@ impl Tree {
         }
         // Force accepts the entry itself, leaving conflicting providers
         // unplaced. Legacy loads the new node without any outgoing peers.
-        if !edge.prod() || report.own != Placement::Replace {
+        if !edge.prod() || !matches!(report.own, Placement::Replace | Placement::Ok) {
             return Err(conflict());
         }
         let mut next = Node::new(&slot, dep.package.clone())?;
@@ -96,20 +99,39 @@ impl Tree {
             .with_source(&existing, &edge.from)
             .map_err(describe)?;
         let slot = child_location("", &edge.name);
-        let current = existing.explain(&slot).map_err(describe)?;
-        let dep = proposed
+        let current = match &edge.to {
+            Some(path) => (*existing.explain(path).map_err(describe)?).clone(),
+            None => Value::Null,
+        };
+        let mut dep = proposed
             .explain_via(&slot, &existing, edge)
             .map_err(describe)?;
+        if self.inventory.nodes[&edge.from].package_name().is_empty() {
+            dep["whileInstalling"]["name"] = Value::Null;
+        }
         let peer = if let Some(blocked) = report.conflicts.last() {
             let location = child_location("", &blocked.edge.name);
             let provider = existing.explain(&location).map_err(describe)?;
-            let candidate = proposed.explain(&location).map_err(describe)?;
-            json!({"current":provider.as_ref(),"peer":candidate.as_ref()})
+            // Preserve the real entry's error when the virtual root has a
+            // provider and the project does not. Walk the failed peer path.
+            let mut candidate = dep.clone();
+            for child in &report.conflicts {
+                if candidate["location"] != child.edge.from {
+                    return Err(conflict());
+                }
+                let via = child.edge.explain(Some(candidate), false, None);
+                let path = child_location("", &child.edge.name);
+                candidate = json!({
+                    "location":path,"name":child.edge.name,"version":child.version,
+                    "isWorkspace":false,"dependents":[via],"whileInstalling":dep["whileInstalling"]
+                });
+            }
+            json!({"current":provider.as_ref(),"peer":candidate})
         } else {
-            json!({"current":current.as_ref(),"peer":dep})
+            json!({"current":current,"peer":dep})
         };
         Ok(json!({
-            "code":"ERESOLVE", "current":current.as_ref(), "dep":dep,
+            "code":"ERESOLVE", "current":current, "dep":dep,
             "edge":dep["dependents"][0], "peerConflict":peer,
             "isMine":true, "force":force, "strictPeerDeps":false
         }))

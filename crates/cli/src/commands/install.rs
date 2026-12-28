@@ -67,6 +67,25 @@ fn save_type(flag: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+pub(super) fn checked_save_type(
+    flag: &str,
+    selected: &mut Option<&'static str>,
+) -> Result<Option<&'static str>, String> {
+    let Some((key, section)) = save_type(flag) else {
+        return Ok(None);
+    };
+    // npm config checks exclusivity even for explicitly disabled flags.
+    if let Some(previous) = *selected
+        && key != previous
+    {
+        return Err(format!(
+            "EUSAGE: --{key} cannot be provided when using --{previous}"
+        ));
+    }
+    *selected = Some(key);
+    Ok(Some(section))
+}
+
 pub(super) fn save_dep(
     root: &mut Value,
     name: &str,
@@ -349,16 +368,7 @@ pub(super) fn install_with_config(
             bundle = Some(save_boolean(&mut it));
             continue;
         }
-        if let Some((key, section)) = save_type(flag) {
-            // npm config checks exclusivity even for explicitly disabled flags.
-            if let Some(previous) = save_flag
-                && key != previous
-            {
-                return Err(format!(
-                    "EUSAGE: --{key} cannot be provided when using --{previous}"
-                ));
-            }
-            save_flag = Some(key);
+        if let Some(section) = checked_save_type(flag, &mut save_flag)? {
             requested = save_boolean(&mut it).then_some(section);
             continue;
         }

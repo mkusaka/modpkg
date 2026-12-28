@@ -230,7 +230,17 @@ pub fn exec_options_end(args: &[String]) -> usize {
 
 // In npm's definitions, -C is the shorthand for --prefix. Expand it
 // only at option positions, never in script arguments or option values.
-fn expand_prefix(arg: &mut String) {
+fn expand_prefix(args: &mut [String]) {
+    let (arg, rest) = args.split_first_mut().unwrap();
+    // nopt gives a bare String option the empty string and reprocesses
+    // a following flag. Never swallow --dry-run as a saved version prefix.
+    if arg == "--save-prefix"
+        && rest
+            .first()
+            .is_none_or(|next| next.starts_with('-') && next != "-")
+    {
+        arg.push('=');
+    }
     if arg == "-C" || arg.starts_with("-C=") {
         arg.replace_range(..2, "--prefix");
     }
@@ -475,8 +485,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
-    while let Some(a) = args.get_mut(i) {
-        expand_prefix(a);
+    while i < args.len() {
+        expand_prefix(&mut args[i..]);
+        let a = &mut args[i];
         modpkg_config::normalize_cli_flag(a)?;
         if project_boolean(a) {
             i += 1;
@@ -647,7 +658,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 | "pack"
         ) {
             while i < end {
-                expand_prefix(&mut args[i]);
+                expand_prefix(&mut args[i..end]);
                 if takes_value(&args[i]) {
                     i += 2;
                 } else if args[i] == "--prefix" {
