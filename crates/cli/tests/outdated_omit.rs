@@ -5,20 +5,33 @@ use serde_json::{Value, json};
 use std::{fs, net::TcpListener, path::Path, process::Command};
 
 fn check(args: &[&str], production: bool, npmrc: &str, included: bool) {
+    compare(args, production, npmrc, included, false)
+}
+
+fn compare(args: &[&str], production: bool, npmrc: &str, included: bool, missing_prod: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("app");
     let dev = root.join("node_modules/tool");
-    fs::create_dir_all(&dev).unwrap();
-    fs::write(
-        root.join("package.json"),
-        r#"{"name":"app","version":"1.0.0","devDependencies":{"tool":"^1.0.0"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dev.join("package.json"),
-        r#"{"name":"tool","version":"1.0.0"}"#,
-    )
-    .unwrap();
+    if missing_prod {
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","version":"1.0.0","dependencies":{"tool":"^1.0.0"}}"#,
+        )
+        .unwrap();
+    } else {
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","version":"1.0.0","devDependencies":{"tool":"^1.0.0"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dev.join("package.json"),
+            r#"{"name":"tool","version":"1.0.0"}"#,
+        )
+        .unwrap();
+    }
     fs::write(root.join(".npmrc"), npmrc).unwrap();
 
     let run = |mut command: Command| {
@@ -68,9 +81,14 @@ fn check(args: &[&str], production: bool, npmrc: &str, included: bool) {
         let data: Value = serde_json::from_slice(&result.stdout).unwrap();
         if let Some(worker) = worker {
             assert_eq!(worker.join().unwrap()[0].0, "GET /tool");
-            assert_eq!(data["tool"]["current"], "1.0.0");
             assert_eq!(data["tool"]["wanted"], "1.1.0");
-            assert!(Path::new(data["tool"]["location"].as_str().unwrap()).is_dir());
+            if missing_prod {
+                assert!(data["tool"].get("current").is_none());
+                assert!(data["tool"].get("location").is_none());
+            } else {
+                assert_eq!(data["tool"]["current"], "1.0.0");
+                assert!(Path::new(data["tool"]["location"].as_str().unwrap()).is_dir());
+            }
         } else {
             assert_eq!(data, json!({}));
         }
@@ -108,4 +126,11 @@ fn production_defaults_and_explicit_includes_filter_before_fetching() {
     check(&["--include=dev"], true, "", true);
     check(&["--only=prod"], false, "", false);
     check(&["--no-production"], false, "omit[]=dev\n", true);
+}
+
+#[test]
+fn missing_production_dependencies_distinguish_cli_and_inherited_omit() {
+    compare(&["--omit=prod"], false, "", true, true);
+    compare(&[], false, "omit[]=prod\n", false, true);
+    compare(&["--omit=prod"], false, "omit[]=prod\n", true, true);
 }

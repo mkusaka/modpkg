@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Four project jobs on 5a5ddb1](https://github.com/mkusaka/modpkg/actions/runs/52377298545)
+passed for lowdb, checkout, labeler and the Homebridge plugin template.
+The two checkout runs reported 128 passing assertions in ten suites.
+The two labeler runs matched all 130 assertions in five suites by name.
+The checkout comparison now also checks assertion names and multiplicity
+and compares the post-test trees. Its new checks await a live run.
+
+Linux stable Nextest passed all 800 selected tests on the integration
+leading to 1325246. A separate focused run passed the final private
+chain order assertion. The incremental smoke run validated all 42 rows
+with four packages, 4 KiB payloads and one trial. These are functional
+checks and provide no release throughput estimate.
+
+
 [Linux installation comparison on 96a28b5](https://github.com/mkusaka/modpkg/actions/runs/52375583384)
 passed all four shards. Across 87 projects, 261 installations matched
 2,880,906 entries and 261 public lockfiles. The hidden lockfile matched
@@ -2406,9 +2420,35 @@ requests that already accept the installed version must still accept
 the replacement at the same location. The global suite compares an
 npm-installed prefix with edited shared dependencies as well as manual
 fixtures. The command parity workflow runs the entire suite with the
-pinned npm oracle. Dangling package links, deeper conflicting branches
-and mixed script-enabled repairs remain open. Link preflight covers existing sources
-and validates save targets before requesting absent registry names.
+pinned npm oracle.
+
+For a single invalid direct owner in a complete, flat, bin-free registry
+graph, [PlaceDep](crates/arborist/src/place_dep/retire.rs) computes the
+private dependency set with Arborist's `gatherDepSet` algorithm. The
+replaced parent no longer counts as an outside consumer. A valid request
+from a retained sibling protects a shared dependency and its descendants,
+including cycles. The CLI rechecks the installed source markers and
+the replacement archive's name, version and declarations before moving
+the parent. In 54 local npm 12.2.3 observations of the three-sibling
+private chain, all six child event orders occurred. That fixture keeps
+the parent first and compares complete child records. Both native
+reports must match the same fixed order.
+
+With scripts enabled, same-version updates can refresh plain standalone
+packages. A named update can also keep edited siblings in a complete
+graph while refreshing its parent. In local comparisons starting from
+npm-installed prefixes, all three named graphs (standalone, one child
+and a shared child) matched the pinned CLI on both long JSON reports,
+file contents, modes and link targets. Update-all also handles a complete
+set of same-version, script-free direct leaves. The CLI checks for
+declared and implicit install hooks and rechecks the extracted manifests
+before publication. A hook omitted from the packument must cause the
+new script-free path to abort without running it or modifying the prefix.
+Dangling package links, deeper conflicting branches and mixed
+script-enabled repairs remain open.
+
+Link preflight covers existing sources and validates save targets
+before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global
 package is absent. An installed name is reused, matching the pinned npm

@@ -56,6 +56,23 @@ def incremental(rows, runs, count):
         raise ValueError(f"Missing incremental results: {sorted(expected)}")
 
 
+def locations(rows):
+    cases = {row["case"]: row for row in rows}
+    if len(rows) != 2 or cases.keys() != {"formatted-location", "borrowed-location"}:
+        raise ValueError("Expected one formatted and one borrowed location sample")
+    for row in rows:
+        if row["nodes"] != 10000 or row["distinct_names"] != 10000:
+            raise ValueError("Incomplete location comparisons")
+        for field in ("allocations", "reallocations", "requested_bytes", "retained_bytes"):
+            if type(row[field]) is not int or row[field] < 0:
+                raise ValueError(f"Invalid location measurement: {field}")
+            if row["case"] == "borrowed-location" and row[field]:
+                raise ValueError(f"Borrowed location comparison allocated: {field}")
+    baseline = cases["formatted-location"]
+    if baseline["allocations"] < baseline["nodes"] or not baseline["requested_bytes"]:
+        raise ValueError("Missing per-location formatted allocation")
+
+
 def actual(rows):
     cases = {row["case"]: row for row in rows}
     expected = {"actual_fresh", "actual_reuse", "actual_stale", "actual_late_stale"}
@@ -77,12 +94,14 @@ if __name__ == "__main__":
     edits = modes.add_parser("incremental")
     edits.add_argument("--runs", required=True, type=int)
     edits.add_argument("--count", required=True, type=int)
-    for command in (edits, modes.add_parser("actual")):
+    for command in (edits, modes.add_parser("actual"), modes.add_parser("locations")):
         command.add_argument("report", type=Path)
     args = parser.parse_args()
     rows = [json.loads(line) for line in args.report.read_text().splitlines()]
     if args.mode == "actual":
         actual(rows)
+    elif args.mode == "locations":
+        locations(rows)
     else:
         if min(args.runs, args.count) < 1:
             parser.error("runs and count must be positive")

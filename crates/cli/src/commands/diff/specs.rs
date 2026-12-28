@@ -1,20 +1,20 @@
 //! Port of npm diff's retrieveSpecs, convertVersionsToSpecs and findVersionsByPackageName.
+use super::{TOO_MANY, usage};
 use modpkg_arborist::{Arborist, Node, Tree};
 use modpkg_node_semver::valid_range;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
 use std::path::Path;
-const PROJECT: &str = "EUSAGE: Needs multiple arguments to compare or run from a project dir.";
-const TWO_VERSIONS: &str =
-    "EUSAGE: Needs to be run from a project dir in order to diff two versions.";
+const PROJECT: &str = "Needs multiple arguments to compare or run from a project dir.";
+const TWO_VERSIONS: &str = "Needs to be run from a project dir in order to diff two versions.";
 
 fn project_name(root: &Path, message: &str) -> Result<String, String> {
-    let pkg = PackageJson::load(root).map_err(|_| message)?;
+    let pkg = PackageJson::load(root).map_err(|_| usage(message))?;
     pkg.content["name"]
         .as_str()
         .filter(|s| modpkg_validate_npm_package_name::validate(s).valid_for_old_packages)
         .map(str::to_owned)
-        .ok_or_else(|| message.into())
+        .ok_or_else(|| usage(message))
 }
 fn installed<'a>(tree: &'a Tree, name: &str) -> Option<&'a Node> {
     tree.inventory
@@ -55,7 +55,7 @@ fn pair(a: &str, b: &str, root: &Path) -> Result<[String; 2], String> {
         }
         let spec = npa(raw, root).map_err(|e| e.to_string())?;
         if versions[1 - i] {
-            let name = spec.name.as_deref().ok_or(PROJECT)?;
+            let name = spec.name.as_deref().ok_or_else(|| usage(PROJECT))?;
             pair[1 - i] = registry(name, &pair[1 - i], root)?;
         }
         if spec.raw_spec == "*"
@@ -75,7 +75,7 @@ pub(super) fn retrieve(args: &[String], root: &Path, tag: &str) -> Result<[Strin
         [] => return Ok([registry(&project_name(root, PROJECT)?, tag, root)?, cwd]),
         [a, b] => return pair(a, b, root),
         [a] => a,
-        _ => return Err("EUSAGE: Can't use more than two --diff arguments.".into()),
+        _ => return Err(usage(TOO_MANY)),
     };
     if valid_range(arg).is_some() {
         return Ok([registry(&project_name(root, PROJECT)?, arg, root)?, cwd]);
@@ -84,18 +84,15 @@ pub(super) fn retrieve(args: &[String], root: &Path, tag: &str) -> Result<[Strin
     match spec.kind {
         Kind::Directory | Kind::File => return Ok([arg.to_owned(), cwd]),
         Kind::Remote | Kind::Git => {
-            return Err(format!(
-                "EUSAGE: Spec type {} not supported.",
-                if spec.kind == Kind::Git {
-                    "git"
-                } else {
-                    "remote"
-                }
-            ));
+            return Err(usage(if spec.kind == Kind::Git {
+                "Spec type git not supported."
+            } else {
+                "Spec type remote not supported."
+            }));
         }
         _ => {}
     }
-    let name = spec.name.as_deref().ok_or(PROJECT)?;
+    let name = spec.name.as_deref().ok_or_else(|| usage(PROJECT))?;
     if let Ok(tree) = Arborist::new(root).load_actual()
         && let Some(node) = installed(&tree, name)
     {
@@ -115,6 +112,6 @@ pub(super) fn retrieve(args: &[String], root: &Path, tag: &str) -> Result<[Strin
         // The registry fetcher picks the wanted version from this same document.
         return Ok([source, registry(name, wanted, root)?]);
     }
-    PackageJson::load(root).map_err(|_| PROJECT)?;
+    PackageJson::load(root).map_err(|_| usage(PROJECT))?;
     Ok([arg.to_owned(), cwd])
 }

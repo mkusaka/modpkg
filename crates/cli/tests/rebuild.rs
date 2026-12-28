@@ -274,3 +274,25 @@ fn node_gyp_path_named_global_does_not_retarget_rebuild() {
     assert!(root.join("node_modules/.bin/demo").is_file());
     assert!(!root.join("prefix/bin/demo").exists());
 }
+
+#[test]
+fn invalid_rebuild_alias_specs_use_an_uncoded_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .args(["rb", "demo@latest", "--silent", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        report["error"],
+        serde_json::json!({
+             "summary":"`mod rebuild` only supports SemVer version/range specifiers",
+             "detail":""
+        })
+    );
+}

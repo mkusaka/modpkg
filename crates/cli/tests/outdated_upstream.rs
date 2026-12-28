@@ -194,7 +194,20 @@ fn outdated_336_outdated_omit_dev_omit_peer() {
 }
 #[test]
 fn outdated_349_outdated_omit_prod() {
-    case("349");
+    // Site 349 supplies omit directly in the mocked config. Inherit it
+    // to exercise that exact snapshot without nopt filtering the list.
+    check_snapshot(
+        "349",
+        &[],
+        Some(("npm_config_omit", "prod")),
+        Some("--omit=prod"),
+    );
+}
+
+#[test]
+fn cli_omit_prod_is_rejected_before_reaching_outdated() {
+    // The real CLI warns and leaves the missing production row visible.
+    check_snapshot("311", &["--omit=prod", "--loglevel=error"], None, None);
 }
 #[test]
 fn outdated_362_outdated_long() {

@@ -3,40 +3,37 @@ use super::access::{endpoint, entity, read};
 
 pub fn org(args: &[String], json: bool) -> Result<(), String> {
     let (cfg, fields, silent) = super::access::membership_options(args)?;
-    let usage = concat!(
-        "EUSAGE: Usage: mod org ls <organization> [user] | ",
-        "set <org> <user> [role] | rm <org> <user>"
-    );
+    let usage = || super::help::usage_error("org", "");
     if fields
         .first()
-        .is_some_and(|v| matches!(v.as_str(), "ls" | "list" | "add" | "set" | "rm"))
+        .is_some_and(|v| matches!(v.as_str(), "ls" | "add" | "set" | "rm"))
         && fields.get(1).is_none_or(String::is_empty)
     {
-        return Err("EUSAGE: First argument `orgname` is required.".into());
+        return Err("First argument `orgname` is required.".into());
     }
     let [command, scope, rest @ ..] = fields.as_slice() else {
-        return Err(usage.into());
+        return Err(usage());
     };
     let (org, team) = entity(scope.strip_prefix('~').unwrap_or(scope))?;
     if team.is_some() {
-        return Err(usage.into());
+        return Err(usage());
     }
     if matches!(command.as_str(), "add" | "set" | "rm") {
         if rest.first().is_none_or(String::is_empty) {
-            return Err("EUSAGE: Second argument `username` is required.".into());
+            return Err("Second argument `username` is required.".into());
         }
         let (user, role) = match rest {
             [user] => (user, "developer"),
             [user, role] if command != "rm" => (user, role.as_str()),
-            _ => return Err(usage.into()),
+            _ => return Err(usage()),
         };
         let (user, t) = entity(user.strip_prefix('~').unwrap_or(user))?;
         let role = if role.is_empty() { "developer" } else { role };
         if !matches!(role, "owner" | "admin" | "developer") {
-            return Err("EUSAGE: Third argument `role` must be one of `owner`, `admin`, or `developer`, with `developer` being the default value if omitted.".into());
+            return Err("Third argument `role` must be one of `owner`, `admin`, or `developer`, with `developer` being the default value if omitted.".into());
         }
         if t.is_some() {
-            return Err(usage.into());
+            return Err(usage());
         }
         return change(
             &cfg,
@@ -47,8 +44,8 @@ pub fn org(args: &[String], json: bool) -> Result<(), String> {
             silent,
         );
     }
-    if !matches!(command.as_str(), "ls" | "list") || rest.len() > 1 {
-        return Err(usage.into());
+    if command != "ls" || rest.len() > 1 {
+        return Err(usage());
     }
     let data = read(&cfg, &endpoint(&cfg, &format!("-/org/{org}/user"))?)?;
     let mut roster = serde_json::Map::new();

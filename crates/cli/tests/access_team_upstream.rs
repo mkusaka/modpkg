@@ -203,6 +203,37 @@ fn access_completion() {
     complete(&["access", "foobar"], "foobar not recognized", false);
 }
 #[test]
+fn access_usage_is_reported_before_an_invalid_request_can_be_sent() {
+    let d = tempfile::tempdir().unwrap();
+    for (args, message) in [
+        (
+            &["access", "ls", "packages", "@example", "b"][..],
+            "ls is not a valid access command",
+        ),
+        (
+            &["access", "grant", "invalid"],
+            "grant must be either `read-only` or `read-write`",
+        ),
+        (
+            &["access", "grant", "read-only"],
+            "`<scope:team>` argument is required",
+        ),
+        (
+            &["access", "set", "status=public", "npm"],
+            "This command is only available for scoped packages.",
+        ),
+    ] {
+        let (err, requests) = invoke(d.path(), args, vec![], false);
+        assert!(requests.is_empty());
+        assert!(err.contains(message), "{err}");
+        assert!(
+            err.contains("mod error Usage:\nmod error mod access list packages "),
+            "{err}"
+        );
+    }
+}
+
+#[test]
 fn access_invalid_arguments() {
     let d = tempfile::tempdir().unwrap();
     for args in [
@@ -508,5 +539,39 @@ fn org_roster_formats() {
         } else {
             assert_eq!(out, expected);
         }
+    }
+}
+
+#[test]
+fn membership_usage_and_argument_errors_do_not_contact_the_registry() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["org", "list", "sample"][..],
+        &["team", "list", "sample"],
+        &["org", "unknown"],
+        &["team", "unknown"],
+    ] {
+        let (err, requests) = invoke(tmp.path(), args, vec![], false);
+        assert!(requests.is_empty());
+        assert!(
+            err.starts_with("mod error code EUSAGE\nmod error\n"),
+            "{err}"
+        );
+        assert!(
+            err.contains(&format!("mod error Usage:\nmod error mod {} ", args[0])),
+            "{err}"
+        );
+    }
+    for args in [
+        &["org", "ls"][..],
+        &["org", "set", "example"],
+        &["org", "add", "example", "user", "unknown"],
+    ] {
+        let (err, requests) = invoke(tmp.path(), args, vec![], false);
+        assert!(requests.is_empty());
+        assert!(
+            err.contains(" argument ") && !err.contains("EUSAGE"),
+            "{err}"
+        );
     }
 }

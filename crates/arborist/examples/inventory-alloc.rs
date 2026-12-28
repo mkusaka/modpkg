@@ -603,7 +603,44 @@ fn extraction_paths() {
     }
 }
 
+// Isolate the location comparisons used for unchanged hoisted dependencies.
+// Populate names and locations outside both allocation intervals.
+fn retained_locations() {
+    const COUNT: usize = 10_000;
+    let pairs: Vec<_> = (0..COUNT)
+        .map(|i| {
+            let scope = if i % 2 == 0 { "@scope/" } else { "" };
+            let name = format!("{scope}package-{i}");
+            let prefix = if i % 4 < 2 {
+                ""
+            } else {
+                "node_modules/parent/"
+            };
+            let location = format!("{prefix}node_modules/{name}");
+            (name, location)
+        })
+        .collect();
+    let matches = |cmp: fn(&str, &str) -> bool| {
+        pairs
+            .iter()
+            .filter(|(name, location)| cmp(name, location))
+            .count()
+    };
+    let formatted = measure("formatted-location", COUNT, COUNT, || {
+        matches(|name, location| location == format!("node_modules/{name}"))
+    });
+    let borrowed = measure("borrowed-location", COUNT, COUNT, || {
+        matches(|name, location| location.strip_prefix("node_modules/") == Some(name))
+    });
+    assert_eq!(formatted, COUNT / 2);
+    assert_eq!(borrowed, formatted);
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--retained-locations") {
+        retained_locations();
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--render") {
         lockfile(2);
         lockfile(3);

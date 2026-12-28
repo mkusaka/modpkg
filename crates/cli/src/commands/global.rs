@@ -312,10 +312,14 @@ fn install_tree(
             return Ok((name, false));
         }
     }
+    // A complete named graph can retain every dependency. With scripts
+    // enabled, allow only a script-free parent and no child replacements.
+    let parent_only = matches!(refresh, Refresh::NamedComplete) && !options.ignore_scripts;
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
     let mut preserve = None;
-    let mut checked_commands = None;
+    let mut checked_leaves = None;
+    let mut script_free_all = false;
     let refresh_nested = matches!(
         refresh,
         Refresh::All | Refresh::Named(_) | Refresh::NamedComplete
@@ -327,6 +331,22 @@ fn install_tree(
         let top = format!("node_modules/{name}");
         let prefix = format!("{top}/node_modules/");
         let mut placement = retained::Placement::new();
+        let named_complete = matches!(refresh, Refresh::NamedComplete);
+        let plain_parent = !options.ignore_scripts
+            && name != "npm"
+            && previous
+                .as_ref()
+                .is_some_and(|pkg| retained::script_free_parent(pkg, &target))
+            && ideal.inventory.get(&top).is_some_and(|node| {
+                node.package["man"].is_null() && retained::script_free(&node.package, None)
+            });
+        let plain_addition = plain_parent
+            && match &refresh {
+                Refresh::Named(repairs) => {
+                    retained::script_free_addition(&prefix, &actual, &ideal, repairs)
+                }
+                _ => false,
+            };
         // npm's global update-all starts from a fresh ideal tree. diff.js
         // considers an installed package without integrity changed when
         // the newly resolved node has integrity, even at the same version.
@@ -335,7 +355,7 @@ fn install_tree(
         // not an empty modules directory. Reuse validated siblings only
         // for a named repair with a missing production request.
         if let Refresh::Named(repairs) = &refresh
-            && options.ignore_scripts
+            && (options.ignore_scripts || plain_addition)
             && name != "npm"
             && repairs.iter().any(|(from, key)| {
                 let hoisted = from
@@ -382,9 +402,15 @@ fn install_tree(
                         && old["dependencies"] == next.package["dependencies"]
                 })
             });
-        let named_complete = matches!(refresh, Refresh::NamedComplete);
+        if parent_only && !plain_parent {
+            return Ok((name, false));
+        }
+        if plain_parent && matches!(refresh, Refresh::All) {
+            checked_leaves = retained::script_free_leaves(&target, &top, &actual, &ideal);
+            script_free_all = checked_leaves.is_some();
+        }
         refresh_parent = (matches!(refresh, Refresh::All) || named_complete || fresh_branch)
-            && options.ignore_scripts
+            && (options.ignore_scripts || parent_only || script_free_all || plain_addition)
             && previous
                 .as_ref()
                 .is_some_and(|pkg| pkg["_integrity"].is_null() && pkg["bin"].is_null())
@@ -397,6 +423,7 @@ fn install_tree(
                 !path.starts_with(&prefix)
                     || (node.target.is_none()
                         && node.errors.is_empty()
+                        && (!parent_only || (node.package["bin"].is_null() && !node.has_install_script()))
                         && (fresh_branch || actual.inventory.get(path).is_some()))
             })
             && actual.inventory.iter().all(|(path, node)| {
@@ -411,10 +438,10 @@ fn install_tree(
         // Determine which executables are fully owned before comparing
         // versions. An incomplete command cannot authorize a different
         // replacement version for a satisfying package.
+        if (script_free_all || named_complete) && !refresh_parent {
+            return Ok((name, false));
+        }
         if named_complete {
-            if !refresh_parent {
-                return Ok((name, false));
-            }
             preserve = retained::complete_siblings(&target, &top, &actual, !options.no_bin_links);
             if preserve.is_none() {
                 return Ok((name, false));
@@ -424,6 +451,7 @@ fn install_tree(
         // executables. Accept a populated .bin only after establishing
         // ownership of all entries. Recheck them before publication.
         if refresh_parent
+            && !script_free_all
             && matches!(refresh, Refresh::All)
             && target
                 .join("node_modules")
@@ -434,28 +462,29 @@ fn install_tree(
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
-            checked_commands =
+            checked_leaves =
                 retained::complete_siblings(&target, &top, &actual, !options.no_bin_links);
         }
         // --no-bin-links controls link creation, not source comparison.
         // A fresh global update can replace leaves at the same version.
-        let compare_sources = refresh_parent
-            && (named_complete || matches!(refresh, Refresh::All))
-            && retained::complete_leaves(
-                &target,
-                &top,
-                &actual,
-                &ideal,
-                preserve.as_ref(),
-                checked_commands.is_some(),
-            );
+        let compare_sources = script_free_all
+            || (refresh_parent
+                && (named_complete || matches!(refresh, Refresh::All))
+                && retained::complete_leaves(
+                    &target,
+                    &top,
+                    &actual,
+                    &ideal,
+                    preserve.as_ref(),
+                    checked_leaves.is_some(),
+                ));
         if !compare_sources {
             if named_complete {
                 return Ok((name, false));
             }
             // Different versions or layout changes use the existing
             // version diff, without enabling same-version replacements.
-            checked_commands = None;
+            checked_leaves = None;
         }
         // A nested request may have moved due to hoisting. Compare its
         // source and specification before following the new destination.
@@ -585,14 +614,21 @@ fn install_tree(
                     .cmp(b.path.split("/node_modules/").map(std::cmp::Reverse))
             });
         }
-        if checked_commands
+        if checked_leaves
             .as_ref()
             .is_some_and(|leaves| leaves.len() != replacements.len())
         {
             // A whole-tree swap must not discard unselected siblings.
             return Ok((name, false));
         }
-        if replacements.is_empty() && !named_complete {
+        if plain_addition
+            && refresh_parent
+            && (replacements.len() != 1 || replacements[0].previous.is_some())
+        {
+            return Ok((name, false));
+        }
+        if (replacements.is_empty() && !named_complete) || (parent_only && !replacements.is_empty())
+        {
             return Ok((name, false));
         }
     }
@@ -677,7 +713,7 @@ fn install_tree(
     // siblings. Only the replacements may run lifecycle hooks.
     // Rebuild only authorizes scripts with matching source metadata. Keep
     // the resolver's pins in the disposable project, never in the prefix.
-    let review_lock = (refresh_nested && !options.ignore_scripts)
+    let review_lock = (refresh_nested && !options.ignore_scripts && !refresh_parent)
         .then(|| ideal.lockfile_v3())
         .transpose()
         .map_err(|e| e.to_string())?;
@@ -730,12 +766,51 @@ fn install_tree(
             if manifest["name"] != name || manifest["version"] != old["version"] {
                 return Err("EMANIFESTMISMATCH".into());
             }
+            if refresh_parent && !options.ignore_scripts {
+                let installed = plain_manifest(
+                    &target,
+                    &name,
+                    old["version"].as_str().ok_or("EMANIFESTMISMATCH")?,
+                )?;
+                if !retained::script_free_parent(&manifest, &source)
+                    || !retained::script_free_parent(&installed, &target)
+                    || manifest["dependencies"] != old["dependencies"]
+                    || installed["dependencies"] != old["dependencies"]
+                {
+                    return Err("EMANIFESTMISMATCH".into());
+                }
+            }
+            if refresh_parent && !options.ignore_scripts && matches!(refresh, Refresh::Named(_)) {
+                let [leaf] = replacements.as_slice() else {
+                    return Err("EMANIFESTMISMATCH: unexpected global addition count".into());
+                };
+                let dir = leaf.destination(&source)?;
+                if !leaf_manifest(&dir, &leaf.name, &leaf.wanted)?.is_some_and(|pkg| {
+                    retained::no_runtime_entries(&pkg) && retained::script_free_parent(&pkg, &dir)
+                }) {
+                    return Err("EMANIFESTMISMATCH: unexpected global addition".into());
+                }
+                if preserve.is_none()
+                    && !target
+                        .join("node_modules")
+                        .symlink_metadata()
+                        .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+                {
+                    return Err("EEXIST: global subtree changed".into());
+                }
+            }
             if refresh_parent && manifest["bin"].is_null() {
                 if let Some(leaves) = &preserve {
                     retained::publish(base, &target, &source, leaves)?;
                 } else {
-                    if let Some(leaves) = &checked_commands {
+                    if let Some(leaves) = &checked_leaves {
                         retained::validate_publication(&target, &source, leaves)?;
+                        if script_free_all
+                            && (!retained::script_free_files(&target, leaves)?
+                                || !retained::script_free_files(&source, leaves)?)
+                        {
+                            return Err("EMANIFESTMISMATCH: unexpected global leaf".into());
+                        }
                     }
                     replace_installation(base, &target, &source, &old, &manifest, false)?;
                 }
@@ -1112,7 +1187,9 @@ fn update_one(
             }
             if repairs.is_empty() {
                 let options = super::ci::options(cfg, false);
-                if !options.ignore_scripts
+                if (!options.ignore_scripts
+                    && (!retained::script_free_parent(&old, &target)
+                        || !retained::script_free(&next, None)))
                     || name == "npm"
                     || !old["_integrity"].is_null()
                     || !old["bin"].is_null()

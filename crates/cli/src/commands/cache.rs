@@ -63,13 +63,23 @@ fn validate_root(cfg: &Config, path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+// npm/cli lib/commands/cache.js refuses a full clean without explicit force.
+const CLEAN_WITHOUT_FORCE: &str = "As of npm@5, the npm cache self-heals from corruption issues by treating integrity mismatches as cache misses.
+As a result, data extracted from the cache is guaranteed to be valid.
+If you want to make sure everything is consistent, use `mod cache verify` instead.
+Deleting the cache can only make npm go slower, and is not likely to correct any problems you may be encountering!
+
+On the other hand, if you're debugging an issue with the installer, or race conditions that depend on the timing of writing to an empty cache, you can use `mod install --cache /tmp/empty-cache` to use a temporary cache instead of removing the actual one.
+
+If you're sure you want to delete the entire cache, rerun this command with --force.";
+
 fn clean(cfg: &Config, keys: &[String], force: bool) -> Result<(), String> {
     let path = cfg.cache();
     validate_root(cfg, &path)?;
     let dry = cfg.get("dry-run") == Some("true");
     if keys.is_empty() {
         if !force {
-            return Err("As of npm@5, the npm cache self-heals from corruption issues by treating integrity mismatches as cache misses. Use `mod cache verify` or rerun with --force to remove the entire cache.".into());
+            return Err(CLEAN_WITHOUT_FORCE.into());
         }
         if dry {
             return Ok(());
@@ -89,7 +99,9 @@ fn clean(cfg: &Config, keys: &[String], force: bool) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .filter(|item| entry_index::read_entry(&path, item).is_ok())
         else {
-            eprintln!("mod warn cache Not Found: {label}");
+            if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+                eprintln!("mod warn cache Not Found: {label}");
+            }
             break;
         };
         if !dry {

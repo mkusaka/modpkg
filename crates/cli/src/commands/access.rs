@@ -133,17 +133,27 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
     {
         return Err("EUSAGE: invalid dry-run setting".into());
     }
-    let usage = "EUSAGE: mod access list packages | list collaborators | get status | set status=public|private | set mfa=none|publish|automation | grant <read-only|read-write> <org:team> | revoke <org:team>";
+    let usage = |prefix| super::help::usage_error("access", prefix);
+    // Unlike the top-level ls command, access only accepts list.
+    if fields.first().is_some_and(|cmd| cmd == "ls") {
+        return Err(usage("ls is not a valid access command"));
+    }
     let [command, sub, args @ ..] = fields.as_slice() else {
-        return Err(usage.into());
+        return Err(usage(""));
     };
     let first = args.first().map(String::as_str);
     let data = match (command.as_str(), sub.as_str()) {
-        ("ls" | "list", "packages") if args.len() <= 2 => {
+        ("list", "packages") if args.len() <= 2 => {
             list_packages(&cfg, first, modpkg_npm_registry_fetch::get_with_config)?
         }
-        ("ls" | "list", "collaborators") if args.len() <= 2 => package_info(&cfg, first, false)?,
+        ("list", "collaborators") if args.len() <= 2 => package_info(&cfg, first, false)?,
         ("get", "status") if args.len() <= 1 => package_info(&cfg, first, true)?,
+        ("grant", "read-write" | "read-only") if first.is_none_or(str::is_empty) => {
+            return Err(usage("`<scope:team>` argument is required"));
+        }
+        ("grant", value) if !matches!(value, "read-write" | "read-only") => {
+            return Err(usage("grant must be either `read-only` or `read-write`"));
+        }
         ("grant", "read-write" | "read-only") if matches!(args.len(), 1 | 2) => {
             return permissions(
                 &cfg,
@@ -167,12 +177,12 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
                     json!({"publish_requires_tfa":true,"automation_token_overrides_tfa":true}),
                     false,
                 ),
-                _ => return Err(usage.into()),
+                _ => return Err(usage("")),
             };
             let spec = package(first)?;
             let name = spec.name.as_deref().ok_or("missing package name")?;
             if visibility && spec.scope.is_none() {
-                return Err("EUSAGE: This command is only available for scoped packages.".into());
+                return Err(usage("This command is only available for scoped packages."));
             }
             let escaped = spec.escaped_name.as_deref().ok_or("invalid package name")?;
             let url = super::ping::endpoint(
@@ -191,7 +201,7 @@ pub fn access(args: &[String], json: bool) -> Result<(), String> {
             package_info(&cfg, Some(name), true)
                 .map_err(|e| format!("Access updated. Could not refresh status: {e}"))?
         }
-        _ => return Err(usage.into()),
+        _ => return Err(usage("")),
     };
     output(&data, args.get(1).map(String::as_str), json, |line| {
         println!("{line}")

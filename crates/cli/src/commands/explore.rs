@@ -64,7 +64,7 @@ fn manifest(
 }
 
 pub fn explore(args: &[String]) -> Result<i32, String> {
-    const USAGE: &str = "EUSAGE: mod explore <package> [-- <command>]";
+    let usage = || super::help::usage_error("explore", "");
     let prefix = super::prefix::local_prefix()?;
     let args = super::workspaces::local_package_args(args, &prefix)?;
     let mut cli = BTreeMap::new();
@@ -85,7 +85,7 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
                 cli.insert("loglevel".into(), "warn".into());
             }
             "--loglevel" => {
-                cli.insert("loglevel".into(), iter.next().ok_or(USAGE)?.clone());
+                cli.insert("loglevel".into(), iter.next().ok_or_else(usage)?.clone());
             }
             "--json" | "--color" => {
                 cli.insert(arg[2..].into(), "true".into());
@@ -100,9 +100,9 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
                 let (key, value) = s[2..].split_once('=').unwrap();
                 cli.insert(key.into(), value.into());
             }
-            "--shell" => shell = Some(iter.next().ok_or(USAGE)?.to_owned()),
+            "--shell" => shell = Some(iter.next().ok_or_else(usage)?.to_owned()),
             s if s.starts_with("--shell=") => shell = Some(s["--shell=".len()..].to_owned()),
-            s if s.starts_with('-') => return Err(USAGE.into()),
+            s if s.starts_with('-') => return Err(usage()),
             s if name.is_none() => name = Some(s),
             _ => {
                 command.push(arg.clone());
@@ -111,9 +111,9 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
             }
         }
     }
-    let name = name.ok_or(USAGE)?;
+    let name = name.ok_or_else(usage)?;
     let root = prefix.canonicalize().map_err(|e| e.to_string())?;
-    modpkg_npm_package_arg::resolve(Some(name), "*", &root).map_err(|_| USAGE)?;
+    modpkg_npm_package_arg::resolve(Some(name), "*", &root).map_err(|_| usage())?;
     let dir = root.join("node_modules").join(name);
     let cfg = modpkg_config::Config::load_with_cli(&prefix, &cli).map_err(|e| e.to_string())?;
     let report = || {

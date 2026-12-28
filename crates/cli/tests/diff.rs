@@ -262,3 +262,46 @@ fn all_shorthand_does_not_enable_binary_patches() {
     }
     assert_eq!(compare("--diff-text"), normal);
 }
+
+#[test]
+fn diff_usage_includes_the_reason_and_reference_for_json_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (options, reason) in [
+        (
+            &[][..],
+            "Needs multiple arguments to compare or run from a project dir.",
+        ),
+        (
+            &["--diff=1.0.0", "--diff=2.0.0"],
+            "Needs to be run from a project dir in order to diff two versions.",
+        ),
+        (
+            &["--diff=a", "--diff=b", "--diff=c"],
+            "Can't use more than two --diff arguments.",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .env("npm_config_offline", "true")
+            .arg("diff")
+            .args(options)
+            .args(["--silent", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EUSAGE");
+        assert_eq!(report["error"]["detail"], "");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(
+            summary.starts_with(&format!(
+                "{reason}\n\nThe registry diff command\n\nUsage:\nmod diff "
+            )),
+            "{summary}"
+        );
+        assert!(summary.ends_with("Run \"mod help diff\" for more info"));
+    }
+}

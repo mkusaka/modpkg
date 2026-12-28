@@ -49,6 +49,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     let mut global = false;
     let mut prefix = None;
     let mut cli = std::collections::BTreeMap::new();
+    let mut options = super::ls::InspectionOptions::default();
     let mut registry_flags = vec![];
     let mut selector = None;
     let mut args = selection.args.iter().peekable();
@@ -58,7 +59,9 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
         if super::ls::listing_option(arg, &mut args, &mut cli)?
             || (!arg.starts_with("--global=")
                 && !arg.starts_with("--location=")
-                && super::ls::dependency_option(arg, &mut args, &mut cli)?)
+                && options.dependency(arg, &mut args, &mut cli, |arg| {
+                    selector.get_or_insert(arg);
+                })?)
         {
             continue;
         }
@@ -167,6 +170,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };
     selection.warn_inspection_config(&config);
+    options.report(&config, input);
     let frozen = config.get("package-lock-only") == Some("true");
     let expected = config
         .get("expect-results")

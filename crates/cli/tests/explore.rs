@@ -52,6 +52,10 @@ fn usage_if_no_pkg_provided() {
         assert!(!out.status.success(), "{args:?}");
         let message = String::from_utf8_lossy(&out.stderr);
         assert!(message.contains("EUSAGE"), "{out:?}");
+        assert!(
+            message.contains("mod error mod explore <pkg> [ -- <command>]"),
+            "{out:?}"
+        );
     }
 }
 

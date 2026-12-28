@@ -192,3 +192,19 @@ fn release_exclusions_keep_earlier_exact_and_glob_patterns() {
         assert_eq!(data["timed"]["latest"], "2.0.0");
     }
 }
+
+#[test]
+fn grouped_entries_use_english_collation_for_local_dependents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("app");
+    seed(&root, &["øzone", "æther", "alpha"], true);
+    let json: Value =
+        serde_json::from_str(&compare(&root, &["--json", "tool"], &["tool"])).unwrap();
+    let rows = json["tool"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["dependent"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["æther", "alpha", "øzone"]
+    );
+}

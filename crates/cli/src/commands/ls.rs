@@ -9,39 +9,6 @@ mod metadata;
 use super::prefix::node_path;
 use display::{Display, id};
 
-// npm sorts by pkgid using the English collator *before* claiming the
-// first occurrence of a shared dependency. The separator is significant:
-// "remark-gfm@1" precedes "remark@1", while "remarks@1" follows both.
-fn package_order(name: &str) -> (Vec<u8>, Vec<bool>) {
-    collation_key(name, Some(b'@'))
-}
-
-pub(super) fn name_order(name: &str) -> (Vec<u8>, Vec<bool>) {
-    collation_key(name, None)
-}
-
-// Registry names use ASCII. Fold case at the primary level and compare
-// lowercase before uppercase when the primary keys are equal.
-fn collation_key(name: &str, separator: Option<u8>) -> (Vec<u8>, Vec<bool>) {
-    let punctuation = br##" _-,;:!?.'"()[]{}@*/\&#%`^+<=>|~$"##;
-    let primary = name
-        .bytes()
-        .chain(separator)
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                punctuation
-                    .iter()
-                    .position(|&p| p == c)
-                    .map_or(c, |i| i as u8)
-            }
-        })
-        .collect();
-    let secondary = name.bytes().map(|c| c.is_ascii_uppercase()).collect();
-    (primary, secondary)
-}
-
 struct Item<'a> {
     node: Option<&'a Node>,
     depth: usize,
@@ -71,54 +38,128 @@ fn link_resolved(location: &str, target: &str) -> String {
 
 // Both commands accept npm's dependency selectors. Only ls filters root
 // edges. Explain always reports why a package is present on disk.
-pub(super) fn dependency_option(
-    arg: &str,
-    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
-    cli: &mut BTreeMap<String, String>,
-) -> Result<bool, String> {
-    let Some(flag) = arg.strip_prefix("--") else {
-        return Ok(false);
-    };
-    let (key, inline) = flag
-        .split_once('=')
-        .map_or((flag, None), |(k, v)| (k, Some(v)));
-    if let ("global" | "location", Some(value)) = (key, inline) {
-        cli.insert(key.into(), value.into());
-        return Ok(true);
-    }
-    if matches!(key, "omit" | "include" | "only" | "also") {
-        let value = inline
-            .or_else(|| iter.next().map(String::as_str))
-            .ok_or("EUSAGE: expected dependency type")?;
-        if matches!(key, "only" | "also") {
-            cli.insert(key.into(), value.into());
-        } else {
-            if !matches!(value, "dev" | "peer" | "optional" | "prod") {
-                return Err("EUSAGE: unsupported dependency type".into());
-            }
-            let list = cli.entry(key.into()).or_default();
-            if !list.is_empty() {
-                list.push(',');
-            }
-            list.push_str(value);
+// nopt drops invalid entries, but even an empty list supplied by the CLI
+// replaces its inherited value. Report after loading the effective loglevel.
+#[derive(Default)]
+pub(super) struct InspectionOptions {
+    invalid: Vec<(String, String)>,
+}
+
+impl InspectionOptions {
+    pub(super) fn dependency<'a>(
+        &mut self,
+        arg: &'a str,
+        iter: &mut std::iter::Peekable<std::slice::Iter<'a, String>>,
+        cli: &mut BTreeMap<String, String>,
+        positional: impl FnOnce(&'a str),
+    ) -> Result<bool, String> {
+        let Some(raw) = arg.strip_prefix("--") else {
+            return Ok(false);
+        };
+        let (flag, inline) = raw
+            .split_once('=')
+            .map_or((raw, None), |(k, v)| (k, Some(v)));
+        let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+        if let ("global" | "location", Some(value)) = (flag, inline) {
+            cli.insert(flag.into(), value.into());
+            return Ok(true);
         }
-        return Ok(true);
+        let list = matches!(key, "include" | "omit");
+        let scalar = matches!(key, "only" | "also");
+        if !list && !scalar && !matches!(key, "production" | "optional" | "dev" | "install-links") {
+            return Ok(false);
+        }
+        let next = inline.or_else(|| {
+            iter.peek()
+                .copied()
+                .map(String::as_str)
+                .filter(|s| *s != "--")
+        });
+        if !list && !scalar {
+            let nullable = matches!(key, "production" | "optional");
+            let value = next.filter(|v| matches!(*v, "true" | "false") || nullable && *v == "null");
+            if value.is_some() && inline.is_none() {
+                iter.next();
+            } else if value.is_none()
+                && let Some(extra) = inline
+            {
+                // nopt leaves an unrecognized boolean operand positional.
+                positional(extra);
+            }
+            let value = if value == Some("null") {
+                "null".into()
+            } else {
+                ((value != Some("false")) != negated).to_string()
+            };
+            cli.insert(key.into(), value);
+            return Ok(true);
+        }
+        if list {
+            cli.entry(key.into()).or_default();
+        } else {
+            // nopt validates only the last occurrence of each scalar.
+            cli.remove(key);
+            self.invalid.retain(|(name, _)| name != key);
+        }
+        let literal = next
+            .map(str::trim)
+            .filter(|v| super::config::invalid_requirement(key, v).is_none());
+        let boolean = next.filter(|v| matches!(*v, "true" | "false"));
+        if inline.is_none()
+            && (key == flag || literal.is_some() || boolean.is_some())
+            && next.is_some()
+        {
+            iter.next();
+        }
+        if let Some(kind) = literal {
+            if list {
+                super::script_env::push_kind(cli, key, kind);
+            } else {
+                cli.insert(key.into(), kind.into());
+            }
+            return Ok(true);
+        }
+        let display = if key != flag {
+            if boolean.is_none()
+                && let Some(extra) = inline
+            {
+                positional(extra);
+            }
+            let enabled = (boolean != Some("false")) != negated;
+            if scalar && !enabled {
+                cli.insert(key.into(), "null".into());
+                return Ok(true);
+            }
+            enabled.to_string()
+        } else {
+            if scalar && next == Some("false") {
+                cli.insert(key.into(), "null".into());
+                return Ok(true);
+            }
+            next.map_or_else(
+                || "true".into(),
+                |value| super::config::invalid_display(key, value.trim()),
+            )
+        };
+        self.invalid.push((key.to_owned(), display));
+        Ok(true)
     }
-    let name = key.strip_prefix("no-").unwrap_or(key);
-    if !matches!(name, "production" | "optional" | "dev" | "install-links") {
-        return Ok(false);
+
+    pub(super) fn report(self, config: &modpkg_config::Config, args: &[String]) {
+        if matches!(config.get("loglevel"), Some("silent" | "error")) {
+            return;
+        }
+        for (key, value) in self.invalid {
+            let requirement = if let Some(choices) = modpkg_config::typed_field::npm_choices(&key) {
+                format!("one of: {}", choices.join(", "))
+            } else {
+                super::config::dependency_requirement(&key).to_owned()
+            };
+            eprintln!("mod warn invalid config {key}={value} set in command line options");
+            eprintln!("mod warn invalid config Must be {requirement}");
+        }
+        super::script_env::report_legacy(config, args);
     }
-    let value = inline.or_else(|| {
-        iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
-            .map(String::as_str)
-    });
-    let enabled = match value {
-        None | Some("true") => true,
-        Some("false") => false,
-        _ => return Err(format!("EUSAGE: invalid boolean for --{key}")),
-    };
-    cli.insert(name.into(), (enabled != key.starts_with("no-")).to_string());
-    Ok(true)
 }
 
 pub(super) fn inspection_option(
@@ -270,6 +311,7 @@ pub fn ls(
     let selection = super::workspaces::select_inspection(input)?;
     let args = &selection.args;
     let mut cli = BTreeMap::new();
+    let mut options = InspectionOptions::default();
     let mut global = false;
     let mut global_prefix = None;
     let mut strategy = None;
@@ -277,7 +319,7 @@ pub fn ls(
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
         if inspection_option(arg, &mut iter, &mut cli)
-            || dependency_option(arg, &mut iter, &mut cli)?
+            || options.dependency(arg, &mut iter, &mut cli, |arg| filters.push(arg))?
             || listing_option(arg, &mut iter, &mut cli)?
         {
             continue;
@@ -318,6 +360,7 @@ pub fn ls(
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
     selection.warn_inspection_config(&config);
+    options.report(&config, input);
     let scope = selection.inspection_scope(input, &config)?;
     // ll.js sets long after config loading, including an explicit --no-long.
     let long = force_long || config.get("long") == Some("true");
@@ -338,6 +381,8 @@ pub fn ls(
         ascii: !config.unicode(),
         color: config.color_for_tty(std::io::stdout().is_terminal()),
     };
+    // npm can inherit prod from a config layer even though nopt drops
+    // that value from the CLI array.
     let omit = ["dev", "optional", "peer", "prod"]
         .into_iter()
         .filter(|kind| config.dependency_omitted(kind))
@@ -484,15 +529,25 @@ pub fn ls(
                 children.entry(&node.name).or_insert((Some(node), None));
             }
         }
-        let mut children = children.into_iter().collect::<Vec<_>>();
-        children.sort_by_cached_key(|(name, _)| package_order(name));
-        for (name, (node, edge)) in children {
+        // npm compares the complete pkgid before claiming a shared package.
+        // The separator matters: remark-gfm@1 precedes remark@1.
+        let mut children = children
+            .into_iter()
+            .map(|(name, (node, edge))| {
+                let label = node.map_or_else(
+                    || format!("{name}@{}", edge.map_or("", |e| e.spec.as_str())),
+                    id,
+                );
+                (label, name, node, edge)
+            })
+            .collect::<Vec<_>>();
+        children.sort_by(|a, b| modpkg_arborist::printable::compare_english(&a.0, &b.0));
+        for (mut label, name, node, edge) in children {
             let include =
                 filters.is_empty() || node.is_some_and(|n| filters.iter().any(|f| n.satisfies(f)));
             let mut output = json!({});
             let mut issues = Vec::new();
             let mut deduped = false;
-            let mut label = String::new();
             let mut invalid_at = None;
             if let Some(n) = node {
                 deduped = !seen.insert(n.location.as_str());
@@ -512,7 +567,6 @@ pub fn ls(
                             .flatten()
                     });
                 let git = resolved.filter(|s| s.starts_with("git+"));
-                label = id(n);
                 if !deduped
                     && n.target
                         .as_deref()
@@ -609,7 +663,7 @@ pub fn ls(
                     if e.optional() { 33 } else { 31 },
                     &format!("UNMET {optional}DEPENDENCY"),
                 );
-                label = format!("{message} {}@{}", name, e.spec);
+                label = format!("{message} {label}");
                 if !e.optional() {
                     let required = if e.kind == EdgeType::Workspace {
                         format!(

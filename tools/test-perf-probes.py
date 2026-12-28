@@ -9,6 +9,17 @@ probe = runpy.run_path(str(Path(__file__).with_name("check-perf-probes.py")))
 
 
 class Reports(unittest.TestCase):
+    def test_location_counts_and_allocation_control(self):
+        borrowed = dict(case="borrowed-location", nodes=10000, distinct_names=10000,
+                        allocations=0, reallocations=0, requested_bytes=0, retained_bytes=0)
+        formatted = dict(borrowed, case="formatted-location", allocations=10000, requested_bytes=260000)
+        probe["locations"]([formatted, borrowed])
+        for rows in ([formatted], [borrowed, borrowed], [dict(formatted, allocations=0), borrowed],
+                     [formatted, dict(borrowed, nodes=5000)], [formatted, dict(borrowed, allocations=1)],
+                     [formatted, dict(borrowed, requested_bytes=False)]):
+            with self.assertRaises(ValueError):
+                probe["locations"](rows)
+
     def test_incremental_requires_each_trial_and_control(self):
         rows = []
         for phase in ("unchanged", "version", "omit-one", "restore-one",

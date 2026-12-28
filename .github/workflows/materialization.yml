@@ -134,6 +134,12 @@ jobs:
           set -euo pipefail
           cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --actual | tee "$RUNNER_TEMP/actual.jsonl"
           python3 tools/check-perf-probes.py actual "$RUNNER_TEMP/actual.jsonl"
+      - name: Check allocation counts for retained hoist locations
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --retained-locations | tee "$RUNNER_TEMP/locations.jsonl"
+          python3 tools/check-perf-probes.py locations "$RUNNER_TEMP/locations.jsonl"
       - name: Measure flat and nested archive extraction allocations
         run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
       - name: Measure valid and stale installed lock cache allocations

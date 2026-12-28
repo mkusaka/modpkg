@@ -30,8 +30,22 @@ impl<'a> Options<'a> {
             }
             match arg {
                 "--" => flags = false,
-                "-l" | "--long" | "--long=true" => long = true,
-                "--no-long" | "--long=false" => long = false,
+                "-l" | "--long" | "--no-long" => {
+                    let enabled = args.next_if(|v| matches!(*v, "true" | "false")) != Some("false");
+                    long = enabled != (arg == "--no-long");
+                }
+                "--long=true" | "--no-long=false" => long = true,
+                "--long=false" | "--no-long=true" => long = false,
+                // Formatting and logging flags belong to the CLI until --.
+                "--json" | "--no-json" => {
+                    args.next_if(|v| matches!(*v, "true" | "false"));
+                }
+                "--json=false" | "--json=true" | "--no-json=false" | "--no-json=true" | "-s"
+                | "--silent" | "-q" | "--quiet" => {}
+                "--loglevel" => {
+                    args.next_if(|v| *v != "--");
+                }
+                flag if flag.starts_with("--loglevel=") => {}
                 "--color=always" => color = true,
                 "--no-color" | "--color=false" => color = false,
                 "--color=true" => color = io::stdout().is_terminal(),
@@ -47,7 +61,7 @@ impl<'a> Options<'a> {
             }
         }
         if terms.is_empty() {
-            return Err("EUSAGE: mod help-search <text...>".into());
+            return Err(super::usage_error("help-search", ""));
         }
         Ok(Self { terms, long, color })
     }

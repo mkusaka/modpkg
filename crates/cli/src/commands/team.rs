@@ -3,28 +3,28 @@ use super::access::{endpoint, entity, read};
 pub fn team(args: &[String], json: bool) -> Result<(), String> {
     let args = super::workspaces::unscoped_args(args)?;
     let (cfg, fields, silent) = super::access::membership_options(&args)?;
-    let usage = "EUSAGE: mod team ls <org>[:team] | create|destroy <org>:<team> | add|rm <org>:<team> <user>";
+    let usage = || super::help::usage_error("team", "");
     let [command, raw, rest @ ..] = fields.as_slice() else {
-        return Err(usage.into());
+        return Err(usage());
     };
     let (org, team) = entity(raw)?;
-    if !matches!(command.as_str(), "ls" | "list") {
-        let team = team.ok_or(usage)?;
+    if command != "ls" {
+        let team = team.ok_or_else(usage)?;
         let user = match (command.as_str(), rest) {
             ("create" | "destroy", []) => None,
             ("add" | "rm", [user]) => {
                 let (user, t) = entity(user)?;
                 if t.is_some() {
-                    return Err(usage.into());
+                    return Err(usage());
                 }
                 Some(user)
             }
-            _ => return Err(usage.into()),
+            _ => return Err(usage()),
         };
         return change(&cfg, org, team, command, user, json, silent);
     }
     if !rest.is_empty() {
-        return Err(usage.into());
+        return Err(usage());
     }
     let path = match team {
         Some(name) => format!("-/team/{org}/{name}/user"),

@@ -2,7 +2,13 @@
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 
-fn run(mut cmd: Command, cwd: &Path, args: &[&str], status: i32, silent: bool) -> Vec<u8> {
+fn invoke(
+    mut cmd: Command,
+    cwd: &Path,
+    args: &[&str],
+    status: i32,
+    silent: bool,
+) -> std::process::Output {
     let home = tempfile::tempdir().unwrap();
     cmd.current_dir(cwd).env_clear();
     for key in [
@@ -32,6 +38,11 @@ fn run(mut cmd: Command, cwd: &Path, args: &[&str], status: i32, silent: bool) -
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+    output
+}
+
+fn run(cmd: Command, cwd: &Path, args: &[&str], status: i32, silent: bool) -> Vec<u8> {
+    let output = invoke(cmd, cwd, args, status, silent);
     assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
     output.stdout
 }
@@ -1095,4 +1106,166 @@ fn query_nested_missing_matches_fail_only_when_package_fields_are_required() {
             )),
         );
     }
+}
+
+#[test]
+fn local_install_slots_are_sorted_by_full_package_id_with_english_collation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let names = [
+        "æther",
+        "alpha",
+        "delta",
+        "øzone",
+        "remark-gfm",
+        "remark",
+        "remarks",
+        "ßet",
+        "Zebra",
+    ];
+    for name in names.iter().rev() {
+        let path = root.join("node_modules").join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    for alias in ["ls", "ll"] {
+        let data: serde_json::Value =
+            serde_json::from_slice(&checked(root, &[alias, "--json"], 0)).unwrap();
+        let keys: Vec<_> = data["dependencies"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, names);
+    }
+    let output = String::from_utf8(checked(root, &["list", "--parseable"], 0)).unwrap();
+    let slots: Vec<_> = output
+        .lines()
+        .skip(1)
+        .map(|line| Path::new(line).file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(slots, names);
+}
+
+#[test]
+fn inspection_list_validation_drops_invalid_items_but_overrides_inherited_arrays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"prod":"1"},
+        "devDependencies":{"dev":"1"},"optionalDependencies":{"opt":"1"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(root.join(".npmrc"), "omit[]=dev\n").unwrap();
+    for name in ["prod", "dev", "opt"] {
+        let dir = root.join("node_modules").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    for (flags, expected) in [
+        (&["--omit=prod"][..], "dev,opt,prod"),
+        (&["--omit=dev,peer"][..], "dev,opt,prod"),
+        (&["--omit=dev", "--omit=prod"][..], "opt,prod"),
+        (&["--omit=dev", "--include=dev,prod"][..], "opt,prod"),
+        (&["--omit=optional", "--omit=prod"][..], "dev,prod"),
+        (&["--no-omit"][..], "dev,opt,prod"),
+        (&["--no-omit=optional"][..], "dev,prod"),
+        (&["--no-no-omit=optional"][..], "dev,prod"),
+        (&["--no-omit=prod"][..], "prod"),
+        (&["--include=other"][..], "opt,prod"),
+        (&["--only=prod", "--also=development"][..], "dev,opt,prod"),
+        (
+            &["--only=prod", "--also=development", "--also=bad"][..],
+            "opt,prod",
+        ),
+        (&["--no-only=production"][..], "opt,prod"),
+        (&["--no-also"][..], "opt,prod"),
+        (&["--production=null"][..], "opt,prod"),
+        (&["--optional=null"][..], "opt,prod"),
+        (&["--production=prod"][..], "prod"),
+        (&["--install-links=prod"][..], "prod"),
+        (&["--dev=dev"][..], "dev"),
+    ] {
+        let mut args = vec!["ls", "--json"];
+        args.extend_from_slice(flags);
+        let data: serde_json::Value = serde_json::from_slice(&checked(root, &args, 0)).unwrap();
+        let keys = data["dependencies"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(keys.join(","), expected, "{args:?}");
+    }
+    for args in [
+        &["why", "dev", "--json", "--include=other"][..],
+        &["query", "#prod", "--omit=bad"][..],
+        &["query", "--no-omit=#prod"][..],
+    ] {
+        let data: Vec<serde_json::Value> = serde_json::from_slice(&checked(root, args, 0)).unwrap();
+        assert_eq!(data.len(), 1, "{args:?}");
+    }
+}
+
+#[test]
+fn invalid_dependency_choices_warn_without_disclosing_arbitrary_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let args = ["ls", "--json", "--omit=prod", "--include=dev,peer"];
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &args,
+        0,
+        false,
+    );
+    let warnings = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        warnings,
+        concat!(
+            "mod warn invalid config omit=\"prod\" set in command line options\n",
+            "mod warn invalid config Must be one or more of: dev, optional, peer\n",
+            "mod warn invalid config include=\"dev,peer\" set in command line options\n",
+            "mod warn invalid config Must be one or more of: prod, dev, optional, peer\n",
+        )
+    );
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let reference = invoke(npm, root, &args, 0, false);
+        assert_eq!(output.stdout, reference.stdout);
+        assert_eq!(
+            warnings,
+            String::from_utf8(reference.stderr)
+                .unwrap()
+                .replace("npm warn ", "mod warn ")
+        );
+    }
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &["ls", "--omit=unrelated/path"],
+        0,
+        false,
+    );
+    let warnings = String::from_utf8(output.stderr).unwrap();
+    assert!(!warnings.contains("unrelated/path"));
+    assert!(warnings.contains("omit=(protected)"));
 }

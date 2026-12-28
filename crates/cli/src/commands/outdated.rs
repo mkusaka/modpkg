@@ -1,5 +1,5 @@
 //! Port of npm/cli lib/commands/outdated.js for local registry dependencies.
-use modpkg_arborist::{Arborist, EdgeType};
+use modpkg_arborist::{Arborist, EdgeType, printable::compare_english};
 use modpkg_npm_package_arg::resolve;
 use modpkg_npm_pick_manifest::pick_manifest;
 use modpkg_npm_registry_fetch::metadata::latest_packument;
@@ -151,6 +151,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let (mut long, mut parseable, mut all) = (None, None, None);
     let package_args = super::workspaces::package_args(args)?;
     let mut dependencies = std::collections::BTreeMap::<String, String>::new();
+    let mut options = super::ls::InspectionOptions::default();
     let mut iter = package_args.iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == "--" {
@@ -188,7 +189,9 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             continue;
         }
         if !matches!(key, "--global" | "--location")
-            && super::ls::dependency_option(arg, &mut iter, &mut dependencies)?
+            && options.dependency(arg, &mut iter, &mut dependencies, |arg| {
+                rest.push(arg.to_owned())
+            })?
         {
             continue;
         }
@@ -208,6 +211,7 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let json = cfg.get("json") == Some("true");
     *exit_json = json;
     super::config::log_discovery(&cfg);
+    options.report(&cfg, args);
     let selection = match super::workspaces::select_for_package(args, &cfg)? {
         Some(selection) => selection,
         None => super::workspaces::select(args)?,
@@ -414,11 +418,9 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             });
         }
     }
-    rows.sort_by_cached_key(|row| {
-        (
-            super::ls::name_order(&row.name),
-            super::ls::name_order(text(&row.data, "dependent")),
-        )
+    rows.sort_by(|a, b| {
+        compare_english(&a.name, &b.name)
+            .then_with(|| compare_english(text(&a.data, "dependent"), text(&b.data, "dependent")))
     });
     let has_updates = !rows.is_empty();
     output(rows, json, long, parseable, color);

@@ -79,6 +79,16 @@ impl Registry {
             if synthetic_bins {
                 pkg["bin"] = json!("./bin.js");
             }
+            // Simulate an abbreviated packument. The verified archive
+            // still carries the original lifecycle declarations.
+            if graph["omitScriptMetadata"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|item| item == &name))
+            {
+                let metadata = pkg.as_object_mut().unwrap();
+                metadata.remove("scripts");
+                metadata.remove("hasInstallScript");
+            }
             if !graph["missingTarballs"]
                 .as_array()
                 .is_some_and(|missing| missing.iter().any(|item| item == &name))

@@ -1222,7 +1222,7 @@ fn location(cfg: &Config) -> Result<Source, String> {
         _ => Err("EUSAGE: invalid config location".into()),
     }
 }
-fn dependency_requirement(key: &str) -> &'static str {
+pub(super) fn dependency_requirement(key: &str) -> &'static str {
     if key == "omit" {
         "one or more of: dev, optional, peer"
     } else {
@@ -1252,7 +1252,7 @@ fn infinite_number(raw: &str) -> Option<&'static str> {
     }
 }
 
-fn invalid_requirement(key: &str, value: &str) -> Option<String> {
+pub(super) fn invalid_requirement(key: &str, value: &str) -> Option<String> {
     if matches!(key, "omit" | "include") {
         return (!(matches!(value, "dev" | "optional" | "peer")
             || (key == "include" && value == "prod")))
@@ -1300,7 +1300,7 @@ fn invalid_requirement(key: &str, value: &str) -> Option<String> {
     }
 }
 
-fn invalid_display(key: &str, value: &str) -> String {
+pub(super) fn invalid_display(key: &str, value: &str) -> String {
     // Display public version numbers, short plain words or dependency types.
     if value.len() <= 24
         && ((matches!(

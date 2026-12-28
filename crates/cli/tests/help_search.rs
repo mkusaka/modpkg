@@ -39,7 +39,7 @@ fn usage_without_terms() {
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
         let error = String::from_utf8(result.stderr).unwrap();
-        assert!(error.contains("mod help-search <text...>"), "{error}");
+        assert!(error.contains("mod help-search <text>"), "{error}");
     }
 }
 
@@ -174,4 +174,30 @@ fn upstream_markdown_search() {
             [short, long, multi, run(&["--long", "run", "script"])]
         );
     }
+}
+
+#[test]
+fn help_search_omits_cli_flags_until_the_literal_separator() {
+    let normal = search(&["exec"]);
+    assert_eq!(
+        search(&["--silent", "--json", "--long", "false", "exec"]),
+        normal
+    );
+    assert_eq!(
+        search(&["--loglevel", "error", "--json", "false", "exec"]),
+        normal
+    );
+    let literal = search(&["--", "--json"]);
+    assert!(literal.starts_with("Top hits for \"--json\""), "{literal}");
+    let out = invoke(&["--silent", "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EUSAGE");
+    assert!(
+        report["error"]["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("Search npm help documentation\n\nUsage:\nmod help-search <text>")
+    );
 }

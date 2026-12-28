@@ -207,6 +207,108 @@ pub(super) fn script_free(pkg: &Value, path: Option<&Path>) -> bool {
         })
 }
 
+pub(super) fn script_free_parent(pkg: &Value, path: &Path) -> bool {
+    ordinary_manifest(pkg)
+        && unpinned(pkg)
+        && pkg["bin"].is_null()
+        && pkg["man"].is_null()
+        && script_free(pkg, Some(path))
+}
+
+/// A named repair with scripts enabled can refresh the parent and add
+/// one missing plain leaf if every existing sibling stays in its slot.
+pub(super) fn script_free_addition(
+    prefix: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    repairs: &BTreeSet<(String, String)>,
+) -> bool {
+    let Some((from, key)) = repairs.first() else {
+        return false;
+    };
+    if repairs.len() != 1 || key.contains('/') {
+        return false;
+    }
+    let path = format!("{prefix}{key}");
+    let Some(added) = ideal.inventory.get(&path) else {
+        return false;
+    };
+    let Some(request) = actual
+        .inventory
+        .get(from)
+        .and_then(|owner| owner.edges_out.get(key))
+    else {
+        return false;
+    };
+    actual.edge_error(request) == Some("MISSING")
+        && actual.inventory.get(&path).is_none()
+        && added.edges_in.len() == 1
+        && registry_request(ideal, added, from, key)
+        && staged_package(ideal, added)
+        && no_runtime_entries(&added.package)
+        && script_free(&added.package, None)
+        && ideal.inventory.iter().all(|(location, node)| {
+            let Some(name) = location.strip_prefix(prefix) else {
+                return true;
+            };
+            location == path.as_str()
+                || (!name.contains('/')
+                    && node.package["bin"].is_null()
+                    && actual.inventory.get(location).is_some_and(|old| {
+                        old.version == node.version && ordinary_manifest(&old.package)
+                    }))
+        })
+}
+
+/// Update-all can replace a whole same-version graph without running
+/// hooks only when every selected entry is a plain, script-free leaf.
+pub(super) fn script_free_leaves(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+) -> Option<Leaves> {
+    if !complete_leaves(parent, top, actual, ideal, None, false) {
+        return None;
+    }
+    let leaves = complete_siblings(parent, top, actual, false)?;
+    for name in leaves.keys() {
+        let path = format!("{top}/node_modules/{name}");
+        let package = &ideal.inventory.get(&path)?.package;
+        if !no_runtime_entries(package) || !script_free(package, None) {
+            return None;
+        }
+    }
+    script_free_files(parent, &leaves).ok()?.then_some(leaves)
+}
+
+/// Load the actual manifests, since registry packuments can omit hooks.
+pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, String> {
+    let modules = parent.join("node_modules");
+    if !modules.symlink_metadata().map_err(io_error)?.is_dir() {
+        return Ok(false);
+    }
+    let mut count = 0;
+    for entry in fs::read_dir(&modules).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "EINVALIDLOCATION")?;
+        let Some(leaf) = leaves.get(&name) else {
+            return Ok(false);
+        };
+        let path = entry.path();
+        if !leaf_manifest(&path, &name, &leaf.version)?
+            .is_some_and(|pkg| no_runtime_entries(&pkg) && script_free_parent(&pkg, &path))
+        {
+            return Ok(false);
+        }
+        count += 1;
+    }
+    Ok(count == leaves.len())
+}
+
 pub(super) fn no_runtime_entries(pkg: &Value) -> bool {
     [
         "bin",
@@ -1447,6 +1549,35 @@ mod tests {
         }
         fs::write(path.join("binding.gyp"), "{}").unwrap();
         assert!(!script_free(&ordinary, Some(path)));
+    }
+
+    #[test]
+    fn script_free_files_rechecks_staged_hooks_and_directory_membership() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let child = root.join("node_modules/keep");
+        fs::create_dir_all(&child).unwrap();
+        let leaves = Leaves::from([(
+            "keep".into(),
+            Leaf {
+                version: "1.0.0".into(),
+                dependencies: Value::Null,
+                hoisted: true,
+                nested: None,
+                action: Action::Keep,
+            },
+        )]);
+        let file = child.join("package.json");
+        let mut package = json!({"name":"keep","version":"1.0.0"});
+        fs::write(&file, package.to_string()).unwrap();
+        assert!(script_free_files(root, &leaves).unwrap());
+        let extra = root.join("node_modules/extra");
+        fs::create_dir(&extra).unwrap();
+        assert!(!script_free_files(root, &leaves).unwrap());
+        fs::remove_dir(extra).unwrap();
+        package["scripts"] = json!({"postinstall":"run"});
+        fs::write(file, package.to_string()).unwrap();
+        assert!(!script_free_files(root, &leaves).unwrap());
     }
 
     #[test]

@@ -169,7 +169,7 @@ fn hoisted_production(tree: &Tree, node: &Node) -> bool {
     root.package["dependencies"][name].is_null()
         && root.package["devDependencies"][name].is_null()
         && node.package_name() == *name
-        && node.location == format!("node_modules/{name}")
+        && node.location.strip_prefix("node_modules/") == Some(name.as_str())
         && node.edges_out.len() == production_dependencies(&node.package).map_or(0, |d| d.len())
         && !node.edges_in.is_empty()
         && node.edges_in.iter().all(|(from, key)| {
@@ -177,7 +177,7 @@ fn hoisted_production(tree: &Tree, node: &Node) -> bool {
                 return false;
             };
             key == name
-                && from == &format!("node_modules/{}", parent.name)
+                && from.strip_prefix("node_modules/") == Some(parent.name.as_str())
                 && parent.package_name() == parent.name
                 && root.package["devDependencies"][&parent.name].is_null()
                 && (root.package["dependencies"][&parent.name].is_null()
@@ -225,7 +225,7 @@ fn retained_edges(
             || edge.spec != edge.raw_spec
             || edge.override_key.is_some()
             || target.name != *name
-            || target.location != format!("node_modules/{name}")
+            || target.location.strip_prefix("node_modules/") != Some(name.as_str())
             || !stable(target)
             || edge.spec.starts_with("npm:")
             || !modpkg_node_semver::satisfies(target.package["version"].as_str()?, &edge.spec)

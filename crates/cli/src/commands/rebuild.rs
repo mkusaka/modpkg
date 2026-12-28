@@ -102,7 +102,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Directory)
             && spec.raw_spec != "*"
         {
-            return Err("EUSAGE: `mod rebuild` only supports SemVer version/range specifiers or directories".into());
+            return Err("`mod rebuild` only supports SemVer version/range specifiers".into());
         }
         specs.push(spec);
     }

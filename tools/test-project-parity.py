@@ -8,6 +8,23 @@ parity = runpy.run_path(str(Path(__file__).with_name("project-parity.py")))
 
 
 class LifecycleOutputTests(unittest.TestCase):
+    def test_checkout_requires_exact_suites_and_total(self):
+        suites = parity["CHECKOUT_SUITES"]
+        self.assertEqual(len(suites), 10)
+        root = Path.cwd()
+        rows = [{"name": str(root / name), "status": "passed",
+                 "assertionResults": [{"status": "passed", "fullName": str(j)}
+                                      for j in range(12 if i < 2 else 13)]}
+                for i, name in enumerate(suites)]
+        report = dict(success=True, numPassedTests=128, numTotalTests=128, testResults=rows)
+        normalize = parity["jest_results"]
+        self.assertEqual(len(normalize(root, report, suites, 128)), 128)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            normalize(root, report, suites, 129)
+        rows[0]["name"] = rows[1]["name"]
+        with self.assertRaisesRegex(ValueError, "Unexpected Jest suite"):
+            normalize(root, report, suites, 128)
+
     def test_labeler_results_compare_names_and_reject_skips(self):
         def report(root):
             suites = parity["LABELER_SUITES"]

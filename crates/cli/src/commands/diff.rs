@@ -1,6 +1,13 @@
 //! Local and named registry --diff specs from npm/cli lib/commands/diff.js.
 use modpkg_libnpmdiff::{Options, RegistryTarball, diff_with_registry};
 mod specs;
+
+fn usage(reason: &str) -> String {
+    super::help::usage_error("diff", reason)
+}
+
+const TOO_MANY: &str = "Can't use more than two --diff arguments.";
+
 pub fn diff(args: &[String]) -> Result<(), String> {
     let mut opts = Options::default();
     let selection = super::workspaces::select_implicit(args)?;
@@ -17,7 +24,9 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         let name = name.map(|key| key.strip_prefix("no-").unwrap_or(key));
         // npm 12.2.3 format-diff.js calls shouldPrintPatch(filename)
         // without forwarding options, even when --diff-text is set.
-        if matches!(name, Some("all" | "diff-text")) || flag == "-a" {
+        if matches!(name, Some("all" | "diff-text" | "json" | "silent"))
+            || matches!(flag, "-a" | "-s")
+        {
             super::config::boolean_operand(inline, &mut iter)?;
             continue;
         }
@@ -58,6 +67,7 @@ pub fn diff(args: &[String]) -> Result<(), String> {
                 }
                 match key {
                     "--prefix"
+                    | "--loglevel"
                     | "--registry"
                     | "--cache"
                     | "--before"
@@ -91,7 +101,7 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         opts.dst_prefix.clear()
     }
     if specs.len() > 2 {
-        return Err("EUSAGE: Can't use more than two --diff arguments.".into());
+        return Err(usage(TOO_MANY));
     }
     let (config, _) = super::config::parse_options(&registry_args)?;
     let selection = selection

@@ -585,3 +585,32 @@ fn cache_usage_errors_preserve_the_npx_store_and_show_the_full_reference() {
         assert!(entry.is_dir());
     }
 }
+
+#[test]
+fn cache_clean_preserves_data_and_respects_the_warning_level() {
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("cache/_cacache/marker");
+    fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    fs::write(&existing, b"retained").unwrap();
+    for option in ["--silent", "--loglevel=error", "--loglevel=warn"] {
+        let out = command(tmp.path())
+            .args(["cache", "clean", "missing", option])
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert_eq!(out.stderr.is_empty(), option != "--loglevel=warn");
+    }
+    let out = command(tmp.path())
+        .args(["cache", "clean", "--silent", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stderr.is_empty());
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let error = &result["error"];
+    assert!(error.get("code").is_none());
+    let summary = error["summary"].as_str().unwrap();
+    assert!(summary.contains("`mod cache verify`"));
+    assert!(summary.ends_with("with --force."));
+    assert_eq!(fs::read(&existing).unwrap(), b"retained");
+}

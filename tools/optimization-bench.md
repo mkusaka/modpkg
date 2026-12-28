@@ -2344,3 +2344,19 @@ establish that this representation decodes to the same metadata.
 The v1 loader also hydrates the root manifest and live link targets.
 The public parse timings above exclude independent validation of any
 such representation.
+
+### Retained hoist location comparisons
+
+Run the two expressions used to check top-level locations in isolation.
+
+```sh
+cargo run --locked -p modpkg-arborist --example inventory-alloc -- --retained-locations >locations.jsonl
+python3 tools/check-perf-probes.py locations locations.jsonl
+```
+
+The Linux Ohm debug build compared 10,000 prebuilt location and name
+pairs, half scoped and half nested. Both expressions accepted exactly
+5,000 top-level paths. Formatting a new path requested 520,000 bytes
+across 10,000 allocations and 5,000 reallocations. Comparing the slice
+after the exact directory prefix requested no storage. These measurements
+exclude graph construction and disk access.

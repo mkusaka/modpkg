@@ -91,7 +91,16 @@ def check_labeler(project):
     check_registry_lock(project)
 
 
-def labeler_results(project, report):
+CHECKOUT_SUITES = {
+    f"__test__/{name}.test.ts": None for name in (
+        "git-auth-helper", "git-directory-helper", "git-command-manager", "ref-helper",
+        "input-helper", "unsafe-pr-checkout-helper", "git-version", "url-helper",
+        "github-api-helper", "retry-helper",
+    )
+}
+
+
+def jest_results(project, report, suites, total):
     """Compare named assertions, ignoring runner timings and absolute checkout paths."""
     root = project.resolve()
     cases = []
@@ -99,17 +108,22 @@ def labeler_results(project, report):
     for suite in report["testResults"]:
         name = Path(suite["name"]).resolve().relative_to(root).as_posix()
         if (suite["status"] != "passed" or name in files
-                or len(suite["assertionResults"]) != LABELER_SUITES.get(name)):
+                or name not in suites or not suite["assertionResults"]
+                or suites[name] not in (None, len(suite["assertionResults"]))):
             raise ValueError(f"Unexpected Jest suite: {name}")
         files.add(name)
         for case in suite["assertionResults"]:
             if case["status"] != "passed" or not case["fullName"]:
                 raise ValueError(f"Expected a passing named test in {name}")
             cases.append((name, case["fullName"]))
-    if (not report["success"] or files != LABELER_SUITES.keys()
+    if (not report["success"] or files != suites.keys() or len(cases) != total
             or report["numTotalTests"] != len(cases) or report["numPassedTests"] != len(cases)):
-        raise ValueError("Incomplete labeler test report")
+        raise ValueError("Incomplete Jest test report")
     return sorted(cases)
+
+
+def labeler_results(project, report):
+    return jest_results(project, report, LABELER_SUITES, sum(LABELER_SUITES.values()))
 
 
 def exercise_labeler(pairs, installed):
@@ -150,10 +164,21 @@ def exercise_project(project, pairs, installed):
                 output = root / name
                 if output.is_symlink() or not output.is_file() or not output.stat().st_size:
                     raise ValueError(f"Missing compiler output: {name}")
-        compare_projects(pairs[0][0], pairs[1][0], "build", installed)
-    flags = ["--", "--runInBand"] if project == "actions/checkout" else []
+        built = compare_projects(pairs[0][0], pairs[1][0], "build", installed)
+        results = []
+        with tempfile.TemporaryDirectory() as scratch:
+            for index, (root, command) in enumerate(pairs):
+                output = Path(scratch) / f"checkout-{index}.json"
+                subprocess.run([*command, "test", "--", "--runInBand", "--json",
+                                f"--outputFile={output}"], cwd=root, check=True, timeout=240)
+                results.append(jest_results(root, json.loads(output.read_text()), CHECKOUT_SUITES, 128))
+        if results[0] != results[1]:
+            raise SystemExit("The passing checkout test names differ")
+        print(json.dumps({"stage": "jest", "suites": len(CHECKOUT_SUITES), "passed": len(results[0])}))
+        compare_projects(pairs[0][0], pairs[1][0], "test", built)
+        return
     for root, command in pairs:
-        subprocess.run([*command, "test", *flags], cwd=root, check=True, timeout=240)
+        subprocess.run([*command, "test"], cwd=root, check=True, timeout=240)
 
 
 def check_template(project):

@@ -173,7 +173,7 @@ fn access_packages_and_collaborators() {
     );
     assert_eq!(
         success(
-            &["access", "ls", "packages", "@example", "b"],
+            &["access", "list", "packages", "@example", "b"],
             vec![packages]
         ),
         "b: read-only\n"

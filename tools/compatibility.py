@@ -2638,6 +2638,31 @@ def config_warning_order(root):
     assert logs[0].replace("npm warn config ", "mod warn config ") == logs[1], logs
 
 
+def cache_clean_diagnostics(root):
+    """Rejected cleanup and warning-only misses leave existing data intact."""
+    cache = root / "cache"
+    marker = cache / "_cacache" / "marker"
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b"retained")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_cache=str(cache), npm_config_offline="true",
+               npm_config_update_notifier="false", npm_config_force="false")
+    for flags in ([], ["--json"], ["--silent", "--json"],
+                  ["missing"], ["missing", "--silent"], ["missing", "--loglevel=error"]):
+        outputs = []
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "cache", "clean", *flags, "--logs-max=0"],
+                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
+            assert proc.returncode == (0 if "missing" in flags else 1), (flags, proc)
+            assert marker.read_bytes() == b"retained"
+            outputs.append((proc.stdout, proc.stderr))
+        def branding(text):
+            return (text.replace("npm error", "mod error").replace("npm warn", "mod warn")
+                    .replace("`npm cache verify`", "`mod cache verify`")
+                    .replace("`npm install --cache ", "`mod install --cache "))
+        assert tuple(map(branding, outputs[0])) == outputs[1], (flags, outputs)
+
+
 def config_usage_errors(root):
     """Check complete usage failures, including the distinct top-level set command."""
     root.mkdir(parents=True)
@@ -2652,7 +2677,10 @@ def config_usage_errors(root):
     env["npm_config_cache"] = str(root / "cache")
 
     def branding(text):
-        for token in ("npm owner ", "npm dist-tag ", "npm help owner", "npm help dist-tag",
+        for token in ("npm help-search ", "npm help help-search", "npm explore ", "`npm explore`", "npm help explore",
+                      "npm diff ", "`npm diff`", "npm help diff", "`npm rebuild`",
+                      "npm access ", "npm help access", "npm org ", "npm team ", "npm help org", "npm help team",
+                      "npm owner ", "npm dist-tag ", "npm help owner", "npm help dist-tag",
                       "npm cache ", "npm help cache", "npm error", "npm config ", "npm set <", "npm help config", "npm help set",
                       "`npm config`", "`npm edit`"):
             text = text.replace(token, token.replace("npm", "mod"))
@@ -2664,7 +2692,14 @@ def config_usage_errors(root):
                  ["cache", "npx"], ["cache", "npx", "info"], ["cache", "npx", "info", "missing"],
                  ["cache", "npx", "rm"], ["owner"], ["owner", "add"], ["owner", "rm"],
                  ["owner", "ls", "--global"], ["dist-tag", "rm"], ["dist-tag", "add"],
-                 ["dist-tag", "list", "--global"], ["dist-tag", "invalid", "example"]):
+                 ["dist-tag", "list", "--global"], ["dist-tag", "invalid", "example"],
+                 ["org"], ["team"], ["org", "list", "sample"], ["team", "list", "sample"],
+                 ["access"], ["access", "ls", "packages", "@example", "b"],
+                 ["access", "grant", "other"], ["access", "grant", "read-only"],
+                 ["access", "set", "status=public", "npm"],
+                 ["diff"], ["diff", "--diff=1.0.0", "--diff=2.0.0"],
+                 ["diff", "--diff=a", "--diff=b", "--diff=c"],
+                 ["help-search"], ["help-search", "--long", "false"], ["explore"], ["explore", "."]):
         for flags in (["--silent", "--json"], ["--json"], []):
             results = []
             for command in (oracle, [binary]):
@@ -2676,6 +2711,18 @@ def config_usage_errors(root):
                     assert json.loads(out.stdout)["error"]["code"] == "EUSAGE", (args, flags, out)
                 results.append((out.stdout, out.stderr))
             assert tuple(map(branding, results[0])) == results[1], (args, flags, results)
+
+    # These arguments are rejected with uncoded errors, unlike usageError.
+    for args in (["org", "ls"], ["org", "set", "sample"], ["org", "add", "sample", "user", "invalid"],
+                 ["rb", "demo@latest"]):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, *args, "--json", "--logs-max=0"], cwd=root,
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert out.returncode == 1 and rc.read_bytes() == original, (args, out)
+            assert "code" not in json.loads(out.stdout)["error"], (args, out)
+            results.append((out.stdout, out.stderr))
+        assert tuple(map(branding, results[0])) == results[1], (args, results)
 
 
 def config_unknown_reads(root):
@@ -3120,7 +3167,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     # Keep the tracebacks and make every failure fatal to the CI step.
     import traceback
     failed = []
-    for check in (config_switches, config_path_bases, config_json_types,
+    for check in (config_switches, config_path_bases, config_json_types, cache_clean_diagnostics,
                   config_path_operands, config_lockfile_version, config_load_options, config_invalid_reads,
                   config_workspace_sources, config_unknown_reads, config_usage_errors,
                   config_warning_order, config_set_choices,
