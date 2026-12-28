@@ -3171,3 +3171,121 @@ fn ci_color_operands_style_only_the_diff_labels() {
         assert!(stdout.starts_with(&format!("{add} abbrev 1.0.0\n{remove} test-file undefined\n\nadded 1 package, and removed 1 package in ")), "{stdout:?}");
     }
 }
+
+#[test]
+fn install_switches_do_not_become_package_operands_or_override_ignore_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest =
+        r#"{"name":"demo","version":"1.0.0","scripts":{"preinstall":"echo failed > ran"}}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    for args in [
+        &[
+            "--unicode",
+            "true",
+            "install",
+            "--progress",
+            "false",
+            "--yes",
+        ][..],
+        &["--yes", "false", "install", "--no-progress", "--no-unicode"][..],
+        &["--no", "false", "install", "--no-progress"][..],
+        &["install", "-n", "--progress=true", "--unicode=false"][..],
+    ] {
+        let result = invoke(root, args);
+        assert_eq!(result["added"], 0);
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            manifest
+        );
+        assert!(!root.join("ran").exists());
+    }
+}
+
+#[test]
+fn audit_threshold_is_a_scalar_install_option() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    for (args, warn) in [
+        (&["--audit-level", "moderate", "install"][..], false),
+        (
+            &["install", "--audit-level=bad", "--audit-level", "low"][..],
+            false,
+        ),
+        (
+            &["install", "--audit-level=low", "--audit-level", "bad"][..],
+            true,
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args([
+                "--dry-run",
+                "--no-audit",
+                "--no-fund",
+                "--ignore-scripts",
+                "--offline",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["added"],
+            0
+        );
+        let expected = if warn {
+            "mod warn invalid config audit-level=\"bad\" set in command line options\nmod warn invalid config Must be one of: null, info, low, moderate, high, critical, none\n"
+        } else {
+            ""
+        };
+        assert_eq!(out.stderr, expected.as_bytes(), "{args:?}");
+    }
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+#[test]
+fn invalid_omit_members_warn_without_losing_valid_siblings() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let pkg = json!({"name":"demo","devDependencies":{"abbrev":"1.0.0"}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"),json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/abbrev":{"version":"1.0.0","dev":true}}}).to_string()).unwrap();
+    fs::write(root.join(".npmrc"), "omit[]=dev\n").unwrap();
+    for (extra, added) in [(&[][..], 1), (&["--omit=dev"][..], 0)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([
+                "ci",
+                "--dry-run",
+                "--offline",
+                "--ignore-scripts",
+                "--no-fund",
+                "--no-audit",
+                "--json",
+                "--omit=prod",
+                "--include=invalid",
+                "--omit=other",
+            ])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["added"], added);
+        let warnings = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(warnings.lines().count(), 6, "{warnings}");
+        let order = warnings
+            .lines()
+            .step_by(2)
+            .map(|line| line.split_whitespace().nth(4).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            ["omit=\"prod\"", "omit=\"other\"", "include=\"invalid\""]
+        );
+    }
+}

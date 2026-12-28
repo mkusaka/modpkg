@@ -238,6 +238,16 @@ fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &cr
             } else {
                 url
             };
+            if force_actual {
+                use crate::node::ManifestResolution;
+                node.manifest_resolution = match node.package.get("resolved") {
+                    None => ManifestResolution::Absent,
+                    Some(Value::Null) => ManifestResolution::Null,
+                    Some(Value::Bool(false)) => ManifestResolution::False,
+                    Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
+                    Some(_) => ManifestResolution::Declared,
+                };
+            }
             node.package["resolved"] = url.into();
         }
         // Query's forceActual path reports the installed manifest plus a

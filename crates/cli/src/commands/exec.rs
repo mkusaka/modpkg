@@ -274,6 +274,17 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
     selection.warn_ignored_config(&cfg);
+    if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("error" | "silent"))
+    {
+        use std::io::IsTerminal;
+        let prefix = modpkg_cli::display::log_prefix(
+            "mod",
+            "warn",
+            "using --force",
+            cfg.color_for_tty(std::io::stderr().is_terminal()),
+        );
+        eprintln!("{prefix} Recommended protections disabled.");
+    }
     super::script_env::report_legacy(&cfg, args);
     let env = super::script_env::script_env(&cfg, prefix, "exec");
     // npm/cli lib/commands/exec.js callExec uses the invocation directory

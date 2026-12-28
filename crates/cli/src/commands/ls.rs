@@ -335,6 +335,31 @@ pub(super) fn inspection_number(value: &str) -> Option<f64> {
     }
 }
 
+// Node.satisfies builds a request relative to the tree root. For
+// directories, dep-valid compares lexical paths, not the raw request
+// spelling or the realpath of the operand supplied by the user.
+fn matches_operand(
+    node: &Node,
+    spec: &modpkg_npm_package_arg::PackageSpec,
+    cwd: &std::path::Path,
+) -> bool {
+    if spec.kind == modpkg_npm_package_arg::Kind::File && node.package["resolved"].is_string() {
+        return node.inspection_tarball(cwd, spec);
+    }
+    if spec.kind != modpkg_npm_package_arg::Kind::Directory {
+        return node.satisfies_spec(spec);
+    }
+    let (Some(target), Some(requested)) = (&node.target, &spec.fetch_spec) else {
+        return false;
+    };
+    spec.name.as_ref().is_none_or(|name| name == &node.name)
+        && modpkg_npm_package_arg::node_relative(
+            &node_path(cwd, target),
+            std::path::Path::new(requested),
+        )
+        .is_ok_and(|path| path.as_os_str().is_empty())
+}
+
 fn details(
     output: &mut Value,
     node: &Node,
@@ -665,11 +690,11 @@ pub fn ls(
                 for (i, operand) in filters.iter().enumerate() {
                     if i == parsed_filters.len() {
                         parsed_filters.push(
-                            modpkg_npm_package_arg::npa(operand, std::path::Path::new("."))
+                            modpkg_npm_package_arg::npa(operand, &cwd)
                                 .map_err(|e| format!("{}: {}", e.code, e.message))?,
                         );
                     }
-                    if n.satisfies_spec(&parsed_filters[i]) {
+                    if matches_operand(n, &parsed_filters[i], &cwd) {
                         include = true;
                         break;
                     }
@@ -715,7 +740,10 @@ pub fn ls(
                 } else {
                     if let Some(target) = &n.target {
                         output["resolved"] = json!(link_resolved(&n.location, target));
-                    } else if lock_only && let Some(file) = n.virtual_file_resolution(&cwd) {
+                    } else if (lock_only
+                        || resolved.is_some_and(modpkg_pacote::file::archive_suffix))
+                        && let Some(file) = n.virtual_file_resolution(&cwd)
+                    {
                         output["resolved"] = json!(file);
                     } else if let Some(url) = resolved {
                         output["resolved"] = json!(url);
@@ -728,6 +756,7 @@ pub fn ls(
                 let path = node_path(&cwd, &n.location);
                 if let Some(e) = edge
                     && !tree.edge_valid_with_install_links(e, install_links)
+                    && !n.inspection_root_tarball(&cwd, e)
                     && !git.is_some_and(|url| metadata::matches_git(e, n, url))
                 {
                     let from = if e.from.is_empty() {

@@ -31,6 +31,17 @@ pub(crate) enum ManifestName {
     Null,
 }
 
+// loadActual can supply a lock URL without making it a manifest
+// attribute. Keep missing and falsy JSON states in a single discriminant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ManifestResolution {
+    Declared,
+    Absent,
+    Null,
+    False,
+    Zero,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub errors: Vec<Error>,
@@ -53,6 +64,7 @@ pub struct Node {
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
     pub(crate) manifest_name: ManifestName,
+    pub(crate) manifest_resolution: ManifestResolution,
     pub edges_in: Vec<(String, String)>,
 }
 
@@ -149,6 +161,7 @@ impl Node {
             override_context: None,
             unnamed_local: false,
             manifest_name: ManifestName::Declared,
+            manifest_resolution: ManifestResolution::Declared,
             edges_in: Vec::new(),
         };
         node.read_deps(node.target.is_none())?;

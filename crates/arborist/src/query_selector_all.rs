@@ -572,9 +572,12 @@ impl Query<'_> {
                                 !inner.is_empty()
                             }
                             Predicate::Invalid => n.edges_in.iter().any(|(from, name)| {
-                                self.tree
-                                    .edge_error(&self.tree.inventory.nodes[from].edges_out[name])
-                                    == Some("INVALID")
+                                let edge = &self.tree.inventory.nodes[from].edges_out[name];
+                                self.tree.edge_error(edge) == Some("INVALID")
+                                    && !self
+                                        .project
+                                        .as_deref()
+                                        .is_some_and(|root| n.inspection_root_tarball(root, edge))
                             }),
                             Predicate::Workspace => self.workspace.contains(&i),
                             Predicate::Bundled => item.logical_bundle,

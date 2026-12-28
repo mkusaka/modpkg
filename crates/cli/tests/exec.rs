@@ -1046,3 +1046,87 @@ fn exec_accepts_forced_color_before_and_after_the_command() {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), color);
     }
 }
+
+#[test]
+fn exec_config_switches_reach_the_child_without_changing_its_arguments() {
+    let tmp = fixture();
+    fs::write(
+        tmp.path().join("config.cjs"),
+        r#"
+const keys = ['prefer_online', 'legacy_peer_deps', 'strict_peer_deps', 'engine_strict',
+  'bin_links', 'package_lock', 'install_links', 'save_dev', 'long', 'all']
+console.log(JSON.stringify(keys.map(key => process.env['npm_config_' + key])))
+"#,
+    )
+    .unwrap();
+    let out = run(
+        tmp.path(),
+        &[
+            "--no-progress",
+            "--unicode=false",
+            "--prefer-online",
+            "--legacy-peer-deps",
+            "--strict-peer-deps=true",
+            "--engine-strict",
+            "--bin-links",
+            "false",
+            "--no-package-lock",
+            "--install-links",
+            "--save-dev",
+            "--long",
+            "--all",
+            "-c",
+            "node config.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let actual: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        actual,
+        serde_json::json!([
+            "true", "true", "true", "true", "", "", "true", "true", "true", "true"
+        ])
+    );
+    let out = run(
+        tmp.path(),
+        &[
+            "tool",
+            "one",
+            "--no-package-lock",
+            "--long",
+            "true",
+            "--",
+            "--long",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+        "app npx\none\n--long\n"
+    );
+}
+
+#[test]
+fn exec_force_exports_the_selected_value_and_warns_once() {
+    let dir = fixture();
+    for (flags, expected, warn) in [
+        (vec!["-f"], "true", true),
+        (vec!["--force", "--silent"], "true", false),
+        (vec!["--force", "false"], "", false),
+        (vec!["--force", "--no-force"], "", false),
+    ] {
+        let mut args = flags.clone();
+        args.extend(["-c", "node -p \"process.env.npm_config_force || ''\""]);
+        let out = run(dir.path(), &args);
+        assert!(out.status.success(), "{flags:?} {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr
+                .matches("mod warn using --force Recommended protections disabled.")
+                .count(),
+            usize::from(warn),
+            "{flags:?} {out:?}"
+        );
+    }
+}

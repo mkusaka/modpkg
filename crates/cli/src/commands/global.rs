@@ -492,11 +492,27 @@ fn install_tree(
                 preserve = Some(leaves);
             }
         }
-        let private_additions = checked_leaves
+        if plain_parent
+            && !script_free_replacement
+            && (named_complete || matches!(refresh, Refresh::All))
+            && actual.inventory.iter().any(|(path, _)| {
+                path.strip_prefix(&prefix)
+                    .is_some_and(|child| child.contains("/node_modules/"))
+            })
+            && let Some(leaves) = retained::complete_private(&target, &top, &actual, &ideal)
+        {
+            script_free_replacement = true;
+            if named_complete {
+                preserve = Some(leaves);
+            } else {
+                checked_leaves = Some(leaves);
+            }
+        }
+        let private_replacements = checked_leaves
             .as_ref()
-            .map_or(0, retained::private_additions);
+            .map_or(0, retained::private_replacements);
         let fresh_branch = (preserve.is_some()
-            || private_additions > 0
+            || private_replacements > 0
             || !staged_additions.is_empty()
             || target
                 .join("node_modules")
@@ -540,7 +556,7 @@ fn install_tree(
         if (script_free_replacement || named_complete) && !refresh_parent {
             return Ok((name, false));
         }
-        if named_complete {
+        if named_complete && preserve.is_none() {
             preserve = retained::reachable_siblings(&target, &top, &actual, !options.no_bin_links);
             if preserve.is_none() {
                 return Ok((name, false));
@@ -723,7 +739,7 @@ fn install_tree(
             });
         }
         if checked_leaves.as_ref().is_some_and(|leaves| {
-            leaves.len() + staged_additions.len() + private_additions != replacements.len()
+            leaves.len() + staged_additions.len() + private_replacements != replacements.len()
         }) {
             // A whole-tree swap must not discard unselected siblings.
             return Ok((name, false));
@@ -1385,8 +1401,14 @@ fn update_one(
                     || name == "npm"
                     || !old["_integrity"].is_null()
                     || !old["bin"].is_null()
-                    || retained::reachable_siblings(&target, &top, &tree, !options.no_bin_links)
+                    // A valid private request cannot be checked by a
+                    // flat sibling walk. Check both complete graphs in
+                    // install_tree once the ideal tree is available.
+                    || (retained::reachable_siblings(&target, &top, &tree, !options.no_bin_links)
                         .is_none()
+                        && (options.ignore_scripts || !seen.iter().any(|path| {
+                            path.strip_prefix(&prefix).is_some_and(|child| child.contains("/node_modules/"))
+                        })))
                 {
                     return Ok(false);
                 }

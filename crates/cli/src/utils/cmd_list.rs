@@ -259,6 +259,7 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         .split_once('=')
         .map_or((arg, None), |(key, value)| (key, Some(value)));
     let (key, negated) = match key {
+        "-f" => ("force", false),
         "-p" => ("parseable", false),
         "-y" => ("yes", false),
         "-n" | "--no" => ("yes", true),
@@ -272,32 +273,34 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
             )
         }
     };
-    if !matches!(
-        key,
-        "yes"
-            | "audit"
-            | "fund"
-            | "foreground-scripts"
-            | "if-present"
-            | "global-style"
-            | "color"
-            | "legacy-bundling"
-            | "workspaces-update"
-            | "production"
-            | "dev"
-            | "optional"
-            | "update-notifier"
-            | "json"
-            | "parseable"
-            | "save"
-            | "save-exact"
-            | "package-lock-only"
-            | "dry-run"
-            | "offline"
-            | "ignore-scripts"
-            | "prefer-offline"
-            | "strict-allow-scripts"
-    ) {
+    if !exec_config_switch(key)
+        && !matches!(
+            key,
+            "yes"
+                | "audit"
+                | "fund"
+                | "foreground-scripts"
+                | "if-present"
+                | "global-style"
+                | "color"
+                | "legacy-bundling"
+                | "workspaces-update"
+                | "production"
+                | "dev"
+                | "optional"
+                | "update-notifier"
+                | "json"
+                | "parseable"
+                | "save"
+                | "save-exact"
+                | "package-lock-only"
+                | "dry-run"
+                | "offline"
+                | "ignore-scripts"
+                | "prefer-offline"
+                | "strict-allow-scripts"
+        )
+    {
         return None;
     }
     let value = inline.or_else(|| args.get(1).map(String::as_str));
@@ -307,6 +310,35 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         _ => (true, 1),
     };
     Some((key, enabled != negated, width))
+}
+
+// npm exec parses these configuration flags on either side of the
+// executable. Only the explicit separator protects child arguments.
+fn exec_config_switch(key: &str) -> bool {
+    matches!(
+        key,
+        "progress"
+            | "force"
+            | "unicode"
+            | "prefer-online"
+            | "legacy-peer-deps"
+            | "strict-peer-deps"
+            | "bin-links"
+            | "package-lock"
+            | "install-links"
+            | "save-dev"
+            | "save-optional"
+            | "save-peer"
+            | "save-prod"
+            | "save-bundle"
+            | "long"
+            | "all"
+            | "engine-strict"
+            | "prefer-dedupe"
+            | "rebuild-bundle"
+            | "format-package-lock"
+            | "omit-lockfile-registry-resolved"
+    )
 }
 
 fn exec_option_width(args: &[String]) -> Option<usize> {
@@ -353,10 +385,11 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             continue;
         }
         if let Some((key, enabled, width)) = exec_switch(tail.as_slice())
-            && matches!(
-                key,
-                "json" | "parseable" | "offline" | "prefer-offline" | "color"
-            )
+            && (exec_config_switch(key)
+                || matches!(
+                    key,
+                    "json" | "parseable" | "offline" | "prefer-offline" | "color"
+                ))
         {
             args.push(format!("--{key}={enabled}"));
             let _ = tail.nth(width - 1);
@@ -966,7 +999,20 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bo
         let nullable = nullable_install_boolean(flag);
         let color = (run || inspect || install || command == "pkg" || registry)
             && matches!(flag.as_str(), "--color" | "--no-color");
-        let boolean = (registry && registry_flag(flag))
+        let boolean = (install
+            && matches!(
+                flag.as_str(),
+                "--yes"
+                    | "--no-yes"
+                    | "-y"
+                    | "-n"
+                    | "--no"
+                    | "--progress"
+                    | "--no-progress"
+                    | "--unicode"
+                    | "--no-unicode"
+            ))
+            || (registry && registry_flag(flag))
             || if inspect {
                 inspection_boolean(flag)
             } else {
@@ -1204,6 +1250,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut leading_exec = None;
     let mut leading_read = None;
     let mut leading_script_config = None;
+    let mut leading_audit_level = None;
     let mut fetch_numbers_only = true;
     let mut leading_fetch = None;
     let mut valid_fetch = true;
@@ -1385,9 +1432,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 });
                 i += 2;
             }
-            s if s == "--audit-level"
-                || s.strip_prefix("--")
-                    .is_some_and(modpkg_config::Config::script_number) =>
+            "--audit-level" => {
+                leading_audit_level.get_or_insert(i);
+                i += 2;
+            }
+            s if s
+                .strip_prefix("--")
+                .is_some_and(modpkg_config::Config::script_number) =>
             {
                 leading_script_config.get_or_insert(i);
                 // The same transport options are accepted by registry reads.
@@ -1541,6 +1592,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         family,
         Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
     );
+    if let Some(index) = leading_audit_level
+        && !read
+        && !run
+        && !install
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_script_config
         && !read
         && !run
@@ -1559,6 +1617,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_yes
+        && !install
         && !read
         && !matches!(
             family,

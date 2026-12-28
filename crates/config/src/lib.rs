@@ -340,6 +340,13 @@ impl Config {
                         // nopt resolves [null, path] before parse-field.js.
                         // Environment values still use the ordinary path parser.
                         vec!["null".to_owned()]
+                    } else if !from_env
+                        && raw.is_empty()
+                        && matches!(key.as_str(), "omit" | "include")
+                    {
+                        // nopt drops invalid members. An explicitly empty list
+                        // overrides a lower layer but compares equal to [].
+                        Vec::new()
                     } else if from_env && !typed_field::npm_array(key) {
                         vec![parse(key, raw)]
                     } else {

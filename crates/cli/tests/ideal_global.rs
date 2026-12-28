@@ -2108,18 +2108,54 @@ fn update_all_checks_the_new_owner_of_a_missing_private_leaf_for_hidden_hooks() 
     nested_conflict_update(Conflict::AllOlderHook);
 }
 
+#[test]
+fn update_all_restores_two_private_requests_below_the_same_owner() {
+    nested_conflict_update(Conflict::AllPair);
+}
+
+#[test]
+fn update_all_refreshes_an_installed_sibling_of_two_private_requests() {
+    nested_conflict_update(Conflict::AllPartial);
+}
+
+#[test]
+fn update_all_checks_the_installed_sibling_offer_of_two_private_requests_for_hooks() {
+    nested_conflict_update(Conflict::AllPartialHook);
+}
+
+#[test]
+fn named_update_preserves_a_complete_private_subtree_with_scripts_enabled() {
+    nested_conflict_update(Conflict::Complete);
+}
+
+#[test]
+fn update_all_refreshes_a_complete_private_subtree_with_scripts_enabled() {
+    nested_conflict_update(Conflict::CompleteAll);
+}
+
+#[test]
+fn update_all_checks_a_complete_private_subtree_for_hidden_hooks() {
+    nested_conflict_update(Conflict::CompleteAllHook);
+}
+
 enum Conflict {
     MissingDirect,
     OlderNested,
     OlderOwner,
     MissingNested,
     Private,
+    Complete,
+    CompleteAll,
+    CompleteAllHook,
     PrivatePair,
     PrivatePairHook,
     PrivateSibling,
     PrivateSiblingHook,
     All,
     AllHook,
+    AllPair,
+    AllPartial,
+    AllPartialHook,
     AllOlder,
     AllOlderHook,
     AllDisabled,
@@ -2136,9 +2172,15 @@ enum Conflict {
 fn nested_conflict_update(case: Conflict) {
     let sibling = matches!(
         case,
-        Conflict::PrivateSibling | Conflict::PrivateSiblingHook
+        Conflict::PrivateSibling
+            | Conflict::PrivateSiblingHook
+            | Conflict::AllPartial
+            | Conflict::AllPartialHook
     );
-    let both = matches!(case, Conflict::PrivatePair | Conflict::PrivatePairHook);
+    let both = matches!(
+        case,
+        Conflict::PrivatePair | Conflict::PrivatePairHook | Conflict::AllPair
+    );
     let paired = both || sibling || matches!(case, Conflict::TwoNested | Conflict::SharedAndNested);
     let shared = matches!(case, Conflict::SharedAndNested);
     let invalid = matches!(case, Conflict::MissingAndInvalid);
@@ -2147,12 +2189,20 @@ fn nested_conflict_update(case: Conflict) {
         Conflict::PrivateEmpty | Conflict::PrivateEmptyDisabled
     );
     let upgrade = matches!(case, Conflict::AllOlder | Conflict::AllOlderHook);
-    let all = upgrade
+    let complete_all = matches!(case, Conflict::CompleteAll | Conflict::CompleteAllHook);
+    let complete = complete_all || matches!(case, Conflict::Complete);
+    let all = complete_all
+        || matches!(
+            case,
+            Conflict::AllPair | Conflict::AllPartial | Conflict::AllPartialHook
+        )
+        || upgrade
         || matches!(
             case,
             Conflict::All | Conflict::AllHook | Conflict::AllDisabled
         );
-    let scripts = upgrade
+    let scripts = complete
+        || upgrade
         || both
         || sibling
         || matches!(case, Conflict::All | Conflict::AllHook)
@@ -2185,7 +2235,7 @@ fn nested_conflict_update(case: Conflict) {
     }
     let mut registry = json!([outer, keep, util, direct]);
     if paired {
-        let offer = if both { "1.0.0" } else { "1.1.0" };
+        let offer = if both || all { "1.0.0" } else { "1.1.0" };
         registry.as_array_mut().unwrap().extend([
             json!({"name":"other","version":offer}),
             json!({"name":"other","version":"2.0.0"}),
@@ -2238,6 +2288,11 @@ fn nested_conflict_update(case: Conflict) {
         if empty {
             fs::create_dir_all(retained.join("node_modules")).unwrap();
         }
+        if complete {
+            let private = retained.join("node_modules").join("util");
+            write_package(&private, &util);
+            fs::write(private.join("local"), "private").unwrap();
+        }
         let installed = if missing_child {
             (parent.join("node_modules/util"), &direct)
         } else {
@@ -2250,6 +2305,14 @@ fn nested_conflict_update(case: Conflict) {
     };
     let untouched = root.join("untouched");
     seed(&untouched);
+    if matches!(case, Conflict::CompleteAllHook) {
+        seed(root);
+        return reject_unexpected_hook(root, registry, "util", false);
+    }
+    if matches!(case, Conflict::AllPartialHook) {
+        seed(root);
+        return reject_unexpected_hook(root, registry, "other", false);
+    }
     if matches!(case, Conflict::AllOlderHook) {
         seed(root);
         return reject_unexpected_hook(root, registry, "keep", false);
@@ -2280,7 +2343,12 @@ fn nested_conflict_update(case: Conflict) {
             }));
         }
         if all {
-            for (name, version) in [("util", "2.0.0"), ("keep", "1.0.0")] {
+            let mut direct = vec![("util", "2.0.0")];
+            if paired {
+                direct.push(("other", "2.0.0"));
+            }
+            direct.push(("keep", "1.0.0"));
+            for (name, version) in direct {
                 let entry = json!({"name":name,"version":version,"path":parent.join("node_modules").join(name)});
                 let mut target = entry.clone();
                 if upgrade && name == "keep" {
@@ -2288,13 +2356,22 @@ fn nested_conflict_update(case: Conflict) {
                 }
                 changes.push(json!({"from":entry,"to":target}));
             }
+            if complete {
+                let entry = json!({"name":"util","version":"1.0.0","path":child});
+                changes.push(json!({"from":entry,"to":entry}));
+            }
+            if sibling {
+                let location = retained.join("node_modules").join("other");
+                let entry = json!({"name":"other","version":"1.0.0","path":location});
+                changes.push(json!({"from":entry,"to":entry}));
+            }
         }
         let added = if missing_child {
             json!({"name":"util","version":"1.0.0","path":child})
         } else {
             json!({"name":"util","version":"2.0.0","path":parent.join("node_modules").join("util")})
         };
-        let mut additions = vec![added];
+        let mut additions = if complete { vec![] } else { vec![added] };
         if both {
             let path = retained.join("node_modules").join("other");
             additions.push(json!({"name":"other","version":"1.0.0","path":path}));
@@ -2317,10 +2394,38 @@ fn nested_conflict_update(case: Conflict) {
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            if all && oracle.is_some() && report != expected {
+            if all && paired && oracle.is_some() && report != expected {
+                // npm loads the three direct siblings in any order.
+                // The private change stays immediately after its owner,
+                // and the ordered list of additions must match exactly.
+                let observed = [
+                    [1, 2, 3],
+                    [1, 3, 2],
+                    [2, 1, 3],
+                    [2, 3, 1],
+                    [3, 1, 2],
+                    [3, 2, 1],
+                ];
+                assert!(
+                    observed.iter().any(|order| {
+                        let mut alternative = expected.clone();
+                        let mut records = vec![changes[0].clone()];
+                        for &index in order {
+                            records.push(changes[index].clone());
+                            if index == 3 && sibling {
+                                records.push(changes[4].clone());
+                            }
+                        }
+                        alternative["change"] = Value::Array(records);
+                        report == alternative
+                    }),
+                    "oracle={oracle:?}, preview={preview}, report={report}"
+                );
+            } else if all && oracle.is_some() && report != expected {
                 // npm emitted both complete sibling orders for this tree.
                 let mut alternate = expected.clone();
-                alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                let records = alternate["change"].as_array_mut().unwrap();
+                records[1..].rotate_left(1);
                 assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
             } else {
                 assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
@@ -2338,7 +2443,7 @@ fn nested_conflict_update(case: Conflict) {
                     continue;
                 }
                 assert_eq!(version(&other), expected);
-                if both && expected == "1.0.0" {
+                if all || (both && expected == "1.0.0") {
                     assert!(!other.join("local").exists());
                 } else {
                     assert_eq!(fs::read_to_string(other.join("local")).unwrap(), expected);
@@ -2367,7 +2472,11 @@ fn nested_conflict_update(case: Conflict) {
             (child, shared)
         };
         assert_eq!(fs::read_to_string(preserved.join("local")).unwrap(), "util");
-        assert!(!added.join("local").exists());
+        if complete {
+            assert_eq!(fs::read_to_string(added.join("local")).unwrap(), "private");
+        } else {
+            assert!(!added.join("local").exists());
+        }
     };
     exercise(None);
     if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
@@ -4427,6 +4536,19 @@ fn grouped_update_with_options(
     run_grouped_update(installed, edges, additions, newer, scripts, true);
 }
 
+const PRIVATE_COPIES: [&str; 2] = ["other/node_modules/util", "keep/node_modules/util"];
+
+#[test]
+fn named_update_adds_private_copies_below_two_retained_owners_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep", "other", "util"],
+        &[("keep", &["util"]), ("other", &["util"])],
+        &PRIVATE_COPIES,
+        &[],
+        true,
+    );
+}
+
 #[test]
 fn update_all_restores_a_missing_script_free_branch() {
     run_grouped_update(&[], &[("outer", &["tool"])], &["tool"], &[], true, false);
@@ -5472,6 +5594,19 @@ fn run_grouped_update(
             {
                 let mut alternate = expected.clone();
                 alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
+            } else if oracle.is_some()
+                && named
+                && scripts
+                && additions == PRIVATE_COPIES
+                && installed == ["keep", "other", "util"]
+                && newer.is_empty()
+                && report != expected
+            {
+                // npm loads the owners in either order. Compare both
+                // complete paths even though name and version coincide.
+                let mut alternate = expected.clone();
+                alternate["add"].as_array_mut().unwrap().swap(0, 1);
                 assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
             } else {
                 assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");

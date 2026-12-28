@@ -55,6 +55,60 @@ def exercise(root, command):
         assert out.stdout == (json.dumps(expected, indent=2, ensure_ascii=False) + "\n").encode(), (args, out)
         results.append((reports / "package-lock.json").read_bytes())
 
+    switches = root / "reify-switches"
+    switches.mkdir()
+    (switches / "package.json").write_text(json.dumps(dict(manifest, scripts={"preinstall": "node probe.cjs"})))
+    (switches / "package-lock.json").write_text(json.dumps(dict(manifest, lockfileVersion=3, packages={"": manifest})))
+    (switches / "probe.cjs").write_text("""
+        const row = ["npm_config_progress","npm_config_unicode","npm_config_yes","npm_config_color","COLOR","npm_config_audit_level",
+                     "npm_config_install_strategy","NODE_ENV"]
+          .map(key => process.env[key])
+        require("fs").appendFileSync("events", JSON.stringify(row) + "\\n")
+    """)
+    for args in (["--no", "false", "ci", "--no-progress"],
+                 ["--unicode", "true", "install", "--progress", "false", "--yes"],
+                 ["ci", "--progress", "true", "--unicode", "false", "-n"],
+                 ["--yes", "false", "ci", "--no-unicode"],
+                 ["--no-progress", "install", "--unicode=true", "-y", "--color", "always"]):
+        invoke(switches, *args, "--dry-run")
+        observed = events(switches)
+        assert len(observed) == 1, (args, observed)
+        results.append(observed)
+
+    (switches / ".npmrc").write_text("audit-level=critical\ninstall-strategy=nested\n")
+    for args in (["ci", "--audit-level", "high"], ["--audit-level", "moderate", "install"],
+                 ["ci", "--audit-level=bogus"], ["ci", "--audit-level=high", "--audit-level=wrong"],
+                 ["ci", "--audit-level=bad", "--audit-level=low"],
+                 ["ci", "--install-strategy=other"], ["--install-strategy", "linked", "install"],
+                 ["ci", "--install-strategy=invalid", "--install-strategy=hoisted"],
+                 ["ci", "--only=bogus"], ["install", "--also=bogus"]):
+        out = subprocess.run([*command, *args, "--dry-run", "--no-fund", "--no-audit", "--offline", "--loglevel=warn"],
+                             cwd=switches, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0, (args, out)
+        results.append((events(switches), out.stderr.replace(b"npm warn", b"mod warn")))
+
+    kinds = root / "reify-kinds"
+    (kinds / "dev").mkdir(parents=True)
+    (kinds / "dev/package.json").write_text('{"name":"dev","version":"1.0.0"}')
+    (kinds / "package.json").write_text(json.dumps(dict(
+        manifest, devDependencies={"dev": "file:dev"}, scripts={"preinstall": "node probe.cjs"})))
+    (kinds / "probe.cjs").write_text("""
+        const row = ["NODE_ENV","npm_config_omit","npm_config_include"].map(key => process.env[key])
+        require("fs").appendFileSync("events", JSON.stringify(row) + "\\n")
+    """)
+    invoke(kinds, "install", "--package-lock-only", "--ignore-scripts")
+    for config, args in (("", ["ci", "--omit=prod"]),
+                         ("omit[]=dev", ["ci", "--omit=prod"]),
+                         ("omit[]=dev", ["install", "--include=invalid"]),
+                         ("omit[]=prod", ["ci"]),
+                         ("", ["ci", "--omit=dev", "--omit=prod", "--include=bad", "--omit=other"])):
+        (kinds / ".npmrc").write_text(config)
+        out = subprocess.run([*command, *args, "--dry-run", "--no-fund", "--no-audit", "--offline", "--json",
+                              "--loglevel=warn"], cwd=kinds, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not (kinds / "node_modules").exists(), (args, out)
+        warning = out.stderr.replace(b"npm warn", b"mod warn").replace(os.fsencode(kinds.resolve()), b"<project>")
+        results.append((events(kinds), warning, json.loads(out.stdout)["added"]))
+
     display = root / "reify-color"
     (display / "local").mkdir(parents=True)
     (display / "node_modules/old").mkdir(parents=True)

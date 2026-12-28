@@ -1935,6 +1935,36 @@ requests waiting for response headers. They cannot identify the
 scheduler's internal worker count. The host was shared with builds,
 so compare timing and memory again in release CI before tuning limits.
 
+### Global update manifest opens (PERF-009)
+
+```sh
+python3 tools/bench-global-opens.py "$before" "$after" --npm-cli "$oracle"
+```
+
+This Linux probe counts opens of three installed `package.json` files.
+The loopback registry serves `outer` with direct dependencies `keep@1`,
+`other@2` and `util@2`. The installed `keep@1` requests `other@1` and
+`util@1`. The fixture deletes its private `util@1` and edits the remaining
+directories before running `update -g outer --long --json` with scripts
+enabled. Each binary starts from the same restored prefix. Preview must
+leave it unchanged. Both reports and the full written prefix must match
+npm. The probe opens inotify watches only during each mod command and
+requires alternating open and close events with no queue loss.
+
+On 2026-12-28 UTC, Linux 6.18.64 x86_64, Node 24.24.0 and npm 12.2.3,
+three alternating rounds gave identical counts for the Ohm development
+binaries with SHA-256 prefixes `8d2c3393a250` and `07c40236655b`.
+
+| Installed manifest | Preview before | Preview after | Write before | Write after |
+| --- | ---: | ---: | ---: | ---: |
+| Owner `keep` | 5 | 4 | 6 | 5 |
+| Private `keep/node_modules/other` | 5 | 4 | 6 | 5 |
+| Direct `other` (control) | 4 | 4 | 5 | 5 |
+
+The policy check now uses the manifests read while checking directory
+membership. Publication still verifies the installed tree separately.
+These counts cover the watched files only and do not measure wall time.
+
 ### Listing installed trees (PERF-009)
 
 ```sh

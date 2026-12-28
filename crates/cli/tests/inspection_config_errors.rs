@@ -2822,3 +2822,167 @@ fn exec_reports_workspace_filters_before_running_the_command() {
         }
     }
 }
+
+#[test]
+fn listing_directory_operands_use_the_tree_root_and_lexical_link_target() {
+    let tmp = workspace();
+    let root = tmp.path().canonicalize().unwrap();
+    let member = root.join("packages/lib");
+    let cwd = member.join("src");
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":{"name":"app","version":"1.0.0","workspaces":["packages/*"]},
+        "node_modules/lib":{"resolved":"packages/lib","link":true},
+        "packages/lib":{"name":"lib","version":"1.0.0"}
+    }});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    fs::write(root.join(".npmrc"), "package-lock-only=true\njson=true\n").unwrap();
+    for spec in [
+        "./packages/lib",
+        "lib@./packages/lib",
+        "./packages/../packages/lib/",
+        "lib@file:packages/lib",
+    ] {
+        let listing: serde_json::Value =
+            serde_json::from_slice(&checked(&cwd, &["ls", spec], 0)).unwrap();
+        assert_eq!(listing["dependencies"]["lib"]["version"], "1.0.0");
+    }
+    // Neither a mismatched install name nor the path of the link itself
+    // may match, even if the latter exists as an actual symlink.
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    let link = root.join("node_modules/lib");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&member, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&member, &link).unwrap();
+    #[cfg(not(windows))]
+    let absolute = member;
+    #[cfg(windows)]
+    let absolute = tmp.path().join("packages/lib");
+    let args = ["list", "--no-package-lock-only", absolute.to_str().unwrap()];
+    let listing: serde_json::Value = serde_json::from_slice(&checked(&root, &args, 0)).unwrap();
+    assert_eq!(listing["dependencies"]["lib"]["version"], "1.0.0");
+    for spec in ["bad@./packages/lib", "./node_modules/lib"] {
+        let listing: serde_json::Value =
+            serde_json::from_slice(&checked(&root, &["ls", "--no-package-lock-only", spec], 1))
+                .unwrap();
+        assert!(listing.get("dependencies").is_none());
+    }
+}
+
+#[test]
+fn file_operands_and_root_requests_match_actual_public_and_hidden_lock_urls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let root = Path::new(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let project = json!({"name":"app","version":"1.0.0","dependencies":{"lib":"file:art/lib.tgz"}});
+    let package = json!({"version":"1.0.0","resolved":"file:art/lib.tgz"});
+    let lock = json!({"name":"app","version":"1.0.0","requires":true,"lockfileVersion":3,
+        "packages":{"":project,"node_modules/lib":package}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let physical = root.join("node_modules/lib");
+    fs::create_dir_all(&physical).unwrap();
+    fs::write(
+        physical.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let absolute = root.join("art/lib.tgz");
+    let url = format!("file:{}", absolute.display());
+    let named = format!("lib@{url}");
+    let read = |args: &[&str], status| {
+        serde_json::from_slice::<serde_json::Value>(&checked(root, args, status)).unwrap()
+    };
+    let virtual_tree = read(
+        &[
+            "ls",
+            "--json",
+            "--package-lock-only",
+            absolute.to_str().unwrap(),
+        ],
+        0,
+    );
+    assert_eq!(virtual_tree["dependencies"]["lib"]["resolved"], url);
+    for hidden in [false, true] {
+        if hidden {
+            let cache = json!({"name":"app","version":"1.0.0","requires":true,"lockfileVersion":3,"packages":{"node_modules/lib":package}});
+            fs::write(
+                root.join("node_modules/.package-lock.json"),
+                cache.to_string(),
+            )
+            .unwrap();
+        }
+        for operand in ["./art/lib.tgz", &named] {
+            let listing = read(&["ls", "--json", operand], 0);
+            assert_eq!(listing["dependencies"]["lib"]["resolved"], url);
+        }
+        let why = read(&["why", "lib", "--json"], 0);
+        assert!(why[0]["dependents"][0].get("error").is_none());
+        assert_eq!(read(&["query", ":invalid"], 0), json!([]));
+    }
+    let mut changed = project;
+    changed["dependencies"]["lib"] = json!("file:art/other.tgz");
+    fs::write(root.join("package.json"), changed.to_string()).unwrap();
+    let why = read(&["why", "lib", "--json"], 0);
+    assert_eq!(why[0]["dependents"][0]["error"], "INVALID");
+    let listing = read(&["ls", "--json"], 1);
+    assert_eq!(listing["error"]["code"], "ELSPROBLEMS");
+    assert!(
+        read(&["ls", "--json", "./art/other.tgz"], 1)
+            .get("dependencies")
+            .is_none()
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+    assert!(!absolute.exists());
+}
+
+#[test]
+fn query_distinguishes_locked_urls_from_manifest_attributes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = json!({"name":"app","version":"1.0.0","dependencies":{"lib":"1"}});
+    let url = "https://example.invalid/lib.tgz";
+    let lock = json!({"name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":project,"node_modules/lib":{"version":"1.0.0","resolved":url}}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let dir = root.join("node_modules/lib");
+    fs::create_dir_all(&dir).unwrap();
+    let read = |args: &[&str]| {
+        serde_json::from_slice::<serde_json::Value>(&checked(root, args, 0)).unwrap()
+    };
+    for field in [
+        None,
+        Some(json!(url)),
+        Some(json!(null)),
+        Some(json!(false)),
+        Some(json!(0)),
+    ] {
+        let mut package = json!({"name":"lib"});
+        if let Some(value) = &field {
+            package["resolved"] = value.clone();
+        }
+        package["version"] = json!("1.0.0");
+        package["description"] = json!("before id");
+        fs::write(dir.join("package.json"), package.to_string()).unwrap();
+        let row = read(&["query", "#lib"]);
+        assert_eq!(row[0]["resolved"], url);
+        let location = row[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .position(|key| key == "resolved")
+            .unwrap();
+        assert_eq!(location == 1, field.is_some());
+        let filtered = read(&["query", "[resolved]"]);
+        assert_eq!(
+            filtered.as_array().unwrap().len(),
+            usize::from(field.as_ref().is_some_and(|v| v == url))
+        );
+    }
+    let virtual_row = read(&["query", "[resolved]", "--package-lock-only"]);
+    assert_eq!(virtual_row[0]["resolved"], url);
+}

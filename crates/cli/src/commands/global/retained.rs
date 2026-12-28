@@ -107,7 +107,9 @@ impl Leaf {
         if let Some(children) = &self.nested
             && (children.empty_directory || !children.installed.is_empty())
         {
-            return self.matches_nested(path, name, &self.version, &children.installed, None);
+            return Ok(self
+                .nested_manifest(path, name, &self.version, &children.installed, None, false)?
+                .is_some());
         }
         Ok(
             leaf_manifest(path, name, &self.version)?.is_some_and(|pkg| {
@@ -124,21 +126,24 @@ impl Leaf {
         )
     }
 
-    fn matches_nested(
+    // Return the manifest checked against this directory listing so
+    // callers can validate script policy without reopening each file.
+    fn nested_manifest(
         &self,
         path: &Path,
         name: &str,
         version: &str,
         children: &BTreeMap<String, String>,
         dependencies: Option<&BTreeMap<String, Value>>,
-    ) -> Result<bool, String> {
+        check_scripts: bool,
+    ) -> Result<Option<Value>, String> {
         let pkg = super::plain_manifest(path, name, version)?;
         let modules = path.join("node_modules");
         if !ordinary_manifest(&pkg)
             || pkg["dependencies"] != self.dependencies
             || !modules.symlink_metadata().map_err(io_error)?.is_dir()
         {
-            return Ok(false);
+            return Ok(None);
         }
         let mut count = 0;
         for entry in fs::read_dir(&modules).map_err(io_error)? {
@@ -148,19 +153,23 @@ impl Leaf {
                 .into_string()
                 .map_err(|_| "EINVALIDLOCATION")?;
             let Some(version) = children.get(&key) else {
-                return Ok(false);
+                return Ok(None);
             };
             let expected = dependencies
                 .and_then(|deps| deps.get(&key))
                 .unwrap_or(&Value::Null);
-            if !leaf_manifest(&entry.path(), &key, version)?
-                .is_some_and(|pkg| ordinary_manifest(&pkg) && &pkg["dependencies"] == expected)
-            {
-                return Ok(false);
+            let dir = entry.path();
+            if !leaf_manifest(&dir, &key, version)?.is_some_and(|pkg| {
+                ordinary_manifest(&pkg)
+                    && &pkg["dependencies"] == expected
+                    && (!check_scripts
+                        || (no_runtime_entries(&pkg) && script_free_parent(&pkg, &dir)))
+            }) {
+                return Ok(None);
             }
             count += 1;
         }
-        Ok(count == children.len())
+        Ok((count == children.len()).then_some(pkg))
     }
 }
 
@@ -324,7 +333,7 @@ pub(super) fn script_free_additions(
 
 /// An incompatible direct version can leave a private request pointing
 /// to the wrong package. Reuse the conflict plan for script-free leaves
-/// below a single retained owner. The normal addition path rechecks
+/// below retained owners. The normal addition path rechecks
 /// every archive before any retained directory is moved.
 pub(super) fn script_free_conflict(
     parent: &Path,
@@ -333,16 +342,12 @@ pub(super) fn script_free_conflict(
     ideal: &Tree,
     repairs: &BTreeSet<(String, String)>,
 ) -> Option<Leaves> {
-    let (from, _) = repairs.first()?;
     let prefix = format!("{top}/node_modules/");
-    let owner = from.strip_prefix(&prefix)?;
-    if !direct_slot(owner, false) {
-        return None;
-    }
-    for (requester, key) in repairs {
+    for (from, key) in repairs {
+        let owner = from.strip_prefix(&prefix)?;
         let location = format!("{from}/node_modules/{key}");
         let child = ideal.inventory.get(&location)?;
-        if requester != from
+        if !direct_slot(owner, false)
             || !direct_slot(key, false)
             || actual.inventory.get(&location).is_some()
             || !child.edges_out.is_empty()
@@ -354,9 +359,10 @@ pub(super) fn script_free_conflict(
         }
     }
     let (leaves, order) = plan_conflict(parent, top, actual, ideal, repairs)?;
-    let children = leaves.get(owner)?.nested.as_ref()?;
+    // missing_conflicts checks each private path against its owner's
+    // exact request. Two owners of the same name need separate copies.
     if !order.is_empty()
-        || !children.missing().eq(repairs.iter().map(|(_, key)| key))
+        || private_additions(&leaves) != repairs.len()
         || !leaves.iter().all(|(name, leaf)| {
             let path = format!("{prefix}{name}");
             // An owner offer may be newer. plan_conflict verifies the
@@ -375,6 +381,35 @@ pub(super) fn script_free_conflict(
         || !script_free_files(parent, &leaves).ok()?
     {
         return None;
+    }
+    Some(leaves)
+}
+
+/// A complete private subtree is eligible only at the same versions.
+/// A named update keeps every directory, while update-all checks every
+/// staged package and refreshes the entire branch.
+pub(super) fn complete_private(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+) -> Option<Leaves> {
+    let prefix = format!("{top}/node_modules/");
+    let leaves = script_free_conflict(parent, top, actual, ideal, &BTreeSet::new())?;
+    for (name, leaf) in &leaves {
+        let Some(children) = &leaf.nested else {
+            continue;
+        };
+        if children.installed != children.staged {
+            return None;
+        }
+        for key in children.installed.keys() {
+            let path = format!("{prefix}{name}/node_modules/{key}");
+            let child = ideal.inventory.get(&path)?;
+            if !no_runtime_entries(&child.package) || !script_free(&child.package, None) {
+                return None;
+            }
+        }
     }
     Some(leaves)
 }
@@ -664,21 +699,20 @@ pub(super) fn partial_script_free(
         // A private request currently resolves to an incompatible
         // sibling. Publish the complete tree only after validating the
         // same narrow conflict accepted by the named repair path.
-        if repairs.len() != 1 {
-            return None;
-        }
         let mut installed = script_free_conflict(parent, top, actual, ideal, &repairs)?;
-        for leaf in installed.values_mut() {
-            // A private sibling retained during a named repair would
-            // also need its own change record in a whole-tree swap.
-            if leaf
-                .nested
-                .as_ref()
-                .is_some_and(|children| !children.installed.is_empty())
-            {
-                return None;
+        for (name, leaf) in &mut installed {
+            let Some(nested) = &leaf.nested else { continue };
+            // A private sibling retained during a named repair also
+            // needs an independent, script-free offer in a whole-tree swap.
+            for key in nested.installed.keys() {
+                let path = format!("{prefix}{name}/node_modules/{key}");
+                let candidate = ideal.inventory.get(&path)?;
+                if !no_runtime_entries(&candidate.package) || !script_free(&candidate.package, None)
+                {
+                    return None;
+                }
             }
-            if let Some(version) = leaf.nested.as_ref().and_then(|n| n.staged_owner.as_ref()) {
+            if let Some(version) = &nested.staged_owner {
                 leaf.action = Action::CheckedOffer(version.clone());
             }
         }
@@ -761,6 +795,16 @@ fn check_update_offers(
     Some(())
 }
 
+/// A whole-tree swap also refreshes existing private packages. Count
+/// those records separately from additions to retained directories.
+pub(super) fn private_replacements(leaves: &Leaves) -> usize {
+    leaves
+        .values()
+        .filter_map(|leaf| leaf.nested.as_ref())
+        .map(|children| children.staged.len())
+        .sum()
+}
+
 pub(super) fn private_additions(leaves: &Leaves) -> usize {
     leaves
         .values()
@@ -820,29 +864,15 @@ fn script_free_files_using(
                 &leaf.version
             };
             let package = if let Some(nested) = &leaf.nested
-                && (staged
-                    || nested.empty_directory
-                    || (nested.needs_transfer() && !nested.installed.is_empty()))
+                && (staged || nested.empty_directory || !nested.installed.is_empty())
             {
                 let children = if staged {
                     &nested.staged
                 } else {
                     &nested.installed
                 };
-                if !leaf.matches_nested(&path, key, version, children, None)? {
-                    return Ok(false);
-                }
-                // An installed sibling or staged archive may have
-                // lifecycle hooks absent from registry metadata.
-                for (name, wanted) in children {
-                    let dir = path.join("node_modules").join(name);
-                    if !leaf_manifest(&dir, name, wanted)?.is_some_and(|pkg| {
-                        no_runtime_entries(&pkg) && script_free_parent(&pkg, &dir)
-                    }) {
-                        return Ok(false);
-                    }
-                }
-                Some(super::plain_manifest(&path, key, version)?)
+                // A child archive can declare a hook omitted from metadata.
+                leaf.nested_manifest(&path, key, version, children, None, true)?
             } else {
                 leaf_manifest(&path, key, version)?
             };
@@ -1858,7 +1888,9 @@ pub(super) fn plan_conflict(
     }
     // Direct replacements keep their incoming placements. A separate
     // nested conflict may therefore be repaired in the same parent move.
-    if (invalid == 0 && count == 0)
+    if (invalid == 0
+        && count == 0
+        && (!repairs.is_empty() || !leaves.values().any(|leaf| leaf.nested.is_some())))
         || leaves.len() + direct != root.edges_out.len() + hoists
         || invalid + count + missing != repairs.len()
     {
@@ -2276,13 +2308,17 @@ fn publish_with(
         if let Some(children) = &leaf.nested
             && children.needs_transfer()
         {
-            if !leaf.matches_nested(
-                &staged.join(key),
-                key,
-                children.staged_owner.as_deref().unwrap_or(&leaf.version),
-                &children.staged,
-                Some(&children.staged_dependencies),
-            )? {
+            if leaf
+                .nested_manifest(
+                    &staged.join(key),
+                    key,
+                    children.staged_owner.as_deref().unwrap_or(&leaf.version),
+                    &children.staged,
+                    Some(&children.staged_dependencies),
+                    false,
+                )?
+                .is_none()
+            {
                 return Err("EMANIFESTMISMATCH: unexpected nested dependency".into());
             }
             fs::create_dir_all(&detached).map_err(io_error)?;
@@ -2789,6 +2825,26 @@ mod tests {
         let mut util = json!({"name":"util","version":"1.0.0"});
         fs::write(child.join("package.json"), util.to_string()).unwrap();
         assert!(leaf.matches(&installed, "keep").unwrap());
+        let checked = || {
+            leaf.nested_manifest(
+                &installed,
+                "keep",
+                "1.0.0",
+                &leaf.nested.as_ref().unwrap().installed,
+                None,
+                true,
+            )
+            .unwrap()
+        };
+        assert_eq!(checked(), Some(keep));
+        fs::write(child.join("binding.gyp"), "{}").unwrap();
+        assert!(checked().is_none());
+        fs::remove_file(child.join("binding.gyp")).unwrap();
+        let mut hook = util.clone();
+        hook["scripts"] = json!({"postinstall":"echo unexpected"});
+        fs::write(child.join("package.json"), hook.to_string()).unwrap();
+        assert!(checked().is_none());
+        fs::write(child.join("package.json"), util.to_string()).unwrap();
         fs::create_dir(modules.join("extra")).unwrap();
         assert!(!leaf.matches(&installed, "keep").unwrap());
         fs::remove_dir(modules.join("extra")).unwrap();

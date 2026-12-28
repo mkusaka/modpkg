@@ -197,3 +197,27 @@ fn cli_default_resets_compare_the_effective_layer_below_cli() {
     load(root, &[("npm_config_fund", "true")], &cli).set_script_config(&mut child);
     assert!(!child.contains_key("npm_config_fund"));
 }
+
+#[test]
+fn empty_dependency_filters_only_export_when_resetting_an_inherited_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (key, variable) in [
+        ("omit", "npm_config_omit"),
+        ("include", "npm_config_include"),
+    ] {
+        for (inherited, expected) in [("", None), ("dev", Some(""))] {
+            let source = if inherited.is_empty() {
+                String::new()
+            } else {
+                format!("{key}[]={inherited}\n")
+            };
+            fs::write(root.join(".npmrc"), source).unwrap();
+            let cfg = load(root, &[], &[(key, "")]);
+            assert!(cfg.get_all(key).is_empty());
+            let mut out = Env::new();
+            cfg.set_envs(&mut out, root, EXE);
+            assert_eq!(out.get(variable).map(String::as_str), expected);
+        }
+    }
+}

@@ -2,6 +2,7 @@
 //! Explanations borrow a fixed tree. Dropping the session before editing
 //! the inventory prevents stale cached results after package changes.
 use crate::{Edge, EdgeType, Node, Tree};
+use modpkg_npm_package_arg::{Kind, PackageSpec};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -31,7 +32,50 @@ impl Node {
     pub fn virtual_file_resolution(&self, root: &Path) -> Option<String> {
         let resolved = self.package.get("resolved")?;
         resolved.as_str()?.strip_prefix("file:")?;
-        crate::consistent_resolve::consistent_resolve(Some(resolved), root, None, false)
+        let url = crate::consistent_resolve::consistent_resolve(Some(resolved), root, None, false)?;
+        // read_actual canonicalizes the project directory. npm exposes a
+        // normal drive letter, not Windows' internal verbatim prefix.
+        #[cfg(windows)]
+        if let Some(path) = url.strip_prefix(r"file:\\?\").filter(|path| {
+            path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && path.get(1..3) == Some(r":\")
+        }) {
+            return Some(format!("file:{path}"));
+        }
+        Some(url)
+    }
+
+    /// Match an ls operand using the same absolute file URL that Arborist
+    /// exposes for an installed tarball. This is a lexical display comparison,
+    /// not an authorization to open or install the archive.
+    pub fn inspection_tarball(&self, root: &Path, spec: &PackageSpec) -> bool {
+        if self.target.is_some()
+            || spec.kind != Kind::File
+            || spec.name.as_ref().is_some_and(|name| name != &self.name)
+        {
+            return false;
+        }
+        let Some(expected) = &spec.fetch_spec else {
+            return false;
+        };
+        self.virtual_file_resolution(root).is_some_and(|url| {
+            url.replace('\\', "/") == format!("file:{}", expected.replace('\\', "/"))
+        })
+    }
+
+    /// A public lock can supply an absolute file URL while a hidden lock
+    /// still contains a relative path. Only project-root archive requests
+    /// have the project itself as their unambiguous resolution base.
+    pub fn inspection_root_tarball(&self, root: &Path, edge: &Edge) -> bool {
+        edge.from.is_empty()
+            && edge.to.as_ref() == Some(&self.location)
+            && edge.override_key.is_none()
+            && edge.raw_spec == edge.spec
+            && self.override_context.is_none()
+            && !self.inert()
+            && crate::arborist::local::is_tarball(&edge.spec)
+            && modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, root)
+                .is_ok_and(|spec| self.inspection_tarball(root, &spec))
     }
 
     pub fn inspection_manifest(&self, cwd: &Path, lock_only: bool) -> Result<Value, String> {
@@ -48,6 +92,22 @@ impl Node {
                 }
             }
             super::ManifestName::Null => package.content["name"] = Value::Null,
+        }
+        // Query attributes read the manifest. The command appends the
+        // resolved URL separately after path and realpath in the result.
+        if !lock_only {
+            use super::ManifestResolution;
+            match self.manifest_resolution {
+                ManifestResolution::Declared => {}
+                ManifestResolution::Absent => {
+                    if let Some(map) = package.content.as_object_mut() {
+                        map.shift_remove("resolved");
+                    }
+                }
+                ManifestResolution::Null => package.content["resolved"] = Value::Null,
+                ManifestResolution::False => package.content["resolved"] = Value::Bool(false),
+                ManifestResolution::Zero => package.content["resolved"] = json!(0),
+            }
         }
         // loadVirtual.#loadNode supplies nameFromFolder before the synchronous
         // normalizer derives _id, even when the root manifest is empty.
@@ -362,7 +422,9 @@ impl<'a> Explainer<'a> {
                 let Some(edge) = parent.edges_out.get(key) else {
                     continue;
                 };
-                let error = tree.edge_error(edge);
+                let error = tree.edge_error(edge).filter(|error| {
+                    details || *error != "INVALID" || !node.inspection_root_tarball(self.base, edge)
+                });
                 if error.is_some() && !source.is_empty() {
                     continue;
                 }

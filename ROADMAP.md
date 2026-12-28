@@ -36,6 +36,20 @@ and Windows had separate test failures. The subsequent
 [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52396470064/job/162073805226)
 passed 106 cases including legacy peer omission in linked installs.
 
+On Linux the install preference and private subtree changes passed
+workspace Clippy with warnings denied and all 1,227 library Nextest cases
+before integration with a8259bbd. The full CLI and Arborist runs remain
+separate gates. Twenty install switch and dependency selector comparisons
+matched npm, including the lifecycle environment. Six force probes matched
+the first warning line after command branding, including ANSI styling.
+
+For PERF-009, three alternating Linux Ohm trials on an npm-installed
+global prefix reduced manifest opens for each of the owner and its
+private child from five to four in previews and six to five on writes.
+The unchanged control stayed at four and five. Reports and prefix
+snapshots matched npm. See [the measurement procedure](tools/optimization-bench.md).
+This result concerns open counts only.
+
 [Workspace checks on 9802b809](https://github.com/mkusaka/modpkg/actions/runs/52396470076/job/162073804418)
 passed 210 Rust tests and matched 206 offline trees including public
 and hidden locks. [Command checks](https://github.com/mkusaka/modpkg/actions/runs/52396470050/job/162074894925)

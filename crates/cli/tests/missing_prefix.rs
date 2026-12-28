@@ -78,26 +78,43 @@ fn new_prefix_installs() {
 fn dry_run_keeps_missing_prefix_absent() {
     let dir = tempfile::tempdir().unwrap();
     let prefix = dir.path().join("missing/path/to/root");
-    for flag in [
-        "--dry-run",
-        "--package-lock-only",
-        "--install-strategy=invalid",
-    ] {
-        let result = run(
-            dir.path(),
-            &prefix,
-            &["abbrev", flag, "--offline"],
-            "https://registry.invalid/",
-        );
-        assert!(!result.status.success(), "{result:?}");
-        assert!(!dir.path().join("missing").exists());
-        if flag != "--install-strategy=invalid" {
+    for flag in ["--dry-run", "--package-lock-only"] {
+        for extra in [&[][..], &["--install-strategy=invalid"][..]] {
+            let mut args = vec!["abbrev", flag, "--offline"];
+            args.extend_from_slice(extra);
+            let result = run(dir.path(), &prefix, &args, "https://registry.invalid/");
+            assert!(!result.status.success(), "{result:?}");
+            assert!(!dir.path().join("missing").exists());
             assert!(
                 String::from_utf8_lossy(&result.stderr).contains("ENOENT"),
                 "{result:?}"
             );
         }
     }
+}
+
+#[test]
+fn invalid_strategy_warns_before_a_normal_offline_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = dir.path().join("missing/path/to/root");
+    let result = run(
+        dir.path(),
+        &prefix,
+        &["abbrev", "--install-strategy=invalid", "--offline"],
+        "https://registry.invalid/",
+    );
+    assert!(!result.status.success(), "{result:?}");
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.starts_with(concat!(
+            "mod warn invalid config install-strategy=\"invalid\" set in command line options\n",
+            "mod warn invalid config Must be one of: hoisted, nested, shallow, linked\n"
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("ENOTCACHED"), "{stderr}");
+    assert!(prefix.is_dir());
+    assert!(!prefix.join("package-lock.json").exists());
 }
 
 #[test]
