@@ -388,8 +388,14 @@ pub fn help(args: &[String]) -> Result<(), String> {
             }
             "--long=true" => long = true,
             "--long=false" => long = false,
+            "--json" | "--no-json" => {
+                // The exit handler owns JSON diagnostics. Do not turn the
+                // switch or a separate boolean into a manual search term.
+                iter.next_if(|s| matches!(s.as_str(), "true" | "false"));
+            }
+            "--json=true" | "--json=false" | "--no-json=true" | "--no-json=false" => {}
+            "--silent" | "-s" => {}
             "--" => {
-                terms.push(term.clone());
                 terms.extend(iter.cloned());
                 break;
             }

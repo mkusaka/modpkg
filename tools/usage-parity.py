@@ -3,9 +3,69 @@ import difflib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+
+
+def installed_help(binary, oracle, root, env):
+    """Compare real viewer exits without opening any system viewer."""
+    if os.name != "posix":
+        return
+    node = shutil.which("node")
+    assert node
+    package = oracle.parents[1]
+    install = root / 'manuals with "quotes"'
+    pages = install / "share/mod/man/man1"
+    pages.mkdir(parents=True)
+    tools = install / "bin"
+    tools.mkdir()
+    native = tools / "mod"
+    try:
+        os.link(binary, native)
+    except OSError:
+        shutil.copy2(binary, native)
+    for name in ("npm-whoami.1", "npm-publish.1", "npm-unpublish.1"):
+        assert (package / "man/man1" / name).is_file(), name
+        (pages / name).write_text("fixture")
+    isolated = dict(env, PATH=str(tools))
+
+    def compare(args, status):
+        streams = []
+        for cmd in ([node, oracle], [native]):
+            out = subprocess.run([*cmd, "help", *args, "--logs-max=0"], cwd=root, env=isolated,
+                                 capture_output=True, text=True, timeout=20)
+            assert out.returncode == status, (args, out)
+            err = out.stderr.replace("npm error", "mod error") if cmd[0] == node else out.stderr
+            streams.append((out.stdout, err))
+        assert streams[0] == streams[1], (args, streams)
+
+    man = tools / "man"
+    for script, mode in ((None, None), ("exit 0", 0o644), ("exit 7", 0o755), ("kill -TERM $$", 0o755)):
+        if script:
+            man.write_text("#!/bin/sh\n" + script + "\n")
+            man.chmod(mode)
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            compare(["--viewer=man", *flags, "whoami"], 1)
+
+    # Both launchers can only call this recorder. It never evaluates its arguments.
+    recorder = tools / "emacsclient"
+    recorder.write_text('#!/bin/sh\nprintf "%s\\0" "$@" > viewer.args\n')
+    recorder.chmod(0o755)
+    recorded = root / "viewer.args"
+    for cmd, directory in (([node, oracle], package / "man/man1"), ([native], pages)):
+        recorded.unlink(missing_ok=True)
+        out = subprocess.run([*cmd, "help", "--viewer=woman", "--", "?(un)publish"],
+                             cwd=root, env=isolated, capture_output=True, timeout=20)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        argv = recorded.read_bytes().decode().split("\0")
+        assert len(argv) == 3 and argv[0] == "-e" and not argv[2]
+        page = str(directory / "npm-publish.1")
+        literal = "'" + page + "'" if cmd[0] == node else json.dumps(page, ensure_ascii=False)
+        assert argv[1] == "(woman-find-file " + literal + ")"
+    recorded.unlink()
+    print("Matched 12 viewer failures and checked inert optional-prefix manual arguments")
 
 
 def check(binary, oracle, root):
@@ -13,6 +73,7 @@ def check(binary, oracle, root):
                npm_config_offline="true", npm_config_update_notifier="false",
                npm_config_registry="http://127.0.0.1:1/", npm_config_cache=str(root / ".cache"))
     (root / "package.json").write_text('{"name":"usage-fixture","private":true}')
+    installed_help(binary, oracle, root, env)
     source = oracle.parents[1] / "lib/utils/cmd-list.js"
     script = """
         const {commands, aliases} = require(process.argv[1])
@@ -323,6 +384,24 @@ def check(binary, oracle, root):
         if actual != expected or code != 1 or manifest.read_bytes() != original:
             raise AssertionError((args, expected, actual))
     print("Matched global pkg errors without modifying the manifest")
+
+    # npm/cli test/lib/commands/token.js:50,205 only use public command
+    # words and missing operands. No token list, secret or write is needed.
+    def token_usage(text):
+        return (text.replace("npm error", "mod error").replace("npm help token", "mod help token")
+                .replace("npm token list", "mod token list")
+                .replace("npm token revoke", "mod token revoke")
+                .replace("npm token create", "mod token create"))
+
+    for action in ("foobar", "rm", "revoke", "remove", "delete"):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["token", action, *flags]
+            code, out, err = missing(["node", oracle], args)
+            expected = code, token_usage(out), token_usage(err)
+            actual = missing([binary], args)
+            if actual != expected or code != 1:
+                raise AssertionError((args, expected, actual))
+    print("Matched 15 offline token command usage errors without credentials")
 
     def pkg_usage(text):
         text = text.replace("npm error", "mod error").replace("npm help pkg", "mod help pkg")

@@ -196,6 +196,19 @@ fn error(code: Option<impl std::fmt::Display>, message: String) -> String {
     code.map_or(message, |n| format!("help process exited with code: {n}"))
 }
 
+// promise-spawn exposes the symbolic system error for a failed spawn,
+// and the numeric exit status only when the viewer actually started.
+fn spawn_error(err: std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let code = match err.kind() {
+        ErrorKind::NotFound => "ENOENT",
+        ErrorKind::PermissionDenied => "EACCES",
+        ErrorKind::NotADirectory => "ENOTDIR",
+        _ => return error(err.raw_os_error(), err.to_string()),
+    };
+    error(Some(code), String::new())
+}
+
 pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<bool, String> {
     let Some(root) = root() else { return Ok(false) };
     let list = pages(&root);
@@ -209,12 +222,9 @@ pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<boo
             println!("help available at the following URL\n{url}")
         }
     } else {
-        let status = page
-            .command(viewer)?
-            .status()
-            .map_err(|e| error(e.raw_os_error(), e.to_string()))?;
+        let status = page.command(viewer)?.status().map_err(spawn_error)?;
         if !status.success() {
-            return Err(error(status.code(), status.to_string()));
+            return Err(error(status.code(), "command failed".into()));
         }
     }
     Ok(true)

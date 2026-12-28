@@ -49,7 +49,8 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         "list" | "ls" if ids.is_empty() => false,
         "rm" | "delete" | "revoke" | "remove" => {
             if ids.is_empty() {
-                return Err("EUSAGE: `<tokenKey>` argument is required.".into());
+                let reason = "`<tokenKey>` argument is required.";
+                return Err(super::help::usage_error("token", reason));
             }
             if ids.iter().any(|id| {
                 id.is_empty()
@@ -68,10 +69,8 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         }
         "create" => return Err("EUSAGE: mod token create --name <name> --registry <url>".into()),
         _ => {
-            return Err(format!(
-                "EUSAGE: {}",
-                unknown(command, "is not a recognized subcommand.")
-            ));
+            let reason = unknown(command, "is not a recognized subcommand.");
+            return Err(super::help::usage_error("token", &reason));
         }
     };
     let base = endpoint(&cfg, "-/npm/v1/tokens")?;

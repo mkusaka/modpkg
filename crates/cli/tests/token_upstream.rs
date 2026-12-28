@@ -193,3 +193,30 @@ fn revoke_by_value_uses_only_the_record_key_on_the_wire() {
     assert!(error.contains("Unknown token id"));
     assert!(!error.contains("0xnotreal"));
 }
+
+#[test]
+fn missing_revoke_operands_and_unknown_subcommands_include_the_reference() {
+    // npm/cli test/lib/commands/token.js:50,205. These errors precede
+    // registry access and must not interpolate arbitrary user input.
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["rm", "remove", "revoke", "delete", "foobar", "not.public"] {
+        let out = command(dir.path())
+            .args(["token", sub, "--json", "--silent", "--logs-max=0"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stderr.is_empty());
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = &value["error"];
+        assert_eq!(error["code"], "EUSAGE");
+        let summary = error["summary"].as_str().unwrap();
+        let prefix = match sub {
+            "foobar" => "foobar is not a recognized subcommand.",
+            "not.public" => "[redacted] is not a recognized subcommand.",
+            _ => "`<tokenKey>` argument is required.",
+        };
+        assert!(summary.starts_with(prefix));
+        assert!(summary.contains("\n\nUsage:\nmod token list\nmod token revoke <id|token>"));
+        assert!(!summary.contains("not.public"));
+    }
+}

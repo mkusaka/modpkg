@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The dbabf279 Rust matrix](https://github.com/mkusaka/modpkg/actions/runs/52316542664)
+passed on Linux, macOS and Windows, including the combined mapping check.
+[Foreground scripts on 024ad354](https://github.com/mkusaka/modpkg/actions/runs/52318980124/job/161808531940)
+matched 36 hook and bin events across ci, install and rebuild using local
+archives with explicit script permissions. The initial ci with scripts
+disabled produced no events. Denied packages did not run.
+These checks cover controlled fixtures. Real project builds are tracked separately.
+
 [Linux installs on d7797605](https://github.com/mkusaka/modpkg/actions/runs/52315206422)
 matched 87 projects under 261 script-disabled conditions.
 [Windows on dbabf279](https://github.com/mkusaka/modpkg/actions/runs/52316542664/job/161800151868)

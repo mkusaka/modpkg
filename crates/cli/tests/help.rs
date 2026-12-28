@@ -204,15 +204,8 @@ fn viewer_and_long_flags_are_not_topics() {
 }
 
 #[cfg(unix)]
-#[test]
-fn installed_woman_receives_one_quoted_manual_filename() {
-    use std::{fs, os::unix::fs::PermissionsExt};
-
-    // npm/cli test/lib/commands/help.js:156, with a Lisp string literal
-    // instead of single quotes. Only the recording fixture is on PATH.
-    let tmp = tempfile::tempdir().unwrap();
-    let tmp_root = tmp.path().canonicalize().unwrap();
-    let root = tmp_root.join("O'Reilly \"docs\" (1)");
+fn install_manual_fixture(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::fs;
     let bin = root.join("bin");
     let man = root.join("share/mod/man/man1");
     fs::create_dir_all(&bin).unwrap();
@@ -222,6 +215,21 @@ fn installed_woman_receives_one_quoted_manual_filename() {
     if fs::hard_link(source, &executable).is_err() {
         fs::copy(source, &executable).unwrap();
     }
+    (bin, man)
+}
+
+#[cfg(unix)]
+#[test]
+fn installed_woman_receives_one_quoted_manual_filename() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    // npm/cli test/lib/commands/help.js:156, with a Lisp string literal
+    // instead of single quotes. Only the recording fixture is on PATH.
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp_root = tmp.path().canonicalize().unwrap();
+    let root = tmp_root.join("O'Reilly \"docs\" (1)");
+    let (bin, man) = install_manual_fixture(&root);
+    let executable = bin.join("mod");
     let page = man.join("npm-unpublish.1");
     fs::write(&page, "fixture").unwrap();
     fs::write(man.join("npm-uninstall.1"), "other").unwrap();
@@ -286,4 +294,39 @@ fn each_grouped_usage_names_the_action_and_accepts_leading_help() {
             assert_eq!(invoke(&["--help", group, action], true), expected);
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn installed_help_reports_spawn_errors_and_viewer_exit_codes() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    // npm/cli test/lib/commands/help.js:213,221, using a real child.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (bin, man) = install_manual_fixture(root);
+    let executable = bin.join("mod");
+    fs::write(man.join("npm-whoami.1"), "fixture").unwrap();
+    let viewer = bin.join("man");
+    let check = |message: &str| {
+        let out = Command::new(&executable)
+            .current_dir(root)
+            .env("PATH", &bin)
+            .env("HOME", root)
+            .args(["help", "--viewer=man", "--silent", "--json", "whoami"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["error"]["summary"], message);
+    };
+    check("help process exited with code: ENOENT");
+    fs::write(&viewer, "#!/bin/sh\nexit 7\n").unwrap();
+    fs::set_permissions(&viewer, fs::Permissions::from_mode(0o644)).unwrap();
+    check("help process exited with code: EACCES");
+    fs::set_permissions(&viewer, fs::Permissions::from_mode(0o755)).unwrap();
+    check("help process exited with code: 7");
+    fs::write(&viewer, "#!/bin/sh\nkill -TERM $$\n").unwrap();
+    check("command failed");
 }
