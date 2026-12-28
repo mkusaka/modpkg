@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+At [3f543a9d](https://github.com/mkusaka/modpkg/actions/runs/52362651566)
+the live interruption step passed on Linux and macOS (SIGINT, SIGTERM,
+SIGHUP) and Windows (Ctrl+C and Ctrl+Break). Each run paused a loopback
+archive request during staging, checked that the process stayed alive
+until release, then checked the existing modules, both lockfiles and
+absence of staging, backup and restore directories. This covers an
+interrupted download with scripts disabled.
+
+[Linux at ca4e486f](https://github.com/mkusaka/modpkg/actions/runs/52363622204)
+matched npm 12.2.3 on plain and compressed archives with top-level files
+whose names disappear after stripping the first component. Later package
+files remained readable and the hidden lock matched.
+
 Before merging ff8b5c1e into 1006c6ae, local Linux Nextest passed all
 5,082 tests without skips. After merging, 36 focused tests passed,
 including the eleven numeric object key spellings. The local workspace

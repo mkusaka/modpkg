@@ -123,7 +123,7 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
     return buf.getvalue()
 
 
-def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True):
+def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True, check_report=False):
     root.mkdir()
     (root / filename).write_bytes(payload)
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:" + filename}}
@@ -136,16 +136,25 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
     (root / "package-lock.json").write_text(json.dumps(lock))
     env = isolated_env(root)
     options = [] if bin_links else ["--no-bin-links"]
+    if check_report:
+        options.append("--json")
     result = subprocess.run(
         [*command, "ci", *options, "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
          "--cache", str(root / "cache")], env=env, cwd=root, check=not invalid, umask=mask,
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE if invalid else None, timeout=40)
+        stdout=subprocess.PIPE if check_report else subprocess.DEVNULL,
+        stderr=subprocess.PIPE if invalid else None, timeout=40)
     base = root / "node_modules/sample"
     if invalid:
         if result.returncode <= 0 or (base / "package.json").exists():
             raise AssertionError(("expected a rejected archive", command, result.returncode))
         if (root / "package-lock.json").read_bytes() != json.dumps(lock).encode():
             raise AssertionError("ci modified the lock after a rejected archive")
+        if check_report:
+            error = json.loads(result.stdout)["error"]
+            expected = {"code": "TAR_BAD_ARCHIVE", "detail": "",
+                        "summary": "TAR_BAD_ARCHIVE: Unrecognized archive format"}
+            if error != expected or b"error code TAR_BAD_ARCHIVE" not in result.stderr:
+                raise AssertionError((command, error, result.stderr))
         return result.returncode
     for name in ("repeated", "executable-first", "executable-last"):
         path = base / "lib" / name
@@ -347,7 +356,8 @@ def replay(mod, npm):
                           ("bad-final-member-crc", bytes(damaged)),
                           ("truncated-gzip", valid[:-4])]:
         with tempfile.TemporaryDirectory() as tmp:
-            codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True)
+            codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True,
+                             check_report=kind in ("not-tar", "empty-gzip", "end-blocks-only"))
                      for name, command in [("npm", npm), ("mod", mod)]]
             if codes[0] != codes[1]:
                 raise AssertionError((kind, codes))

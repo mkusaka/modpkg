@@ -35,14 +35,22 @@ fn reject(data: &[u8], expected: &str, code: i32) {
     assert_eq!(out.status.code(), Some(code), "{out:?}");
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["error"]["code"], expected, "{report}");
+    if expected == "TAR_BAD_ARCHIVE" {
+        let summary = "TAR_BAD_ARCHIVE: Unrecognized archive format";
+        assert_eq!(report["error"]["summary"], summary);
+        assert_eq!(report["error"]["detail"], "");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("mod error code TAR_BAD_ARCHIVE"));
+        assert!(stderr.contains(&format!("mod error {summary}")));
+    }
     assert!(!root.join("node_modules/sample").exists());
     let public = fs::read_to_string(root.join("package-lock.json")).unwrap();
     assert_eq!(public, lock);
 }
 
 #[test]
-fn unrecognized_tarball_is_a_generic_archive_failure() {
-    reject(&b"not a package archive".repeat(40), "ETAR", 1);
+fn unrecognized_tarball_reports_node_tar_error() {
+    reject(&b"not a package archive".repeat(40), "TAR_BAD_ARCHIVE", 1);
 }
 
 #[test]

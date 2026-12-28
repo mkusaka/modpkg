@@ -206,6 +206,21 @@ impl ExitHandler {
             }
             return;
         }
+        // Preserve Arborist's ETAR classification for optional dependencies.
+        // node-tar parse.js reports an empty or unrecognized stream this way.
+        if message == "ETAR: unrecognized archive" {
+            let code = "TAR_BAD_ARCHIVE";
+            let summary = "TAR_BAD_ARCHIVE: Unrecognized archive format";
+            if self.json && !self.written {
+                let error = merge_error([], Some(code), summary, "");
+                println!("{error:#}");
+            }
+            if !self.silent {
+                eprintln!("mod error code {code}");
+                eprintln!("mod error {summary}");
+            }
+            return;
+        }
         let deprecated = message.contains(" option is deprecated, and cannot be set in this way");
         if self.json && !self.written {
             let (summary, detail) = error_message::describe(message);
