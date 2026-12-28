@@ -860,6 +860,37 @@ def filtered_update(base, command, registry):
     return results
 
 
+def uninstall_scope(home, command):
+    """Only the selected tree may change when unregistering a package."""
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    states = {}
+    for i, args in enumerate((("--global", "true", "rm"), ("uninstall", "--no-global=false"),
+                              ("--location", "global", "rm"), ("--global", "false", "rm"),
+                              ("uninstall", "--global", "--local"))):
+        root = home / str(i)
+        manifest = {"name": "host", "version": "1.0.0", "dependencies": {"demo": "1.0.0"}}
+        for base in (root, root / "lib"):
+            child = base / "node_modules/demo"
+            child.mkdir(parents=True)
+            (child / "package.json").write_text('{"name":"demo","version":"1.0.0"}')
+        (root / "package.json").write_text(json.dumps(manifest))
+        lock = {"name": "host", "version": "1.0.0", "requires": True, "lockfileVersion": 3,
+                "packages": {"": manifest, "node_modules/demo": {"version": "1.0.0"}}}
+        (root / "package-lock.json").write_text(json.dumps(lock))
+        out = subprocess.run([*command, *args, "--prefix", str(root), "demo", "--ignore-scripts",
+                              "--no-audit", "--no-fund"], cwd=root, env=env,
+                             timeout=30, capture_output=True, check=True)
+        local = (root / "node_modules/demo/package.json").exists()
+        global_pkg = (root / "lib/node_modules/demo/package.json").exists()
+        assert local != global_pkg, out
+        saved = json.loads((root / "package.json").read_text())
+        locked = json.loads((root / "package-lock.json").read_text())["packages"]
+        assert local == ("demo" in saved.get("dependencies", {})) == ("node_modules/demo" in locked)
+        states[args] = (local, global_pkg, saved)
+    return states
+
+
 def rebuild_scope(home, command):
     """Global and local installs share a package name but have different bin directories."""
     env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
@@ -1301,6 +1332,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
+    expected = uninstall_scope(Path(d) / "npm-uninstall-scope", oracle)
+    found = uninstall_scope(Path(d) / "mod-uninstall-scope", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm global and local uninstall scope and manifest retention")
     expected = rebuild_scope(Path(d) / "npm-rebuild-scope", oracle)
     found = rebuild_scope(Path(d) / "mod-rebuild-scope", [binary])
     assert found == expected, (found, expected)

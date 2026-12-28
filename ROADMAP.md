@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Windows release on 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236213952/job/161534988603)
+ran three paired script-disabled trials per case. Median wall times in
+milliseconds (mod, npm) were lowdb offline (979, 6,874), empty (645, 8,653),
+actions/checkout offline (8,526, 94,628) and empty (10,331, 105,080).
+The empty lowdb run being faster than the offline run illustrates why these
+samples should not be used to estimate the effect of caching.
+
 [All three project builds on 9892fa8](https://github.com/mkusaka/modpkg/actions/runs/52239058083)
 passed. The [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52239057994/job/161544091671)
 passed both linked-name projections and all four full updated trees.
@@ -728,6 +735,13 @@ range matching with constructing a Range, separating allocation counters
 from timed runs. Both paths must produce the same match counts.
 
 ### PERF-013 lockfile parsing
+
+[9892fa8](https://github.com/mkusaka/modpkg/actions/runs/52239057994/job/161544091671)
+measured 1,001 records. Parsing v2 and v3 used 12,050 and 7,038 allocations.
+Unchanged snapshot rendering allocated nothing. Changed snapshot rendering
+used 20 and 16 allocations versus 24,092 and 14,073 for the generic path.
+These counts exclude constructing the owned candidate. The probe checks
+byte identity, BOM, CRLF, key order and JSON round trips.
 
 Within one install, retain the original lockfile bytes and compare the
 rendered package table with the immutable input tree. A counting allocator

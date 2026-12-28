@@ -162,10 +162,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         "install" | "i" | "add" | "update" | "up" | "uninstall" | "remove" | "rm" | "ci"
     ) {
         return match args[0].as_str() {
-            cmd if args
-                .iter()
-                .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global")) =>
-            {
+            cmd if utils::cmd_list::global_requested(&args[1..]) => {
                 commands::global::run(cmd, &args[1..])
             }
             "ci" => commands::ci::ci(&args[1..]),

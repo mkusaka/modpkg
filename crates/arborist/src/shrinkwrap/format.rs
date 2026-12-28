@@ -129,7 +129,8 @@ impl Shrinkwrap {
         let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
         let indent = Self::detect_indent(stripped).unwrap_or("  ");
         let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
-        Self::stringify_owned(data, indent, newline, stripped.len() != text.len())
+        let bom = stripped.len() != text.len();
+        Self::stringify_owned(data, indent, newline, bom, text.len())
     }
 
     pub(super) fn detect_indent(text: &str) -> Option<&str> {
@@ -146,7 +147,7 @@ impl Shrinkwrap {
         newline: &str,
         bom: bool,
     ) -> Result<String, Error> {
-        Self::stringify_owned(data.clone(), indent, newline, bom)
+        Self::stringify_owned(data.clone(), indent, newline, bom, 0)
     }
 
     fn stringify_owned(
@@ -154,27 +155,42 @@ impl Shrinkwrap {
         indent: &str,
         newline: &str,
         bom: bool,
+        previous_size: usize,
     ) -> Result<String, Error> {
         sort(&mut ordered);
         if indent.is_empty() {
             return serde_json::to_string(&ordered).map_err(|e| Error::new("EJSON", e.to_string()));
         }
-        let mut pretty = serde_json::to_string_pretty(&ordered)
+        // Small edits usually preserve the lock's approximate size. Cap the
+        // hint so pruning a large lock cannot reserve another full copy.
+        let mut bytes = Vec::with_capacity(previous_size.clamp(128, 1024 * 1024));
+        serde_json::to_writer_pretty(&mut bytes, &ordered)
             .map_err(|e| Error::new("EJSON", e.to_string()))?;
+        let mut pretty = String::from_utf8(bytes).map_err(|e| Error::new("EJSON", e.to_string()))?;
         if !bom && indent == "  " && newline == "\n" {
             pretty.push('\n');
             return Ok(pretty);
         }
-        let mut rendered = String::with_capacity(pretty.len() + 1);
-        if bom {
-            rendered.push('\u{feff}');
-        }
+        // Include the trailing newline, BOM and each added carriage return.
+        let extra = if newline == "\r\n" {
+            pretty.matches('\n').count()
+        } else {
+            0
+        };
+        let prefix = if bom { "\u{feff}" } else { "" };
+        let size = pretty.len() + extra + newline.len() + prefix.len();
+        let mut rendered = String::with_capacity(size);
+        rendered.push_str(prefix);
         for line in pretty.lines() {
-            let body = line.trim_start_matches(' ');
-            for _ in 0..(line.len() - body.len()) / 2 {
-                rendered.push_str(indent);
+            if indent == "  " {
+                rendered.push_str(line);
+            } else {
+                let body = line.trim_start_matches(' ');
+                for _ in 0..(line.len() - body.len()) / 2 {
+                    rendered.push_str(indent);
+                }
+                rendered.push_str(body);
             }
-            rendered.push_str(body);
             rendered.push_str(newline);
         }
         Ok(rendered)

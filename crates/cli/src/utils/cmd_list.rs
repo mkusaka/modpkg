@@ -725,10 +725,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let path_command = matches!(
-        family,
-        Some("root" | "prefix" | "outdated" | "query" | "diff" | "rebuild")
-    );
+    let scoped_install = matches!(family, Some("install" | "ci" | "uninstall" | "update"));
+    let path_command = scoped_install
+        || matches!(
+            family,
+            Some("root" | "prefix" | "outdated" | "query" | "diff" | "rebuild")
+        );
     if let Some(index) = leading_path
         && !path_command
         && !matches!(family, Some("config" | "get" | "ls" | "ll"))
@@ -839,10 +841,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 end += 1;
             }
         }
-        if matches!(
-            command.as_str(),
-            "ls" | "ll" | "outdated" | "query" | "diff" | "rebuild"
-        ) {
+        if scoped_install
+            || matches!(
+                command.as_str(),
+                "ls" | "ll" | "outdated" | "query" | "diff" | "rebuild"
+            )
+        {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
             end = normalize_global_scope(args, end)?;
@@ -899,9 +903,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 }
             }
         }
-        if !args[..end]
-            .iter()
-            .any(|a| matches!(a.as_str(), "-g" | "--global" | "--location=global"))
+        if !global_requested(&args[..end])
             && !matches!(
                 command.as_str(),
                 "root" | "prefix" | "link" | "config" | "get" | "set"
@@ -931,6 +933,25 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         args.insert(0, command);
     }
     Ok(())
+}
+
+// A literal --global passed as a value or after -- cannot select a
+// different installation to mutate.
+pub fn global_requested(args: &[String]) -> bool {
+    let mut options = args.iter().map(String::as_str);
+    while let Some(arg) = options.next() {
+        match arg {
+            "--" => break,
+            "--global" | "-g" | "--location=global" => return true,
+            _ if takes_value(arg) || matches!(arg, "--prefix" | "-C") => {
+                if options.next() == Some("--") {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 // npm.global combines the last value of global with location=global.
@@ -1364,4 +1385,23 @@ fn leading_log_levels_do_not_become_command_names() {
     let mut invalid = Vec::from(["-dd", "c", "get", "loglevel"].map(String::from));
     let error = normalize(&mut invalid).unwrap_err();
     assert!(error.contains("EUNKNOWNCONFIG"));
+}
+
+#[cfg(test)]
+#[test]
+fn install_scope_obeys_last_switch_and_literal_boundaries() {
+    for alias in ["i", "ci", "rm", "up"] {
+        for (args, global) in [
+            (vec!["--global", "true", alias], true),
+            (vec![alias, "--no-global=false"], true),
+            (vec!["--global", "false", alias], false),
+            (vec![alias, "--global", "--local"], false),
+            (vec![alias, "--workspace", "--global"], false),
+            (vec![alias, "--", "--global"], false),
+        ] {
+            let mut args = args.into_iter().map(String::from).collect();
+            normalize(&mut args).unwrap();
+            assert_eq!(global_requested(&args[1..]), global, "{args:?}");
+        }
+    }
 }
