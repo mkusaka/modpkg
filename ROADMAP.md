@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Results on 49d3edb
+
+[Linux and Windows](https://github.com/mkusaka/modpkg/actions/runs/52206492635)
+passed 3,981 and 3,864 Nextest tests respectively with no skips, including
+profile request bodies, unpublish error precedence and section 5 help.
+Windows also passed all five native launcher tests across cmd, Windows
+PowerShell, pwsh and two Git Bash paths. The parent call check observed
+187 of 187 mappings on Linux and 176 on Windows.
+
 ### Results on b4a87ef
 
 [Linux and Windows](https://github.com/mkusaka/modpkg/actions/runs/52204521630)
@@ -549,7 +558,15 @@ The reviewed
 literal count is 4,546 of 4,730, leaving 184 unmapped.
 291 dynamic sites have 3,107 reviewed cases tracked separately.
 Of 310 dynamic sites, 19 are unreviewed and 2 are partial with 8 known
-cases outstanding. The 419 suites and 32 files without recognized
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 55 test
+inputs across 16 active sites, including the eight in partial groups.
+Five more sites are explicit skips. Two are ESM fixtures. Three are
+conditional Windows shim branches, including repeated skip labels and
+a runtime-dependent reason. They cannot all occur together. Neither
+pending titles nor skips count as passing ports. The inventory checks
+site identity and partial counts. The expansion of each loop is manually
+reviewed against its pinned source and shown by `--pending-details`.
+The 419 suites and 32 files without recognized
 registrations require separate accounting.
 Use `--suite-details` to inspect possible TAP assertions owned by a parent
 registration. Child tests are excluded from their parent's call list.

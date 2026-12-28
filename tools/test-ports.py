@@ -263,6 +263,25 @@ def suite_mappings():
     return result
 
 
+def pending_dynamic():
+    # Preserve repeated TAP skip labels in source order. A shell availability
+    # check and its inner skip branches cannot all execute on the same run.
+    result = {}
+    for row in json.loads((tools / "pending-dynamic.json").read_text(encoding="utf-8")):
+        key = tuple(row[k] for k in ("crate", "file", "line", "name", "revision", "kind"))
+        titles = row["titles"]
+        if (key in result or not isinstance(titles, list) or not titles
+                or not all(isinstance(title, str) and title.strip() for title in titles)):
+            raise ValueError(f"Invalid pending dynamic record: {key}")
+        condition = row.get("condition")
+        if not condition and len(titles) != len(set(titles)):
+            raise ValueError(f"Repeated titles require a branch description: {key}")
+        if condition and row["kind"] != "skip":
+            raise ValueError(f"Conditional skip attached to active test: {key}")
+        result[key] = row
+    return result
+
+
 def known_differences():
     result = {}
     for row in json.loads((tools / "port-differences.json").read_text()):
@@ -282,6 +301,7 @@ files = json.loads(subprocess.check_output(
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
 suite_ports = suite_mappings()
 differences = known_differences()
+pending = pending_dynamic()
 top_level = top_level_mappings()
 ports = mappings()
 dynamic = dynamic_mappings(rows)
@@ -317,6 +337,18 @@ for file in files:
                 record["cases"] = cases
                 reviewed_groups += 1
                 reviewed_cases += len(cases)
+            if not cases or record.get("remaining"):
+                site = (*key, file["revision"], record["kind"])
+                row = pending.pop(site, None)
+                if not row:
+                    raise ValueError(f"Inventory pending inputs for {site}")
+                titles = row["titles"]
+                if cases and (len(titles) != record["remaining"]
+                              or set(titles).intersection(c["name"] for c in cases)):
+                    raise ValueError(f"Pending inputs disagree with partial mapping: {site}")
+                record["pending_titles"] = titles
+                if "condition" in row:
+                    record["skip_condition"] = row["condition"]
         elif key in ports:
             record["rust"] = ports.pop(key)
             status = "mapped"
@@ -335,6 +367,8 @@ for file in files:
                 record["difference"] = evidence
         record["status"] = status
         counts[status] += 1
+if pending:
+    raise ValueError(f"Stale or newly mapped pending inputs: {list(pending)}")
 if suite_ports:
     raise ValueError(f"Stale suite mappings: {list(suite_ports)}")
 if differences:
@@ -347,9 +381,13 @@ if ports:
     raise ValueError(f"Stale mappings: {ports}")
 total = {k: sum(row[k] for row in summary.values()) for k in next(iter(summary.values()))}
 progress = dynamic_progress(files)
+pending_inputs = sum(len(record.get("pending_titles", [])) for file in files
+                     for record in file["records"] if record["kind"] == "test")
 if args.check_roadmap:
-    check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress,
-                              (root / "ROADMAP.md").read_text(encoding="utf-8"))
+    roadmap = (root / "ROADMAP.md").read_text(encoding="utf-8")
+    check_inventory_paragraph(total, reviewed_groups, reviewed_cases, progress, roadmap)
+    if f"identifies {pending_inputs} test inputs" not in " ".join(roadmap.split()):
+        raise ValueError("Update pending dynamic input count in ROADMAP.md")
 suite_calls = [{"crate": file["crate"], "file": file["file"],
                 "revision": file["revision"], **record}
                for file in files for record in file["records"]
@@ -385,7 +423,8 @@ elif args.json:
                           upstream_inactive=upstream_inactive,
                           suite_review=dict(suites=len(suite_calls), calls=call_total,
                                             mapped=call_mapped, unmapped=call_total - call_mapped),
-                          dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases, **progress)), indent=2))
+                          dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases,
+                                              pending_inputs=pending_inputs, **progress)), indent=2))
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Suite call review: {len(suite_calls)} suites with "
@@ -393,6 +432,7 @@ else:
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
           f"({progress['known_missing']} known cases outstanding in partial sites)")
+    print(f"Pending dynamic test inputs: {pending_inputs} (excluding explicit skips)")
     for kind, info in upstream_inactive.items():
         print(f"Upstream explicit {kind}: {info['sites']} leaf sites, "
               f"{info['reviewed']} with mappings (included in totals)")
