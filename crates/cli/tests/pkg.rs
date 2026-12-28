@@ -377,3 +377,20 @@ fn invalid_pkg_projections_leave_the_original_manifest_untouched() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     }
 }
+
+#[test]
+fn pkg_color_does_not_reflow_objects_or_color_json() {
+    let plain = get(&["dependencies"]);
+    let out = run(&["--color", "always", "pkg", "get", "dependencies"]);
+    assert!(out.status.success(), "{out:?}");
+    let colored = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        colored.trim_end(),
+        "{ \x1b[32m'@npmcli/test'\x1b[39m: \x1b[32m'*'\x1b[39m }"
+    );
+    assert_eq!(get(&["--color=always", "--no-color", "dependencies"]), plain);
+    assert_eq!(
+        get(&["--color=always", "--json", "dependencies"]),
+        get(&["--json", "dependencies"])
+    );
+}

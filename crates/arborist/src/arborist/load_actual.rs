@@ -349,14 +349,17 @@ impl Arborist {
                 // by the previous invocation. Revalidate the caller's grant
                 // and exact slot before reading the manifest. Never traverse
                 // the sibling's node_modules or infer access from a lock.
+                let name = actual.file_name().and_then(|s| s.to_str());
+                let grant = self.directories.as_ref().zip(name);
                 if self.linked
                     && matches!(&links, LinkPolicy::Local)
                     && global.is_none()
-                    && let Some(dirs) = &self.directories
-                    && let Some(name) = actual.file_name().and_then(|s| s.to_str())
                     && path.file_name() == actual.file_name()
                     && actual.parent() == root.parent()
                 {
+                    let Some((dirs, name)) = grant else {
+                        return Err(Error::new("EINVALIDLOCATION", actual.display().to_string()));
+                    };
                     let target = format!("../{name}");
                     if dirs.allows_location(root, &target)
                         && dirs.sibling(&target).is_some_and(|(_, dir)| dir == actual)

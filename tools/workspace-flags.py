@@ -220,6 +220,10 @@ def main():
                 keep = {key: value for key, value in expected.items()
                         if "--omit=dev" not in options or key not in omitted}
                 assert flags(json.loads(npm_hidden)) == keep
+            elif "--workspace=beta" in options and "--install-strategy=linked" in options:
+                assert any(key.startswith("node_modules/.store/") for key in want)
+                assert json.loads(npm_hidden)["packages"][NESTED]["link"] is True
+                assert (pair[0][0] / NESTED).is_symlink()
             elif "--workspace=beta" in options:
                 # Including the root adds its dependency edges, while
                 # unrelated root entries remain outside the filter.
@@ -262,6 +266,9 @@ def main():
         cases += [cases[-1] + ["--include=" + k] for k in FLAGS[:3]]
         linked = "--install-strategy=linked"
         cases += [[linked, *options] for options in cases]
+        # Scope the physical linked diff while retaining npm's full ideal
+        # graph in the public lockfile. Check both root-inclusion policies.
+        cases += [[linked, "--workspace=beta", *extra] for extra in ([], ["--include-workspace-root"])]
         for action in ("ci", "install"):
             for options in cases:
                 with tempfile.TemporaryDirectory(dir=root) as trial:

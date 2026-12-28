@@ -671,7 +671,7 @@ fn inspection_boolean(flag: &str) -> bool {
 
 // Bind boolean values once before diagnostics and command dispatch. A
 // value-taking option and the child's argument tail are both opaque.
-fn project_options(args: &mut Vec<String>, run: bool, inspect: bool) {
+fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, pkg: bool) {
     let mut read = 0;
     let mut write = 0;
     let mut skip_value = false;
@@ -688,7 +688,7 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool) {
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
-        let color = (run || inspect) && matches!(flag.as_str(), "--color" | "--no-color");
+        let color = (run || inspect || pkg) && matches!(flag.as_str(), "--color" | "--no-color");
         let boolean = if inspect {
             inspection_boolean(flag)
         } else {
@@ -1219,7 +1219,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if let Some(index) = leading_color
         && !read
         && !inspect
-        && family != Some("search")
+        && !matches!(family, Some("search" | "pkg"))
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -1401,7 +1401,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             consume_install_preferences(args);
         }
         if run || search || install || pkg || inspect || package {
-            project_options(args, run || search, inspect);
+            project_options(args, run || search, inspect, pkg);
         }
         if command == "pkg" {
             normalize_pkg(args);

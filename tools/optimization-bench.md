@@ -69,6 +69,50 @@ binary hashes, ordered samples and the median of per-round differences
 (candidate minus baseline) for elapsed time and peak RSS. This pairing
 applies only to offline replay.
 
+## Performance status
+
+This table tracks the [Phase 6 evidence requirements](../ROADMAP.md#performance-backlog).
+Each link identifies a workload and its limits. A measured change may
+still have a restricted production path. The experimental rows preserve
+the existing defaults. Results come from the revisions named in each
+report. A single platform profile does not cover every host or project.
+
+### PERF-P0
+
+| ID | Production scope | Evidence and limits |
+| --- | --- | --- |
+| PERF-001 | Per-install extracted cache | [Four verified aliases](../ROADMAP.md#perf-001-and-perf-002-experiments) and [cache bounds](#temporary-extraction-limits-perf-001). No extracted data is trusted across invocations. |
+| PERF-002 | Linux copy-on-write with ordinary copy fallback | [ext4 and XFS trials](../ROADMAP.md#perf-001-and-perf-002-experiments) checked clone counts and mutation isolation. Filesystem support varies. |
+| PERF-003 | Concurrent fetch | [Delayed transfers](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked request peaks under five explicit limits. |
+| PERF-004 | Concurrent extraction | [Offline replay](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked worker limits and CPU use. Timings include verification and installation. |
+| PERF-005 | Overlapping fetch and extraction | [Private buffering](#in-flight-registry-archives-perf-005) and [failed batches](#release-rollback-and-retry-accounting-perf-005-and-perf-008) covered integrity, cancellation and retry. |
+| PERF-006 | Request coalescing | [Mixed SRI requests](../ROADMAP.md#perf-006-experiment) fell from four to two. Independent registry and credential policies still apply. |
+| PERF-007 | Reusable connections | [One and two TLS origins](#tls-and-scoped-registry-pools) used one connection per origin in serial mode and zero during offline replay. |
+| PERF-008 | Restricted partial publication | [Direct edits](#incremental-dependency-edits-perf-008) can retain verified siblings on Linux. Scope creation, last-child removal and nested dependency changes use whole-tree staging. |
+
+### PERF-P1
+
+| ID | Production scope | Evidence and limits |
+| --- | --- | --- |
+| PERF-009 | Fewer filesystem probes | [Inventory walks](#listing-installed-trees-perf-009) and [scoped publication](#scoped-metadata-probes-perf-009) count selected syscalls separately from timing. |
+| PERF-010 | Bounded worker selection | [Delayed load tests](../ROADMAP.md#perf-010-worker-limits) show mixed throughput and RSS. [CPU affinity trials](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) distinguish request concurrency from CPU utilization. |
+| PERF-011 | Shared workspace and lock data | [10,129-node processes](#virtual-workspace-and-lock-memory-perf-011-perf-013-and-perf-015) had lower median peak RSS on a different host. [Strict review](#frozen-planning-and-script-review-perf-011-and-perf-015) measures allocation traffic separately. |
+| PERF-012 | Sharing keys in inventory indexes | [Repeated and distinct names](../ROADMAP.md#perf-011-and-perf-012-inventory-indexes) isolate allocation savings. Repeated names alone did not reduce retained bytes. |
+| PERF-013 | Lockfile parsing and rendering | [v2 and v3 snapshots](../ROADMAP.md#perf-013-lockfile-parsing) check allocation counts, ordering and byte identity. Isolated parse latency remains unmeasured. |
+| PERF-014 | Streaming integrity | [Bounded downloads](#in-flight-registry-archives-perf-005) and [known versus unknown lengths](#declared-archive-length-perf-011-and-perf-014) cover memory use. [Corruption checks](#release-rollback-and-retry-accounting-perf-005-and-perf-008) enforce rollback. |
+| PERF-015 | Reuse within an invocation | [Matching and stale inputs](../ROADMAP.md#perf-015-through-perf-021) check invalidation and allocations. Warm install timings include other work and do not isolate the parsed lock hit. |
+| PERF-016 | Command startup | [Fresh process repetitions](#perf-016-release-startup) compare native output and startup. These samples exclude the JavaScript launcher. |
+
+### PERF-P2
+
+| ID | Decision | Evidence and limits |
+| --- | --- | --- |
+| PERF-017 | Keep the system allocator | [Linux jemalloc trials](#perf-017-allocator) increased both wall time and peak RSS. |
+| PERF-018 | Keep PGO optional | [Six paired checkout trials](#perf-018-profile-guided-optimization) showed lower median time and RSS on one Linux host. |
+| PERF-019 | Keep BOLT optional | [Six paired checkout trials](#perf-019-bolt) showed higher memory use. The larger binary also slowed cold synthetic installs. |
+| PERF-020 | Keep the existing registry transport | The [curl and Caddy experiment](#perf-020-http3-negotiation) measured negotiation and fallback. There is no native HTTP/3 implementation or native transport comparison. |
+| PERF-021 | Retain platform-specific I/O paths | [Linux, macOS and Windows replay](#pinned-project-replay-on-three-platforms) validates installation bytes on each host. The measurements do not identify which individual OS calls caused the timing differences. |
+
 ## PERF-016 release startup
 
 Run `python3 tools/bench-startup.py target/release/mod` with an unpackaged

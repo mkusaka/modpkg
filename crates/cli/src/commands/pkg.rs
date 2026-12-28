@@ -5,11 +5,13 @@ use super::workspaces::{Selection, select_implicit};
 use crate::utils::queryable;
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
+use std::io::IsTerminal;
 
 struct Options {
     selection: Selection,
     force: bool,
     json: bool,
+    color: bool,
 }
 
 fn options(args: &[String], json: bool) -> Result<Options, String> {
@@ -46,6 +48,9 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
             flag if flag.starts_with("--location=") => ("location", &flag[11..]),
             flag if flag.starts_with("--loglevel=") => ("loglevel", &flag[11..]),
             "--silent" | "-s" => ("loglevel", "silent"),
+            "--color=always" => ("color", "always"),
+            "--color" | "--color=true" | "--no-color=false" => ("color", "true"),
+            "--no-color" | "--color=false" | "--no-color=true" => ("color", "false"),
             "--json" | "--json=true" | "--no-json=false" => ("json", "true"),
             "--json=false" | "--no-json" | "--no-json=true" => ("json", "false"),
             "--force=true" | "-f" | "--force" | "--no-force=false" => ("force", "true"),
@@ -85,10 +90,16 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
     let selection = selection
         .configured_targets(args, &config)?
         .unwrap_or(selection);
+    let color = match config.get("color") {
+        Some("always") => true,
+        Some("true") => std::io::stdout().is_terminal(),
+        _ => false,
+    };
     Ok(Options {
         selection,
         json,
         force,
+        color,
     })
 }
 
@@ -167,12 +178,15 @@ fn inspect_string(value: &str) -> String {
 
 // The version report chooses its own line breaks.
 pub(super) fn inspect(v: &Value) -> String {
-    inspect::render(v, None)
+    inspect::render(v, None, false)
 }
 
 pub fn get(args: &[String], json: bool) -> Result<(), String> {
     let Options {
-        selection, json, ..
+        selection,
+        json,
+        color,
+        ..
     } = options(args, json)?;
     let fields = &selection.args;
     let mut aggregate = serde_json::json!({});
@@ -196,14 +210,14 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
                 if prefix.is_empty() {
                     v.as_str()
                         .map(str::to_owned)
-                        .unwrap_or_else(|| inspect::render(v, Some(2)))
+                        .unwrap_or_else(|| inspect::render(v, Some(2), color))
                 } else {
                     workspace_value(v)
                 }
             )
         } else if let Some(m) = result.as_object() {
             for (k, v) in m {
-                println!("{prefix}{k} = {}", inspect::render(v, Some(5)))
+                println!("{prefix}{k} = {}", inspect::render(v, Some(5), color))
             }
         }
     }
@@ -248,6 +262,7 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
         selection,
         force,
         json,
+        ..
     } = options(args, json)?;
     let usage = || super::help::usage_error("pkg", "npm pkg set expects a key=value pair of args.");
     if selection.args.is_empty() {

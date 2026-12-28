@@ -68,9 +68,21 @@ def check(binary, oracle, root):
             actual = native.returncode, native.stdout, native.stderr
             if actual != expected or npm.returncode or not npm.stdout:
                 raise AssertionError((args, expected, actual))
+        for args in (["--color", "always", "pkg", "get", "labels"],
+                     ["pkg", "get", "meta", "--color=always"],
+                     ["pkg", "--color", "always", "get", "short", "long", "labels", "numbers", "wide"],
+                     ["pkg", "get", "--color=always", "--json", "labels"],
+                     ["pkg", "--color=always", "get", "--no-color", "labels"],
+                     ["pkg", "get", "--color", "false", "labels"]):
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr
+            actual = native.returncode, native.stdout, native.stderr
+            if actual != expected or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
     finally:
         manifest.write_bytes(original)
-    print("Matched npm pkg get object layout, field quoting and depth")
+    print("Matched npm pkg get object layout, field quoting, color and depth")
 
     for version in ("1.0.0", "2.0.0"):
         package = root / version

@@ -1,9 +1,34 @@
 //! JSON subset of Node's util.inspect for npm pkg get.
 use super::inspect_string;
 use serde_json::Value;
+use std::borrow::Cow;
 use unicode_width::UnicodeWidthStr;
 
-fn property(key: &str) -> String {
+fn style(text: String, color: bool, code: u8) -> String {
+    if color {
+        let reset = if code == 1 { 22 } else { 39 };
+        format!("\x1b[{code}m{text}\x1b[{reset}m")
+    } else {
+        text
+    }
+}
+
+// Only the formatter emits escapes. Manifest strings are quoted first.
+fn visible(text: &str) -> Cow<'_, str> {
+    if !text.contains('\x1b') {
+        return Cow::Borrowed(text);
+    }
+    let mut parts = text.split("\x1b[");
+    let mut plain = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        if let Some((_, rest)) = part.split_once('m') {
+            plain.push_str(rest);
+        }
+    }
+    Cow::Owned(plain)
+}
+
+fn property(key: &str, color: bool) -> String {
     if key == "__proto__" {
         "['__proto__']".into()
     } else if !key.is_empty()
@@ -12,17 +37,23 @@ fn property(key: &str) -> String {
     {
         key.into()
     } else {
-        inspect_string(key)
+        style(inspect_string(key), color, 32)
     }
 }
 
 /// A single field goes through util.format's default inspection depth.
 /// Multiple projections explicitly request depth five in commands/pkg.js.
-pub(super) fn render(value: &Value, limit: Option<usize>) -> String {
-    format_value(value, limit, 0, &mut 0)
+pub(super) fn render(value: &Value, limit: Option<usize>, color: bool) -> String {
+    format_value(value, limit, 0, &mut 0, color)
 }
 
-fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut usize) -> String {
+fn format_value(
+    value: &Value,
+    limit: Option<usize>,
+    depth: usize,
+    current: &mut usize,
+    color: bool,
+) -> String {
     let indent = depth * 2;
     let (open, close) = match value {
         Value::Array(items) if !items.is_empty() => ('[', ']'),
@@ -34,24 +65,27 @@ fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut
             {
                 return text
                     .split_inclusive('\n')
-                    .map(inspect_string)
+                    .map(|line| style(inspect_string(line), color, 32))
                     .collect::<Vec<_>>()
                     .join(&format!(" +\n{}", " ".repeat(indent + 2)));
             }
-            return inspect_string(text);
+            return style(inspect_string(text), color, 32);
         }
+        Value::Bool(_) | Value::Number(_) => return style(value.to_string(), color, 33),
+        Value::Null => return style("null".into(), color, 1),
         _ => return value.to_string(),
     };
     if limit.is_some_and(|max| depth > max) {
-        return if value.is_array() {
-            "[Array]".into()
+        let label = if value.is_array() {
+            "[Array]"
         } else {
-            "[Object]".into()
+            "[Object]"
         };
+        return style(label.into(), color, 36);
     }
 
     *current = depth + 1;
-    let mut child = |item: &Value| format_value(item, limit, depth + 1, current);
+    let mut child = |item: &Value| format_value(item, limit, depth + 1, current, color);
     let mut grouped = false;
     let entries: Vec<String> = match value {
         Value::Array(items) => {
@@ -73,14 +107,17 @@ fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut
         }
         Value::Object(fields) => fields
             .iter()
-            .map(|(key, item)| format!("{}: {}", property(key), child(item)))
+            .map(|(key, item)| format!("{}: {}", property(key, color), child(item)))
             .collect(),
         _ => unreachable!(),
     };
 
     // reduceToSingleString reserves two separators per field, indentation,
     // the opening delimiter and ten more UTF-16 units of headroom.
-    let size: usize = entries.iter().map(|s| s.encode_utf16().count()).sum();
+    let size: usize = entries
+        .iter()
+        .map(|s| visible(s).encode_utf16().count())
+        .sum();
     let compact = !grouped
         && *current - depth <= 3
         && entries.iter().all(|entry| !entry.contains('\n'))
@@ -99,7 +136,7 @@ fn format_value(value: &Value, limit: Option<usize>, depth: usize, current: &mut
 fn group_array(lines: &mut Vec<String>, items: &[Value], indent: usize) -> bool {
     // Grouping aligns displayed columns. The wrapping calculation above
     // uses JavaScript string length, which counts UTF-16 code units.
-    let widths = lines.iter().map(|s| s.width()).collect::<Vec<_>>();
+    let widths = lines.iter().map(|s| visible(s).width()).collect::<Vec<_>>();
     let cell = widths.iter().max().copied().unwrap_or_default() + 2;
     let total = widths.iter().sum::<usize>() + 2 * widths.len();
     if cell * 3 + indent >= 80 || (cell > 8 && total <= 5 * cell) {
@@ -149,9 +186,12 @@ mod tests {
     #[test]
     fn group_numbers_and_limit_only_the_single_projection() {
         let values = json!([1, 2, 3, 4, 5, 6, 7]);
-        assert_eq!(render(&values, Some(2)), "[\n  1, 2, 3, 4,\n  5, 6, 7\n]");
+        assert_eq!(
+            render(&values, Some(2), false),
+            "[\n  1, 2, 3, 4,\n  5, 6, 7\n]"
+        );
         let values = json!(vec![42; 101]);
-        assert!(render(&values, Some(2)).ends_with("... 1 more item\n]"));
-        assert_eq!(render(&values, Some(5)).matches("42").count(), 101);
+        assert!(render(&values, Some(2), false).ends_with("... 1 more item\n]"));
+        assert_eq!(render(&values, Some(5), false).matches("42").count(), 101);
     }
 }

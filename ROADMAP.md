@@ -25,6 +25,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+See the [performance status](tools/optimization-bench.md#performance-status)
+for measurements and remaining limitations by PERF ID. The
+[workspace checks on f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782170/job/161717682703)
+passed 171 Rust tests and 68 offline comparisons including both lockfiles.
+These results predate the filtered linked-layout cases.
+
 [The command comparison at 2893f09b](https://github.com/mkusaka/modpkg/actions/runs/52291248758/job/161716457379)
 matched the missing-prefix diagnostic, global install and update reports,
 the bare global project link, workspace errors and pkg output. Its
