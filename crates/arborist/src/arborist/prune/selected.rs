@@ -131,9 +131,15 @@ fn check_removal(
         } else {
             format!("{base}/{part}")
         };
-        tree.inventory
-            .get(&path)
-            .is_some_and(|parent| parent.target.is_none())
+        // validate_parents visits the final package too. Only that slot
+        // may be the declared link being unlinked, never an ancestor.
+        tree.inventory.get(&path).is_some_and(|node| {
+            if path == loc {
+                node.target.as_deref() == link_target
+            } else {
+                node.target.is_none()
+            }
+        })
     })?;
     let path = root.join(loc);
     let info = path.symlink_metadata().map_err(io_error)?;
@@ -181,7 +187,8 @@ pub(super) fn disabled(
             || retained.contains(loc)
             || flags[loc].extraneous
             || removals.contains(loc)
-            || (!loc.starts_with("node_modules/") && workspace_modules::split(loc, workspaces).is_none())
+            || (!loc.starts_with("node_modules/")
+                && workspace_modules::split(loc, workspaces).is_none())
         {
             continue;
         }

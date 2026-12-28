@@ -31,7 +31,16 @@ pub(crate) fn parse_field(
 pub(crate) fn unquote(s: &str) -> String {
     let s = s.trim();
     if let Some(v) = s.strip_prefix('\'').and_then(|p| p.strip_suffix('\'')) {
-        return v.into();
+        // ini.unsafe strips single quotes before attempting JSON.parse.
+        // A nested JSON string can itself contain escapes or whitespace.
+        let inner = v.trim_matches([' ', '\t', '\r', '\n']);
+        return match inner {
+            "true" | "false" | "null" => inner.into(),
+            _ if inner.starts_with('"') => {
+                serde_json::from_str::<String>(inner).unwrap_or_else(|_| v.into())
+            }
+            _ => v.into(),
+        };
     }
     if s.starts_with('"') && s.ends_with('"') {
         return serde_json::from_str::<String>(s).unwrap_or_else(|_| s.into());

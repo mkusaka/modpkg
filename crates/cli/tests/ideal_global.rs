@@ -312,7 +312,7 @@ fn global_update_rejects_non_names() {
 }
 
 #[test]
-fn current_global_parent_refreshes_only_changed_nested_leaves() {
+fn current_global_parent_refreshes_unpinned_packages() {
     let actual = refresh_leaves(None);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let expected = refresh_leaves(Some(Path::new(&oracle)));
@@ -380,12 +380,17 @@ fn refresh_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
         let out = invoke(root, &registry, args, true, oracle);
         assert!(out.status.success(), "{out:?}");
         assert_eq!(version(&wrappy), "1.0.1");
+        if args.contains(&"--dry-run") {
+            for path in [&parent, &keep] {
+                assert_eq!(fs::read_to_string(path.join("local")).unwrap(), "retained");
+            }
+        }
     }
     let out = invoke(root, &registry, &["update"], true, oracle);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(version(&wrappy), "1.0.2");
     for path in [&parent, &keep] {
-        assert_eq!(fs::read_to_string(path.join("local")).unwrap(), "retained");
+        assert!(!path.join("local").exists(), "{path:?}");
     }
     tmp
 }
@@ -515,6 +520,6 @@ fn conflicting_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(version(&leaf), "1.0.2", "{out:?}");
     assert_eq!(version(&shared), "2.0.0");
-    assert_eq!(fs::read_to_string(once.join("local")).unwrap(), "keep");
+    assert!(!once.join("local").exists());
     tmp
 }

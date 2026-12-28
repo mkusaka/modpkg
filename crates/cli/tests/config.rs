@@ -713,6 +713,21 @@ fn ini_literals_are_decoded_before_string_option_coercion() {
 }
 
 #[test]
+fn ini_literal_coercion_precedes_string_trimming_and_uses_the_last_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "message=true\nmessage=\" true \"\npreid=' null '\ntag-version-prefix='\"false\"'\n",
+    )
+    .unwrap();
+    let doc: Value = serde_json::from_str(&ok(root, &["list", "--json"])).unwrap();
+    assert_eq!(doc["message"], "true");
+    assert_eq!(doc.get("preid"), Some(&Value::Null));
+    assert_eq!(doc["tag-version-prefix"], false);
+}
+
+#[test]
 fn read_scope_and_force_from_the_active_layer() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

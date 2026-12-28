@@ -238,7 +238,7 @@ def main():
                 assert any(key.startswith("node_modules/.store/") for key in want)
             try:
                 got, mod_lock, mod_hidden = install("mod", [binary], action, options, pair[1])
-            except RuntimeError as error:
+            except (RuntimeError, FileNotFoundError) as error:
                 print(error, flush=True)
                 failures.append((phase, options))
                 return False
@@ -296,7 +296,10 @@ def main():
                 pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
                 for project, _ in pair:
                     shutil.copytree(source, project, dirs_exist_ok=True, symlinks=True)
-                compare("prune", options, pair, "prune without workspaces")
+                if not compare("prune", options, pair, "prune without workspaces"):
+                    # compare records the failure for the final summary. Keep
+                    # running the other cases on their independent projects.
+                    continue
                 for project, _ in pair:
                     assert (project / "node_modules/shared-prod/package.json").is_file()
                     assert (project / "node_modules/dev-parent").is_dir() == ("--omit=dev" not in options)

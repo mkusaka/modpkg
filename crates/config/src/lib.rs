@@ -60,6 +60,7 @@ pub struct Config {
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
     file_key_order: BTreeMap<Source, Vec<String>>,
+    ini_literals: BTreeMap<Source, BTreeSet<String>>,
     invalid_project_prefix: bool,
     discovery_messages: Vec<String>,
     project_skip: Option<&'static str>,
@@ -378,7 +379,19 @@ impl Config {
                     None
                 };
             }
-            let value = parse(&key, &unquote(val));
+            // ini.decode handles these literals before parseField trims a
+            // String option or expands variables. Keep only the key and
+            // source so display never has to retain the raw file contents.
+            let decoded = unquote(val);
+            if matches!(decoded.as_str(), "true" | "false" | "null") {
+                self.ini_literals
+                    .entry(source)
+                    .or_default()
+                    .insert(key.clone());
+            } else if let Some(keys) = self.ini_literals.get_mut(&source) {
+                keys.remove(&key);
+            }
+            let value = parse(&key, &decoded);
             if arrays.contains(&key) {
                 layer.entry(key).or_default().push(value);
             } else {

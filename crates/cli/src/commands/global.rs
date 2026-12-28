@@ -242,11 +242,34 @@ fn install_tree(
     }
     let options = super::ci::options(cfg, false);
     let mut replacements = Vec::new();
+    let mut refresh_parent = false;
     if refresh_nested {
         let actual = Arborist::new_global(base, &[])
             .and_then(|global| global.load_global_actual(|candidate| candidate == name))
             .map_err(|e| e.to_string())?;
-        let prefix = format!("node_modules/{name}/node_modules/");
+        let top = format!("node_modules/{name}");
+        let prefix = format!("{top}/node_modules/");
+        // npm's global update-all starts from a fresh ideal tree. diff.js
+        // considers an installed package without integrity changed when
+        // the newly resolved node has integrity, even at the same version.
+        // Restrict whole-tree replacement to complete, ordinary packages.
+        refresh_parent = options.ignore_scripts
+            && previous.as_ref().is_some_and(|pkg| {
+                pkg["_integrity"].is_null() && pkg["bin"].is_null()
+            })
+            && ideal.inventory.get(&top).is_some_and(|node| {
+                node.package["integrity"].is_string() && node.package["bin"].is_null()
+            })
+            && actual.inventory.iter().all(|(path, node)| {
+                !path.starts_with(&prefix)
+                    || (node.target.is_none()
+                        && node.errors.is_empty()
+                        && node.package["bin"].is_null()
+                        && ideal.inventory.get(path).is_some_and(|next| {
+                            next.package["name"] == node.package["name"]
+                                && next.package["bin"].is_null()
+                        }))
+            });
         for (location, node) in ideal.inventory.iter() {
             let Some(child) = location.strip_prefix(&prefix) else {
                 continue;
@@ -290,6 +313,7 @@ fn install_tree(
             {
                 return Ok((name, false));
             }
+            refresh_parent &= installed.is_some();
             replacements.push(LeafUpdate {
                 path: child.to_owned(),
                 name: leaf.to_owned(),
@@ -366,6 +390,10 @@ fn install_tree(
         if refresh_nested {
             if manifest["name"] != name || manifest["version"] != old["version"] {
                 return Err("EMANIFESTMISMATCH".into());
+            }
+            if refresh_parent && manifest["bin"].is_null() {
+                replace_installation(base, &target, &source, &old, &manifest, false)?;
+                return Ok((name, true));
             }
             let changed = refresh_children(base, &source, &target, &replacements)?;
             return Ok((name, changed));
@@ -908,7 +936,10 @@ mod tests {
             previous: None,
             wanted: "1.0.0".into(),
         };
-        assert_eq!(leaf.destination(&parent).unwrap(), nested.join("@scope/pkg"));
+        assert_eq!(
+            leaf.destination(&parent).unwrap(),
+            nested.join("@scope/pkg")
+        );
         std::os::unix::fs::symlink(tmp.path(), nested.join("@scope")).unwrap();
         assert!(leaf.destination(&parent).is_err());
         assert!(!tmp.path().join("pkg").exists());

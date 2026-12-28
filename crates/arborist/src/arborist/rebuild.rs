@@ -386,7 +386,12 @@ impl Tree {
         Some(serde_json::json!({"resolved":url}))
     }
 
-    fn script_decision(&self, task: &ScriptReview<'_>, policy: &Value, global: bool) -> Option<bool> {
+    fn script_decision(
+        &self,
+        task: &ScriptReview<'_>,
+        policy: &Value,
+        global: bool,
+    ) -> Option<bool> {
         if task.metadata["inBundle"] == true || task.flags.extraneous {
             return None;
         }

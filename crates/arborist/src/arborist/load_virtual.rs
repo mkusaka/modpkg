@@ -437,7 +437,9 @@ mod borrowed_lock {
         let error = arb.frozen_tree_with_options(strict).unwrap_err();
         assert_eq!(error.code, "ESTRICTALLOWSCRIPTS");
         let pkg = &mut data["packages"]["node_modules/a"];
-        pkg.as_object_mut().unwrap().shift_remove("hasInstallScript");
+        pkg.as_object_mut()
+            .unwrap()
+            .shift_remove("hasInstallScript");
         fs::write(&public, data.to_string()).unwrap();
         let error = arb.frozen_tree_with_options(strict).unwrap_err();
         assert_eq!(error.code, "ENOTSUP");

@@ -1507,7 +1507,7 @@ def config_json_types(root):
     expected = {"message": "true", "preid": "null", "tag-version-prefix": "false",
                 "expires": 17, "orgs": ["demo"], "package": ["sample"]}
     fields = {k: str(v[0] if isinstance(v, list) else v) for k, v in expected.items()}
-    for source in ("cli", "environment", "user", "project", "single", "double"):
+    for source in ("cli", "environment", "user", "project", "single", "double", "padded"):
         args = ["config", "list", "--json"]
         want = expected
         config_env = env.copy()
@@ -1523,6 +1523,10 @@ def config_json_types(root):
             quote = {"single": "'", "double": '"'}.get(source, "")
             rc = (home if source == "user" else root) / ".npmrc"
             rc.write_text("".join(f"{k}={quote}{v}{quote}\n" for k, v in fields.items()))
+            if source == "padded":
+                want = {**want, "message": "true"}
+                with rc.open("a") as stream:
+                    stream.write("message=\" true \"\npreid=' null '\ntag-version-prefix='\"false\"'\n")
         for command in (oracle, [binary]):
             out = subprocess.run([*command, *args], cwd=root, env=config_env,
                                  capture_output=True, text=True, timeout=15)

@@ -25,6 +25,29 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Focused Linux tests at d92f2592](https://github.com/mkusaka/modpkg/actions/runs/52274551722/job/161660015600)
+passed the global leaf script, rollback and unreviewed policy checks,
+four npm/mod cache producer-consumer combinations and usage checks for
+68 commands, 56 aliases and 11 subcommands. The same job failed on
+disabled workspace prune, global update file retention and INI literals.
+
+[Linux at 354e0ac9](https://github.com/mkusaka/modpkg/actions/runs/52271986920)
+matched 87 pinned projects for ci, install and ci --omit=dev with scripts
+disabled. Each of the 261 rows matched the earlier run at 3acf2491,
+including full installation digests for 2,880,906 entries, 261 public
+lockfiles and 256 hidden lockfiles. Five pairs had no hidden file on
+either side. This does not establish lifecycle or workspace prune parity.
+
+[Disabled workspace prune at d92f2592](https://github.com/mkusaka/modpkg/actions/runs/52274551749/job/161660905572)
+failed on the workspace link itself. Validate the exact target at the
+final slot while continuing to reject every symlinked ancestor. Both
+new prune comparisons need another run.
+
+[The 6489aecf inventory](https://github.com/mkusaka/modpkg/actions/runs/52275592776/job/161662918238)
+verified 4,721 literal mappings, 9 differences and 3,255 dynamic cases
+across 305 sites. The count measures coverage of the source index.
+Execution evidence is collected separately.
+
 [Workspace flags at e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109362/job/161658079360)
 matched all 66 offline installations including both lockfiles. The two
 additional disabled-workspace prune probes observed npm only. Their
@@ -1324,9 +1347,13 @@ Live console interruption during a Windows install still needs verification.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API. An unqualified
 global CLI update can stage missing and changed leaf dependencies of a
-current package. Only replacement paths are selected for rebuild. The
-parent and unchanged siblings remain installed. Named repairs, nested
-links, binary links and deeper changes remain open. Link preflight covers existing sources
+current package. Only replacement paths are selected for rebuild. For a complete bin-free
+tree with scripts disabled, update-all may replace the whole package when
+the fresh ideal parent has integrity and the installed parent lacks it.
+[The original comparison](https://github.com/mkusaka/modpkg/actions/runs/52274551722/job/161660015600)
+found that npm discarded local edits in this situation. Verify the complete
+prefix including conflicting nested versions. Named repairs, nested links,
+binary links and non-leaf graph changes remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global
