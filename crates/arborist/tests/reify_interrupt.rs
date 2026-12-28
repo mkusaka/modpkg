@@ -84,3 +84,27 @@ fn clean_install() {
 fn upgrade_install() {
     interrupted(true);
 }
+
+#[test]
+fn interrupt_during_successful_owner_hook_stops_the_next_hook() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"root", "version":"1.0.0", "scripts":{
+        "postinstall":"echo done > ran",
+        "prepare":"echo unexpected > later"
+    }});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let marker = root.join("ran");
+    let arb = Arborist::new(root).with_reify_checkpoint(move |step| {
+        (step == ReifyStep::Committed && marker.exists()).then_some("SIGINT")
+    });
+    let options = modpkg_arborist::ReifyOptions {
+        run_root_scripts: true,
+        ignore_scripts: false,
+        ..Default::default()
+    };
+    let error = arb.run_root_postinstall(options).unwrap_err();
+    assert_eq!(error.code, "SIGINT");
+    assert!(root.join("ran").is_file());
+    assert!(!root.join("later").exists());
+}

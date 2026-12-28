@@ -179,6 +179,25 @@ impl ExitHandler {
             }
             return;
         }
+        if let Some(report) = modpkg_cli::error_report::labeled_report(message) {
+            if self.json && !self.written {
+                let error = merge_error([], Some(report.code), report.summary, &report.detail);
+                println!("{error:#}");
+            }
+            if !self.silent {
+                eprintln!("mod error code {}", report.code);
+                for body in [report.summary, report.detail.as_str()] {
+                    for line in error_message::terminal(body).lines() {
+                        if line.is_empty() {
+                            eprintln!("mod error {}", report.label);
+                        } else {
+                            eprintln!("mod error {} {line}", report.label);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         let deprecated = message.contains(" option is deprecated, and cannot be set in this way");
         if self.json && !self.written {
             let (summary, detail) = error_message::describe(message);

@@ -1406,7 +1406,7 @@ to locate the controls and platform limits.
 | PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets | [Decision measured](tools/optimization-bench.md#perf-018-profile-guided-optimization). Keep PGO opt-in. The two release evaluations held out the same checkout project. |
 | PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size | [Decision measured](tools/optimization-bench.md#perf-019-bolt). Keep BOLT opt-in given binary growth and higher checkout RSS. |
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency | [Decision measured](tools/optimization-bench.md#native-loopback-transport-comparison). Keep HTTP/3 experimental given the release results and UDP failure cost. |
-| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. Native macOS and Windows probe results are pending. |
+| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. [Release profiles](https://github.com/mkusaka/modpkg/actions/runs/52355831210) confirmed 1,027 to 131 file calls in all eight pairs on each host. |
 
 ### Linux release checks for PERF-006 and PERF-010
 
@@ -2120,7 +2120,12 @@ Some ports cover library behavior before CLI integration. The notification
 renderer has no startup network hook. The event adapter can now interrupt
 staged reification. Tests cover six rollback boundaries and the commit
 boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and SIGTERM through cleanup. Windows registers a scoped console handler for Ctrl+C and Ctrl+Break.
-Live console interruption during a Windows install still needs verification.
+The [live interruption check](tools/interrupt-install.py) holds back a
+loopback tarball while a real install owns the staging directory. It
+requires a signal diagnostic and preservation of the previous modules
+and locks. On Windows each event uses an isolated console containing
+only the driver and mod. Confirm the Windows CI result before closing
+this item.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API. An unqualified
 global CLI update can stage missing and changed leaf dependencies of a

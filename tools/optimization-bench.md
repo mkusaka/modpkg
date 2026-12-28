@@ -97,7 +97,7 @@ report. A single platform profile does not cover every host or project.
 | --- | --- | --- |
 | PERF-009 | Fewer filesystem probes | [Inventory walks](#listing-installed-trees-perf-009) and [scoped publication](#scoped-metadata-probes-perf-009) count selected syscalls separately from timing. |
 | PERF-010 | Bounded worker selection | [Delayed load tests](../ROADMAP.md#perf-010-worker-limits) show mixed throughput and RSS. [CPU affinity trials](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) distinguish request concurrency from CPU utilization. |
-| PERF-011 | Workspace, lock and extraction memory | [10,129-node processes](#virtual-workspace-and-lock-memory-perf-011-perf-013-and-perf-015) had lower median peak RSS on a different host. [Strict review](#frozen-planning-and-script-review-perf-011-and-perf-015) measures allocation traffic separately. [Archive buffers](#archive-path-allocations-perf-011) reduced requested bytes for two directory layouts. |
+| PERF-011 | Workspace, lock and extraction memory | [Six same-host pairs](#same-host-workspace-memory-perf-011) reduced median peak RSS from 68,822 to 55,580 KiB for 10,129 nodes. [Strict review](#frozen-planning-and-script-review-perf-011-and-perf-015) measures allocation traffic separately. [Archive buffers](#archive-path-allocations-perf-011) reduced requested bytes for two directory layouts. |
 | PERF-012 | Sharing keys in inventory indexes | [Repeated and distinct names](../ROADMAP.md#perf-011-and-perf-012-inventory-indexes) isolate allocation savings. [Ordered groups](#ordered-inventory-groups-perf-011-and-perf-012) reduced retained bytes for repeated names without increasing the distinct-name control. |
 | PERF-013 | Lockfile parsing and rendering | [v2 and v3 snapshots](../ROADMAP.md#perf-013-lockfile-parsing) check allocation counts, ordering and byte identity. [Release timings](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) isolate JSON parsing. |
 | PERF-014 | Streaming integrity | [Bounded downloads](#in-flight-registry-archives-perf-005) and [known versus unknown lengths](#declared-archive-length-perf-011-and-perf-014) cover memory use. [Corruption checks](#release-rollback-and-retry-accounting-perf-005-and-perf-008) enforce rollback. |
@@ -753,7 +753,31 @@ On a shared x86-64 Linux host, all eight Ohm debug pairs produced
 matching file and kernel counters. The 4,198,400-byte payload went from
 514 reads and 513 writes to 66 reads and 65 writes. Median times were
 684.3 ms and 689.7 ms respectively, so this run demonstrates fewer calls
-only. Native macOS and Windows measurements are pending.
+only.
+
+At c23b68e9 the Rust 1.100.1 release jobs repeated the 4,198,400-byte
+snapshot comparison on three native runners. In all eight pairs on each
+runner, switching from 8 KiB to 64 KiB reduced file reads from 514 to 66
+and writes from 513 to 65. Linux kernel counters agreed with those counts.
+The isolation and streaming integrity tests passed on each host.
+
+| Runner | Logical CPUs | 8 KiB median ms | 64 KiB median ms |
+| --- | ---: | ---: | ---: |
+| [Linux x86-64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934935445) | 4 | 10.767 | 9.294 |
+| [macOS arm64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934935365) | 3 | 17.495 | 15.745 |
+| [Windows x86-64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934934889) | 4 | 7.859 | 6.322 |
+
+The same jobs separately installed one package containing a 12 MiB file
+in a 7,166,842-byte archive. Each CLI made one request on each cold run
+and none offline. The table gives medians across three runs per condition.
+Peak memory covers the install process. These end-to-end times include
+startup and extraction and cannot isolate the effect of the copy buffer.
+
+| Runner | npm cold / offline ms | mod cold / offline ms | mod peak KiB cold / offline |
+| --- | ---: | ---: | ---: |
+| Linux | 485.37 / 415.48 | 105.21 / 97.44 | 13,672 / 13,052 |
+| macOS | 406.03 / 386.71 | 127.66 / 105.24 | 8,208 / 7,280 |
+| Windows | 373.87 / 333.45 | 99.75 / 83.80 | 8,872 / 7,820 |
 
 ### Cross-platform smoke measurements
 

@@ -25,6 +25,35 @@ fn pair(title: &str, message: &str, detail: &str) -> Value {
     result
 }
 
+/// These errors need no extra fields from npm's Error object. Keep the
+/// terminal label separate from the unlabelled JSON summary and detail.
+pub struct LabeledReport<'a> {
+    pub code: &'a str,
+    pub label: &'static str,
+    pub summary: &'a str,
+    pub detail: String,
+}
+
+pub fn labeled_report(message: &str) -> Option<LabeledReport<'_>> {
+    let (code, _) = message.split_once(": ")?;
+    let label = match code {
+        "ENEEDAUTH" => "need auth",
+        "ENOAUDIT" => "audit",
+        "ECONNRESET" | "ENOTFOUND" | "ETIMEDOUT" | "ERR_SOCKET_TIMEOUT" | "EAI_FAIL" => "network",
+        "ETARGET" => "notarget",
+        "EROFS" => "rofs",
+        "ENOSPC" => "nospc",
+        _ => return None,
+    };
+    let (summary, detail) = describe(message);
+    Some(LabeledReport {
+        code,
+        label,
+        summary,
+        detail,
+    })
+}
+
 fn command_error(error: &Value, message: &str) -> Value {
     let mut detail = Vec::new();
     for (key, value) in [
@@ -159,7 +188,15 @@ impl Context<'_> {
             text(&error["message"])
         };
         let msg = message.as_str();
-        let detail = || describe(&format!("{code}: {msg}")).1;
+        let diagnostic = format!("{code}: {msg}");
+        if let Some(report) = labeled_report(&diagnostic) {
+            let advice = report
+                .detail
+                .replace("mod login", "npm login")
+                .replace("mod help config", "npm help config");
+            return pair(report.label, report.summary, &advice);
+        }
+        let detail = || describe(&diagnostic).1;
         match code {
             "EACCES" | "EPERM" => Permissions {
                 windows: cfg!(windows),
@@ -204,7 +241,6 @@ impl Context<'_> {
                 })
             }
             "E401" => challenge(error, msg),
-            "ENOAUDIT" => pair("audit", msg, ""),
             "ENOLOCK" => {
                 let title = self.command.unwrap_or_default();
                 json!({
@@ -253,18 +289,7 @@ impl Context<'_> {
                     ]
                 })
             }
-            "ENEEDAUTH" => {
-                let advice = detail().replace("mod login", "npm login");
-                pair("need auth", msg, &advice)
-            }
-            "ECONNRESET" | "ENOTFOUND" | "ETIMEDOUT" | "ERR_SOCKET_TIMEOUT" | "EAI_FAIL" => {
-                let advice = detail().replace("mod help config", "npm help config");
-                pair("network", msg, &advice)
-            }
-            "ETARGET" => pair("notarget", msg, &detail()),
             "E403" => pair("403", msg, &detail()),
-            "EROFS" => pair("rofs", msg, &detail()),
-            "ENOSPC" => pair("nospc", msg, &detail()),
             "ENOENT" => {
                 let initial = "This is related to npm not being able to find a file.\n";
                 let mut advice = initial.to_owned();

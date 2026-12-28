@@ -52,6 +52,12 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace
         id: build
+      - name: Interrupt staged installs in an isolated process
+        shell: bash
+        run: |
+          binary=target/debug/mod
+          if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
+          python3 tools/interrupt-install.py "$binary"
       - name: Measure serial and default loopback installs
         shell: bash
         run: |

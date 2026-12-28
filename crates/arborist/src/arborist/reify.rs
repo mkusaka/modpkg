@@ -2092,6 +2092,9 @@ impl Arborist {
                 continue;
             }
             self.run_project_script(&package, event, options, true)?;
+            // A successful hook may finish after the console handler records
+            // an interrupt. Stop before reloading or starting another hook.
+            self.interrupted(crate::signal_handling::ReifyStep::Committed)?;
             if event != "postprepare" {
                 package = read_manifest(&self.path)?;
             }
