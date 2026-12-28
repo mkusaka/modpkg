@@ -21,9 +21,10 @@ class Registry(BaseHTTPRequestHandler):
         valid = bool(expected)
         if valid:
             method, name, token = expected.pop(0)
-            valid = self.command == method and self.path == self.server.base + name.replace("/", "%2f")
+            route = "-/stage/package/" if method == "POST" else ""
+            valid = self.command == method and self.path == self.server.base + route + name.replace("/", "%2f")
             valid &= self.headers.get_all("Authorization") == ["Bearer " + token]
-            if self.command == "PUT":
+            if self.command in ("PUT", "POST"):
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 valid &= payload["name"] == payload["versions"]["1.0.0"]["name"] == name
                 valid &= len(payload["_attachments"]) == 1
@@ -35,6 +36,7 @@ class Registry(BaseHTTPRequestHandler):
 
     do_GET = serve
     do_PUT = serve
+    do_POST = serve
 
 
 def exercise(binary, test, case, root, server):
@@ -43,7 +45,7 @@ def exercise(binary, test, case, root, server):
     server.base = "/" if test.startswith("provider::") else "/team/"
     prefix = f"//127.0.0.1:{server.server_port}{server.base}"
     settings = f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=3000\n"
-    if case != "missing" and not case.startswith("custom-"):
+    if case not in ("missing", "sequence", "stage") and not case.startswith("custom-"):
         settings += f"{prefix}:_authToken=existing-fallback\n"
     if case == "custom-scope":
         settings += f"@npmcli:registry=https:{prefix}\n"
@@ -58,7 +60,12 @@ def exercise(binary, test, case, root, server):
         (folder / "package.json").write_text(json.dumps(manifest))
 
     operations = []
-    if case in ("fallback", "missing"):
+    if case == "sequence":
+        package(project, "workflow-root")
+        for name in ("workflow-one", "workflow-two", "workflow-three"):
+            package(project / name, name)
+        operations.extend([("workflow-one", "first-exchange"), ("workflow-three", "third-exchange")])
+    elif case in ("fallback", "missing"):
         members = ["workspace-a", "workspace-b"]
         package(project, "workspace-root", workspaces=members)
         for member in members:
@@ -74,7 +81,8 @@ def exercise(binary, test, case, root, server):
         token = "existing-fallback" if case.startswith("fallback-") else "fixture-exchange"
         operations.append(("@npmcli/test-package", token))
     server.valid = True
-    server.expected = [(verb, name, token) for name, token in operations for verb in ("GET", "PUT")]
+    methods = () if case == "dry-run" else ("GET", "POST" if case == "stage" else "PUT")
+    server.expected = [(verb, name, token) for name, token in operations for verb in methods]
     env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_userconfig=str(user),
                npm_config_globalconfig=str(root / "global.npmrc"), npm_config_update_notifier="false",
                MODPKG_TEST_PUBLISH_REGISTRY=f"https:{prefix}")
@@ -86,8 +94,14 @@ def exercise(binary, test, case, root, server):
     for name, token in operations:
         assert "+ " + name + "@1.0.0" in result.stdout, result.stdout
         assert token not in result.stderr + result.stdout
+    if case == "dry-run":
+        assert "(dry-run)" in result.stderr, result.stderr
     if case == "missing":
         assert "+ workspace-b@" not in result.stdout
+    if case == "sequence":
+        assert "+ workflow-two@" not in result.stdout
+    if case == "stage":
+        assert "+ @npmcli/test-package@1.0.0 (staged)" in result.stdout
 
 
 with TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Registry) as server:

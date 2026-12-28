@@ -288,12 +288,16 @@ fn execute_with_source(
     }
     // Only a direct, explicit npm registry upload may use the built-in CI
     // source. Injected sources own their own destination and transport.
-    let ci = if source.is_none() && opts.registry_scope.is_none()
+    let ci = if source.is_none()
+        && opts.registry_scope.is_none()
         && upload.is_some_and(|(url, cfg)| {
-            url.trim_end_matches('/') == modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/')
-                && !cfg.offline() && !cfg.interpolated("registry")
+            url.trim_end_matches('/')
+                == modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/')
+                && !cfg.offline()
+                && !cfg.interpolated("registry")
                 && cfg.get("cafile").is_none()
-        }) && paths.iter().all(|path| path.is_dir())
+        })
+        && paths.iter().all(|path| path.is_dir())
     {
         modpkg_config::oidc::ci::Ci::detect(
             |key| std::env::var(key).ok(),
@@ -325,8 +329,7 @@ fn execute_with_source(
                 return Err("Refusing workspace outside project".into());
             }
             let name = name.as_deref().ok_or("Missing workspace name")?;
-            excluded[i] =
-                !preflight(root, name, &opts, destination)?;
+            excluded[i] = !preflight(root, name, &opts, destination)?;
         }
     }
     let color = matches!(config.get("color"), Some("true" | "always"));

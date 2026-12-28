@@ -43,6 +43,19 @@ impl Transport for Fixture<'_> {
     }
 
     fn exchange(&self, url: &Url, identity: &str) -> Result<Value, Failure> {
+        if self.case == "sequence" {
+            let index = self.events.borrow().len() / 2;
+            let package = ["workflow-one", "workflow-two", "workflow-three"][index];
+            let route = "-/npm/v1/oidc/token/exchange/package/";
+            assert_eq!(url.as_str(), format!("{}{route}{package}", self.registry));
+            assert_eq!(identity, PRIVATE);
+            self.events.borrow_mut().push("exchange");
+            return match index {
+                0 => Ok(json!({"token":"first-exchange"})),
+                1 => Err(Failure::Unknown),
+                _ => Ok(json!({"token":"third-exchange"})),
+            };
+        }
         let route = "-/npm/v1/oidc/token/exchange/package/@npmcli%2ftest-package";
         assert_eq!(url.as_str(), format!("{}{route}", self.registry));
         assert_eq!(identity, self.token());
@@ -102,21 +115,33 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
     };
     let source = Ci::detect(env, transport);
     let mut args = vec!["--ignore-scripts".into(), "--registry".into(), registry.clone()];
+    if case == "dry-run" {
+        args.push("--dry-run".into());
+    }
     if case == "explicit-false" {
         args.push("--no-provenance".into());
     }
-    execute_with_source(
-        &args,
-        false,
-        false,
-        source.as_ref().map(|ci| ci as &dyn PublishSource),
-    )
-    .unwrap();
+    let source = source.as_ref().map(|ci| ci as &dyn PublishSource);
+    if case == "sequence" {
+        for member in ["workflow-one", "workflow-two", "workflow-three"] {
+            args.push(format!("./{member}"));
+            let result = execute_with_source(&args, false, false, source);
+            args.pop();
+            if member == "workflow-two" {
+                assert!(result.unwrap_err().starts_with("ENEEDAUTH"));
+            } else {
+                result.unwrap();
+            }
+        }
+    } else {
+        execute_with_source(&args, false, case == "stage", source).unwrap();
+    }
     let expected: &[&str] = match case {
-        "fallback-local" | "fallback-github" | "fallback-gitlab" | "fallback-circle" | "fallback-url" => &[],
+        "dry-run" | "fallback-local" | "fallback-github" | "fallback-gitlab" | "fallback-circle" | "fallback-url" => &[],
         "fallback-status" | "fallback-value" => &["issuer"],
         "circle" | "gitlab" | "gitlab-public" => &["exchange"],
         "private-package" => &["issuer", "exchange", "visibility"],
+        "sequence" => &["issuer", "exchange", "issuer", "exchange", "issuer", "exchange"],
         _ => &["issuer", "exchange"],
     };
     assert_eq!(events.borrow().as_slice(), expected);
@@ -249,4 +274,23 @@ fn private_package_does_not_attest() {
 #[test]
 fn private_repository_skips_visibility() {
     exercise("private_repository_skips_visibility", "private-repo", None);
+}
+
+// publish.js:1479. Three operations reuse the same detected CI source.
+#[test]
+fn sequential_exchange_failure_then_recovery() {
+    exercise("sequential_exchange_failure_then_recovery", "sequence", None);
+}
+
+// stage/index.js:35. Verify both the version GET and the stage POST.
+#[test]
+fn stage_with_exchanged_identity() {
+    exercise("stage_with_exchanged_identity", "stage", None);
+}
+
+// publish.js:1540. npm exchanges identity while previewing. The Rust CLI
+// keeps dry runs offline, including both the issuer and the registry.
+#[test]
+fn dry_run_keeps_identity_and_registry_offline() {
+    exercise("dry_run_keeps_identity_and_registry_offline", "dry-run", None);
 }

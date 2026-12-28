@@ -13,6 +13,8 @@ const UNSUPPORTED: &str =
     "found no dependencies to audit that were installed from a supported registry";
 
 mod key_source;
+#[cfg(feature = "sigstore-tuf")]
+mod tuf;
 use key_source::{TrustProvider, signing_keys};
 
 fn registry_keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
@@ -164,7 +166,13 @@ pub(super) fn audit(
     args: &[String],
     json: bool,
 ) -> Result<i32, String> {
-    audit_with_provider(cfg, selection, args, json, None)
+    #[cfg(feature = "sigstore-tuf")]
+    let provider = tuf::Provider::new(cfg.offline());
+    #[cfg(feature = "sigstore-tuf")]
+    let source = Some(&provider as &dyn TrustProvider);
+    #[cfg(not(feature = "sigstore-tuf"))]
+    let source = None;
+    audit_with_provider(cfg, selection, args, json, source)
 }
 
 fn audit_with_provider(
@@ -283,8 +291,9 @@ fn audit_with_provider(
                 results.audited += 1;
             }
             if verification.is_ok() && !dist["attestations"].is_null() {
-                let provider =
-                    provider.ok_or("ENOTSUP: Sigstore attestation verification unavailable")?;
+                let provider = provider
+                    .and_then(TrustProvider::attestations)
+                    .ok_or("ENOTSUP: Sigstore attestation verification unavailable")?;
                 let policy = Verification { keys, provider };
                 match policy.bundles(cfg, package, version) {
                     Ok(bundles) => {

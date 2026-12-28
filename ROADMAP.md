@@ -940,10 +940,10 @@ also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
 The reviewed literal count is 4,659 of 4,730, leaving 71 unmapped.
-299 dynamic sites have 3,239 reviewed cases tracked separately.
-Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
-case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
-inputs across 7 active sites, including 1 in partial groups.
+302 dynamic sites have 3,248 reviewed cases tracked separately.
+Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
+case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test
+inputs across 4 active sites, including 1 in partial groups.
 [The f8652b6 Arborist job](https://github.com/mkusaka/modpkg/actions/runs/52239440044/job/161545303432)
 passed the five release-window cases and seven scheduler tests. The
 workspace report tests use synthetic inputs. The public-repository
@@ -974,8 +974,7 @@ confirmation retries, cancellation, request fields and output redaction.
 Live account changes are not part of the test suite.
 The OIDC utility tests use injected identity and registry responses. They
 cover transient config and option restoration. Tag tests record mock HTTPS
-GET, PUT and DELETE requests through the scoped header resolver. Live provider wiring
-remains open. The publish policy tests use synthetic exchange and visibility
+GET, PUT and DELETE requests through the scoped header resolver. The native provider is restricted to explicitly selected npm HTTPS uploads. The publish policy tests use synthetic exchange and visibility
 responses and remain listed as differences until the CLI performs the full
 publish operation. Omit tests replay anonymized flag distributions with synthetic
 registry responses.
@@ -1245,8 +1244,7 @@ The libnpmpublish entry point accepts an application-supplied exchange
 provider and a named package. It checks destination and package identity,
 uses temporary config, then rechecks the bound target before running hooks.
 The Linux fixtures cover sequential PUTs, missing authorization and staged
-POSTs with a loopback CA and synthetic identity responses. The CLI does
-not yet supply a live provider. Automatic signing remains unavailable.
+POSTs with a loopback CA and synthetic identity responses. The CLI provides an npm-only CI transport. Automatic signing remains unavailable.
 
 ### Linux verification at e404659
 
@@ -1306,7 +1304,7 @@ That run also identified public lock and manifest differences in the exec cache.
 [The follow-up comparison](https://github.com/mkusaka/modpkg/actions/runs/52250482604/job/161580371398)
 passed for cold and offline exec cache manifests, public and hidden locks, and
 single-branch audit repair. Multiple and mixed branches now have separate
-tests. Selected workspace repairs still require verification.
+tests. The selected workspace comparison is recorded below.
 
 [Interactive profile checks](https://github.com/mkusaka/modpkg/actions/runs/52250829259/job/161581466519)
 passed with a local TLS registry and synthetic prompts. Configured OTP,
@@ -1325,3 +1323,10 @@ were absent on both sides. Scripts were disabled in this comparison.
 passed alongside the default registry Basic authentication case. The latter
 checks the scoped header on the default registry URL without a network
 request, then sends the actual package only to a loopback TLS fixture.
+
+[The isolated publish suite](https://github.com/mkusaka/modpkg/actions/runs/52252100987/job/161585543273)
+passed nine generated CLI cases covering fallback and missing authorization
+across workspaces, malformed identity claims and failed visibility lookups.
+The same job passed the signed registry key tests. It failed in unrelated
+exec policy and local directory cache comparisons. No live publication or
+external identity exchange was attempted.

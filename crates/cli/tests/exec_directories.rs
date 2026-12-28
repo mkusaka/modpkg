@@ -185,3 +185,40 @@ fn executable_directory_bins_use_relative_links_and_cache_locks() {
     assert_eq!(shim.canonicalize().unwrap(), script.canonicalize().unwrap());
     assert_eq!(fs::read_to_string(script).unwrap(), content);
 }
+
+#[test]
+fn directory_paths_with_spaces_have_portable_lock_locations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    local(root, "local tool", "@test/tool", "say", "tool.js", "ok");
+    check(root, &["--", "file:./local tool", "first"], "ok first");
+    let dir = entry(root);
+    check(
+        root,
+        &["--package=./local tool", "--", "say", "next"],
+        "ok next",
+    );
+    check(
+        root,
+        &["--package", "./local tool", "--call", "say last"],
+        "ok last",
+    );
+    assert_eq!(entry(root), dir);
+    let modules = dir.join("node_modules");
+    let source = root.join("local tool").canonicalize().unwrap();
+    assert_eq!(modules.join("@test/tool").canonicalize().unwrap(), source);
+    for path in [
+        dir.join("package-lock.json"),
+        modules.join(".package-lock.json"),
+    ] {
+        let lock: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let entries = &lock["packages"];
+        let link = &entries["node_modules/@test/tool"];
+        assert_eq!(link["resolved"], "../../../local tool");
+        assert_eq!(link["link"], true);
+        assert_eq!(entries["../../../local tool"]["name"], "@test/tool");
+    }
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}

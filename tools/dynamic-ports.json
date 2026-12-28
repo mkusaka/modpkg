@@ -10156,5 +10156,68 @@
         "rust": "tests/reify_bin_paths.rs::linked_preview_normalizes_scoped_lock_name"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/publish.js",
+    "line": 1424,
+    "expression": "`workspace exchange failure ${fallback ? 'restores fallback' : 'requires auth'}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "workspace exchange failure restores fallback",
+        "rust": "src/commands/publish/exchange_tests.rs::workspace_exchange_failure_restores_fallback"
+      },
+      {
+        "name": "workspace exchange failure requires auth",
+        "rust": "src/commands/publish/exchange_tests.rs::workspace_exchange_failure_requires_auth"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/publish.js",
+    "line": 1934,
+    "expression": "`broken jwt ${brokenJwt.replaceAll('.', '_')}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "broken jwt x_invalid-jwt_x",
+        "rust": "src/commands/publish/exchange_tests.rs::broken_jwt_three_parts"
+      },
+      {
+        "name": "broken jwt x_invalid-jwt_",
+        "rust": "src/commands/publish/exchange_tests.rs::broken_jwt_empty_signature"
+      },
+      {
+        "name": "broken jwt x_invalid-jwt",
+        "rust": "src/commands/publish/exchange_tests.rs::broken_jwt_two_parts"
+      },
+      {
+        "name": "broken jwt x_",
+        "rust": "src/commands/publish/exchange_tests.rs::broken_jwt_empty_payload"
+      },
+      {
+        "name": "broken jwt x",
+        "rust": "src/commands/publish/exchange_tests.rs::broken_jwt_no_separator"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/publish.js",
+    "line": 2033,
+    "expression": "`provenance visibility check failure, coverage for try-catch ${index}`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "provenance visibility check failure, coverage for try-catch 0",
+        "rust": "src/commands/publish/exchange_tests.rs::visibility_error_message"
+      },
+      {
+        "name": "provenance visibility check failure, coverage for try-catch 1",
+        "rust": "src/commands/publish/exchange_tests.rs::visibility_error_unknown"
+      }
+    ]
   }
 ]

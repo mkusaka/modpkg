@@ -83,7 +83,10 @@ impl Publisher for Package<'_> {
     }
 
     fn verbose(&self, message: &str) {
-        self.source.logs.borrow_mut().push(format!("verbose oidc {message}"));
+        self.source
+            .logs
+            .borrow_mut()
+            .push(format!("verbose oidc {message}"));
     }
 }
 
@@ -125,7 +128,11 @@ fn exercise(test: &str, case: &str) {
         exchanges: RefCell::default(),
         logs: RefCell::default(),
     };
-    let mut args = vec!["--ignore-scripts".into(), "--registry".into(), registry.clone()];
+    let mut args = vec![
+        "--ignore-scripts".into(),
+        "--registry".into(),
+        registry.clone(),
+    ];
     let workspaces = matches!(case, "missing" | "fallback");
     if workspaces {
         args.push("--workspaces".into());
@@ -144,8 +151,14 @@ fn exercise(test: &str, case: &str) {
     }
     let logs = source.logs.into_inner();
     match case {
-        "message" => assert_eq!(logs, ["verbose oidc Failed to set provenance with message: Valid error"]),
-        "unknown" => assert_eq!(logs, ["verbose oidc Failed to set provenance with message: Unknown error"]),
+        "message" => assert_eq!(
+            logs,
+            ["verbose oidc Failed to set provenance with message: Valid error"]
+        ),
+        "unknown" => assert_eq!(
+            logs,
+            ["verbose oidc Failed to set provenance with message: Unknown error"]
+        ),
         _ => assert!(logs.is_empty()),
     }
 }

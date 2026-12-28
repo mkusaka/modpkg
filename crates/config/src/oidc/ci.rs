@@ -41,17 +41,26 @@ impl<T: Transport> Ci<T> {
                 request = read("ACTIONS_ID_TOKEN_REQUEST_URL")
                     .zip(read("ACTIONS_ID_TOKEN_REQUEST_TOKEN"));
                 if request.is_none() {
-                    transport.log("silly", "Skipped because incorrect permissions for id-token within GitHub workflow");
+                    transport.log(
+                        "silly",
+                        "Skipped because incorrect permissions for id-token within GitHub workflow",
+                    );
                     return None;
                 }
             }
-            Provider::Github { request_permitted: request.is_some() }
+            Provider::Github {
+                request_permitted: request.is_some(),
+            }
         } else {
             if token.is_none() {
                 transport.log("silly", "Skipped because no id_token available");
                 return None;
             }
-            if gitlab { Provider::Gitlab } else { Provider::Circle }
+            if gitlab {
+                Provider::Gitlab
+            } else {
+                Provider::Circle
+            }
         };
         Some(Self {
             provider,
@@ -72,7 +81,10 @@ struct Scoped<'a, T> {
 
 impl<T: Transport> PublishSource for Ci<T> {
     fn identity(&self) -> Identity<'_> {
-        Identity { provider: self.provider, token: self.token.as_deref() }
+        Identity {
+            provider: self.provider,
+            token: self.token.as_deref(),
+        }
     }
 
     fn publisher<'a>(
@@ -94,7 +106,10 @@ impl<T: Transport> PublishSource for Ci<T> {
             return Err(invalid.into());
         }
         let part = |s: &str| {
-            !s.is_empty() && !s.starts_with('.') && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-~".contains(&c))
+            !s.is_empty()
+                && !s.starts_with('.')
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-~".contains(&c))
         };
         let escaped = match name.split_once('/') {
             Some((scope, pkg)) if scope.strip_prefix('@').is_some_and(part) && part(pkg) => {
@@ -103,9 +118,15 @@ impl<T: Transport> PublishSource for Ci<T> {
             None if part(name) => name.to_owned(),
             _ => return Err("EINVALIDPACKAGENAME".into()),
         };
-        let endpoint = base.join(&format!("-/npm/v1/oidc/token/exchange/package/{escaped}"))
+        let endpoint = base
+            .join(&format!("-/npm/v1/oidc/token/exchange/package/{escaped}"))
             .map_err(|_| invalid)?;
-        Ok(Box::new(Scoped { ci: self, registry: base, package: name, endpoint }))
+        Ok(Box::new(Scoped {
+            ci: self,
+            registry: base,
+            package: name,
+            endpoint,
+        }))
     }
 
     fn sigstore_available(&self) -> bool {
@@ -114,16 +135,25 @@ impl<T: Transport> PublishSource for Ci<T> {
 }
 
 fn token(body: &Value, key: &str) -> Option<String> {
-    body[key].as_str().filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_graphic())).map(str::to_owned)
+    body[key]
+        .as_str()
+        .filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_graphic()))
+        .map(str::to_owned)
 }
 
 impl<T: Transport> Publisher for Scoped<'_, T> {
     fn request(&self, audience: &str) -> Option<String> {
         let (raw, auth) = self.ci.github.as_ref()?;
         let mut url = match Url::parse(raw) {
-            Ok(url) if url.scheme() == "https" && url.username().is_empty()
-                && url.password().is_none() && url.fragment().is_none()
-                && !url.query_pairs().any(|(k, _)| k == "audience") => url,
+            Ok(url)
+                if url.scheme() == "https"
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+                    && !url.query_pairs().any(|(k, _)| k == "audience") =>
+            {
+                url
+            }
             _ => {
                 self.verbose("Failure with message: Invalid URL");
                 return None;
@@ -146,7 +176,9 @@ impl<T: Transport> Publisher for Scoped<'_, T> {
             Ok(body) => {
                 let result = token(&body, "token");
                 if result.is_none() {
-                    self.verbose("Failed because token exchange was missing the token in the response body");
+                    self.verbose(
+                        "Failed because token exchange was missing the token in the response body",
+                    );
                 }
                 Ok(result)
             }
@@ -155,7 +187,9 @@ impl<T: Transport> Publisher for Scoped<'_, T> {
                     Failure::Unknown => "Unknown error",
                     Failure::Rejected => "oidc token exchange failed",
                 };
-                self.verbose(&format!("Failed token exchange request with body message: {message}"));
+                self.verbose(&format!(
+                    "Failed token exchange request with body message: {message}"
+                ));
                 Ok(None)
             }
         }

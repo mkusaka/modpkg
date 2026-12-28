@@ -3,7 +3,12 @@ use super::{SigstoreVerifier, Value, json};
 use modpkg_npm_registry_fetch::endpoint;
 use url::Position;
 
-pub(super) trait TrustProvider: SigstoreVerifier {
+pub(super) trait TrustProvider {
+    /// Registry key lookup alone cannot establish trust in attestations.
+    fn attestations(&self) -> Option<&dyn SigstoreVerifier> {
+        None
+    }
+
     /// Return only authenticated target bytes. Only a missing target is None.
     /// Failures to refresh or authenticate metadata must propagate.
     fn target(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
@@ -61,12 +66,6 @@ mod tests {
     use super::*;
 
     struct Fixture(Result<Option<Vec<u8>>, String>, &'static str);
-
-    impl SigstoreVerifier for Fixture {
-        fn verify(&self, _: &Value, _: Option<&str>) -> Result<(), String> {
-            panic!("selecting a key source must not verify bundles")
-        }
-    }
 
     impl TrustProvider for Fixture {
         fn target(&self, name: &str) -> Result<Option<Vec<u8>>, String> {

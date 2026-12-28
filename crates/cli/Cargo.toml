@@ -92,3 +92,16 @@ rustix = { version = "1", features = ["fs", "process", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[features]
+sigstore-tuf = ["dep:tough", "dep:tokio"]
+
+[dependencies.tough]
+version = "=0.24.1"
+features = ["http"]
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["rt", "time", "net"]
+optional = true
