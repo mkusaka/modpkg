@@ -33,6 +33,15 @@ fn fixture() -> tempfile::TempDir {
 }
 
 fn isolated(cwd: &Path, home: &Path, cmd: &mut Command) {
+    // TEMP on Windows can use an 8.3 alias. Start npm and mod from
+    // the same long drive path used by the expected diagnostics and hooks.
+    #[cfg(windows)]
+    let full = cwd.canonicalize().unwrap();
+    #[cfg(windows)]
+    let cwd = {
+        let name = full.to_str().unwrap();
+        std::path::Path::new(name.strip_prefix(r"\\?\").unwrap_or(name))
+    };
     cmd.current_dir(cwd).env_clear();
     for key in [
         "PATH",
