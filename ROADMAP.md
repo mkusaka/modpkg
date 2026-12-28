@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The [dependency flag step on 4a08a519](https://github.com/mkusaka/modpkg/actions/runs/52365772646/job/161968925116)
+compared 1,200 graphs against npm 12.2.3. Each of the 400 pairs of
+converging paths used three layouts for the cycle's last package:
+hoisted, nested, or nested with another version at the root. The checks
+covered five flags per node and 51,200 omission decisions across 6,400
+nodes including roots. They do not cover every link or peer layout.
+
+[Linux at 438118e3](https://github.com/mkusaka/modpkg/actions/runs/52365450840/job/161967843509)
+matched npm 12.2.3 on the JSON error code, summary and detail for three
+unrecognized archives, two truncated gzip streams and four gzip header
+failures. The checks include exit status, selected stderr lines and
+unchanged public locks. Other corrupt streams, including damaged gzip
+trailers, are still compared only for rejection, status and lock preservation.
+
 At [3f543a9d](https://github.com/mkusaka/modpkg/actions/runs/52362651566)
 the live interruption step passed on Linux and macOS (SIGINT, SIGTERM,
 SIGHUP) and Windows (Ctrl+C and Ctrl+Break). Each run paused a loopback

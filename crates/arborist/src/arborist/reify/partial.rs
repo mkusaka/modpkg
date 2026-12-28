@@ -56,6 +56,19 @@ fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<
     Some(())
 }
 
+// Partial publication requires a distinct direct request for every
+// non-root location. Counting both sections gives an upper bound even
+// when a manifest repeats a name. Keep the exact checks in prepare.
+fn fits_direct_requests(tree: &Tree, root: &Value) -> bool {
+    let nodes = tree.inventory.iter().len();
+    let requests: usize = ["dependencies", "devDependencies"]
+        .into_iter()
+        .filter_map(|field| root[field].as_object())
+        .map(|requests| requests.len())
+        .sum();
+    nodes >= 3 && nodes - 1 <= requests
+}
+
 fn top_level(name: &str) -> bool {
     if let Some(scoped) = name.strip_prefix('@') {
         return scoped
@@ -515,7 +528,8 @@ impl Plan {
             || !arb.retained_links.is_empty()
             || !root["patchedDependencies"].is_null()
             || !root["packageExtensions"].is_null()
-            || tree.inventory.iter().len() < 3
+            // Reject impossible plans before scanning node_modules and scopes.
+            || !fits_direct_requests(tree, root)
         {
             return None;
         }
@@ -543,7 +557,7 @@ impl Plan {
                 _ => return None,
             };
             if !top_level(name)
-                || loc != format!("node_modules/{name}")
+                || loc.strip_prefix("node_modules/") != Some(name.as_str())
                 || node.target.is_some()
                 || !plain(&node.package)
                 || !node.package["integrity"].as_str()?.starts_with("sha512-")
@@ -872,6 +886,37 @@ mod tests {
         }))
         .unwrap();
         Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    }
+
+    #[test]
+    fn direct_request_bound_counts_scopes_and_aliases_but_not_nested_copies() {
+        let root = serde_json::json!({
+            "dependencies":{"@scope/parent":"1","leaf":"npm:other@1"},
+            "devDependencies":{"tools":"2"},
+            "peerDependencies":{"peer":"1"},
+            "optionalDependencies":{"extra":"1"}
+        });
+        let mut data = serde_json::json!({
+            "lockfileVersion":3, "packages":{
+                "":root,
+                "node_modules/@scope/parent":{"version":"1.0.0","dependencies":{"leaf":"2"}},
+                "node_modules/@scope/parent/node_modules/leaf":{"version":"2.0.0"},
+                "node_modules/leaf":{"name":"other","version":"1.0.0"},
+                "node_modules/tools":{"version":"2.0.0"}
+            }
+        });
+        let load = |data| {
+            let lock = crate::Shrinkwrap::from_json(data).unwrap();
+            Arborist::load_from_shrinkwrap(lock, None).unwrap()
+        };
+        let tree = load(data.clone());
+        assert!(!fits_direct_requests(&tree, &tree.root().unwrap().package));
+        data["packages"]
+            .as_object_mut()
+            .unwrap()
+            .remove("node_modules/@scope/parent/node_modules/leaf");
+        let flat = load(data);
+        assert!(fits_direct_requests(&flat, &flat.root().unwrap().package));
     }
 
     #[test]
