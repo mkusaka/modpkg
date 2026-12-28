@@ -147,7 +147,21 @@ impl Tree {
             .and_then(|to| self.inventory.get(to))
             .unwrap_or(node);
         self.root()
-            .and_then(|root| root.edges_out.get(target.package_name()))
+            .and_then(|root| {
+                let name = target.package_name();
+                root.edges_out.get(name).or_else(|| {
+                    // npm's edgesOut is case insensitive. Look up alternate
+                    // spellings via the target's links, not a root-wide scan.
+                    use crate::case_insensitive_map::normalize;
+                    let key = normalize(name);
+                    self.inventory
+                        .query("realpath", Some(&target.location))
+                        .flat_map(|entry| &entry.edges_in)
+                        .filter(|(from, _)| from.is_empty())
+                        .find(|(_, request)| normalize(request) == key)
+                        .and_then(|(_, request)| root.edges_out.get(request))
+                })
+            })
             .filter(|edge| edge.workspace())
             .and_then(|edge| edge.to.as_deref())
             .and_then(|loc| self.inventory.get(loc))
@@ -288,5 +302,38 @@ impl Tree {
         next.load_workspaces(members, base)?;
         self.inventory.nodes[""] = next;
         self.reload_edges()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Inventory;
+    use serde_json::json;
+
+    // npm/cli 7acc3775 workspaces/arborist/lib/node.js: isWorkspace
+    // queries a CaseInsensitiveMap and still checks the resolved identity.
+    #[test]
+    fn workspace_name_variants_match_only_the_selected_link_and_target() {
+        for name in ["Lib", "lib", "LIB", "ＬＩＢ", "other"] {
+            let mut inventory = Inventory::default();
+            inventory.add(Node::new("", json!({"name": "root"})).unwrap());
+            inventory.add(Node::new("packages/lib", json!({"name": name})).unwrap());
+            let mut tree = Tree::from_inventory(inventory, false);
+            for path in ["node_modules/Lib", "node_modules/alias"] {
+                let target = tree.inventory.get("packages/lib").unwrap();
+                let (link, _) = tree.link_from_target(path, target).unwrap();
+                tree.inventory.add(link);
+            }
+            let base = Path::new("repo");
+            let mut members = modpkg_map_workspaces::Workspaces::default();
+            members.insert("Lib".into(), base.join("packages/lib"));
+            tree.set_workspaces(members, base).unwrap();
+            for path in ["node_modules/Lib", "packages/lib", "node_modules/alias"] {
+                let expected = name != "other" && path != "node_modules/alias";
+                let node = tree.inventory.get(path).unwrap();
+                assert_eq!(tree.is_workspace(node), expected, "{name}: {path}");
+            }
+        }
     }
 }

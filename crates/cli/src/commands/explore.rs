@@ -71,6 +71,8 @@ fn manifest(
 
 pub fn explore(args: &[String]) -> Result<i32, String> {
     const USAGE: &str = "EUSAGE: mod explore <package> [-- <command>]";
+    let prefix = super::prefix::local_prefix()?;
+    let args = super::workspaces::local_package_args(args, &prefix)?;
     let mut shell = None;
     let mut name = None;
     let mut command = vec![];
@@ -93,9 +95,7 @@ pub fn explore(args: &[String]) -> Result<i32, String> {
         }
     }
     let name = name.ok_or(USAGE)?;
-    let root = super::prefix::local_prefix()?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let root = prefix.canonicalize().map_err(|e| e.to_string())?;
     modpkg_npm_package_arg::resolve(Some(name), "*", &root).map_err(|_| USAGE)?;
     let dir = root.join("node_modules").join(name);
     let missing = || format!("It doesn't look like {name} is installed.");

@@ -278,7 +278,18 @@ impl Config {
             );
             let layer = values
                 .iter()
-                .map(|(k, v)| (k.clone(), v.split("\n\n").map(|f| parse(k, f)).collect()))
+                .map(|(key, raw)| {
+                    // parse-field.js splits only list-valued environment fields.
+                    // The CLI already serializes repeated arguments separately.
+                    let from_env = source == Source::Environment;
+                    let fields = if from_env && !typed_field::npm_array(key) {
+                        vec![parse(key, raw)]
+                    } else {
+                        let value = if from_env { raw.trim() } else { raw.as_str() };
+                        value.split("\n\n").map(|v| parse(key, v)).collect()
+                    };
+                    (key.clone(), fields)
+                })
                 .collect();
             config.insert_layer(source, layer)?;
         }
@@ -582,6 +593,22 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Extend npm/cli 7acc3775 workspaces/config/test/parse-field.js with
+    // full layer loading, including a scalar containing a blank line.
+    #[test]
+    fn environment_preserves_multiline_scalars_and_splits_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env::from([
+            ("npm_config_message".into(), "  subject\n\nbody  ".into()),
+            ("npm_config_omit".into(), "\n\ndev\n\noptional\n\n".into()),
+            ("npm_config_ca".into(), "one\nline\n\ntwo\nlines".into()),
+        ]);
+        let cfg = Config::load_from(dir.path(), &env, &Env::new(), None).unwrap();
+        assert_eq!(cfg.get_all("message"), ["subject\n\nbody"]);
+        assert_eq!(cfg.get_all("omit"), ["dev", "optional"]);
+        assert_eq!(cfg.get_all("ca"), ["one\nline", "two\nlines"]);
+    }
+
     #[test]
     fn save_prefix_tracks_flattened_layer_precedence() {
         let mut cfg = Config::default();

@@ -103,3 +103,44 @@ fn signal_non_interactive() {
     let interactive = run(dir.path(), &["demo", "--shell", "kill -TERM $$"]);
     assert_eq!(interactive.status.code(), Some(1));
 }
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a lib/npm.js and
+// lib/commands/{edit,explore}.js reject implicit as well as explicit selection.
+#[test]
+fn installed_commands_check_workspace_before_package_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("packages/a");
+    fs::create_dir_all(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"fixture","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(member.join("package.json"), r#"{"name":"a"}"#).unwrap();
+    for command in ["edit", "explore"] {
+        for (cwd, flags) in [
+            (root, &["--workspace", "a"][..]),
+            (root, &["--workspaces"][..]),
+            (member.as_path(), &[][..]),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(cwd)
+                .args([command, "missing"])
+                .args(flags)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("ENOWORKSPACES"), "{command}: {out:?}");
+            assert!(err.contains("This command does not support workspaces."));
+        }
+    }
+
+    let pkg = member.join("node_modules/demo");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::write(pkg.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    let out = run(&member, &["demo", "--no-workspaces", "--", "echo", "-w"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "-w");
+}

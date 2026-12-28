@@ -6,7 +6,9 @@ use std::{collections::BTreeMap, env, path::PathBuf, process::Command};
 const REBUILT: &str = "rebuilt dependencies successfully";
 
 pub fn edit(args: &[String]) -> Result<(), String> {
-    let message = edit_with(args, super::prefix::local_prefix, |_| {})?;
+    let prefix = super::prefix::local_prefix()?;
+    let args = super::workspaces::local_package_args(args, &prefix)?;
+    let message = edit_with(&args, || Ok(prefix), |_| {})?;
     println!("{message}");
     Ok(())
 }

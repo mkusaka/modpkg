@@ -136,6 +136,19 @@ pub(super) fn unscoped_args(args: &[String]) -> Result<Vec<String>, String> {
     Ok(parsed.rest)
 }
 
+// edit and explore set ignoreImplicitWorkspace = false in npm/cli.
+// Reject explicit and inferred selection before touching an installed package.
+pub(super) fn local_package_args(args: &[String], prefix: &Path) -> Result<Vec<String>, String> {
+    let parsed = options(args, false)?;
+    if parsed.all == Some(true)
+        || !parsed.filters.is_empty()
+        || (parsed.all != Some(false) && super::prefix::workspace_parent(prefix)?.is_some())
+    {
+        return Err("ENOWORKSPACES: This command does not support workspaces.".into());
+    }
+    Ok(parsed.rest)
+}
+
 // Global installs must reject workspace selectors before interpreting
 // positional arguments as packages, without loading any workspace files.
 pub(super) fn global_args(args: &[String]) -> Result<Vec<String>, String> {
