@@ -91,12 +91,10 @@ pub fn basic_username(raw: &str, c: &Config) -> io::Result<Option<String>> {
 
 pub fn public_metadata(raw: &str, c: &Config) -> io::Result<bool> {
     let url = checked_url(raw)?;
-    Ok(
-        auth::authorization(&url, c)?.is_none()
-            && client_identity::scoped(&url, c).is_none()
-            && url.query().is_none()
-            && url.fragment().is_none(),
-    )
+    Ok(auth::authorization(&url, c)?.is_none()
+        && client_identity::scoped(&url, c).is_none()
+        && url.query().is_none()
+        && url.fragment().is_none())
 }
 pub fn get(raw: &str) -> io::Result<Vec<u8>> {
     get_with_config(raw, &Config::default())

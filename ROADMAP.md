@@ -758,11 +758,15 @@ checks a 100-node projection and uses the full fixture in the dedicated
 Linux workflow. [Full update on 8f211f4](https://github.com/mkusaka/modpkg/actions/runs/52234768993/job/161530456470)
 matched all 349 nodes. The 472-node named update still differed on bundle
 membership and supplemental peers.
+[Replay on aacf6fa](https://github.com/mkusaka/modpkg/actions/runs/52235276185/job/161532057762)
+matched all 371, 349 and 472 nodes after correcting the bundle entry points
+and restoring peer declarations in the preview. The two flow projections
+always run together. The dedicated workflow also checks both full trees.
 
 ## Upstream inventory
 
 The reviewed
-literal count is 4,586 of 4,730, leaving 144 unmapped.
+literal count is 4,587 of 4,730, leaving 143 unmapped.
 297 dynamic sites have 3,235 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test

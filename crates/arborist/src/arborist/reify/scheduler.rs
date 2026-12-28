@@ -44,7 +44,26 @@ impl Scheduler {
         }
     }
 
-    fn observe(&mut self, jobs: usize, launching: Duration, total: Duration) {
+    fn observe(
+        &mut self,
+        jobs: usize,
+        launching: Duration,
+        total: Duration,
+        limited_to: Option<usize>,
+    ) {
+        // A failed launch is direct evidence of resource pressure. A slow
+        // batch with fewer workers must not trigger a larger launch request.
+        if let Some(available) = limited_to {
+            debug_assert!((1..self.workers).contains(&available));
+            self.workers = available;
+            return;
+        }
+        // After a failed first spawn, drain one batch on the caller before
+        // trying a single sibling again. There is no launch time to measure.
+        if self.workers == 1 && self.ceiling > 1 && jobs >= 2 {
+            self.workers = 2;
+            return;
+        }
         // A short final batch or a narrow nested level doesn't measure
         // saturation. Learn from sustained queues only. The gap between
         // thresholds avoids oscillation when launch and useful work overlap.
@@ -88,6 +107,7 @@ impl Scheduler {
             let _ = results[index].set(result);
         };
         let started = Instant::now();
+        let mut limited_to = None;
         let launching = std::thread::scope(|scope| {
             let mut handles = Vec::new();
             for _ in 1..self.workers.min(jobs.len()) {
@@ -97,6 +117,7 @@ impl Scheduler {
                     break;
                 }
                 let Ok(handle) = std::thread::Builder::new().spawn_scoped(scope, run) else {
+                    limited_to = Some(handles.len() + 1);
                     break;
                 };
                 handles.push(handle);
@@ -108,7 +129,7 @@ impl Scheduler {
             }
             launching
         });
-        self.observe(jobs.len(), launching, started.elapsed());
+        self.observe(jobs.len(), launching, started.elapsed(), limited_to);
         if let (Some(report), Some(times)) = (report, timings) {
             for ((node, _), slot) in jobs.iter().zip(times) {
                 if let Some(elapsed) = slot.into_inner() {
@@ -144,12 +165,52 @@ mod tests {
             (56, 40, 7),
             (56, 40, 7),
         ] {
-            scheduler.observe(jobs, ms(1), ms(total));
+            scheduler.observe(jobs, ms(1), ms(total), None);
             assert_eq!(scheduler.workers, expected);
             assert_eq!(scheduler.batch_size(), 56);
         }
         assert_eq!(Scheduler::new(usize::MAX).batch_size(), 128);
         assert_eq!(Scheduler::new(0).batch_size(), 1);
+    }
+
+    #[test]
+    fn launch_pressure_takes_priority_over_slow_batches_and_recovers() {
+        let ms = Duration::from_millis;
+        let node = Node::new("node_modules/example", serde_json::json!({})).unwrap();
+        let jobs: Vec<_> = (0..16)
+            .map(|i| (&node, PathBuf::from(i.to_string())))
+            .collect();
+        for limit in [2, 7, 16] {
+            let mut scheduler = Scheduler::new(limit);
+            let window = scheduler.batch_size();
+            if limit > 2 {
+                scheduler.observe(window, ms(1), ms(100), Some(3));
+                assert_eq!(scheduler.workers, 3);
+            }
+            scheduler.observe(window, ms(1), ms(100), Some(1));
+            assert_eq!(scheduler.workers, 1);
+
+            let owner = std::thread::current().id();
+            let calls = AtomicUsize::new(0);
+            let results = scheduler.run(&jobs, &|_, path| {
+                assert_eq!(std::thread::current().id(), owner);
+                let i = calls.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(path, jobs[i].1);
+                Ok(())
+            });
+            assert_eq!(calls.load(Ordering::Relaxed), jobs.len());
+            assert!(results.iter().all(Result::is_ok));
+            assert_eq!(scheduler.workers, 2);
+
+            // A narrow level cannot justify growth. Sustained work can.
+            scheduler.observe(3, ms(1), ms(100), None);
+            assert_eq!(scheduler.workers, 2);
+            for expected in [4, 8, 16, 16] {
+                scheduler.observe(window, ms(1), ms(100), None);
+                assert_eq!(scheduler.workers, expected.min(limit));
+                assert_eq!(scheduler.batch_size(), window);
+            }
+        }
     }
 
     #[test]

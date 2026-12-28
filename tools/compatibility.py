@@ -647,8 +647,11 @@ def filtered_update(base, command, registry):
     return results
 
 
-def offline_rebuild(home, command, registry):
+def offline_rebuild(home, command):
     """Exercise a local bin and an explicitly approved marker script without registry access."""
+    # Name-only allowScripts entries target the default registry. Both CLIs
+    # read the installed package locally and never fetch this lock URL.
+    registry = "https://registry.npmjs.org/"
     env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
                npm_config_update_notifier="false", npm_config_offline="true", npm_config_registry=registry)
     outputs = []
@@ -656,14 +659,14 @@ def offline_rebuild(home, command, registry):
         root = home / f"{ignore}-{links}"
         child = root / "node_modules/demo"
         child.mkdir(parents=True)
-        manifest = {"name": "host", "version": "1.0.0", "dependencies": {"demo": "1.0.0"},
-                    "allowScripts": {"demo": True}}
+        manifest = {"name": "host", "version": "1.0.0", "dependencies": {"demo": "1.0.0"}}
         pkg = {"name": "demo", "version": "1.0.0", "bin": {"demo": "bin.js"},
                "scripts": {"install": "echo ran > marker"}}
         locked = {"version": "1.0.0", "hasInstallScript": True, "bin": pkg["bin"],
                   "resolved": registry + "demo/-/demo-1.0.0.tgz"}
-        lock = {"lockfileVersion": 3, "packages": {"": manifest, "node_modules/demo": locked}}
-        (root / "package.json").write_text(json.dumps(manifest))
+        lock = {"name": "host", "version": "1.0.0", "requires": True, "lockfileVersion": 3,
+                "packages": {"": manifest, "node_modules/demo": locked}}
+        (root / "package.json").write_text(json.dumps({**manifest, "allowScripts": {"demo": True}}))
         (root / "package-lock.json").write_text(json.dumps(lock))
         (child / "package.json").write_text(json.dumps(pkg))
         (child / "bin.js").write_text("#!/usr/bin/env node\n")
@@ -1033,8 +1036,8 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
-    expected = offline_rebuild(Path(d) / "npm-rebuild", oracle, registry)
-    found = offline_rebuild(Path(d) / "mod-rebuild", [binary], registry)
+    expected = offline_rebuild(Path(d) / "npm-rebuild", oracle)
+    found = offline_rebuild(Path(d) / "mod-rebuild", [binary])
     assert found == expected, (found, expected)
     print("Matched offline rebuild bin links, approved scripts and stdout")
     expected = workspace_dedupe(Path(d) / "npm-workspace-dedupe", oracle, registry)

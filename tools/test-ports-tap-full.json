@@ -1,3 +1,4 @@
 [
-  ["arborist", "test/arborist/build-ideal-tree.js", 204, "tap vs react15", "tests/ideal_tap.rs::react15_keeps_tap_and_ink_on_nested_react16"]
+  ["arborist", "test/arborist/build-ideal-tree.js", 204, "tap vs react15", "tests/ideal_tap.rs::react15_keeps_tap_and_ink_on_nested_react16"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 725, "tap and flow", "tests/ideal_tap.rs::tap_and_flow"]
 ]

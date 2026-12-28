@@ -62,7 +62,7 @@ fn react15_keeps_tap_and_ink_on_nested_react16() {
 }
 
 #[test]
-fn updating_all_selects_new_flow_parser_and_tap() {
+fn tap_and_flow() {
     let data = fixture();
     let flow = &data["flow"];
     let react = &flow["metadata"]["react"];
@@ -74,12 +74,9 @@ fn updating_all_selects_new_flow_parser_and_tap() {
     if let Some(input) = std::env::var_os("MODPKG_TAP_FLOW") {
         ideal_tap_full::replay(Path::new(&input), Some("all"));
     }
-}
 
-#[test]
-fn updating_only_ink_respects_the_locked_flow_parser_and_tap() {
     let updates = ["ink".to_owned()];
-    compare("tap-and-flow", &fixture()["flow"], &updates, 1, 84);
+    compare("tap-and-flow", flow, &updates, 1, 84);
     if let Some(input) = std::env::var_os("MODPKG_TAP_FLOW") {
         ideal_tap_full::replay(Path::new(&input), Some("ink"));
     }
