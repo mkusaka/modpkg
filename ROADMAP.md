@@ -726,10 +726,13 @@ updated test checks both root and nested ordering against npm's Arborist.
 
 The reviewed
 literal count is 4,580 of 4,730, leaving 150 unmapped.
-297 dynamic sites have 3,234 reviewed cases tracked separately.
-Of 310 dynamic sites, 13 are unreviewed and 2 are partial with 2 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 21 test
-inputs across 10 active sites, including 2 in partial groups.
+297 dynamic sites have 3,235 reviewed cases tracked separately.
+Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
+case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test
+inputs across 9 active sites, including 1 in partial groups.
+The unresolved user auth variable case exercises an in-memory repair
+preview. It cannot send or persist a placeholder. Ordinary repair still
+rejects migration when an environment variable is missing.
 The OIDC utility tests use injected identity and registry responses. They
 cover transient config and option restoration. Tag tests exercise loopback
 GET, PUT and DELETE with an injected identity source. Live provider wiring

@@ -194,6 +194,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = code;
             return Ok(());
         }
+        if cmd == "config" {
+            return commands::config::config(tail);
+        }
+        if matches!(cmd.as_str(), "get" | "set") {
+            return commands::config::config(&args);
+        }
         if cmd == "pkg" {
             return commands::pkg::execute(tail, exit.json);
         }
@@ -304,14 +310,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
             commands::prefix::display(rest, a == "root")?
         }
-        [a, ..] if matches!(a.as_str(), "get" | "set") => commands::config::config(&args, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
             commands::outdated::outdated(rest, json)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "view" | "info" | "show" | "v") => {
             commands::view::view(rest, json)?
         }
-        [a, rest @ ..] if matches!(a.as_str(), "config") => commands::config::config(rest, json)?,
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
         }

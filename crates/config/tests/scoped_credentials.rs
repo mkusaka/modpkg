@@ -209,3 +209,59 @@ fn no_registry_settings() {
         assert_eq!(dir.path().join("home/.npmrc").exists(), ini.is_some());
     }
 }
+
+// workspaces/config/test/index.js:842, def_authEnv. The loader receives
+// an isolated environment with no PATH. No process values are consulted.
+#[test]
+fn unresolved_user_auth_preview() {
+    let ini = "_auth = ${PATH}";
+    let (dir, config) = load(Some(ini));
+    let err = config.validate_auth().unwrap_err();
+    assert!(err.to_string().starts_with("ERR_INVALID_AUTH:"));
+    let session = config.session();
+    // A successful preview validates every remaining unscoped key.
+    let mut repaired = config.preview_unresolved_auth(DEFAULT).unwrap();
+    assert!(repaired.literal(DEFAULT).as_deref() == Some("${PATH}"));
+    let user = repaired.credentials(DEFAULT).unwrap();
+    assert!(user.username.as_deref() == Some("<\u{4}\u{fffd}"));
+    assert!(user.password.as_deref() == Some(""));
+    assert!(user.token.is_none() && user.email.is_none());
+    assert!(user.certfile.is_none() && user.keyfile.is_none());
+    let other = repaired.credentials(OTHER).unwrap();
+    assert!(repaired.literal(OTHER).is_none());
+    assert!(empty(&other));
+    for registry in [DEFAULT, OTHER] {
+        repaired.clear(registry).unwrap();
+        assert!(repaired.literal(registry).is_none());
+        assert!(empty(&repaired.credentials(registry).unwrap()));
+    }
+    assert!(repaired.set(DEFAULT, &user).is_err());
+    assert!(repaired.set(OTHER, &other).is_err());
+    assert!(config.repair_auth(DEFAULT).is_err());
+    assert!(session.ptr_eq(&config.session()));
+    assert!(config.get("_auth") == Some("${PATH}"));
+    assert!(config.get("//registry.example/:_auth").is_none());
+    assert!(fs::read_to_string(dir.path().join("home/.npmrc")).unwrap() == ini);
+}
+
+#[test]
+fn preview_only_accepts_unresolved_user_variables() {
+    for ini in [
+        "_auth = ${HOME}",
+        "_auth = ${PREFIX}",
+        "_auth = text${MISSING}",
+        "_auth = ${MISSING}\nusername = example",
+        "_auth = ${MISSING}\n//registry.example/:_authToken = synthetic",
+        "_auth = ${MISSING}\n_auth = text",
+    ] {
+        let (_dir, config) = load(Some(ini));
+        assert!(config.preview_unresolved_auth(DEFAULT).is_err());
+    }
+    let (_dir, config) = load(Some("_auth = ${FIXTURE_MISSING}"));
+    assert!(config.preview_unresolved_auth(OTHER).is_err());
+    let insecure = "http://registry.example/";
+    assert!(config.preview_unresolved_auth(insecure).is_err());
+    let mut repaired = config.preview_unresolved_auth(DEFAULT).unwrap();
+    repaired.clear(OTHER).unwrap();
+    assert!(repaired.literal(DEFAULT).as_deref() == Some("${FIXTURE_MISSING}"));
+}

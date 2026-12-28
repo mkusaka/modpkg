@@ -162,17 +162,6 @@
     ]
   },
   {
-    "crate": "config",
-    "file": "test/index.js",
-    "line": 842,
-    "name": "testCase",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "def_authEnv"
-    ]
-  },
-  {
     "crate": "package-json",
     "file": "test/prepare.js",
     "line": 631,

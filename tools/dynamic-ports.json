@@ -9479,6 +9479,10 @@
       {
         "name": "none_noConfig",
         "rust": "tests/scoped_credentials.rs::no_registry_settings"
+      },
+      {
+        "name": "def_authEnv",
+        "rust": "tests/scoped_credentials.rs::unresolved_user_auth_preview"
       }
     ],
     "expectedCases": 15

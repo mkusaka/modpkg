@@ -255,6 +255,14 @@ def exercise(root, command, url):
     result = [run("pkg", "get", *fields) for fields in
               [[], ["version"], ["--json", "dependencies.demo"], ["--json", "absent"],
                ["--loglevel", "silent", "name"], ["-s", "version"]]]
+    for args in (["config", "get", "json", "--json", "--no-json"],
+                 ["--json", "false", "config", "get", "json"],
+                 ["--location", "project", "config", "get", "location"],
+                 ["--location", "project", "pkg", "get", "name"],
+                 ["pkg", "--location", "user", "get", "version"]):
+        result.append(run(*args))
+    run("pkg", "--location", "global", "set", "name=wrong", ok=False)
+    assert (root / "package.json").read_text() == files["package.json"]
     for operands in ([], ["unknown"], ["set"], ["set", "missing"], ["delete"]):
         report = json.loads(run("pkg", *operands, "--silent", "--json", ok=False))
         error = report["error"]

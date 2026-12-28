@@ -361,3 +361,17 @@ fn repair_rejects_project_registry() {
     assert!(!output.status.success());
     assert_eq!(fs::read_to_string(user).unwrap(), original);
 }
+
+#[test]
+fn json_operands_are_bound_once_in_original_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for args in [
+        ["get", "json", "--json", "--no-json"],
+        ["get", "json", "--json", "false"],
+        ["--json", "false", "get", "json"],
+    ] {
+        assert_eq!(ok(root, &args), "false\n");
+    }
+    assert_eq!(ok(root, &["get", "json", "--no-json", "--json"]), "true\n");
+}

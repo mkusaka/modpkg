@@ -36,7 +36,7 @@ fn invalid() -> io::Error {
     )
 }
 
-fn scope(registry: &str) -> io::Result<String> {
+pub(crate) fn scope(registry: &str) -> io::Result<String> {
     let url = Url::parse(registry).map_err(|_| invalid())?;
     if url.scheme() != "https"
         || !url.username().is_empty()

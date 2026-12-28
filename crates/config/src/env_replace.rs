@@ -14,6 +14,21 @@ fn lookup<'a>(env: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> 
     None
 }
 
+// Keep the unresolved variable name separate from any expanded values.
+// A value that merely looks like a placeholder after expansion is not one.
+pub(crate) fn unresolved_variable(raw: &str, env: &BTreeMap<String, String>) -> Option<String> {
+    let name = raw.strip_prefix("${")?.strip_suffix('}')?;
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        || lookup(env, name).is_some()
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
 pub fn env_replace(text: &str, env: &BTreeMap<String, String>) -> String {
     let mut out = String::new();
     let mut tail = text;

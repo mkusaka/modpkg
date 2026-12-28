@@ -1,5 +1,6 @@
 //! Rust port of @npmcli/config. The caller provides a resolved project root.
 mod auth_repair;
+pub use auth_repair::PlaceholderRepair;
 mod basic_auth;
 pub use basic_auth::{BasicCredentials, RegistryCredentials};
 pub mod definition;
@@ -62,6 +63,7 @@ pub struct Config {
     discovery_messages: Vec<String>,
     project_skip: Option<&'static str>,
     interpolated: BTreeSet<String>,
+    unresolved_user_auth: Option<String>,
 }
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -342,6 +344,13 @@ impl Config {
                     .entry(source)
                     .or_default()
                     .push(key.clone());
+            }
+            if source == Source::User && key == "_auth" {
+                self.unresolved_user_auth = if raw_key.trim() == "_auth" {
+                    env_replace::unresolved_variable(val.trim(), env)
+                } else {
+                    None
+                };
             }
             let value = parse(&key, &unquote(val));
             if arrays.contains(&key) {

@@ -17,13 +17,12 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
     let config = modpkg_config::Config::load(prefix).map_err(|e| e.to_string())?;
-    if config.get("global") == Some("true") || config.get("location") == Some("global") {
-        return Err("EPKGGLOBAL: There's no package.json file to manage on global mode".into());
-    }
+    let mut global_location = config.get("location") == Some("global");
     let mut json = json || config.get("json") == Some("true");
     let mut force = config.get("force") == Some("true");
     let mut literal = false;
     let mut loglevel = false;
+    let mut location = false;
     let mut unknown_option = false;
     selection.args.retain(|arg| {
         if literal {
@@ -32,8 +31,16 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         if std::mem::take(&mut loglevel) {
             return false;
         }
+        if std::mem::take(&mut location) {
+            global_location = arg == "global";
+            unknown_option |= !matches!(arg.as_str(), "global" | "user" | "project");
+            return false;
+        }
         match arg.as_str() {
             "--" => literal = true,
+            "--location" => location = true,
+            "--location=global" => global_location = true,
+            "--location=user" | "--location=project" => global_location = false,
             "--json" | "--json=true" | "--no-json=false" => json = true,
             "--json=false" | "--no-json" | "--no-json=true" => json = false,
             "--force=true" | "-f" | "--force" | "--no-force=false" => force = true,
@@ -48,7 +55,10 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         }
         false
     });
-    if unknown_option {
+    if config.get("global") == Some("true") || global_location {
+        return Err("EPKGGLOBAL: There's no package.json file to manage on global mode".into());
+    }
+    if unknown_option || location {
         return Err(super::help::usage_error("pkg", "Unsupported pkg option"));
     }
     Ok(Options {

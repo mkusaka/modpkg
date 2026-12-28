@@ -289,6 +289,7 @@ fn takes_value(arg: &str) -> bool {
                 | "--lockfile-version"
                 | "--viewer"
                 | "--expect-result-count"
+                | "--location"
         )
 }
 
@@ -511,9 +512,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut first_value = None;
     let mut usage_only = None;
     let mut leading_install = None;
+    let mut leading_location = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
+    let mut json_only = true;
     while i < args.len() {
         expand_prefix(&mut args[i..]);
         let a = &mut args[i];
@@ -527,6 +530,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
                 long_only &= matches!(flag, "--long" | "--no-long");
+                json_only &= matches!(flag, "--json" | "--no-json");
                 let selector = flag
                     .strip_prefix("--no-")
                     .or_else(|| flag.strip_prefix("--"));
@@ -557,6 +561,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // Values can themselves be commands (e.g. --package run x).
             // Consume the pair before looking up aliases or exec's child boundary.
             "--package" | "--call" | "-c" | "--expect-result-count" => i += 2,
+            "--location" => {
+                leading_location.get_or_insert(i);
+                i += 2;
+            }
             s if init_operand(s) => i += 2,
             s if install_operand(s) => {
                 leading_install.get_or_insert(i);
@@ -595,6 +603,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    if let Some(index) = leading_location
+        && !matches!(family, Some("config" | "get" | "set" | "pkg"))
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     let installation = |command: Option<&str>| {
         matches!(
             command,
@@ -631,8 +644,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = selectors_only && inspect;
     let help = long_only && family == Some("help");
+    let config = json_only && matches!(family, Some("config" | "get" | "set"));
     if !usage
         && !help
+        && !config
         && !run
         && !install
         && !pkg
@@ -756,8 +771,10 @@ fn normalize_pkg(args: &mut [String]) -> Result<(), String> {
                 }
                 break;
             }
-            "--workspace" | "-w" | "--logs-dir" | "--logs-max" | "--loglevel" => index += 1,
-            "-g" | "--global" | "--global=true" | "--location=global" => {
+            "--workspace" | "-w" | "--logs-dir" | "--logs-max" | "--loglevel" | "--location" => {
+                index += 1;
+            }
+            "-g" | "--global" | "--global=true" => {
                 return Err(
                     "EPKGGLOBAL: There's no package.json file to manage on global mode".into(),
                 );

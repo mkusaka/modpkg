@@ -179,6 +179,11 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
         let (key, value) = flag
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
+        if !validate && matches!(key, "json" | "no-json") {
+            let enabled = boolean_operand(value, &mut iter)?;
+            cli.insert("json".into(), (enabled == (key == "json")).to_string());
+            continue;
+        }
         let value = match key {
             "strict-npmrc" | "json" | "dry-run" | "package-lock-only" | "ignore-scripts"
             | "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"
@@ -522,7 +527,7 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn config(args: &[String], json: bool) -> Result<(), String> {
+pub fn config(args: &[String]) -> Result<(), String> {
     if args.iter().any(|arg| {
         matches!(
             arg.as_str(),
@@ -531,7 +536,7 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
     }) {
         return Err("ENOWORKSPACES: This command does not support workspaces.".into());
     }
-    let mut args = args
+    let args = args
         .iter()
         .map(|a| match a.as_str() {
             "-g" => "--global".into(),
@@ -539,9 +544,6 @@ pub fn config(args: &[String], json: bool) -> Result<(), String> {
             _ => a.clone(),
         })
         .collect::<Vec<_>>();
-    if json {
-        args.push("--json".into());
-    }
     let (cfg, fields) = parse(&args, false)?;
     if cfg
         .get("location")

@@ -41,7 +41,8 @@ def check_inventory_paragraph(total, sites, cases, progress, roadmap):
         f"literal count is {mapped:,} of {mapped + missing:,}, leaving {missing:,} unmapped. "
         f"{sites:,} dynamic sites have {cases:,} reviewed cases tracked separately. "
         f"Of {total['dynamic']:,} dynamic sites, {progress['unreviewed']:,} are unreviewed "
-        f"and {progress['partial']:,} are partial with {progress['known_missing']:,} known cases outstanding."
+        f"and {progress['partial']:,} {'is' if progress['partial'] == 1 else 'are'} partial with "
+        f"{progress['known_missing']:,} known {'case' if progress['known_missing'] == 1 else 'cases'} outstanding."
     )
     if expected not in " ".join(roadmap.split()):
         raise ValueError(f"Update ROADMAP.md from the current inventory: {expected}")
