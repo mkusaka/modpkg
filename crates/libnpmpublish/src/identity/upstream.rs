@@ -238,9 +238,9 @@ fn supplied(in_manifest: bool) {
         },
         ..Default::default()
     };
-    let selected = provenance::selected_file(
-        dir.path(), options.provenance_file.as_deref(), &manifest,
-    ).unwrap();
+    let selected =
+        provenance::selected_file(dir.path(), options.provenance_file.as_deref(), &manifest)
+            .unwrap();
     assert_eq!(selected, Some(file.as_path()));
     let calls = RefCell::default();
     let publisher = source(false, &calls);
@@ -343,7 +343,13 @@ fn manifest_cannot_read_provenance_outside_the_package() {
     let manifest = json!({"publishConfig":{"provenance-file":"../outside.json"}});
     assert!(provenance::selected_file(dir.path(), None, &manifest).is_err());
     let explicit = Path::new("approved.json");
-    assert_eq!(provenance::selected_file(dir.path(), Some(explicit), &manifest).unwrap(), Some(explicit));
+    assert_eq!(
+        provenance::selected_file(dir.path(), Some(explicit), &manifest).unwrap(),
+        Some(explicit)
+    );
     let manifest = json!({"publishConfig":{"provenance-file":"bundle.json"}});
-    assert_eq!(provenance::selected_file(dir.path(), None, &manifest).unwrap(), Some(Path::new("bundle.json")));
+    assert_eq!(
+        provenance::selected_file(dir.path(), None, &manifest).unwrap(),
+        Some(Path::new("bundle.json"))
+    );
 }

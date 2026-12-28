@@ -66,7 +66,8 @@ fn link_cannot_acquire_physical_children() {
     use modpkg_arborist::{link::LinkParent, Shrinkwrap, Tree};
     let lock = Shrinkwrap::from_json(json!({
         "lockfileVersion":3,"packages":{"":{"name":"root"}}
-    })).unwrap();
+    }))
+    .unwrap();
     let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
     let path = "home/user/some/other/path";
     let realpath = "home/user/projects/some/kind/of/path";
@@ -78,12 +79,18 @@ fn link_cannot_acquire_physical_children() {
         let link = graph.link(path).unwrap();
         assert_eq!(link.node().target.as_deref(), Some(realpath));
         assert_eq!(link.target().location, realpath);
-        assert!(!graph.inventory.iter().any(|(_, node)| node.in_node_modules() == Some(path)));
+        assert!(!graph
+            .inventory
+            .iter()
+            .any(|(_, node)| node.in_node_modules() == Some(path)));
     };
     check(&tree);
     for name in ["one", "three", "asdf"] {
-        let pending = PendingLink::new(name, &format!("packages/{name}"), json!({"name":name})).unwrap();
-        let error = pending.attach(&mut tree, LinkParent::Parent(path)).unwrap_err();
+        let pending =
+            PendingLink::new(name, &format!("packages/{name}"), json!({"name":name})).unwrap();
+        let error = pending
+            .attach(&mut tree, LinkParent::Parent(path))
+            .unwrap_err();
         assert_eq!(error.code, "EMISSINGTARGET");
         check(&tree);
     }

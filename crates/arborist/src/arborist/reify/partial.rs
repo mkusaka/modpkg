@@ -1,0 +1,254 @@
+//! Single dev-dependency transitions in a flat registry tree. Every retained
+//! payload must match a private SRI-verified snapshot before skipping extraction.
+use super::{Arborist, Error, Flags, IndexSet, Node, Tree, VerifiedContent, check_supported, io_error, read_manifest, valid_part};
+use indexmap::IndexMap;
+use rustix::fs::{Mode, OFlags, RenameFlags, open, renameat_with};
+use serde_json::Value;
+use std::{collections::{BTreeMap, BTreeSet}, fs, os::unix::fs::MetadataExt, path::{Path, PathBuf}};
+
+const LOCK: &str = ".package-lock.json";
+
+#[derive(PartialEq, Eq)]
+struct Stamp(u64, u64, i64, i64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = path.symlink_metadata().ok()?;
+    Some(Stamp(meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+}
+
+fn plain(pkg: &Value) -> bool {
+    ["bin", "scripts", "dependencies", "optionalDependencies", "peerDependencies",
+     "peerDependenciesMeta", "bundledDependencies", "bundleDependencies", "patched",
+     "hasInstallScript", "inBundle", "packageExtensionsApplied", "link"]
+        .iter().all(|key| pkg[*key].is_null())
+}
+
+fn names(path: &Path) -> Option<BTreeSet<String>> {
+    path.read_dir().ok()?.map(|entry| entry.ok()?.file_name().into_string().ok()).collect()
+}
+
+pub(super) struct Plan {
+    name: String,
+    adding: bool,
+    stamps: BTreeMap<PathBuf, Stamp>,
+}
+
+impl Plan {
+    pub(super) fn prepare(
+        arb: &Arborist,
+        tree: &Tree,
+        flags: &IndexMap<&str, Flags>,
+        inert: &IndexSet<String>,
+        verify: &dyn Fn(&Node) -> Option<VerifiedContent>,
+    ) -> Option<Self> {
+        let root = &tree.root()?.package;
+        if arb.frozen_locations.is_some() || arb.patch_policy.is_some() || arb.global_install
+            || arb.extension_run.is_some() || !arb.retained_links.is_empty()
+            || !root["patchedDependencies"].is_null() || !root["packageExtensions"].is_null()
+            || tree.inventory.iter().len() < 3 {
+            return None;
+        }
+        let current = arb.path.join("node_modules");
+        let mut stamps = BTreeMap::new();
+        stamps.insert(current.clone(), stamp(&current)?);
+        let hidden = current.join(LOCK);
+        let metadata = hidden.symlink_metadata().ok()?;
+        if !metadata.is_file() || metadata.nlink() != 1 {
+            return None;
+        }
+        stamps.insert(hidden.clone(), stamp(&hidden)?);
+        let mut entries = names(&current)?;
+        entries.remove(LOCK);
+        let mut previous = IndexSet::new();
+        let mut retained = Vec::new();
+        let mut change = None;
+        for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
+            let name = &node.name;
+            let dev = &root["devDependencies"][name];
+            let prod = &root["dependencies"][name];
+            let version = node.package["version"].as_str()?;
+            if !valid_part(name) || name.starts_with('@') || loc != format!("node_modules/{name}")
+                || node.target.is_some() || node.package_name() != name.as_str()
+                || node.registry_names.as_slice() != std::slice::from_ref(name)
+                || !plain(&node.package) || !node.package["integrity"].as_str()?.starts_with("sha512-")
+                || !node.errors.is_empty() || flags[loc].optional
+                || !(dev.as_str() == Some(version) && prod.is_null()
+                    || prod.as_str() == Some(version) && dev.is_null()) {
+                return None;
+            }
+            let present = entries.remove(name);
+            let omitted = inert.contains(loc);
+            if !present {
+                previous.insert(loc.to_owned());
+            } else {
+                let path = current.join(name);
+                if !path.symlink_metadata().ok()?.is_dir() {
+                    return None;
+                }
+                stamps.insert(path.clone(), stamp(&path)?);
+                retained.push((node, path));
+            }
+            if present == omitted && (dev.is_null() || change.replace((name.clone(), !present)).is_some()) {
+                return None;
+            }
+        }
+        let (name, adding) = change?;
+        if !entries.is_empty() || retained.len() <= usize::from(!adding) {
+            return None;
+        }
+        let old: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
+        if old != tree.hidden_lockfile_for(flags, &previous).ok()? {
+            return None;
+        }
+        for (node, path) in retained {
+            // Decline nested packages, unmanaged directories and linked files.
+            for item in path.read_dir().ok()? {
+                let file = item.ok()?.path();
+                if !file.symlink_metadata().ok()?.is_file() {
+                    return None;
+                }
+                stamps.insert(file.clone(), stamp(&file)?);
+            }
+            let mut content = verify(node)?;
+            let pin = modpkg_ssri::Integrity::parse(node.package["integrity"].as_str()?).ok()?;
+            content.check_pin(&pin).ok()?;
+            if !modpkg_pacote::extracted::matches_install(content, &path).ok()? {
+                return None;
+            }
+            let pkg = read_manifest(&path).ok()?;
+            check_supported(&pkg).ok()?;
+            if !plain(&pkg) || pkg["name"] != node.name || pkg["version"] != node.package["version"] {
+                return None;
+            }
+        }
+        Some(Self { name, adding, stamps })
+    }
+
+    pub(super) fn retains(&self, location: &str) -> bool {
+        location.strip_prefix("node_modules/") != Some(self.name.as_str())
+    }
+
+    pub(super) fn publish(
+        self,
+        current: &Path,
+        staged: &Path,
+        finish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut expected = BTreeSet::from([LOCK.to_owned()]);
+        if self.adding {
+            expected.insert(self.name.clone());
+        }
+        let stale = || Error::new("ESTALE", "Incremental installation changed during staging");
+        let directory = |path: &Path| {
+            open(path, OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY, Mode::empty())
+                .map_err(|e| io_error(e.into()))
+        };
+        let live = directory(current)?;
+        let source = directory(staged)?;
+        if names(staged).as_ref() != Some(&expected)
+            || self.stamps.iter().any(|(path, old)| stamp(path).as_ref() != Some(old)) {
+            return Err(stale());
+        }
+        // Keep retired data outside the ordinary stage. A failed rollback
+        // must never allow the stage destructor to delete the previous tree.
+        let saved = tempfile::Builder::new().prefix(".modpkg-restore-")
+            .tempdir_in(current.parent().ok_or_else(stale)?).map_err(io_error)?;
+        let backup = directory(saved.path())?;
+        let exclusive = RenameFlags::NOREPLACE;
+        renameat_with(&source, LOCK, &backup, LOCK, exclusive).map_err(|e| io_error(e.into()))?;
+        let (from, to) = if self.adding { (&source, &live) } else { (&live, &backup) };
+        let name = self.name.as_str();
+        renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
+        let exchange = || renameat_with(&backup, LOCK, &live, LOCK, RenameFlags::EXCHANGE);
+        let swapped = exchange();
+        let committed = swapped.is_ok();
+        let result = swapped.map_err(|e| io_error(e.into())).and_then(|()| finish());
+        if let Err(cause) = result {
+            let lock_error = committed && exchange().is_err();
+            let package_error = renameat_with(to, name, from, name, exclusive).is_err();
+            if lock_error || package_error {
+                return Err(Error::new("EREIFYROLLBACK", format!(
+                    "Failed to restore incremental installation. Recovery directory: {}. Cause: {}",
+                    saved.keep().display(), cause
+                )));
+            }
+            return Err(cause);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(adding: bool) -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {
+        let root = tempfile::tempdir().unwrap();
+        let current = root.path().join("node_modules");
+        let staged = root.path().join("stage");
+        for path in [&current, &staged] {
+            fs::create_dir(path).unwrap();
+        }
+        fs::write(current.join(LOCK), "previous").unwrap();
+        fs::write(staged.join(LOCK), "next").unwrap();
+        let package = if adding { &staged } else { &current }.join("development");
+        fs::create_dir(&package).unwrap();
+        fs::write(package.join("asset"), "payload").unwrap();
+        let plan = Plan {
+            name: "development".to_owned(),
+            adding,
+            stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
+        };
+        (root, current, staged, plan)
+    }
+
+    #[test]
+    fn interrupted_build_restores_the_same_package_and_hidden_lock() {
+        for adding in [true, false] {
+            let (root, current, staged, plan) = fixture(adding);
+            let original = if adding { &staged } else { &current }.join("development/asset");
+            let inode = original.metadata().unwrap().ino();
+            let lock = current.join(LOCK);
+            let lock_inode = lock.metadata().unwrap().ino();
+            let failure = plan.publish(&current, &staged, || {
+                assert_eq!(current.join("development").exists(), adding);
+                assert_eq!(fs::read_to_string(&lock).unwrap(), "next");
+                Err(Error::new("EINTR", "interrupted"))
+            }).unwrap_err();
+            assert_eq!(failure.code, "EINTR");
+            assert_eq!(lock.metadata().unwrap().ino(), lock_inode);
+            assert_eq!(fs::read_to_string(lock).unwrap(), "previous");
+            assert_eq!(original.metadata().unwrap().ino(), inode);
+            assert_eq!(fs::read_to_string(original).unwrap(), "payload");
+            assert_eq!(current.join("development").exists(), !adding);
+            assert_eq!(root.path().read_dir().unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn a_rollback_collision_preserves_the_retired_directory_for_recovery() {
+        let (root, current, staged, plan) = fixture(false);
+        let failure = plan.publish(&current, &staged, || {
+            fs::create_dir(current.join("development")).unwrap();
+            Err(Error::new("EINTR", "interrupted"))
+        }).unwrap_err();
+        assert_eq!(failure.code, "EREIFYROLLBACK");
+        let saved = root.path().read_dir().unwrap().flatten().find(|entry| {
+            entry.file_name().to_string_lossy().starts_with(".modpkg-restore-")
+        }).unwrap().path();
+        assert_eq!(fs::read_to_string(saved.join("development/asset")).unwrap(), "payload");
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+    }
+
+    #[test]
+    fn changed_installation_cannot_publish_a_stale_plan() {
+        let (root, current, staged, plan) = fixture(true);
+        fs::rename(&current, root.path().join("old")).unwrap();
+        fs::create_dir(&current).unwrap();
+        fs::write(current.join(LOCK), "previous").unwrap();
+        let result = plan.publish(&current, &staged, || panic!("stale transaction"));
+        assert_eq!(result.unwrap_err().code, "ESTALE");
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+        assert!(!current.join("development").exists());
+    }
+}

@@ -39,12 +39,18 @@ fn caller_owned_packument_cache_is_shared() {
                 &[],
                 |edge| {
                     let mut fetcher = cache.fetcher(&edge.name, &edge.spec, None).unwrap();
-                    assert!(std::ptr::eq(fetcher.packument().unwrap(), document.as_ref()));
+                    assert!(std::ptr::eq(
+                        fetcher.packument().unwrap(),
+                        document.as_ref()
+                    ));
                     Ok(fetcher.manifest().unwrap().clone())
                 },
             )
             .unwrap();
-        assert_eq!(tree.inventory.get("node_modules/asdf").unwrap().version(), version);
+        assert_eq!(
+            tree.inventory.get("node_modules/asdf").unwrap().version(),
+            version
+        );
         assert!(Arc::ptr_eq(&cache.get(key).unwrap(), &document));
     }
 }
@@ -57,8 +63,14 @@ fn inspect_printable_edge() {
     let mut edge = root.edges_out["b"].clone();
     edge.to = Some("/node_modules/b".into());
     for (conflict, expected) in [
-        (false, "{ name: 'b', spec: '1.2.3', type: 'prod', from: '', to: '/node_modules/b' }"),
-        (true, "{ name: 'b', spec: '1.2.3', type: 'prod', from: '', to: '/node_modules/b', peerConflicted: true }"),
+        (
+            false,
+            "{ name: 'b', spec: '1.2.3', type: 'prod', from: '', to: '/node_modules/b' }",
+        ),
+        (
+            true,
+            "{ name: 'b', spec: '1.2.3', type: 'prod', from: '', to: '/node_modules/b', peerConflicted: true }",
+        ),
     ] {
         let value = edge.printable(&root, Some(""), None, conflict);
         assert_eq!(inspect(Some(&value)), expected);

@@ -1,9 +1,12 @@
 //! Frozen registry subset of reify. Stage a clean tree before replacing the old one.
 mod linked;
+#[cfg(target_os = "linux")]
+mod partial;
 mod scheduler;
 use super::workspace_modules as workspace;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use indexmap::IndexSet;
+use modpkg_pacote::extracted::VerifiedContent;
 use modpkg_npm_install_checks::{check_platform, Environment};
 use serde_json::Value;
 use std::{
@@ -941,7 +944,7 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let mut tree = self.frozen_tree_with_options(options)?;
         self.hydrate_linked_bundles(&mut tree, options, &mut extract)?;
-        self.install_tree(tree, options, InstallMode::Frozen, 1, |jobs| {
+        self.install_tree(tree, options, InstallMode::Frozen, 1, None, |jobs| {
             scheduler::serial(jobs, &mut extract)
         })
         .map(|(tree, _)| tree)
@@ -954,7 +957,7 @@ impl Arborist {
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<Tree, Error> {
         self.validate_ideal(&tree, options)?;
-        self.install_tree(tree, options, InstallMode::Fresh, 1, |jobs| {
+        self.install_tree(tree, options, InstallMode::Fresh, 1, None, |jobs| {
             scheduler::serial(jobs, &mut extract)
         })
         .map(|(tree, _)| tree)
@@ -969,7 +972,7 @@ impl Arborist {
         mut extract: impl FnMut(&Node, &Path) -> Result<(), Error>,
     ) -> Result<(Tree, bool), Error> {
         self.validate_ideal(&tree, options)?;
-        self.install_tree(tree, options, InstallMode::Incremental, 1, |jobs| {
+        self.install_tree(tree, options, InstallMode::Incremental, 1, None, |jobs| {
             scheduler::serial(jobs, &mut extract)
         })
     }
@@ -1015,6 +1018,20 @@ impl Arborist {
         options: ReifyOptions,
         limit: usize,
         extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
+        fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
+    ) -> Result<(Tree, bool), Error> {
+        self.reify_parallel_verified(ideal, options, limit, extract, |_| None, fetch)
+    }
+
+    /// Supply a registry-authorized, already verified snapshot for comparison.
+    /// Returning None always requires the ordinary staging path.
+    pub fn reify_parallel_verified(
+        &self,
+        ideal: Option<Tree>,
+        options: ReifyOptions,
+        limit: usize,
+        extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
+        verified: impl Fn(&Node) -> Option<VerifiedContent>,
         mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
         let mode = if ideal.is_some() {
@@ -1055,7 +1072,7 @@ impl Arborist {
             extract(node, dest, reuse)
         };
         let mut scheduler = scheduler::Scheduler::new(limit);
-        self.install_tree(tree, options, mode, scheduler.batch_size(), |jobs| {
+        self.install_tree(tree, options, mode, scheduler.batch_size(), Some(&verified), |jobs| {
             scheduler.run(jobs, &extract)
         })
     }
@@ -1136,6 +1153,7 @@ impl Arborist {
         options: ReifyOptions,
         mode: InstallMode,
         limit: usize,
+        _verified: Option<&dyn Fn(&Node) -> Option<VerifiedContent>>,
         mut extract: impl FnMut(&[(&Node, PathBuf)]) -> Vec<Result<(), Error>>,
     ) -> Result<(Tree, bool), Error> {
         use crate::signal_handling::ReifyStep;
@@ -1335,6 +1353,11 @@ impl Arborist {
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
         drop(check);
+        #[cfg(target_os = "linux")]
+        let partial = _verified
+            .filter(|_| has_modules && !uncached && options.ignore_scripts
+                && declared.is_empty() && workspaces.is_empty() && !creating_manifest())
+            .and_then(|verify| partial::Plan::prepare(self, &tree, &flags, &inert, verify));
         let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
         let unpack = crate::timing::start("reify:unpack");
@@ -1355,6 +1378,10 @@ impl Arborist {
                 let mut reused = std::collections::HashSet::new();
                 for &(location, node) in batch {
                     if inert.contains(location) || tree.is_archive_member(node) {
+                        continue;
+                    }
+                    #[cfg(target_os = "linux")]
+                    if partial.as_ref().is_some_and(|p| p.retains(location)) {
                         continue;
                     }
                     let dest = stage.0.join(location);
@@ -1871,6 +1898,13 @@ impl Arborist {
             };
             Tree::write_hidden(&hidden, &modules, &reference)?;
         }
+        #[cfg(target_os = "linux")]
+        if let Some(plan) = partial {
+            plan.publish(&current, &modules, finish)?;
+        } else {
+            workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
+        }
+        #[cfg(not(target_os = "linux"))]
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         tree.drop_failed_scripts(failed_scripts);
         tree.unreviewed_scripts = report.unreviewed_scripts;

@@ -78,6 +78,8 @@ jobs:
           package-manager-cache: false
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Check rollback and retained package identity on partial installs
+        run: cargo test --locked -p modpkg-arborist --lib 'reify::partial'
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
@@ -96,7 +98,7 @@ jobs:
         run: cargo test --locked -p modpkg-pacote --test remote --test registry
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_upstream --test arborist_module --test bin_cli --test update_notifier --test diff_upstream --test help --test npm_shim --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
+        run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_upstream --test arborist_module --test bin_cli --test update_notifier --test diff_upstream --test help --test npm_shim --test npm_launcher --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-config 'oidc::'

@@ -478,3 +478,19 @@ fn query_uses_leading_options_without_dispatching_their_values() {
         assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), expected);
     }
 }
+
+#[test]
+fn query_mixed_booleans_follow_nopt_lookahead() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (key, flag, value) in [
+        ("browser", "--browser", "firefox"),
+        ("browser", "--no-browser", "run"),
+        ("browser", "--no-browser", "--which=2"),
+        ("color", "--no-color", "always"),
+        ("expect-results", "--expect-results", "null"),
+        ("yes", "--no-yes", "null"),
+    ] {
+        let result = ok(tmp.path(), &["get", key, flag, value]);
+        assert_eq!(result.trim(), value, "{flag} {value}");
+    }
+}

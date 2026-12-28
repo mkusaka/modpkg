@@ -217,7 +217,7 @@ fn unpack(mut reader: impl io::BufRead, dest: &Path) -> io::Result<HashSet<PathB
 
 enum ArchiveMode {
     Extract,
-    Compare,
+    Compare(bool),
     Checkout,
 }
 
@@ -270,8 +270,8 @@ fn visit_archive(
                 continue;
             }
         }
-        if matches!(mode, ArchiveMode::Compare) {
-            extracted::compare_file(dest, &rel, &mut entry)?;
+        if let ArchiveMode::Compare(strict) = mode {
+            extracted::compare_file(dest, &rel, &mut entry, strict)?;
             if !files.insert(rel) {
                 return Err(Error::other("duplicate archive entry"));
             }

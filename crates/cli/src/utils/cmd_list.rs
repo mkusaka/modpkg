@@ -892,7 +892,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             _ if a.starts_with("--") && a.contains('=') => i += 1,
             _ if a.strip_prefix("--").is_some_and(|key| {
                 key == "readonly" || modpkg_cli::npx::npm_boolean(key.trim_start_matches("no-"))
-            }) => {
+            }) =>
+            {
                 leading_read.get_or_insert(i);
                 i += 1;
                 if args

@@ -37,7 +37,12 @@ fn capture(launcher: &Path, prefix: &Path, args: &[&str]) -> Output {
             "--no-global-search-paths",
             "-e",
             r#"require('node:child_process').spawnSync = (bin, args, options) => {
-                console.log(JSON.stringify({ bin, args, options }))
+                const { env, ...rest } = options
+                const same = env.MODPKG_LAUNCHER_NODE_VERSION === process.version &&
+                    Object.keys(process.env).every(key =>
+                        key === 'MODPKG_LAUNCHER_NODE_VERSION' || env[key] === process.env[key])
+                // Never serialize inherited environment values in test output.
+                console.log(JSON.stringify({ bin, args, options: rest, same }))
                 return { status: 17 }
             }
             require(process.argv[1])"#,
@@ -78,6 +83,7 @@ fn check(launcher: &Path, prefix: &Path, file: &Path, args: &[&str]) {
     assert_eq!(out.status.code(), Some(17), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
     let seen: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(seen["same"], true);
     let resolved = Path::new(seen["bin"].as_str().unwrap());
     let actual = resolved.canonicalize().unwrap();
     assert_eq!(actual, file.canonicalize().unwrap());

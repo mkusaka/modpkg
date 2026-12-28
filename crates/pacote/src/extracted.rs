@@ -183,12 +183,24 @@ pub fn extract_verified(
     Ok(())
 }
 
+pub use modpkg_cacache::VerifiedContent;
+
+/// A partial install must also preserve extraction modes and isolation.
+#[cfg(target_os = "linux")]
+pub fn matches_install(content: VerifiedContent, dest: &Path) -> io::Result<bool> {
+    compare(content, dest, true)
+}
+
 /// Require all regular files in the package to match the verified archive.
 /// Nested dependencies, generated files and links force a clean installation.
 pub fn matches_verified(
-    mut content: modpkg_cacache::VerifiedContent,
+    content: VerifiedContent,
     dest: &Path,
 ) -> io::Result<bool> {
+    compare(content, dest, false)
+}
+
+fn compare(mut content: VerifiedContent, dest: &Path, strict: bool) -> io::Result<bool> {
     use io::{BufRead, BufReader};
     if !dest.symlink_metadata()?.is_dir() {
         return Ok(false);
@@ -198,10 +210,10 @@ pub fn matches_verified(
     let prefix = reader.fill_buf()?;
     let mut files = if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar")
     {
-        super::visit_archive(reader, dest, super::ArchiveMode::Compare)?
+        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
     } else {
         let reader = flate2::bufread::GzDecoder::new(reader);
-        super::visit_archive(reader, dest, super::ArchiveMode::Compare)?
+        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
     };
     let mut dirs = HashSet::new();
     for file in &files {
@@ -214,6 +226,10 @@ pub fn matches_verified(
     }
     let mut pending = vec![PathBuf::new()];
     while let Some(path) = pending.pop() {
+        #[cfg(unix)]
+        if strict && dest.join(&path).symlink_metadata()?.mode() & 0o7777 != 0o755 {
+            return Ok(false);
+        }
         for item in dest.join(&path).read_dir()? {
             let item = item?;
             let rel = path.join(item.file_name());
@@ -232,6 +248,7 @@ pub(super) fn compare_file<R: io::Read>(
     dest: &Path,
     rel: &Path,
     entry: &mut tar::Entry<'_, R>,
+    strict: bool,
 ) -> io::Result<()> {
     use io::Read;
     let path = dest.join(rel);
@@ -244,6 +261,12 @@ pub(super) fn compare_file<R: io::Read>(
     if !meta.is_file() || entry.size() != meta.len() {
         return Err(io::Error::other("file metadata changed"));
     }
+    #[cfg(unix)]
+    if strict && (meta.nlink() != 1 || meta.mode() & 0o7777 != (0o644 | (entry.header().mode()? & 0o111))) {
+        return Err(io::Error::other("file permissions or links changed"));
+    }
+    #[cfg(not(unix))]
+    let _ = strict;
     let mut file = File::open(path)?;
     let mut actual = [0; 16384];
     let mut expected = [0; 16384];

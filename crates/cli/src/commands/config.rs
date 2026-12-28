@@ -112,17 +112,30 @@ fn read_flag(
         cli.insert(flag.into(), value.into());
         return Ok(true);
     }
-    if flag == "color" && inline.is_none() && iter.next_if(|s| *s == "always").is_some() {
-        cli.insert("color".into(), "always".into());
-        return Ok(true);
-    }
-    // Color and browser also accept non-boolean values. Preserve those
-    // assignments for the command's string option parser below.
-    if !modpkg_cli::npx::npm_boolean(key)
-        || (matches!(key, "browser" | "color")
-            && inline.is_some_and(|v| !matches!(v, "true" | "false")))
-    {
+    // nopt checks the literal, nullable and string alternatives after
+    // looking for a boolean operand, even for a negated option.
+    if !modpkg_cli::npx::npm_boolean(key) {
         return Ok(false);
+    }
+    let operand = inline.or_else(|| iter.peek().map(|s| s.as_str()));
+    if let Some(value) = operand {
+        let mixed = match key {
+            "color" => value == "always",
+            "browser" => {
+                !value.is_empty()
+                    && !matches!(value, "true" | "false")
+                    && (!value.starts_with('-') || value.starts_with("--") || value == "-")
+            }
+            "expect-results" | "optional" | "production" | "workspaces" | "yes" => value == "null",
+            _ => false,
+        };
+        if mixed {
+            cli.insert(key.into(), value.into());
+            if inline.is_none() {
+                iter.next();
+            }
+            return Ok(true);
+        }
     }
     let enabled = boolean_operand(inline, iter)?;
     cli.insert(key.into(), (enabled != negated).to_string());
@@ -661,11 +674,11 @@ mod option_tests {
             ] {
                 let mut cli = BTreeMap::new();
                 let mut args: Vec<_> = operand.into_iter().map(String::from).collect();
-                args.push("get".into());
+                args.push("-g".into());
                 let mut it = args.iter().peekable();
                 assert!(read_flag(&arg, &mut it, &mut cli).unwrap(), "{arg}");
                 assert_eq!(cli[key], expected.to_string(), "{arg}");
-                assert_eq!(it.next().unwrap(), "get");
+                assert_eq!(it.next().unwrap(), "-g");
             }
         }
         for (alias, expansion) in fixture["shorthands"].as_object().unwrap() {

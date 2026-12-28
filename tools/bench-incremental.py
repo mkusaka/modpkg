@@ -154,6 +154,8 @@ def run(args):
                         hidden = root / "node_modules" / ".package-lock.json"
                         if json.loads(hidden.read_text())["version"] != version or any(changed[:-2]):
                             raise RuntimeError(f"{label}: stale version or replaced dependency files")
+                    if phase in ("omit-one", "restore-one") and any(changed[:-2]):
+                        raise RuntimeError(f"{label}: retained package files changed during {phase}")
                     sample.update(changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
                                   public_lock_replaced=int(changed[-2]), hidden_lock_replaced=int(changed[-1]))
@@ -162,6 +164,15 @@ def run(args):
                     diff = sorted(k for k in trees["npm"].keys() | trees["mod"].keys()
                                   if trees["npm"].get(k) != trees["mod"].get(k))
                     raise RuntimeError(f"{phase}: output differs at {diff[:8]}")
+        # A same-length mutation must force clean extraction. Never retain
+        # a writable checkout solely because the lock and manifest match.
+        target = native / "node_modules" / names[0] / "asset.bin"
+        payload = target.read_bytes()
+        target.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+        for label in tools:
+            invoke(label, "install", "--offline", "--omit=dev")
+        if target.read_bytes() != payload or snapshot(native) != snapshot(npm) or server.connections != connections:
+            raise RuntimeError("A modified payload was retained during the offline edit")
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,

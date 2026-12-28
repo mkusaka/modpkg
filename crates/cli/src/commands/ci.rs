@@ -655,7 +655,20 @@ pub(super) fn reify_selected(
             {
                 arb = arb.with_reify_checkpoint(|_| interrupt::pending());
             }
-            arb.reify_parallel_with_reuse(tree, options, limit, extract, |edge| {
+            let verified = |node: &modpkg_arborist::Node| {
+                if command != "install" || !cfg.offline() {
+                    return None;
+                }
+                let registry = shared_registry(cfg, &node.registry_names).ok()?;
+                modpkg_pacote::remote::verified_registry(
+                    cfg,
+                    registry,
+                    node.package["resolved"].as_str()?,
+                    node.package["integrity"].as_str()?,
+                )
+                .ok()
+            };
+            arb.reify_parallel_verified(tree, options, limit, extract, verified, |edge| {
                 // Arborist only requests verified v1 registry identities and
                 // direct file declarations, never a URL taken from the lock.
                 if edge.spec.starts_with("file:") || edge.spec.starts_with("./") {

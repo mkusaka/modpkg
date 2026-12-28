@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux comparison on f5cee718](https://github.com/mkusaka/modpkg/actions/runs/52258371030)
+repeated the 87 projects, 261 conditions and 2,880,906 entries after
+the hidden header fix. All rows matched the 2adb3ee6 run, including
+256 present hidden locks and five absent on both sides.
+[Project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52258371037)
+also passed on this revision.
+
 [Linux comparison at 2adb3ee6](https://github.com/mkusaka/modpkg/actions/runs/52255311614)
 matched npm on 87 projects in 261 script-disabled runs. The four shards
 checked 2,880,906 entries, 261 public lockfiles and 256 hidden lockfiles.

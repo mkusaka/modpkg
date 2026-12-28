@@ -31,14 +31,23 @@ pub fn selected_file<'a>(
     let path = Path::new(value.as_str().ok_or(invalid)?);
     let root = project.canonicalize().map_err(|_| invalid)?;
     let full = project.join(path);
-    let relative = full.strip_prefix(project).or_else(|_| full.strip_prefix(&root)).map_err(|_| invalid)?;
+    let relative = full
+        .strip_prefix(project)
+        .or_else(|_| full.strip_prefix(&root))
+        .map_err(|_| invalid)?;
     if relative.file_name().is_none()
-        || relative.components().any(|part| matches!(part, std::path::Component::ParentDir))
+        || relative
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
     {
         return Err(invalid.into());
     }
     let parent = full.parent().ok_or(invalid)?;
-    if !parent.canonicalize().is_ok_and(|dir| dir.starts_with(&root)) || full.is_symlink() {
+    if !parent
+        .canonicalize()
+        .is_ok_and(|dir| dir.starts_with(&root))
+        || full.is_symlink()
+    {
         return Err(invalid.into());
     }
     Ok(Some(path))
