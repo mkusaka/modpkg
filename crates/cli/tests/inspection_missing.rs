@@ -46,7 +46,11 @@ fn check(mut command: Command, root: &Path, args: &[&str], tool: &str) {
     };
     assert_eq!(output.status.code(), Some(status), "{args:?} {output:?}");
     assert!(output.stderr.is_empty(), "{args:?} {output:?}");
-    let mut path = root.canonicalize().unwrap().join("missing prefix");
+    let mut path = if cfg!(windows) {
+        missing.clone()
+    } else {
+        root.canonicalize().unwrap().join("missing prefix")
+    };
     if blocked {
         path.push("child");
     }

@@ -49,6 +49,9 @@ fn failed_component(root: &std::path::Path, kind: std::io::ErrorKind) -> Option<
             Err(error) if error.kind() == kind => {
                 missing = path.file_name();
             }
+            // Windows lstat keeps the supplied short directory names.
+            // canonicalize would expand RUNNER~1 in the diagnostic.
+            Ok(_) if cfg!(windows) => return Some(path.join(missing?)),
             Ok(_) => return Some(path.canonicalize().ok()?.join(missing?)),
             Err(_) => return None,
         }

@@ -15,7 +15,13 @@ impl Package<'_> {
         if let Some(version) = self.version {
             item["version"] = version.into();
         }
-        item["path"] = json!(self.path);
+        // Arborist locations use '/', even when a native package path
+        // contains drive and directory separators supplied by Windows.
+        item["path"] = if cfg!(windows) && self.path.is_absolute() {
+            self.path.to_string_lossy().replace('/', "\\").into()
+        } else {
+            json!(self.path)
+        };
         item
     }
 }

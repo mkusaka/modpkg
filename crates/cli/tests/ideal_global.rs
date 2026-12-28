@@ -11,11 +11,13 @@ use std::{
 };
 
 fn modules(root: &Path) -> PathBuf {
-    root.join(if cfg!(windows) {
-        "prefix/node_modules"
+    let prefix = root.join("prefix");
+    let base = if cfg!(windows) {
+        prefix
     } else {
-        "prefix/lib/node_modules"
-    })
+        prefix.join("lib")
+    };
+    base.join("node_modules")
 }
 fn run(root: &Path, packages: &Value, args: &[&str], global: bool) -> Output {
     invoke(root, packages, args, global, None)
@@ -1744,7 +1746,7 @@ fn nested_conflict_update(case: Conflict) {
     }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
-        let retained = parent.join("node_modules/keep");
+        let retained = parent.join("node_modules").join("keep");
         let installed = if missing_child {
             (parent.join("node_modules/util"), &direct)
         } else {
@@ -1760,7 +1762,7 @@ fn nested_conflict_update(case: Conflict) {
     let exercise = |oracle: Option<&Path>| {
         seed(root);
         let parent = modules(root).join("outer");
-        let retained = parent.join("node_modules/keep");
+        let retained = parent.join("node_modules").join("keep");
         let child = retained.join("node_modules/util");
         let mut reports = Vec::new();
         for preview in [true, false] {
@@ -1910,7 +1912,7 @@ fn update_all_existing_command(case: GlobalCommand) {
     registry[1]["version"] = json!(wanted);
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
-        let dir = parent.join("node_modules/tool");
+        let dir = parent.join("node_modules").join("tool");
         write_package(&parent, &outer);
         write_package(&dir, &tool);
         fs::write(parent.join("local"), "edit").unwrap();
@@ -1927,7 +1929,7 @@ fn update_all_existing_command(case: GlobalCommand) {
     let exercise = |oracle: Option<&Path>| {
         seed(root);
         let parent = modules(root).join("outer");
-        let child = parent.join("node_modules/tool");
+        let child = parent.join("node_modules").join("tool");
         let mut changes = vec![];
         if !untracked {
             for (name, path) in [("outer", &parent), ("tool", &child)] {
@@ -2130,13 +2132,13 @@ fn complete_leaves_update(case: CompleteUpdate) {
     };
     let mut changes = vec![change("outer", &parent)];
     if executable || !named {
-        changes.push(change("tool", &parent.join("node_modules/tool")));
+        changes.push(change("tool", &parent.join("node_modules").join("tool")));
     }
     if pair {
-        changes.push(change("more", &parent.join("node_modules/more")));
+        changes.push(change("more", &parent.join("node_modules").join("more")));
     }
     if !named {
-        changes.push(change("keep", &parent.join("node_modules/keep")));
+        changes.push(change("keep", &parent.join("node_modules").join("keep")));
     }
     let report = json!({
         "added":0,"add":[],"changed":changes.len(),"change":changes,
@@ -3332,7 +3334,11 @@ fn grouped_update_with_newer_offers(
         let nested = parent.join("node_modules");
         let entries: Vec<_> = additions
             .iter()
-            .map(|path| json!({"name":path.rsplit('/').next().unwrap(),"version":"1.0.0","path":nested.join(path)}))
+            .map(|path| {
+                let name = path.rsplit('/').next().unwrap();
+                let target = nested.join(path.split('/').collect::<PathBuf>());
+                json!({"name":name,"version":"1.0.0","path":target})
+            })
             .collect();
         let outer = json!({"name":"outer","version":"1.0.0","path":parent});
         let expected = json!({
