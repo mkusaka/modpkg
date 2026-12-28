@@ -13,6 +13,8 @@ on:
       - 'crates/cli/src/commands/login/**'
       - 'crates/arborist/src/vuln.rs'
       - 'crates/arborist/tests/vuln.rs'
+      - 'crates/arborist/src/audit_report/**'
+      - 'crates/arborist/tests/audit_nonregistry.rs'
 permissions:
   contents: read
 jobs:
@@ -32,7 +34,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --test vuln
+        run: cargo test --locked -p modpkg-arborist --test vuln --test audit_nonregistry
       - name: Test terminal prompts against the loopback registry
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --test login_terminal

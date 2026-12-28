@@ -1,0 +1,200 @@
+//! Resolve incoming advisory edges using registry version histories.
+//! An absent packument represents a registry 404, not a transport failure.
+use super::{AuditReport, AuditSummary, Error, PackageDetail, Repair, LEVELS};
+use crate::vuln::Vuln;
+use modpkg_node_semver::{simplify_with, Options};
+use modpkg_npm_pick_manifest::{pick_manifest, Options as PickOptions};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Default)]
+struct Record {
+    locations: BTreeSet<String>,
+    via: BTreeSet<String>,
+    ranges: BTreeSet<String>,
+    rank: usize,
+    top: BTreeSet<String>,
+    fix: Option<Value>,
+}
+
+impl Record {
+    fn range(&self) -> String {
+        self.ranges.iter().cloned().collect::<Vec<_>>().join(" || ")
+    }
+
+    fn vulnerability(&self, name: &str, pack: &Value) -> Vuln {
+        let versions: Vec<_> = pack["versions"]
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.keys())
+            .collect();
+        Vuln::new(name, json!({"versions":versions,"range":self.range()}))
+    }
+
+    fn repair(&self, name: &str, pack: &Value) -> Value {
+        let vuln = self.vulnerability(name, pack);
+        for spec in &self.top {
+            if !vuln.test_spec(spec) {
+                continue;
+            }
+            let Ok(parsed) = modpkg_npm_package_arg::npa(spec, std::path::Path::new(".")) else {
+                return json!(false);
+            };
+            if parsed.registry != Some(true) {
+                return json!(false);
+            }
+            let wanted = parsed.sub_spec.as_ref().map_or(spec, |sub| &sub.raw_spec);
+            let options = PickOptions {
+                avoid: Some(self.range()),
+                avoid_strict: true,
+                ..Default::default()
+            };
+            return match pick_manifest(pack, wanted, &options) {
+                Ok(m) => json!({
+                    "name":name,"version":m["version"],"isSemVerMajor":m["_isSemVerMajor"] == true
+                }),
+                Err(_) => json!(false),
+            };
+        }
+        json!(true)
+    }
+}
+
+fn meta_range(parent: &Value, dependency: &str, vuln: &Vuln) -> String {
+    let Some(releases) = parent["versions"].as_object() else {
+        return String::new();
+    };
+    let versions: Vec<_> = releases.keys().map(String::as_str).collect();
+    let affected: Vec<_> = releases
+        .iter()
+        .filter_map(|(version, manifest)| {
+            ["optionalDependencies", "dependencies", "peerDependencies"]
+                .iter()
+                .find_map(|field| manifest[*field][dependency].as_str())
+                .filter(|spec| vuln.test_spec(spec))
+                .map(|_| version.as_str())
+        })
+        .collect();
+    if affected.is_empty() {
+        return String::new();
+    }
+    let opts = Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    let raw = affected.join(" || ");
+    simplify_with(&versions, raw.as_str(), opts).unwrap_or(raw)
+}
+
+impl AuditReport<'_> {
+    pub fn calculate(
+        &self,
+        bulk: &Value,
+        level: usize,
+        mut packument: impl FnMut(&str) -> Result<Option<Value>, Error>,
+    ) -> Result<AuditSummary, Error> {
+        let initial = self.report_with_details(bulk, level, &[])?;
+        let Some(tree) = self.tree else {
+            return Ok(initial);
+        };
+        let mut pending = VecDeque::new();
+        let mut records = BTreeMap::<String, Record>::new();
+        let mut packs: BTreeMap<String, Value> = BTreeMap::new();
+        let mut order = Vec::new();
+        let entries = &initial.json["vulnerabilities"];
+        for (name, entry) in entries.as_object().unwrap() {
+            let record = records.entry(name.clone()).or_default();
+            record.rank = LEVELS.iter().position(|s| entry["severity"] == *s).unwrap();
+            record.ranges.insert(entry["range"].as_str().unwrap().into());
+            for loc in entry["nodes"].as_array().unwrap() {
+                let location = loc.as_str().unwrap().to_owned();
+                record.locations.insert(location.clone());
+                pending.push_back((name.clone(), location));
+            }
+            packs.insert(name.clone(), packument(name)?.unwrap_or_default());
+            order.push(name.clone());
+        }
+        // Track each edge even if different dependencies have identical
+        // ranges. Only enqueue a node again when its severity increases.
+        while let Some((name, location)) = pending.pop_front() {
+            let node = tree.inventory.get(&location).unwrap();
+            let vuln = records[&name].vulnerability(&name, &packs[&name]);
+            let rank = records[&name].rank;
+            for (from, key) in &node.edges_in {
+                let Some(parent) = tree.inventory.get(from) else {
+                    continue;
+                };
+                let Some(edge) = parent.edges_out.get(key) else {
+                    continue;
+                };
+                if from.is_empty() || tree.is_workspace(parent) {
+                    records.get_mut(&name).unwrap().top.insert(edge.spec.clone());
+                    continue;
+                }
+                let dep = parent.package_name();
+                if !self.packages.get(dep).is_some_and(|nodes| {
+                    nodes.iter().any(|candidate| candidate.location == *from)
+                }) || !vuln.test_spec(&edge.spec)
+                {
+                    continue;
+                }
+                if !packs.contains_key(dep) {
+                    packs.insert(dep.to_owned(), packument(dep)?.unwrap_or_default());
+                    order.push(dep.to_owned());
+                }
+                let record = records.entry(dep.to_owned()).or_default();
+                record.via.insert(name.clone());
+                record.ranges.insert(meta_range(&packs[dep], key, &vuln));
+                if record.locations.insert(from.clone()) || record.rank < rank {
+                    record.rank = record.rank.max(rank);
+                    pending.push_back((dep.to_owned(), from.clone()));
+                }
+            }
+        }
+
+        let mut graph = crate::vuln::VulnGraph::default();
+        for (name, record) in &records {
+            graph.insert(record.vulnerability(name, &packs[name]));
+            graph.set_fix(name, record.repair(name, &packs[name]));
+        }
+        for (name, record) in &records {
+            for dep in &record.via {
+                graph.add_via(name, dep);
+            }
+        }
+        for (name, record) in &mut records {
+            record.fix = Some(graph.get_mut(name).unwrap().fix_available().clone());
+        }
+        let mut details = Vec::new();
+        let lists: Vec<_> = order
+            .iter()
+            .map(|name| {
+                let r = &records[name];
+                let nodes: Vec<_> = r.locations.iter().map(String::as_str).collect();
+                let via: Vec<_> = r.via.iter().map(String::as_str).collect();
+                (name, nodes, via, r.range())
+            })
+            .collect();
+        for (name, locations, via, range) in &lists {
+            let r = &records[*name];
+            let fix = r.fix.as_ref().unwrap();
+            let repair = match fix.as_bool() {
+                Some(v) => Repair::Available(v),
+                None => Repair::Update {
+                    name: fix["name"].as_str().unwrap_or(name),
+                    version: fix["version"].as_str().unwrap_or_default(),
+                    major: fix["isSemVerMajor"] == true,
+                },
+            };
+            details.push(PackageDetail {
+                name,
+                locations,
+                via,
+                range,
+                severity: LEVELS[r.rank],
+                repair,
+            });
+        }
+        self.report_with_details(bulk, level, &details)
+    }
+}

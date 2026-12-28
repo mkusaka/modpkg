@@ -1532,3 +1532,18 @@ fn workspace_switches_do_not_bind_child_arguments_or_option_values() {
         assert_eq!(actual, args);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn unknown_flags_exclude_values_and_forwarded_operands() {
+    for (command, args) in [
+        ("exec", ["--package", "--literal", "tool", "--forwarded"]),
+        ("exec", ["--call", "--literal", "--", "--forwarded"]),
+        ("run", ["--script-shell", "--literal", "--", "--forwarded"]),
+        ("pkg", ["get", "name", "--", "--forwarded"]),
+    ] {
+        let mut args = Vec::from(args.map(String::from));
+        args.insert(0, "--unknown=private".into());
+        assert_eq!(cli_unknowns(command, &args), ["unknown"], "{args:?}");
+    }
+}

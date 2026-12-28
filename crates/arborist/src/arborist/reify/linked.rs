@@ -493,7 +493,11 @@ mod omitted_tests {
             assert!(retained.symlink_metadata().is_err());
         };
         rejected();
-        for other in ["../../outside", "/tmp/other", "../../peer/node_modules/other"] {
+        for other in [
+            "../../outside",
+            "/tmp/other",
+            "../../peer/node_modules/other",
+        ] {
             symlink(other, &previous).unwrap();
             rejected();
             fs::remove_file(&previous).unwrap();

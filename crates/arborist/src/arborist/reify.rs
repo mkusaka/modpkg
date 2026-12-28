@@ -1750,8 +1750,14 @@ impl Arborist {
                 project: &project,
                 declared: &declared,
             };
-            let unreviewed =
-                layout.publish(&stage.0, staged, hidden, incremental, &omitted_links, finish)?;
+            let unreviewed = layout.publish(
+                &stage.0,
+                staged,
+                hidden,
+                incremental,
+                &omitted_links,
+                finish,
+            )?;
             tree.unreviewed_scripts = unreviewed;
             self.interrupted(ReifyStep::Committed)?;
             return Ok((tree, false));

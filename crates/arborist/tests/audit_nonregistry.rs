@@ -1,6 +1,6 @@
 //! npm/cli workspaces/arborist/test/audit-report.js:54,70,87,571.
-//! Pinned JSON snapshots with synthetic package labels. All relationships,
-//! unavailable fixes and fallback ranges are supplied by the fixture.
+//! Pinned JSON snapshots with synthetic package labels. The calculation path
+//! receives only the tree, bulk response and published version histories.
 use modpkg_arborist::{
     audit_report::{AuditReport, AuditSummary, PackageDetail, Repair},
     Arborist, Shrinkwrap, Tree,
@@ -26,6 +26,19 @@ fn render(case: &str, packages: Value, extra: Option<PackageDetail<'_>>) -> Audi
     let mut details = vec![PackageDetail::repair("fixture-child", repair)];
     details.extend(extra);
     let summary = report.report_with_details(&bulk, 1, &details).unwrap();
+    let computed = report
+        .calculate(&bulk, 1, |name| {
+            Ok(match name {
+                "@fixture/parent" => Some(json!({"versions":{"1.0.0":{"dependencies":{
+                    "fixture-child":"git+https://example.invalid/child.git"
+                }}}})),
+                "fixture-child" => Some(json!({"versions":{"0.0.8":{},"0.2.1":{}}})),
+                _ => None,
+            })
+        })
+        .unwrap();
+    assert_eq!(computed.json, expected[case]);
+    assert_eq!(computed.top_vulns, summary.top_vulns);
     assert_eq!(summary.json, expected[case]);
     summary
 }
@@ -130,11 +143,25 @@ fn identical_ranges_keep_both_dependencies_independent_of_arrival_order() {
             details.push(relationship(&["B", "C"]));
         }
         let summary = report.report_with_details(&bulk, 3, &details).unwrap();
-        let entries = &summary.json["vulnerabilities"];
+        let mut advisories = bulk.clone();
+        if iteration % 2 == 1 {
+            let b = advisories.as_object_mut().unwrap().remove("B").unwrap();
+            advisories["B"] = b;
+        }
+        let mut lookups = BTreeSet::new();
+        let result = report
+            .calculate(&advisories, 3, |name| {
+                assert!(lookups.insert(name.to_owned()));
+                Ok(None)
+            })
+            .unwrap();
+        assert_eq!(lookups.len(), 3);
+        let entries = &result.json["vulnerabilities"];
+        assert_eq!(entries["A"]["via"], summary.json["vulnerabilities"]["A"]["via"]);
         assert_eq!(entries["A"]["via"], json!(["B", "C"]));
         assert_eq!(entries["B"]["effects"], json!(["A"]));
         assert_eq!(entries["C"]["effects"], json!(["A"]));
-        outputs.insert(summary.json.to_string());
+        outputs.insert(result.json.to_string());
     }
     assert_eq!(outputs.len(), 1);
 }

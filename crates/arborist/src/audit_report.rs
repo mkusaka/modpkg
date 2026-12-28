@@ -1,5 +1,6 @@
 //! The bulk-advisory subset of @npmcli/arborist/lib/audit-report.js.
 //! The bulk endpoint reports package advisories, not remediation or metavulnerabilities.
+mod calculate;
 mod projection;
 mod update;
 pub use projection::{AuditSummary, PackageDetail, Repair};

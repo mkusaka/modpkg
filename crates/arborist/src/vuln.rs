@@ -130,6 +130,10 @@ impl Vuln {
         false
     }
 
+    pub fn fix_available(&self) -> &Value {
+        &self.fix
+    }
+
     pub fn to_json(&mut self) -> Value {
         self.simple_range();
         let mut via = self.advisories.clone();

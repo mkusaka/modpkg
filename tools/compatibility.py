@@ -520,9 +520,12 @@ def unknown_cli_options(root, oracle, binary):
         ["cache", "ls", "demo"],
     ]
     failures = []
-    for i, case in enumerate(cases):
-        flag = "--unknown-cli-demo=private-value"
-        args = ["--silent", "--json", *([flag, *case] if i % 2 else [*case, flag])]
+    flag = "--unknown-cli-demo=private-value"
+    commands = [["--silent", "--json", *([flag, *case] if i % 2 else [*case, flag])]
+                for i, case in enumerate(cases)]
+    commands += [["--silent", "--json", "--unknown-cli-demo", *case] for case in cases]
+    commands += [["homepage", "--browser=false"], ["home", "--browser=false"]]
+    for i, args in enumerate(commands):
         outputs = []
         for label, command in (("npm", oracle), ("mod", [binary])):
             home = root / label / str(i)
@@ -541,6 +544,9 @@ def unknown_cli_options(root, oracle, binary):
                 out = json.loads(result.stdout)
             except json.JSONDecodeError:
                 out = result.stdout
+                if label == "npm" and args[0] == "homepage":
+                    out = out.replace("supported npm commands", "supported mod commands")
+                    out = out.replace("\n  npm help\n", "\n  mod help\n")
             outputs.append((result.returncode, out, result.stderr))
         if outputs[0] != outputs[1]:
             failures.append((args, *outputs))
