@@ -175,6 +175,20 @@ def check(binary, oracle, root):
         manifest.write_bytes(original)
     print("Matched 16 pkg edits including output, compact JSON and CRLF manifest bytes")
 
+    try:
+        for version in (0, 42, True, {"private": "do-not-print"}, ["invalid", 4]):
+            initial = json.dumps({"name": 0 if version == 0 else "demo", "version": version}).encode()
+            results = []
+            for client in (["node", oracle], [binary]):
+                manifest.write_bytes(initial)
+                code, out, err = missing(client, ["pkg", "fix"])
+                results.append((code, out, err.replace("npm error", "mod error"), manifest.read_bytes()))
+            if results[0] != results[1] or results[0][0] != int(version != 0):
+                raise AssertionError((version, results))
+    finally:
+        manifest.write_bytes(original)
+    print("Matched numeric zero and invalid version diagnostics for pkg fix")
+
     for args in (["-g", "pkg", "get", "name"], ["pkg", "get", "name", "--global", "--json"],
                  ["--global", "pkg", "set", "name=changed", "--json", "-s"],
                  ["pkg", "delete", "name", "--location=global", "--json"]):

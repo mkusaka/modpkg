@@ -190,6 +190,16 @@ impl Layout<'_> {
         }
         for (location, target) in &self.plan.links {
             packages[location] = json!({"resolved":target,"link":true});
+            if target.starts_with("../") {
+                // npm records the authorized sibling as well as the link.
+                // Copy only ideal metadata. The target is never staged,
+                // scanned for dependencies or added to the workspace set.
+                let entry = &logical["packages"][target];
+                if !entry.is_object() {
+                    return Err(Error::new("EINVALIDLOCATION", target));
+                }
+                packages[target] = entry.clone();
+            }
         }
         for location in &self.plan.workspaces {
             packages[location] = logical["packages"][location].clone();

@@ -1,6 +1,6 @@
 //! Release lock timing without a counting allocator. No registry or scripts.
 use modpkg_arborist::{Arborist, Shrinkwrap};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{fs, time::Instant};
 
 const COUNT: usize = 1_000;
@@ -41,11 +41,7 @@ fn main() {
         }
         lock["packages"][location] = record;
     }
-    fs::write(
-        root.join("package.json"),
-        lock["packages"][""].to_string(),
-    )
-    .unwrap();
+    fs::write(root.join("package.json"), lock["packages"][""].to_string()).unwrap();
     let bytes = encode(&lock);
     let payload = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap();
     let mut edited = lock.clone();

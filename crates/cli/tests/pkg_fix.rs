@@ -103,3 +103,31 @@ fn no_op_still_rejects_a_symlinked_manifest() {
     let source = fs::read_to_string(root.join("source.json")).unwrap();
     assert_eq!(source, original);
 }
+
+#[test]
+fn fix_coerces_zero_and_describes_invalid_versions_without_object_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("package.json");
+    fs::write(&file, r#"{"name":0,"version":0}"#).unwrap();
+    let out = fix(tmp.path(), &[]);
+    assert!(out.status.success(), "{out:?}");
+    let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved, json!({"name":"","version":""}));
+
+    for (version, label) in [
+        (json!(42), "42"),
+        (json!(true), "true"),
+        (json!({"private":"do-not-print"}), "[object Object]"),
+        (json!(["invalid", 4]), "invalid,4"),
+    ] {
+        let original = json!({"name":"demo","version":version}).to_string();
+        fs::write(&file, &original).unwrap();
+        let out = fix(tmp.path(), &[]);
+        assert!(!out.status.success());
+        let err = String::from_utf8_lossy(&out.stderr);
+        let expected = format!("Invalid version: \"{label}\"");
+        assert!(err.contains(&expected), "{err}");
+        assert!(!err.contains("do-not-print"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    }
+}

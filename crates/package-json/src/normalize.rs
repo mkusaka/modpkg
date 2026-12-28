@@ -340,6 +340,7 @@ fn fix_name(
         Value::String(s) if strict => s,
         Value::String(s) => s.trim(),
         Value::Null | Value::Bool(false) if !strict => "",
+        Value::Number(n) if !strict && n.as_f64() == Some(0.0) => "",
         _ => return Err("name field must be a string.".into()),
     };
     if !valid_name(name) || (strict && !allow_legacy_case && name != name.to_lowercase()) {
@@ -356,6 +357,19 @@ fn fix_name(
     next["name"] = name.into();
     Ok(())
 }
+// The version error in @npmcli/package-json interpolates the invalid value
+// into a string, so objects are described without dumping their fields.
+fn version_label(value: &Value) -> String {
+    match value {
+        Value::Object(_) => "[object Object]".into(),
+        Value::Array(items) => items.iter().map(version_label).collect::<Vec<_>>().join(","),
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Number(n) => n.as_f64().map(|v| v.to_string()).unwrap_or_default(),
+        Value::Bool(b) => b.to_string(),
+    }
+}
+
 fn fix_version(
     next: &mut Value,
     strict: bool,
@@ -363,6 +377,7 @@ fn fix_version(
 ) -> Result<(), String> {
     let version = match &next["version"] {
         Value::Null | Value::Bool(false) => String::new(),
+        Value::Number(n) if n.as_f64() == Some(0.0) => String::new(),
         Value::String(s) if s.is_empty() => String::new(),
         Value::String(s) => SemVer::parse_with(
             s,
@@ -373,7 +388,7 @@ fn fix_version(
         )
         .map_err(|_| format!("Invalid version: {s:?}"))?
         .to_string(),
-        v => return Err(format!("Invalid version: {v}")),
+        v => return Err(format!("Invalid version: \"{}\"", version_label(v))),
     };
     if !version.is_empty() && next["version"] != version {
         change!(changes, r#""version" was cleaned and set to "{version}""#);

@@ -388,7 +388,10 @@ fn pkg_color_does_not_reflow_objects_or_color_json() {
         colored.trim_end(),
         "{ \x1b[32m'@npmcli/test'\x1b[39m: \x1b[32m'*'\x1b[39m }"
     );
-    assert_eq!(get(&["--color=always", "--no-color", "dependencies"]), plain);
+    assert_eq!(
+        get(&["--color=always", "--no-color", "dependencies"]),
+        plain
+    );
     assert_eq!(
         get(&["--color=always", "--json", "dependencies"]),
         get(&["--json", "dependencies"])

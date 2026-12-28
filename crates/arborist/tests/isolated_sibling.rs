@@ -157,6 +157,11 @@ fn external_link_does_not_build_ignored_or_unrelated_scripts() {
             check_link(&root.join("packages/ws-a/node_modules/ext-pkg"), &ext);
             assert_eq!(fs::read(ext.join("package.json")).unwrap(), before);
             assert!(!ext.join("ran").exists());
+            let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+            let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+            let entry = &hidden["packages"]["../ext-pkg"];
+            assert_eq!(entry["version"], "1.0.0");
+            assert_eq!(entry["hasInstallScript"] == true, event == "install");
         }
     }
 }

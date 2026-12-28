@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Nextest on f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782203)
+passed 4,731/4,733 on Linux, 4,632/4,634 on macOS and 4,500/4,502 on
+Windows. The same two tests failed on all three hosts (repeated external
+links and an empty global request). The Linux linked comparison also
+found the authorized sibling missing from the hidden lock on the first
+install. The public lock and all other entries matched. Verify both
+passes after copying the sibling metadata into the linked hidden lock.
+
 [Real projects on f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782049)
 passed for lowdb, actions/checkout and the Homebridge plugin template.
 [Command checks on the same revision](https://github.com/mkusaka/modpkg/actions/runs/52291782281/job/161720889843)
