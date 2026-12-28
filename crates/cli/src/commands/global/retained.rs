@@ -828,6 +828,7 @@ pub(super) fn plan_conflict(
     let mut seen = BTreeSet::new();
     let mut count = 0;
     let mut invalid = 0;
+    let mut retained_version = false;
     let mut pending = BTreeSet::new();
     for entry in fs::read_dir(&modules).ok()? {
         let entry = entry.ok()?;
@@ -853,7 +854,6 @@ pub(super) fn plan_conflict(
                 || before.spec != after.spec
                 || old.package_name() != name
                 || !same_incoming(old, next)
-                || !old.edges_in.iter().all(|request| repairs.contains(request))
                 || !old.edges_out.is_empty()
                 || !next.edges_out.is_empty()
                 || old.version == next.version
@@ -861,9 +861,35 @@ pub(super) fn plan_conflict(
             {
                 return None;
             }
-            invalid += old.edges_in.len();
-        } else if !registry_request(actual, old, top, &name) || old.version != next.version {
+            // A shared leaf can be invalid only for the root. Count
+            // repairs per request and keep other requests valid at the
+            // same placement before and after replacing that leaf.
+            for request @ (from, key) in &old.edges_in {
+                if repairs.contains(request) {
+                    invalid += 1;
+                } else if !registry_request(actual, old, from, key)
+                    || actual.inventory.get(from)?.edges_out.get(key)?.spec
+                        != ideal.inventory.get(from)?.edges_out.get(key)?.spec
+                {
+                    return None;
+                }
+            }
+        } else if !registry_request(actual, old, top, &name) {
             return None;
+        } else if old.version != next.version {
+            // A shared sibling can stay installed only if the very
+            // same registry requests still accept its older version.
+            if !same_incoming(old, next) || !registry_requests(actual, old) {
+                return None;
+            }
+            for (from, key) in &old.edges_in {
+                if actual.inventory.get(from)?.edges_out.get(key)?.spec
+                    != ideal.inventory.get(from)?.edges_out.get(key)?.spec
+                {
+                    return None;
+                }
+            }
+            retained_version = true;
         }
         if old.target.is_some()
             || !old.errors.is_empty()
@@ -923,7 +949,7 @@ pub(super) fn plan_conflict(
         }
         missing += 1;
     }
-    if (invalid == 0 && count == 0)
+    if (invalid == 0 && (count == 0 || retained_version))
         || (invalid != 0 && count != 0)
         || leaves.len() + direct != root.edges_out.len()
         || invalid + count + missing != repairs.len()
@@ -970,11 +996,16 @@ pub(super) fn plan(
             action: Action::Keep,
             nested: nested_request(actual, ideal, old, new),
         };
+        // A satisfying owner may predate the latest offer. Only fill
+        // missing hoists when its requests, placements and incoming
+        // owners are unchanged and every ideal edge accepts the old copy.
         if old.target.is_some()
             || !old.errors.is_empty()
             || (hoisted && (!registry_requests(actual, old) || !registry_requests(ideal, new)))
             || (leaf.nested.is_none()
-                && ((!old.edges_out.is_empty() && old.version != new.version)
+                && ((!old.edges_out.is_empty()
+                    && old.version != new.version
+                    && (!same_incoming(old, new) || !staged_package(ideal, new)))
                     || !stable_requests(prefix, actual, ideal, old, new, &mut checked)))
             || !new.package["bin"].is_null()
             || new.edges_in.is_empty()

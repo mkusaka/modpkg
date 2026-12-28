@@ -211,6 +211,36 @@ def blocked_hooks(base, commands):
     print("Matched both linked installations and four blocked sibling hooks")
 
 
+def approved_hooks(base, commands):
+    runs = []
+    for label, cmd in zip(("npm", "mod"), commands):
+        home = base / "approved" / label
+        root, source = home / "app", home / "member"
+        root.mkdir(parents=True)
+        source.mkdir()
+        project = {"name": "app", "version": VERSION, "allowScripts": {"file:../member": True}}
+        events = ("preinstall", "install", "postinstall", "prepare")
+        member = {"name": "member", "version": VERSION,
+                  "scripts": {event: f"echo {event} >> ran" for event in events}}
+        for folder, data in ((root, project), (source, member)):
+            (folder / "package.json").write_text(json.dumps(data, indent=2) + "\n")
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                   npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
+        samples = []
+        for iteration in (1, 2):
+            output = subprocess.check_output(
+                [*cmd, "install", "--install-strategy=linked", "--offline", "--json",
+                 "--no-audit", "--no-fund", "file:../member"], cwd=root, env=env, timeout=60)
+            log = (source / "ran").read_text().splitlines()
+            if log != list(events[:3]) * iteration:
+                raise AssertionError((label, log))
+            samples.append((json.loads(output), tree["snapshot"](root)))
+        runs.append(samples)
+    if runs[0] != runs[1]:
+        raise AssertionError(("approved external lifecycle", runs))
+    print("Matched initial and repeated source-approved sibling lifecycles")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -221,7 +251,9 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             compare(args, Path(tmp), server.server_port)
-            blocked_hooks(Path(tmp), [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]])
+            commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
+            blocked_hooks(Path(tmp), commands)
+            approved_hooks(Path(tmp), commands)
         finally:
             server.shutdown()
 

@@ -524,9 +524,10 @@ fn parse_with_loader(
         let (key, value) = flag
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
-        if matches!(key, "update-notifier" | "no-update-notifier") {
-            let enabled = boolean_operand(value, &mut iter)? == (key == "update-notifier");
-            cli.insert("update-notifier".into(), enabled.to_string());
+        let name = key.strip_prefix("no-").unwrap_or(key);
+        if matches!(name, "update-notifier" | "fund" | "audit") {
+            let enabled = boolean_operand(value, &mut iter)? == (key == name);
+            cli.insert(name.into(), enabled.to_string());
             continue;
         }
         if matches!(key, "json" | "no-json")
@@ -593,6 +594,10 @@ fn parse_with_loader(
             | "searchexclude"
             | "fetch-timeout"
             | "fetch-retries"
+            | "fetch-retry-factor"
+            | "fetch-retry-mintimeout"
+            | "fetch-retry-maxtimeout"
+            | "maxsockets"
             | "before"
             | "min-release-age"
             | "min-release-age-exclude"
@@ -1364,14 +1369,19 @@ mod option_tests {
     #[test]
     fn notifier_switches_preserve_registry_operands() {
         let root = tempfile::tempdir().unwrap();
-        for (flags, expected) in [
-            (&["--no-update-notifier"][..], "false"),
-            (&["--update-notifier", "false"], "false"),
-            (&["--no-update-notifier=false"], "true"),
+        for (key, flags, expected) in [
+            ("update-notifier", &["--no-update-notifier"][..], "false"),
+            ("update-notifier", &["--update-notifier", "false"], "false"),
+            ("update-notifier", &["--no-update-notifier=false"], "true"),
             (
+                "update-notifier",
                 &["--update-notifier", "--no-update-notifier", "true"],
                 "false",
             ),
+            ("audit", &["--no-audit"], "false"),
+            ("audit", &["--audit", "false"], "false"),
+            ("fund", &["--no-fund", "true"], "false"),
+            ("fund", &["--no-fund=false"], "true"),
         ] {
             let args = flags
                 .iter()
@@ -1383,7 +1393,7 @@ mod option_tests {
                 Config::load_from(root.path(), &Default::default(), &cli, None)
             })
             .unwrap();
-            assert_eq!(cfg.get("update-notifier"), Some(expected));
+            assert_eq!(cfg.get(key), Some(expected));
             assert_eq!(fields, ["demo", "version"]);
         }
     }

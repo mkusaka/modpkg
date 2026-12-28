@@ -216,7 +216,7 @@ impl Layout<'_> {
     // External leaves never enter the build queue. Report declarations
     // from the authorized manifest without traversing or modifying the
     // target. An explicit build still requires a supported execution path.
-    pub(super) fn blocked_sibling_hooks(&self) -> Result<Vec<Value>, Error> {
+    fn run_sibling_hooks(&self) -> Result<Vec<Value>, Error> {
         let mut blocked = Vec::new();
         if self.options.ignore_scripts {
             return Ok(blocked);
@@ -251,10 +251,43 @@ impl Layout<'_> {
             if !self.arb.allow_all_scripts && decision == Some(false) {
                 continue;
             }
-            if self.arb.allow_all_scripts
-                || self.options.strict_allow_scripts
-                || decision == Some(true)
-            {
+            if decision == Some(true) {
+                // Both a source policy and the current command's directory
+                // grant are required for a direct external lifecycle.
+                let invalid = || Error::new("EINVALIDLOCATION", target);
+                let root = self.tree.root().ok_or_else(invalid)?;
+                let dirs = root.directories().ok_or_else(invalid)?;
+                let (_, path) = dirs.sibling(target).ok_or_else(invalid)?;
+                let link = self.arb.path.join("node_modules").join(name);
+                let task = Task {
+                    location: target.to_string(),
+                    path: path.to_owned(),
+                    manifest: pkg.clone(),
+                    metadata: json!({"resolved": format!("file:{target}")}),
+                    flags: Default::default(),
+                    link: false,
+                };
+                // npm queues the target as a dependency. The prepare
+                // event is listed during review but belongs to link builds.
+                for event in ["preinstall", "install", "postinstall"] {
+                    if !scripts.contains_key(event) {
+                        continue;
+                    }
+                    if !dirs.allows_location(&self.arb.path, target)
+                        || !link.is_symlink()
+                        || link.canonicalize().ok().as_deref() != Some(path)
+                        || !path
+                            .join("package.json")
+                            .symlink_metadata()
+                            .is_ok_and(|m| m.is_file())
+                    {
+                        return Err(invalid());
+                    }
+                    task.run(self.arb, self.tree, event, self.options, None)?;
+                }
+                continue;
+            }
+            if self.arb.allow_all_scripts || self.options.strict_allow_scripts {
                 return Err(Error::new("ENOTSUP", format!("External build at {target}")));
             }
             let root = std::path::absolute(&self.arb.path).map_err(io_error)?;
@@ -484,6 +517,7 @@ impl Layout<'_> {
                     &self.project["allowScripts"],
                 )?
                 .unreviewed_scripts;
+            unreviewed.extend(self.run_sibling_hooks()?);
             let reference = fs::read(root.join("package.json")).map_err(io_error)?;
             Tree::write_hidden(&hidden, &root.join("node_modules"), &reference)?;
             finish()

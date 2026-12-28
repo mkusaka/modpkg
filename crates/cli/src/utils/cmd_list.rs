@@ -197,11 +197,13 @@ fn command(name: &str) -> Result<&'static str, &'static str> {
 }
 
 pub(crate) fn fetch_number_option(arg: &str) -> bool {
+    matches!(arg, "--cache-min" | "--cache-max") || registry_fetch_number(arg)
+}
+
+fn registry_fetch_number(arg: &str) -> bool {
     matches!(
         arg,
-        "--cache-min"
-            | "--cache-max"
-            | "--fetch-retries"
+        "--fetch-retries"
             | "--fetch-timeout"
             | "--fetch-retry-factor"
             | "--fetch-retry-mintimeout"
@@ -1266,7 +1268,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             // Diagnostics accepts logs-max before every command.
             "--logs-max" => i += 2,
-            s if fetch_number_option(s) && !matches!(s, "--fetch-retries" | "--fetch-timeout") => {
+            "--cache-min" | "--cache-max" => {
                 leading_fetch.get_or_insert(i);
                 valid_fetch &= args.get(i + 1).is_some_and(|value| {
                     !value.trim().is_empty() && modpkg_config::typed_field::number(value).is_some()
@@ -1280,7 +1282,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 leading_script_config.get_or_insert(i);
                 // The same transport options are accepted by registry reads.
                 // A missing or nonnumeric operand must not unlock a command.
-                fetch_numbers_only &= matches!(s, "--fetch-retries" | "--fetch-timeout")
+                fetch_numbers_only &= registry_fetch_number(s)
                     && args.get(i + 1).is_some_and(|value| {
                         !value.trim().is_empty()
                             && modpkg_config::typed_field::number(value).is_some()
@@ -2689,6 +2691,17 @@ fn registry_fetch_numbers_before_commands_keep_non_reads_and_invalid_values_out(
         ("find", "search"),
         ("outdated", "outdated"),
     ] {
+        for option in [
+            "--maxsockets",
+            "--fetch-retry-factor",
+            "--fetch-retry-mintimeout",
+            "--fetch-retry-maxtimeout",
+        ] {
+            assert_eq!(
+                parse(&[option, "5", alias, "demo"]),
+                [cmd, option, "5", "demo"]
+            );
+        }
         assert_eq!(
             parse(&[
                 "--fetch-retries",
@@ -2710,6 +2723,8 @@ fn registry_fetch_numbers_before_commands_keep_non_reads_and_invalid_values_out(
     }
     for args in [
         ["--fetch-retries", "", "view"],
+        ["--maxsockets", "test", "search"],
+        ["--fetch-retry-factor", "5", "publish"],
         ["--fetch-timeout", "oops", "search"],
         ["--fetch-retries", "0", "publish"],
         ["--audit-level", "high", "ping"],

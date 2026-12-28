@@ -58,6 +58,7 @@ pub fn explain(
     while let Some(arg) = iter.next() {
         if super::ls::inspection_option(arg, &mut iter, &mut cli)
             || super::ls::dependency_option(arg, &mut iter, &mut cli)?
+            || super::ls::listing_option(arg, &mut iter, &mut cli)?
         {
             continue;
         }

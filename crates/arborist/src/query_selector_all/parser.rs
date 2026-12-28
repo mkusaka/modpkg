@@ -7,7 +7,7 @@ pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, 
     let mut pending = Vec::new();
     let mut quote = None;
     let mut escape = false;
-    let invalid = || Error::new("EQUERYNOSELECTOR", text);
+    let invalid = |message: &str| Error::new("EQUERYNOSELECTOR", message);
     for (i, ch) in text.char_indices() {
         if escape {
             escape = false;
@@ -33,15 +33,30 @@ pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, 
         match ch {
             '(' => pending.push(')'),
             '[' => pending.push(']'),
-            ')' | ']' if pending.pop() != Some(ch) => return Err(invalid()),
+            ')' | ']' => match pending.pop() {
+                Some(expected) if expected == ch => {}
+                Some(']') => return Err(invalid("Expected a closing square bracket.")),
+                _ if ch == ']' => return Err(invalid("Expected an opening square bracket.")),
+                _ => return Err(invalid("Expected an opening parenthesis.")),
+            },
             _ => (),
         }
         if pending.len() > 32 {
-            return Err(invalid());
+            return Err(invalid(text));
         }
     }
-    if quote.is_some() || escape || !pending.is_empty() {
-        return Err(invalid());
+    if quote.is_some() {
+        return Err(invalid("Unclosed quote"));
+    }
+    if let Some(next) = pending.last() {
+        return Err(invalid(if *next == ']' {
+            "Expected a closing square bracket."
+        } else {
+            "Expected a closing parenthesis."
+        }));
+    }
+    if escape {
+        return Err(invalid(text));
     }
     Ok(result)
 }

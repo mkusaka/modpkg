@@ -3,16 +3,29 @@ use crate::Error;
 use modpkg_node_semver as semver;
 use serde_json::Value;
 
+fn truthy(val: &Value) -> bool {
+    !val.is_null() && val != false && val.as_f64() != Some(0.0) && val != ""
+}
+
 fn test(val: &Value, op: &str, expected: &str, insensitive: bool) -> bool {
     if op.is_empty() {
-        return !val.is_null() && val != false && val != 0 && val != "";
+        return truthy(val);
     }
     if let Some(items) = val.as_array() {
+        // npm returns Array.find's value. A matched empty string or zero
+        // therefore does not select a node.
         return items
             .iter()
-            .any(|item| test(item, op, expected, insensitive));
+            .find(|item| operator(item, op, expected, insensitive))
+            .is_some_and(truthy);
     }
+    operator(val, op, expected, insensitive)
+}
+
+fn operator(val: &Value, op: &str, expected: &str, insensitive: bool) -> bool {
+    // attributeMatch applies the empty-string fallback before comparison.
     let text = match val {
+        _ if !truthy(val) => String::new(),
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
         _ => return false,
@@ -26,7 +39,7 @@ fn test(val: &Value, op: &str, expected: &str, insensitive: bool) -> bool {
         "=" => text == expected,
         "~=" => text
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .any(|word| word == expected),
+            .any(|word| !word.is_empty() && word == expected),
         "*=" => text.contains(expected),
         "|=" => text.starts_with(&format!("{expected}-")),
         "^=" => text.starts_with(expected),
@@ -51,7 +64,7 @@ pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a V
                 let item = if key == "[]" { obj } else { &obj[&key] };
                 if let Some(array) = item.as_array() {
                     next.extend(array);
-                } else {
+                } else if truthy(item) {
                     next.push(item);
                 }
             }

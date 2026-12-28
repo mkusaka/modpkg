@@ -199,7 +199,7 @@ impl Task {
         details
     }
 
-    fn run(
+    pub(super) fn run(
         &self,
         arb: &Arborist,
         tree: &Tree,

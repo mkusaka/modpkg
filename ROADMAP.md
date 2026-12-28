@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+A Linux stable Nextest run of 611 CLI and Arborist tests passed with
+the pinned npm oracle, including the original E403 notifier argument
+and both invalid-leaf repair orders. These were focused tests on the
+changes published in [7cb864f](https://github.com/mkusaka/modpkg/commit/7cb864f70b42a6042afe6ff4e44b4e409914fa38c0a40c9fd7346677067dfc9b).
+
+The next linked installation replay matched all nine strategy transitions
+and two external installs. The direct sibling fixture also matched strict
+rejection and initial and repeated installs under both default review and
+explicit file-source approval. npm ran preinstall, install and postinstall,
+while prepare appeared only in the review. The Rust rollback fixture
+checks that a failed hook leaves neither the new link nor a hidden lock.
+Hook side effects in the sibling itself persist. Blanket approval alone
+still does not authorize execution outside the project.
+
 The linked installation comparison against npm 12.2.3 matched nine
 strategy and omission transitions, two external-link passes and two
 direct sibling installs with unapproved hooks. Strict mode reports

@@ -41,24 +41,32 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
 
 pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     let selection = super::workspaces::select_query(input)?;
-    let mut frozen = None;
     let mut strategy = None;
     let mut global = false;
     let mut prefix = None;
     let mut cli = std::collections::BTreeMap::new();
-    let mut bind = |key: &str, value: String| -> Result<(), String> {
-        if let Some(other) = modpkg_config::Config::conflicting_cli_option(key, &cli) {
-            return Err(format!(
-                "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
-            ));
-        }
-        cli.insert(key.to_owned(), value);
-        Ok(())
-    };
     let mut registry_flags = vec![];
     let mut selector = None;
     let mut args = selection.args.iter().peekable();
     while let Some(arg) = args.next() {
+        // Global and location flags use query's registry-aware binding below.
+        // Dependency filters are config inputs, not positional selectors.
+        if super::ls::listing_option(arg, &mut args, &mut cli)?
+            || (!arg.starts_with("--global=")
+                && !arg.starts_with("--location=")
+                && super::ls::dependency_option(arg, &mut args, &mut cli)?)
+        {
+            continue;
+        }
+        let mut bind = |key: &str, value: String| -> Result<(), String> {
+            if let Some(other) = modpkg_config::Config::conflicting_cli_option(key, &cli) {
+                return Err(format!(
+                    "Exit prior to config file resolving\ncause\n--{key} cannot be provided when using --{other}"
+                ));
+            }
+            cli.insert(key.to_owned(), value);
+            Ok(())
+        };
         match arg.as_str() {
             "--color=always" => bind("color", "always".into())?,
             "--color" | "--color=true" | "--no-color=false" => bind("color", "true".into())?,
@@ -109,12 +117,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             "--json" | "--no-json" | "--json=true" | "--json=false" => (),
             flag if matches!(
                 flag.split('=').next(),
-                Some(
-                    "--package-lock-only"
-                        | "--no-package-lock-only"
-                        | "--expect-results"
-                        | "--no-expect-results"
-                )
+                Some("--expect-results" | "--no-expect-results")
             ) =>
             {
                 let (name, inline) = flag
@@ -122,11 +125,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                     .map_or((flag, None), |(k, v)| (k, Some(v)));
                 let enabled = super::config::boolean_operand(inline, &mut args)?;
                 let enabled = enabled != name.starts_with("--no-");
-                if name.ends_with("expect-results") {
-                    bind("expect-results", enabled.to_string())?;
-                } else {
-                    frozen = Some(enabled);
-                }
+                bind("expect-results", enabled.to_string())?;
             }
             flag if flag == "--expect-result-count"
                 || flag.starts_with("--expect-result-count=") =>
@@ -162,7 +161,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };
     selection.warn_inspection_config(&config);
-    let frozen = frozen.unwrap_or_else(|| config.get("package-lock-only") == Some("true"));
+    let frozen = config.get("package-lock-only") == Some("true");
     let expected = config
         .get("expect-results")
         .and_then(|s| s.parse::<bool>().ok());
@@ -262,7 +261,17 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                         .map_err(|e| modpkg_arborist::Error::new("EAUDIT", e))
                 },
             )
-            .map_err(|e| e.to_string())?
+            .map_err(|e| {
+                // The selector parser reports syntax errors without an npm
+                // code. Arborist still identifies them as selector failures.
+                if e.code == "EQUERYNOSELECTOR"
+                    && (e.message.starts_with("Expected ") || e.message == "Unclosed quote")
+                {
+                    e.message
+                } else {
+                    e.to_string()
+                }
+            })?
         {
             let node = &result.node;
             let n = node

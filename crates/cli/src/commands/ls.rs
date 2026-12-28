@@ -126,23 +126,6 @@ pub(super) fn inspection_option(
     iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
     cli: &mut BTreeMap<String, String>,
 ) -> bool {
-    // --package is an npm exec option. On read-only tree commands it
-    // consumes its value without adding a positional dependency filter.
-    if arg == "--package" || arg.starts_with("--package=") {
-        let package = arg
-            .strip_prefix("--package=")
-            .or_else(|| {
-                iter.next_if(|value| value.as_str() != "--")
-                    .map(String::as_str)
-            })
-            .unwrap_or("true");
-        let list = cli.entry("package".into()).or_default();
-        if !list.is_empty() {
-            list.push_str("\n\n");
-        }
-        list.push_str(package);
-        return true;
-    }
     let (field, value) = match arg {
         "--silent" | "-s" => ("loglevel", "silent"),
         "--loglevel" => {
@@ -161,6 +144,66 @@ pub(super) fn inspection_option(
     };
     cli.insert(field.into(), value.into());
     true
+}
+
+// npm parses these options for every inspection command. Only ls uses
+// display and depth, query can also select the virtual tree, and explain
+// always reads the installed tree, even with --package-lock-only.
+pub(super) fn listing_option(
+    arg: &str,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+    cli: &mut BTreeMap<String, String>,
+) -> Result<bool, String> {
+    // --package is an npm exec option. On read-only tree commands it
+    // consumes its value without adding a positional dependency filter.
+    if arg == "--package" || arg.starts_with("--package=") {
+        let package = arg
+            .strip_prefix("--package=")
+            .or_else(|| {
+                iter.next_if(|value| value.as_str() != "--")
+                    .map(String::as_str)
+            })
+            .unwrap_or("true");
+        let list = cli.entry("package".into()).or_default();
+        if !list.is_empty() {
+            list.push_str("\n\n");
+        }
+        list.push_str(package);
+        return Ok(true);
+    }
+    let flag = match arg {
+        "-l" => "long",
+        "-p" => "parseable",
+        "-a" => "all",
+        _ => {
+            let Some(flag) = arg.strip_prefix("--") else {
+                return Ok(false);
+            };
+            flag
+        }
+    };
+    let (key, inline) = flag
+        .split_once('=')
+        .map_or((flag, None), |(k, v)| (k, Some(v)));
+    if key == "depth" {
+        if let Some(value) =
+            inline.or_else(|| iter.next_if(|v| v.as_str() != "--").map(String::as_str))
+            && parse_depth(value).is_ok()
+        {
+            cli.insert(key.into(), value.into());
+        }
+        return Ok(true);
+    }
+    let name = key.strip_prefix("no-").unwrap_or(key);
+    if !matches!(
+        name,
+        "all" | "long" | "parseable" | "link" | "package-lock-only" | "unicode"
+    ) {
+        return Ok(false);
+    }
+    let enabled = super::config::boolean_operand(inline, iter)?;
+    cli.insert(name.into(), (enabled == (name == key)).to_string());
+    Ok(true)
 }
 
 fn parse_depth(value: &str) -> Result<f64, String> {
@@ -253,12 +296,12 @@ pub fn ls(
     let mut global = false;
     let mut global_prefix = None;
     let mut strategy = None;
-    let mut depth = None;
     let mut filters = Vec::new();
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
         if inspection_option(arg, &mut iter, &mut cli)
             || dependency_option(arg, &mut iter, &mut cli)?
+            || listing_option(arg, &mut iter, &mut cli)?
         {
             continue;
         }
@@ -266,14 +309,6 @@ pub fn ls(
             "--" => {
                 filters.extend(iter.map(String::as_str));
                 break;
-            }
-            "-l" | "-p" | "-a" => {
-                let key = match arg.as_str() {
-                    "-l" => "long",
-                    "-p" => "parseable",
-                    _ => "all",
-                };
-                cli.insert(key.into(), "true".into());
             }
             "--global" | "-g" | "--location=global" => {
                 global = true;
@@ -290,22 +325,6 @@ pub fn ls(
             }
             s if s.starts_with("--install-strategy=") => {
                 strategy = s.split_once('=').map(|(_, value)| value)
-            }
-            "--depth" => depth = Some(parse_depth(iter.next().ok_or("EUSAGE: missing depth")?)?),
-            s if s.starts_with("--depth=") => depth = Some(parse_depth(&s[8..])?),
-            s if s.starts_with("--") => {
-                let (key, inline) = s[2..]
-                    .split_once('=')
-                    .map_or((&s[2..], None), |(k, v)| (k, Some(v)));
-                let name = key.strip_prefix("no-").unwrap_or(key);
-                if !matches!(
-                    name,
-                    "all" | "long" | "parseable" | "link" | "package-lock-only" | "unicode"
-                ) {
-                    return Err(format!("EUSAGE: unsupported ls option {s}"));
-                }
-                let enabled = super::config::boolean_operand(inline, &mut iter)?;
-                cli.insert(name.into(), (enabled == (name == key)).to_string());
             }
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported ls option {s}")),
             s => filters.push(s),
@@ -329,8 +348,9 @@ pub fn ls(
     let link_only = config.get("link") == Some("true");
     let parseable = config.get("parseable") == Some("true");
     let lock_only = config.get("package-lock-only") == Some("true");
-    let depth = depth
-        .or_else(|| parse_depth(config.get("depth")?).ok())
+    let depth = config
+        .get("depth")
+        .and_then(|value| parse_depth(value).ok())
         .unwrap_or(if all || !filters.is_empty() {
             f64::INFINITY
         } else {

@@ -283,3 +283,40 @@ fn sibling_review_matches_source_and_honors_explicit_refusal() {
         check_link(&root.join("node_modules/member"), &source);
     }
 }
+
+#[test]
+fn approved_sibling_runs_at_its_source_and_rolls_back_publication_on_failure() {
+    for fail in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        let ext = tmp.path().join("member");
+        let arg = "file:../member";
+        package(
+            &root,
+            &json!({"name":"app","version":"1.0.0",
+            "allowScripts":{(arg):true}}),
+        );
+        let command = if fail { "exit 7" } else { "echo install>> ran" };
+        package(
+            &ext,
+            &json!({"name":"member","version":"1.0.0",
+            "scripts":{"preinstall":"echo pre>> ran","install":command,
+                       "postinstall":"echo post>> ran","prepare":"echo prepare>> ran"}}),
+        );
+        let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        arb.authorize_directory(arg).unwrap();
+        let result = install(&arb, &[arg.into()]);
+        let log = fs::read_to_string(ext.join("ran")).unwrap();
+        let lines: Vec<_> = log.lines().collect();
+        if fail {
+            result.unwrap_err();
+            assert_eq!(lines, ["pre"]);
+            assert!(root.join("node_modules/member").symlink_metadata().is_err());
+            assert!(!root.join("node_modules/.package-lock.json").exists());
+        } else {
+            result.unwrap();
+            assert_eq!(lines, ["pre", "install", "post"]);
+            check_link(&root.join("node_modules/member"), &ext);
+        }
+    }
+}

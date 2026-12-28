@@ -734,6 +734,11 @@ fn current_global_parent_refreshes_a_shared_invalid_direct_leaf_with_two_ranges(
 }
 
 #[test]
+fn current_global_parent_repairs_a_leaf_still_valid_for_a_sibling() {
+    invalid_named_update_graph(&["keep", "tool"], &["tool"], &[("keep", "tool", "*")], &[]);
+}
+
+#[test]
 fn current_global_parent_refreshes_an_invalid_leaf_and_a_missing_direct_request() {
     invalid_named_update_graph(
         &["keep", "tool"],
@@ -773,6 +778,44 @@ fn current_global_parent_refreshes_an_invalid_leaf_and_a_missing_hoisted_chain()
     );
 }
 
+#[test]
+fn current_global_parent_refreshes_an_invalid_leaf_and_retains_an_older_sibling() {
+    invalid_update_with_offers(&["keep", "tool"], &["tool"], &[], &[], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_leaf_and_retains_an_older_owner() {
+    invalid_update_with_offers(
+        &["keep", "tool"],
+        &["tool"],
+        &[("keep", "tool", "1")],
+        &[],
+        &["keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_repairs_a_leaf_and_retains_an_older_shared_sibling() {
+    invalid_update_with_offers(
+        &["keep", "third", "tool"],
+        &["tool"],
+        &[("third", "keep", "1")],
+        &[],
+        &["keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_repairs_a_leaf_and_retains_an_older_cycle_member() {
+    invalid_update_with_offers(
+        &["keep", "third", "tool"],
+        &["tool"],
+        &[("third", "keep", "1"), ("keep", "third", "1")],
+        &[],
+        &["keep"],
+    );
+}
+
 fn invalid_named_update(children: &[&str], invalid: &[&str]) {
     invalid_named_update_graph(children, invalid, &[], &[]);
 }
@@ -782,6 +825,16 @@ fn invalid_named_update_graph(
     invalid: &[&str],
     edges: &[(&str, &str, &str)],
     additions: &[&str],
+) {
+    invalid_update_with_offers(children, invalid, edges, additions, &[]);
+}
+
+fn invalid_update_with_offers(
+    children: &[&str],
+    invalid: &[&str],
+    edges: &[(&str, &str, &str)],
+    additions: &[&str],
+    newer: &[&str],
 ) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -802,7 +855,14 @@ fn invalid_named_update_graph(
     }
     for name in children {
         owner["dependencies"][*name] = json!("1");
-        packages.push(manifest(name, "1.0.0"));
+        packages.push(manifest(
+            name,
+            if newer.contains(name) {
+                "1.1.0"
+            } else {
+                "1.0.0"
+            },
+        ));
     }
     packages.push(owner.clone());
     let registry = Value::Array(packages);
@@ -3037,6 +3097,74 @@ fn standalone_update(requests: &[&str]) {
 }
 
 #[test]
+fn named_update_preserves_edits_in_an_installed_shared_graph() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let parent = modules(root).join("outer");
+    let nested = parent.join("node_modules");
+    let registry = json!([
+        {"name":"outer","version":"1.0.0","dependencies":{"keep":"1","tool":"1"}},
+        {"name":"keep","version":"1.0.0","dependencies":{"tool":"1"}},
+        {"name":"tool","version":"1.0.0"}
+    ]);
+    let oracle = std::env::var_os("MODPKG_NPM_ORACLE").map(PathBuf::from);
+    // In differential runs the native update must consume the prefix
+    // created by npm itself, including any files it adds during install.
+    let seed = || {
+        let out = invoke(
+            root,
+            &registry,
+            &["install", "outer"],
+            true,
+            oracle.as_deref(),
+        );
+        assert!(out.status.success(), "{out:?}");
+        for dir in [parent.clone(), nested.join("keep"), nested.join("tool")] {
+            fs::write(dir.join("local"), "edit").unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed();
+    fs::rename(&prefix, &untouched).unwrap();
+    seed();
+    let entry = json!({"name":"outer","version":"1.0.0","path":parent});
+    let expected = json!({
+        "added":0,"add":[],"removed":0,"remove":[],"changed":1,
+        "change":[{"from":entry,"to":entry}],"funding":0,"audited":0
+    });
+    let exercise = |client: Option<&Path>| {
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--json", "--long"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, client);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report, expected, "client={client:?}, preview={preview}");
+            if preview {
+                compare_prefix(&prefix, &untouched);
+            }
+        }
+        assert!(!parent.join("local").exists());
+        for name in ["keep", "tool"] {
+            let dir = nested.join(name);
+            assert_eq!(fs::read_to_string(dir.join("local")).unwrap(), "edit");
+            assert_eq!(version(&dir), "1.0.0");
+        }
+    };
+    exercise(None);
+    if let Some(script) = oracle.as_deref() {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        seed();
+        exercise(Some(script));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
+#[test]
 fn standalone_update_preserves_untracked_dependencies_and_source_markers() {
     for field in ["node_modules", "_resolved", "_integrity"] {
         let tmp = tempfile::tempdir().unwrap();
@@ -3098,6 +3226,21 @@ fn current_global_parent_refreshes_while_preserving_an_older_satisfying_shared_l
 #[test]
 fn current_global_parent_refreshes_while_preserving_an_older_hoist_owner() {
     grouped_update_with_newer_offers(&["keep", "tool"], &[("keep", &["tool"])], &[], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_restores_a_missing_dependency_of_an_older_owner() {
+    grouped_update_with_newer_offers(&["keep"], &[("keep", &["tool"])], &["tool"], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_restores_a_missing_direct_leaf_shared_with_an_older_owner() {
+    grouped_update_with_newer_offers(
+        &["keep"],
+        &[("outer", &["keep", "tool"]), ("keep", &["tool"])],
+        &["tool"],
+        &["keep"],
+    );
 }
 
 #[test]

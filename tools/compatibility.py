@@ -310,7 +310,9 @@ def exercise(root, command, url):
         result.append(json.loads(output) if args[0] == "--json" else output)
     for args in (["view", "demo", "version", "--no-update-notifier"],
                  ["--no-update-notifier", "true", "show", "demo", "version"],
-                 ["info", "--update-notifier", "false", "demo", "version"]):
+                 ["info", "--update-notifier", "false", "demo", "version"],
+                 ["view", "demo", "version", "--no-fund", "--no-audit"],
+                 ["show", "--audit", "false", "--no-fund=false", "demo", "version"]):
         output = run(*args, "--cache", str(root / "view-cache"))
         assert output == result[-1], (args, output, result[-1])
     cache = root / "test-cache"

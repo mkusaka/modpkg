@@ -1933,8 +1933,7 @@ impl Arborist {
             if linked_omissions.is_none() {
                 hidden = layout.hidden(&hidden)?;
             }
-            let blocked = layout.blocked_sibling_hooks()?;
-            let mut unreviewed = layout.publish(
+            let unreviewed = layout.publish(
                 &stage.0,
                 staged,
                 hidden,
@@ -1942,7 +1941,6 @@ impl Arborist {
                 &omitted_links,
                 finish,
             )?;
-            unreviewed.extend(blocked);
             tree.unreviewed_scripts = unreviewed;
             self.installation_committed(options)?;
             return Ok((tree, false));

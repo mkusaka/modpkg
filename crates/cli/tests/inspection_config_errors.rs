@@ -667,3 +667,78 @@ fn query_semver_accepts_either_operand_order_and_quoted_operators() {
         assert_eq!(report["error"]["code"], code, "{selector}");
     }
 }
+
+#[test]
+fn malformed_query_delimiters_report_uncoded_parser_errors() {
+    let root = workspace();
+    for (selector, summary) in [
+        (":attr(foo,[x)", "Expected a closing square bracket."),
+        ("]", "Expected an opening square bracket."),
+        (":is(#x", "Expected a closing parenthesis."),
+        (":has([foo]) )", "Expected an opening parenthesis."),
+        (r#"[name="x]"#, "Unclosed quote"),
+    ] {
+        compare(root.path(), &["query", selector], Some(summary));
+    }
+}
+
+#[test]
+fn query_distinguishes_falsy_values_from_missing_attribute_parents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({
+        "name":"app", "version":"2.0.0", "private":false, "score":0,
+        "labels":["",0,"str"], "numbers":[1,2], "data":{"flag":false}
+    });
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    for (selector, count) in [
+        ("[score=0]", 0),
+        (r#"[score=""]"#, 1),
+        (r#"[private=""]"#, 1),
+        (r#"[unknown=""]"#, 1),
+        (r#":attr(data,[flag=""])"#, 1),
+        (r#":attr(absent,[flag=""])"#, 0),
+        (r#"[labels=""]"#, 0),
+        (r#"[labels="0"]"#, 0),
+        (r#"[numbers="1"]"#, 1),
+    ] {
+        let bytes = checked(root, &["query", selector], 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(items.len(), count, "{selector}");
+    }
+}
+
+#[test]
+fn explain_and_query_parse_listing_flags_without_changing_their_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let module = root.join("node_modules/demo");
+    fs::create_dir_all(&module).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"1"}});
+    let demo = json!({"name":"demo","version":"1.0.0"});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(module.join("package.json"), demo.to_string()).unwrap();
+    let expected = checked(root, &["explain", "demo", "--json"], 0);
+    for args in [
+        &["why", "--json", "--package-lock-only", "true", "demo"][..],
+        &["why", "--all", "true", "demo", "--long", "--json"][..],
+        &["explain", "--depth", "0", "--json", "demo"][..],
+        &["why", "-l", "-p", "-a", "demo", "--json"][..],
+        &["why", "--link", "--no-unicode", "demo", "--json"][..],
+    ] {
+        assert_eq!(checked(root, args, 0), expected, "{args:?}");
+    }
+    let expected = checked(root, &["query", "#demo"], 0);
+    for args in [
+        &["query", "--all", "--long", "--parseable", "#demo"][..],
+        &["query", "--depth", "0", "#demo"][..],
+        &["query", "--link", "--unicode", "#demo"][..],
+        &["query", "--long", "false", "--no-all", "#demo"][..],
+        &["query", "-a", "-l", "-p", "#demo"][..],
+        &["query", "--package", "example", "#demo"][..],
+        &["query", "--package=demo", "#demo"][..],
+        &["query", "--omit", "dev", "#demo"][..],
+    ] {
+        assert_eq!(checked(root, args, 0), expected, "{args:?}");
+    }
+}

@@ -58,7 +58,12 @@ fn invoke(mut program: Command, args: &[&str], status: i32, cwd: &str) -> String
                 "versions":{"1.0.0":{"name":"demo","version":"1.0.0","--json":"literal"}}}),
             )
         };
-        Some((path, registry::serve(listener, vec![("200 OK", data)])))
+        let mut replies = Vec::new();
+        if args.contains(&"--fetch-retries=1") {
+            replies.push(("503 Service Unavailable", json!({"error":"busy"})));
+        }
+        replies.push(("200 OK", data));
+        Some((path, registry::serve(listener, replies)))
     } else {
         None
     };
@@ -94,7 +99,17 @@ fn invoke(mut program: Command, args: &[&str], status: i32, cwd: &str) -> String
     assert_eq!(output.status.code(), Some(status), "{args:?} {output:?}");
     if let Some((path, server)) = registry {
         let requests = server.join().unwrap();
-        assert!(requests[0].0.starts_with(path), "{:?}", requests[0].0);
+        assert_eq!(
+            requests.len(),
+            if args.contains(&"--fetch-retries=1") {
+                2
+            } else {
+                1
+            }
+        );
+        for (request, _) in requests {
+            assert!(request.starts_with(path), "{request:?}");
+        }
     }
     if status != 0 {
         let diagnostic = if args.contains(&"--workspace=lib") && args.contains(&"global") {
@@ -257,6 +272,29 @@ fn leading_numeric_fetch_preferences_are_not_command_names() {
     );
     assert_eq!(output, "[\n  \"demo\"\n]\n");
     assert_eq!(compare(&["--fetch-retries", "0", "outdated"], 0), "{}\n");
+}
+
+#[test]
+fn transport_settings_reach_the_registry_and_retry_one_transient_failure() {
+    // The environment disables retries. The CLI must override it and retry
+    // promptly enough for the second request to reach the loopback fixture.
+    let output = compare(
+        &[
+            "--fetch-retry-factor",
+            "3",
+            "--fetch-retry-maxtimeout",
+            "25",
+            "--maxsockets",
+            "7",
+            "show",
+            "demo",
+            "--fetch-retries=1",
+            "--fetch-retry-mintimeout=5",
+            "name",
+        ],
+        0,
+    );
+    assert_eq!(output, "[\n  \"demo\"\n]\n");
 }
 
 #[test]
