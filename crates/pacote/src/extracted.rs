@@ -25,6 +25,7 @@ struct Unpacked {
     archive: Box<[u8]>,
     dir: tempfile::TempDir,
     files: Vec<CachedFile>,
+    conflicts: Vec<super::ArchiveConflict>,
     #[cfg(unix)]
     small: Option<Box<[u8]>>,
 }
@@ -84,6 +85,15 @@ impl ExtractionCache {
 
     /// Called after policy and integrity checks, only for repeated archives.
     pub fn extract(&self, pin: &str, data: &[u8], dest: &Path) -> io::Result<()> {
+        self.extract_with_conflicts(pin, data, dest).map(drop)
+    }
+
+    fn extract_with_conflicts(
+        &self,
+        pin: &str,
+        data: &[u8],
+        dest: &Path,
+    ) -> io::Result<Vec<super::ArchiveConflict>> {
         if !dest.symlink_metadata()?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -93,10 +103,10 @@ impl ExtractionCache {
         // Bound retained entries and always key by actual archive bytes.
         // Two valid alternatives in one SRI string need not be the same file.
         if data.len() > 4 * 1024 * 1024 {
-            return super::extract(data, dest);
+            return super::extract_with_conflicts(data, dest);
         }
         let Some(hint) = archive_hint(pin) else {
-            return super::extract(data, dest);
+            return super::extract_with_conflicts(data, dest);
         };
         let slot = {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
@@ -104,7 +114,7 @@ impl ExtractionCache {
                 Arc::clone(slot)
             } else if entries.len() >= 8 {
                 drop(entries);
-                return super::extract(data, dest);
+                return super::extract_with_conflicts(data, dest);
             } else {
                 Arc::clone(entries.entry(hint.into_owned()).or_default())
             }
@@ -125,8 +135,9 @@ impl ExtractionCache {
                 bytes_left: MAX_BYTES,
                 max_files: MAX_FILES,
             };
-            let paths = super::extract_with_mode(data, dir.path(), mode).ok()?;
-            if paths.len() > MAX_FILES {
+            let contents = super::extract_with_mode(data, dir.path(), mode).ok()?;
+            let paths = contents.files;
+            if paths.len() > MAX_FILES || contents.conflicts.len() > MAX_FILES {
                 return None;
             }
             let mut remaining = MAX_BYTES;
@@ -156,6 +167,7 @@ impl ExtractionCache {
             Some(Unpacked {
                 #[cfg(unix)]
                 small,
+                conflicts: contents.conflicts,
                 archive: data.into(),
                 dir,
                 files,
@@ -163,12 +175,12 @@ impl ExtractionCache {
         });
         let Some(source) = cached else {
             // An unavailable temporary filesystem must not block an install.
-            return super::extract(data, dest);
+            return super::extract_with_conflicts(data, dest);
         };
         // The SRI hint locates a candidate. Verify exact identity before reuse
         // without hashing an already verified archive a second time.
         if source.archive.as_ref() != data {
-            return super::extract(data, dest);
+            return super::extract_with_conflicts(data, dest);
         }
         let mut dirs = HashSet::new();
         let mut buffer = PathBuf::new();
@@ -201,7 +213,8 @@ impl ExtractionCache {
             #[cfg(not(unix))]
             output.set_permissions(input.metadata()?.permissions())?;
         }
-        Ok(())
+        // Each alias receives its own diagnostics only after materialization.
+        Ok(source.conflicts.clone())
     }
 }
 
@@ -230,15 +243,25 @@ fn materialize(input: &mut File, output: &mut File) -> io::Result<Materializatio
 /// Consume a verified snapshot without allocating the entire tarball. Keep
 /// small repeated archives eligible for the existing extraction cache.
 pub fn extract_verified(
-    mut content: modpkg_cacache::VerifiedContent,
+    content: modpkg_cacache::VerifiedContent,
     pin: &str,
     dest: &Path,
     cache: Option<&ExtractionCache>,
 ) -> io::Result<()> {
+    extract_verified_with_conflicts(content, pin, dest, cache).map(drop)
+}
+
+/// Report the same conflicts for streaming, in-memory and cached archives.
+pub fn extract_verified_with_conflicts(
+    mut content: modpkg_cacache::VerifiedContent,
+    pin: &str,
+    dest: &Path,
+    cache: Option<&ExtractionCache>,
+) -> io::Result<Vec<super::ArchiveConflict>> {
     if let Some(bytes) = content.as_slice() {
         return match cache {
-            Some(cache) => cache.extract(pin, bytes, dest),
-            None => super::extract(bytes, dest),
+            Some(cache) => cache.extract_with_conflicts(pin, bytes, dest),
+            None => super::extract_with_conflicts(bytes, dest),
         };
     }
     if !dest.symlink_metadata()?.is_dir() {
@@ -248,12 +271,8 @@ pub fn extract_verified(
         ));
     }
     content.rewind()?;
-    super::unpack(
-        io::BufReader::new(content),
-        dest,
-        super::ArchiveMode::Extract,
-    )?;
-    Ok(())
+    let reader = io::BufReader::new(content);
+    Ok(super::unpack(reader, dest, super::ArchiveMode::Extract)?.conflicts)
 }
 
 pub use modpkg_cacache::VerifiedContent;
@@ -280,10 +299,10 @@ fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Resu
     let prefix = reader.fill_buf()?;
     let mut files = if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar")
     {
-        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
+        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?.files
     } else {
         let reader = super::ArchiveDecoder::new(reader)?;
-        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
+        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?.files
     };
     let mut dirs = HashSet::new();
     for file in &files {
@@ -649,7 +668,7 @@ mod tests {
                 max_files: 2,
             };
             let dir = tempfile::tempdir().unwrap();
-            let files = extract_with_mode(data, dir.path(), mode).unwrap();
+            let files = extract_with_mode(data, dir.path(), mode).unwrap().files;
             assert_eq!(files.len(), 2);
             assert_eq!(fs::read(dir.path().join("lib/file")).unwrap(), b"end");
         }

@@ -143,12 +143,16 @@ fn local_manifest(
 /// FileFetcher.extract applies executable bits to local tarball bins even
 /// when the caller disabled bin linking. Never chmod a preexisting file.
 pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
-    #[cfg(not(unix))]
-    return super::extract(data, dest);
+    extract_with_conflicts(data, dest).map(drop)
+}
+
+/// Apply local bin permissions before returning relative archive diagnostics.
+pub fn extract_with_conflicts(data: &[u8], dest: &Path) -> io::Result<Vec<super::ArchiveConflict>> {
+    let contents = super::extract_with_mode(data, dest, super::ArchiveMode::Extract)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let files = super::extract_files(data, dest)?;
+        let files = contents.files;
         if !files.contains(Path::new("package.json")) {
             return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
         }
@@ -171,8 +175,8 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
                 }
             }
         }
-        Ok(())
     }
+    Ok(contents.conflicts)
 }
 
 /// A file: fetcher retains the validated archive bytes and manifest together.

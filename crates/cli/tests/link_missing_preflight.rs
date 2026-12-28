@@ -273,3 +273,49 @@ fn occupied_workspace_link_precedes_missing_registry_install() {
     absent(&root.join("global"));
     absent(&app.join("package-lock.json"));
 }
+
+// Both sources pass individual preflight but compete for one command.
+#[test]
+fn late_bin_collision_retires_global_and_local_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let original = r#"{"name":"app","version":"1.0.0"}"#;
+    manifest(&app, original);
+    for name in ["a", "b"] {
+        let source = app.join(name);
+        let pkg = serde_json::json!({"name":name,"bin":{"shared":"tool.js"}});
+        manifest(&source, &pkg.to_string());
+        fs::write(source.join("tool.js"), "#!/usr/bin/env node\n").unwrap();
+    }
+    let prefix = root.join("global");
+    let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&app)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["link", "--offline", "--ignore-scripts", "--prefix"])
+        .arg(&prefix)
+        .args(["--save", "./a", "./b"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success(), "{result:?}");
+    let err = String::from_utf8_lossy(&result.stderr);
+    assert!(err.contains("EEXIST"), "{err}");
+    let global = if cfg!(windows) {
+        prefix.join("node_modules")
+    } else {
+        prefix.join("lib/node_modules")
+    };
+    for name in ["a", "b"] {
+        absent(&global.join(name));
+        absent(&app.join("node_modules").join(name));
+        assert!(app.join(name).join("tool.js").is_file());
+    }
+    for name in ["shared", "shared.cmd", "shared.ps1"] {
+        absent(&app.join("node_modules/.bin").join(name));
+        absent(&prefix.join("bin").join(name));
+        absent(&prefix.join(name));
+    }
+    let saved = fs::read_to_string(app.join("package.json")).unwrap();
+    assert_eq!(saved, original);
+}

@@ -180,17 +180,34 @@ fn ensure_dirs(
     Ok(())
 }
 
+/// A recoverable collision after stripping and ignore renaming.
+/// All paths are relative to the package root.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ArchiveConflict {
+    /// The named file prevented creation of a parent directory (mkdir).
+    FileBlocksDirectory(PathBuf),
+    /// The named nonempty directory prevented writing a file (rmdir).
+    DirectoryBlocksFile(PathBuf),
+}
+
+#[derive(Debug)]
+struct ArchiveContents {
+    files: HashSet<PathBuf>,
+    conflicts: Vec<ArchiveConflict>,
+}
+
 /// Destination must be a freshly created staging directory. Follow pacote's
 /// tar filter and strip exactly one package prefix.
 pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
-    extract_files(data, dest).map(|_| ())
+    extract_with_conflicts(data, dest).map(drop)
 }
 
-fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
-    extract_with_mode(data, dest, ArchiveMode::Extract)
+/// Return diagnostics in archive order only after successful extraction.
+pub fn extract_with_conflicts(data: &[u8], dest: &Path) -> io::Result<Vec<ArchiveConflict>> {
+    Ok(extract_with_mode(data, dest, ArchiveMode::Extract)?.conflicts)
 }
 
-fn extract_with_mode(data: &[u8], dest: &Path, mode: ArchiveMode) -> io::Result<HashSet<PathBuf>> {
+fn extract_with_mode(data: &[u8], dest: &Path, mode: ArchiveMode) -> io::Result<ArchiveContents> {
     if !dest.symlink_metadata()?.is_dir() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -275,7 +292,7 @@ fn unpack(
     mut reader: impl io::BufRead,
     dest: &Path,
     mode: ArchiveMode,
-) -> io::Result<HashSet<PathBuf>> {
+) -> io::Result<ArchiveContents> {
     let prefix = reader.fill_buf()?;
     if !prefix.starts_with(&[0x1f, 0x8b]) {
         // npm/pacote's weird-pkg.tgz fixture is an uncompressed POSIX tar.
@@ -314,11 +331,12 @@ fn visit_archive(
     reader: impl io::Read,
     dest: &Path,
     mut mode: ArchiveMode,
-) -> io::Result<HashSet<PathBuf>> {
+) -> io::Result<ArchiveContents> {
     let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
     let mut dirs = HashSet::new();
     let mut files = HashSet::new();
+    let mut conflicts = Vec::new();
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
     let mut old_long_path = None;
@@ -439,13 +457,21 @@ fn visit_archive(
         // skip conflicts established by this archive, never arbitrary
         // filesystem errors. Apply the rule after pacote's ignore rename.
         let parent = rel.parent().unwrap();
-        if !mode.is_checkout()
-            && (dirs.contains(&rel)
-                || parent
-                    .ancestors()
-                    .take_while(|p| !p.as_os_str().is_empty() && !dirs.contains(*p))
-                    .any(|p| files.contains(p)))
-        {
+        let conflict = if mode.is_checkout() {
+            None
+        } else if dirs.contains(&rel) {
+            Some(ArchiveConflict::DirectoryBlocksFile(rel.clone()))
+        } else {
+            parent
+                .ancestors()
+                .take_while(|p| !p.as_os_str().is_empty() && !dirs.contains(*p))
+                .find(|p| files.contains(*p))
+                .map(|p| ArchiveConflict::FileBlocksDirectory(p.to_owned()))
+        };
+        if let Some(conflict) = conflict {
+            if !matches!(mode, ArchiveMode::Compare(_)) {
+                conflicts.push(conflict);
+            }
             if io::copy(&mut entry, &mut io::sink())? != entry.size() {
                 return Err(Error::new(
                     ErrorKind::UnexpectedEof,
@@ -533,11 +559,15 @@ fn visit_archive(
     if !saw_entry && !mode.is_checkout() {
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
     }
-    Ok(files)
+    Ok(ArchiveContents { files, conflicts })
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
+        Ok(extract_with_mode(data, dest, ArchiveMode::Extract)?.files)
+    }
 
     #[test]
     fn windows_reserved_member_characters_match_node_tar() {
@@ -622,6 +652,7 @@ mod tests {
     fn ignore_rename_keeps_the_first_file_or_implicit_directory() {
         let mut archive = tar::Builder::new(Vec::new());
         for (name, payload) in [
+            ("package/package.json", r#"{"name":"sample"}"#),
             ("package/a/.gitignore", "first"),
             ("package/a/.npmignore/deep/file", "skip"),
             ("package/b/.npmignore/child", "child"),
@@ -637,8 +668,12 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let bytes = archive.into_inner().unwrap();
-        let files = extract_files(&bytes, dir.path()).unwrap();
-        assert_eq!(files.len(), 3);
+        let expected = vec![
+            ArchiveConflict::FileBlocksDirectory("a/.npmignore".into()),
+            ArchiveConflict::DirectoryBlocksFile("b/.npmignore".into()),
+        ];
+        let result = file::extract_with_conflicts(&bytes, dir.path()).unwrap();
+        assert_eq!(result, expected);
         for (name, expected) in [
             ("a/.npmignore", "first"),
             ("b/.npmignore/child", "child"),
@@ -647,7 +682,22 @@ mod tests {
             assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), expected);
         }
         let compared = extract_with_mode(&bytes, dir.path(), ArchiveMode::Compare(false)).unwrap();
-        assert_eq!(compared, files);
+        assert_eq!(compared.files.len(), 4);
+        assert!(compared.conflicts.is_empty());
+
+        use extracted::{ExtractionCache, extract_verified_with_conflicts};
+        let cache = ExtractionCache::default();
+        let hash = modpkg_ssri::from_data(&bytes, "sha512").unwrap();
+        let hint = hash.to_string();
+        let pin = Integrity::parse(&hint).unwrap();
+        for _ in 0..2 {
+            let alias = tempfile::tempdir().unwrap();
+            let content = extracted::VerifiedContent::from_reader(&bytes[..], &pin, None).unwrap();
+            let path = alias.path();
+            let result = extract_verified_with_conflicts(content, &hint, path, Some(&cache));
+            assert_eq!(result.unwrap(), expected);
+            assert_eq!(fs::read(alias.path().join("next")).unwrap(), b"next");
+        }
     }
 
     #[test]

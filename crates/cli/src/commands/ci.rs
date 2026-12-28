@@ -1,4 +1,5 @@
 //! Initial frozen install path for npm/cli lib/commands/ci.js.
+mod archive_warnings;
 #[cfg(unix)]
 mod interrupt;
 #[cfg(windows)]
@@ -409,7 +410,7 @@ pub(super) fn extract_node(
     node: &modpkg_arborist::Node,
     dest: &Path,
 ) -> Result<(), Error> {
-    extract_with_cache(cfg, root, node, dest, None, &Arborist::new("."))
+    extract_with_cache(cfg, root, node, dest, None, &Arborist::new(".")).map(drop)
 }
 
 // Git tracks files that npm excludes. Apply the same native packlist and
@@ -434,10 +435,10 @@ fn extract_with_cache(
     dest: &Path,
     cache: Option<&modpkg_pacote::extracted::ExtractionCache>,
     directories: &Arborist,
-) -> Result<(), Error> {
+) -> Result<Vec<modpkg_pacote::ArchiveConflict>, Error> {
     let unpack = |content, pin: &str| {
-        let result = modpkg_pacote::extracted::extract_verified(content, pin, dest, cache);
-        result.map_err(archive_error)
+        modpkg_pacote::extracted::extract_verified_with_conflicts(content, pin, dest, cache)
+            .map_err(archive_error)
     };
     // Derive the registry from a validated incoming edge. A missing URL
     // never authorizes replacing a digest already pinned in the lock.
@@ -529,7 +530,7 @@ fn extract_with_cache(
         }
         let data =
             pack_directory(Path::new(&source)).map_err(|e| Error::new("EPACK", e.to_string()))?;
-        return modpkg_pacote::extract(&data, dest).map_err(archive_error);
+        return modpkg_pacote::extract_with_conflicts(&data, dest).map_err(archive_error);
     }
     let workspace = node
         .workspace_source()
@@ -557,7 +558,7 @@ fn extract_with_cache(
         }
         let data = modpkg_pacote::git::tarball_with_pack(cfg, url, pack_directory)
             .map_err(|e| Error::new("EGITCHECKOUT", e.to_string()))?;
-        return modpkg_pacote::extract(&data, dest).map_err(archive_error);
+        return modpkg_pacote::extract_with_conflicts(&data, dest).map_err(archive_error);
     }
     let sri = node.package["integrity"]
         .as_str()
@@ -590,7 +591,7 @@ fn extract_with_cache(
         }
         let bytes = modpkg_pacote::file::tarball(Path::new("."), url, sri)
             .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
-        return modpkg_pacote::file::extract(&bytes, dest).map_err(archive_error);
+        return modpkg_pacote::file::extract_with_conflicts(&bytes, dest).map_err(archive_error);
     } else {
         let registry = shared_registry(cfg, &node.registry_names)?;
         modpkg_pacote::remote::verified_registry(cfg, registry, url, sri)
@@ -766,21 +767,32 @@ pub(super) fn reify_selected(
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
-    let warn_deprecated = !quiet && !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    let warn = !quiet && !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    let archive_warnings = archive_warnings::Pending::default();
     let directories = Arborist::new(".").with_ideal_directories(ideal.as_ref());
     let extract = |node: &modpkg_arborist::Node, dest: &Path, reuse: bool| {
-        extract_with_cache(
+        let result = extract_with_cache(
             cfg,
             &root,
             node,
             dest,
             reuse.then_some(&cache),
             &directories,
-        )?;
-        if warn_deprecated {
-            warn_if_deprecated(node);
+        );
+        if !warn {
+            return result.map(drop);
         }
-        Ok(())
+        match result {
+            Ok(conflicts) => {
+                archive_warnings.record(&node.location, conflicts);
+                warn_if_deprecated(node);
+                Ok(())
+            }
+            Err(error) => {
+                archive_warnings.record(&node.location, Vec::new());
+                Err(error)
+            }
+        }
     };
     let install_strategy = strategy(cfg)?;
     let history = match hooks {
@@ -1035,6 +1047,7 @@ pub(super) fn reify_selected(
     let json = cfg.get("json") == Some("true");
     let show_diff = !json && !silent && (dry || cfg.get("long") == Some("true"));
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    archive_warnings.emit(&cwd, &tree);
     let describe = |n: &modpkg_arborist::Node| {
         let mut item = serde_json::json!({"name":n.name,"path":cwd.join(&n.location)});
         if let Some(v) = &n.version {

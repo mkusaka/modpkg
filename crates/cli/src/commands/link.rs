@@ -60,6 +60,17 @@ pub(super) fn place_with_status(
     bins: bool,
     dry: bool,
 ) -> Result<(String, bool), String> {
+    batch::transaction(|changes| place_tracked(source, modules, global, bins, dry, changes))
+}
+
+fn place_tracked(
+    source: &Path,
+    modules: &Path,
+    global: bool,
+    bins: bool,
+    dry: bool,
+    changes: &mut batch::Changes,
+) -> Result<(String, bool), String> {
     let source = source.canonicalize().map_err(|e| e.to_string())?;
     let manifest = PackageJson::load(&source)?.content;
     let name = manifest["name"]
@@ -93,27 +104,27 @@ pub(super) fn place_with_status(
         return Ok((name.to_owned(), true));
     }
     directory(modules)?;
-    directory(dest.parent().ok_or("Invalid link target")?)?;
+    let parent = dest.parent().ok_or("Invalid link target")?;
+    directory(parent)?;
+    let dir = parent.canonicalize().map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
-        let parent = dest.parent().ok_or("Invalid link target")?;
-        let dir = parent.canonicalize().map_err(|e| e.to_string())?;
         let target = modpkg_npm_package_arg::relative(&dir, &source);
         std::os::unix::fs::symlink(target, &dest).map_err(|e| e.to_string())?;
     }
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(&source, &dest).map_err(|e| e.to_string())?;
-    if bins
-        && let Err(e) =
-            modpkg_bin_links::BinLinks::default().link(&dest, &manifest, global, global, false)
-    {
-        #[cfg(unix)]
-        let _ = fs::remove_file(&dest);
-        #[cfg(windows)]
-        let _ = fs::remove_dir(&dest);
-        return Err(e.to_string());
-    }
-    Ok((name.to_owned(), true))
+    let name = name.to_owned();
+    let result = if bins {
+        modpkg_bin_links::BinLinks::default()
+            .link(&dest, &manifest, global, global, false)
+            .map(|_| ())
+    } else {
+        Ok(())
+    };
+    changes.register(dest, source, dir, bins.then_some((manifest, global)));
+    result.map_err(|e| e.to_string())?;
+    Ok((name, true))
 }
 
 fn global_base(prefix: &Path) -> PathBuf {
@@ -269,9 +280,13 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 place(dir, &global, true, bins, true)?;
             }
         }
-        for (_, dir) in &selected.targets {
-            linked.push(place(dir, &global, true, bins, dry)?);
-        }
+        batch::transaction(|changes| {
+            for (_, dir) in &selected.targets {
+                let (name, _) = place_tracked(dir, &global, true, bins, dry, changes)?;
+                linked.push(name);
+            }
+            Ok(())
+        })?;
     } else {
         let mut edits = vec![];
         for (_, dir) in &selected.targets {
@@ -426,22 +441,26 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             sources.push((source, is_path));
         }
-        for (_, dir) in &selected.targets {
-            if dir != project {
-                place(dir, &local, false, bins, dry)?;
+        batch::transaction(|changes| {
+            for (_, dir) in &selected.targets {
+                if dir != project {
+                    place_tracked(dir, &local, false, bins, dry, changes)?;
+                }
             }
-        }
-        for (source, is_path) in sources {
-            if is_path {
-                place(&source, &global, true, bins, dry)?;
+            for (source, is_path) in sources {
+                if is_path {
+                    place_tracked(&source, &global, true, bins, dry, changes)?;
+                }
+                let (name, _) = place_tracked(&source, &local, false, bins, dry, changes)?;
+                linked.push(name);
             }
-            linked.push(place(&source, &local, false, bins, dry)?);
-        }
-        if !dry {
-            for (_, mut pkg) in edits {
-                pkg.save().map_err(|e| e.to_string())?;
+            if !dry {
+                for (_, pkg) in edits {
+                    changes.save(pkg)?;
+                }
             }
-        }
+            Ok(())
+        })?;
     }
     if json {
         println!("{}", serde_json::json!({"linked":linked}));

@@ -141,7 +141,21 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
     return buf.getvalue()
 
 
-def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True, check_report=None):
+def check_conflict_log(root, stderr, option):
+    # On Linux compare the entire stream, including order and line endings.
+    # Only the CLI prefix and the final project directory vary between runs.
+    base = root.resolve() / "node_modules/sample"
+    prefix = f"{root.name} warn tar TAR_ENTRY_ERROR"
+    expected = (
+        f"{prefix} EEXIST: file already exists, mkdir '{base}/file-first/.npmignore'\n"
+        f"{prefix} ENOTEMPTY: directory not empty, rmdir '{base}/dir-first/.npmignore'\n"
+    ).encode() if option == "default" else b""
+    if stderr != expected:
+        raise AssertionError((root.name, option, "tar warnings", expected, stderr))
+
+
+def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True, check_report=None,
+            conflict_log=None):
     root.mkdir()
     (root / filename).write_bytes(payload)
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:" + filename}}
@@ -154,13 +168,17 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
     (root / "package-lock.json").write_text(json.dumps(lock))
     env = isolated_env(root)
     options = [] if bin_links else ["--no-bin-links"]
+    if conflict_log not in (None, "default"):
+        options.append(conflict_log)
     if check_report:
         options.append("--json")
     result = subprocess.run(
         [*command, "ci", *options, "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
          "--cache", str(root / "cache")], env=env, cwd=root, check=not invalid, umask=mask,
         stdout=subprocess.PIPE if check_report else subprocess.DEVNULL,
-        stderr=subprocess.PIPE if invalid else None, timeout=40)
+        stderr=subprocess.PIPE if invalid or conflict_log else None, timeout=40)
+    if conflict_log:
+        check_conflict_log(root, result.stderr, conflict_log)
     base = root / "node_modules/sample"
     if invalid:
         if result.returncode <= 0 or (base / "package.json").exists():
@@ -345,9 +363,19 @@ def replay(mod, npm):
     for filename, compressed in (("sample.tar", True), ("sample.tgz", False)):
         payload = archive(tarfile.USTAR_FORMAT, compressed, special=True)
         with tempfile.TemporaryDirectory() as tmp:
-            expected = install(Path(tmp) / "npm", npm, payload, mask, filename)
-            actual = install(Path(tmp) / "mod", mod, payload, mask, filename)
+            log = "default" if sys.platform == "linux" else None
+            expected = install(Path(tmp) / "npm", npm, payload, mask, filename, conflict_log=log)
+            actual = install(Path(tmp) / "mod", mod, payload, mask, filename, conflict_log=log)
             assert actual == expected, filename
+            if log:
+                quiet = "--silent" if compressed else "--loglevel=error"
+                parent = Path(tmp) / "quiet"
+                parent.mkdir()
+                for name, command in (("npm", npm), ("mod", mod)):
+                    entries = install(parent / name, command, payload, mask, filename, conflict_log=quiet)
+                    if entries != expected:
+                        raise AssertionError((name, filename, quiet, "warning suppression changed extraction"))
+                print(filename, "matched tar conflict warnings and suppression", quiet)
             for name in ("npm", "mod"):
                 base = Path(tmp) / name / "node_modules/sample"
                 assert not any(os.path.lexists(base / entry) for entry in ("pipe", "devices"))
