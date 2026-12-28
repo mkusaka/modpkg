@@ -275,6 +275,46 @@ def run(args, *, nested=False):
         if nested:
             if (outside / "asset.bin").read_bytes() != payload or target.parent.is_symlink():
                 raise RuntimeError("The edit altered an external directory or retained its symlink")
+            # Start from a checkout containing only the second development
+            # package. The incoming public lock adds one production package
+            # while --omit=dev retires the other. Both locks come from npm.
+            files = ("package.json", "package-lock.json")
+            incoming = {file: (npm / file).read_bytes() for file in files}
+            previous = json.loads(incoming["package.json"])
+            del previous["dependencies"][promoted]
+            retired = development[1]
+            (npm / "package.json").write_text(json.dumps(previous, indent=2) + "\n")
+            invoke("npm", "install", "--offline", "--include=dev")
+            seed = snapshot(npm)
+            if ((npm / "node_modules" / promoted).exists()
+                    or not (npm / "node_modules" / retired / asset).is_file()):
+                raise RuntimeError("npm did not produce the mixed edit input")
+            for label in variants:
+                root = work / label
+                for file in files:
+                    shutil.copyfile(npm / file, root / file)
+                invoke(label, "ci", "--offline", "--include=dev")
+                if snapshot(root) != seed:
+                    raise RuntimeError(f"{label}: mixed edit starting tree differs")
+            for label in tools:
+                for file, data in incoming.items():
+                    (work / label / file).write_bytes(data)
+            invoke("npm", "install", "--offline", "--omit=dev")
+            mixed = snapshot(npm)
+            if ((npm / "node_modules" / retired).exists()
+                    or not (npm / "node_modules" / promoted / asset).is_file()):
+                raise RuntimeError("npm did not perform both edits")
+            for label in variants:
+                root = work / label
+                before = observed(root, names, asset)
+                reject_corrupt_edit(label, promoted)
+                invoke(label, "install", "--offline", "--omit=dev")
+                after = observed(root, names, asset)
+                if (before[:-2] != after[:-2] or snapshot(root) != mixed
+                        or server.connections != connections or list(root.glob(".modpkg-stage-*"))
+                        or list(root.glob(".modpkg-restore-*"))):
+                    raise RuntimeError(f"{label}: mixed edit diverged or replaced retained files")
+            print(f"Mixed edits matched npm with {len(names) * 2} retained files per variant", file=sys.stderr)
             return
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}

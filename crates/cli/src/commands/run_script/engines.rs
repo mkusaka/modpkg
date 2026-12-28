@@ -6,17 +6,19 @@ use std::sync::OnceLock;
 pub(crate) fn node_runtime() -> Option<&'static str> {
     static VERSION: OnceLock<Option<String>> = OnceLock::new();
     VERSION
-        .get_or_init(|| {
-            std::process::Command::new("node")
-                .arg("--version")
-                .env_remove("NODE_OPTIONS")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .and_then(|s| modpkg_node_semver::clean(s.trim()))
-        })
+        .get_or_init(|| node_runtime_at(std::path::Path::new("node")))
         .as_deref()
+}
+
+pub(crate) fn node_runtime_at(node: &std::path::Path) -> Option<String> {
+    std::process::Command::new(node)
+        .arg("--version")
+        .env_remove("NODE_OPTIONS")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| modpkg_node_semver::clean(s.trim()))
 }
 
 pub(crate) fn check(

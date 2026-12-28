@@ -238,6 +238,9 @@ fn disabled_project_rejects_named_members_before_running_the_command() {
     ] {
         check(Command::new(env!("CARGO_BIN_EXE_mod")), name);
     }
-    assert!(root.join("packages/a/node_modules/once/package.json").is_file());
+    assert!(
+        root.join("packages/a/node_modules/once/package.json")
+            .is_file()
+    );
     assert!(!root.join("package-lock.json").exists());
 }

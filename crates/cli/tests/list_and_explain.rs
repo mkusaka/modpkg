@@ -543,7 +543,7 @@ fn project_workspace_config_yields_to_explicit_read_command_switches() {
     manifest(
         root,
         "node_modules/direct",
-        json!({"name":"direct","version":"1.0.0"}),
+        json!({"name":"direct","version":"1.0.0","funding":"https://example.org/direct"}),
     );
     manifest(
         root,
@@ -573,18 +573,20 @@ fn project_workspace_config_yields_to_explicit_read_command_switches() {
         assert_eq!(output.status.success(), success, "{args:?}: {output:?}");
         success.then(|| serde_json::from_slice::<Value>(&output.stdout).unwrap())
     };
-    let check = |options: &[&str], include: bool| {
+    let check = |options: &[&str], include: bool, direct: bool| {
         let mut args = vec!["ls"];
         args.extend_from_slice(options);
         let out = read_json(root, &args, true);
         assert_eq!(out["dependencies"]["member"].is_object(), include, "{out}");
+        assert_eq!(out["dependencies"]["direct"].is_object(), direct, "{out}");
         if let Some(expected) = reference(&args, true) {
             assert_eq!(expected["dependencies"]["member"].is_object(), include);
+            assert_eq!(expected["dependencies"]["direct"].is_object(), direct);
         }
         args[0] = "fund";
         let funding = read_json(root, &args, true);
         // fund.js applies named workspace filters but ignores --no-workspaces.
-        assert_eq!(funding["length"], 1, "{funding}");
+        assert_eq!(funding["length"], if include { 1 } else { 2 }, "{funding}");
         if let Some(expected) = reference(&args, true) {
             assert_eq!(expected["length"], funding["length"]);
         }
@@ -594,11 +596,20 @@ fn project_workspace_config_yields_to_explicit_read_command_switches() {
         let _ = reference(&args, include);
     };
     fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
-    check(&[], false);
-    check(&["--workspaces"], true);
+    check(&[], false, true);
+    check(&["--workspaces"], true, false);
     fs::write(root.join(".npmrc"), "workspaces=true\n").unwrap();
-    check(&[], true);
-    check(&["--no-workspaces"], false);
+    check(&[], true, false);
+    check(&["--no-workspaces"], false, true);
+    check(&["--include-workspace-root"], true, true);
+    fs::write(
+        root.join(".npmrc"),
+        "workspace[]=member\ninclude-workspace-root=true\n",
+    )
+    .unwrap();
+    check(&[], true, true);
+    check(&["--no-include-workspace-root"], true, false);
+    fs::remove_file(root.join(".npmrc")).unwrap();
 
     // explain.js skips an empty filter. Named members also include their
     // direct extraneous children through Arborist.workspaceDependencySet.

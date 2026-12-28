@@ -141,14 +141,18 @@ python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compa
 ```
 
 The workspace flags test seeds a loopback registry with synthetic packages,
-then stops it before running 64 offline comparisons. It checks full installed
+then stops it before running 68 offline comparisons. It checks full installed
 trees and the public and hidden lockfiles for hoisted and linked installs,
-omission policies, manifest edits and repeated installs. Four cases start
-with npm's workspace links and add untracked packages under the root and a
-member. They run `prune` across the project and with `--workspace=beta`,
-each with and without `--omit=dev`. The selected member has a dependent
-outside the selection. Its development tools must still be removed when
-omitted, while the unrelated package under the root must stay installed.
+omission policies, manifest edits and repeated installs.
+
+Eight cases start from npm's installed workspace links and run `prune` with
+and without `--omit=dev`. Six add untracked packages under the root and a
+member. They cover project-wide pruning, `--workspace=beta` and the same
+selection with `--include-workspace-root`. The root option includes its
+dependency edges but leaves unrelated root entries alone. The remaining
+two cases use `--workspaces=false`. npm removes workspace links and private
+dependencies from disk while retaining their out-of-scope records in the
+hidden lockfile. The comparison checks both results independently.
 
 The monorepo test copies npm's own lockfile and workspace manifests to an
 empty directory. It compares dry-run package paths, names and versions with

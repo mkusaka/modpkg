@@ -805,6 +805,34 @@ default Cargo target directory. The hosted jobs record compiler and runtime
 versions, the binary digest, Linux CPU affinity and any visible cgroup v2
 CPU and memory limits with `tools/bench-host.py`.
 
+### Temporary extraction limits (PERF-001)
+
+```sh
+cargo test --locked -p modpkg-pacote --lib cache_budgets_stop_before_writing_the_excess_file
+cargo test --release --locked -p modpkg-pacote --lib measure_oversized_cache_candidate -- --nocapture --test-threads=1
+```
+
+A gzip archive under 4 MiB contains a single 33 MiB regular file. Each
+trial starts with a fresh private extraction cache, verifies SHA-512,
+extracts the file and checks every output byte. The archive fits the
+compressed-input limit but exceeds the unpacked cache budget. The cache
+must retain no extracted payload. The timer starts before verification
+and stops after extraction, before the independent readback.
+
+| Linux release | Bytes written per trial | Elapsed ms | Median ms |
+| --- | ---: | --- | ---: |
+| [354e0ac9](https://github.com/mkusaka/modpkg/actions/runs/52271987027/job/161650998445) | 69,206,016 | 29.40 / 24.80 / 23.78 | 24.80 |
+| [e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109290/job/161658001673) | 34,603,008 | 14.62 / 13.44 / 13.38 | 13.44 |
+
+Both Linux x86-64 runners reported Intel Xeon 6975P-C and Rust 1.100.1.
+Linux `/proc/self/io` reports bytes passed to write calls via `wchar`,
+including temporary files. These counts do not measure physical disk
+writes. The second build rejected the cache candidate at the first file
+header and wrote only the ordinary extraction. Files accepted before
+a later over-budget entry can still incur temporary writes. The smaller
+32 MiB and 4,096-file budgets apply only to the cache. The installation
+path retains its own archive limits and validation.
+
 ### Delayed fetching and offline extraction (PERF-003 and PERF-004)
 
 ```sh

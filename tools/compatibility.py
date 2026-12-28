@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -13,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -1302,6 +1304,54 @@ def version_boundaries(root):
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
 
 
+def config_short_listing(root):
+    """Compare all short-listing lines, including resolved runtime paths."""
+    home, project, bindir = root / "home", root / "project", root / "bin"
+    home.mkdir(parents=True)
+    project.mkdir()
+    bindir.mkdir()
+    node = Path(shutil.which("node")).resolve()
+    (bindir / "node").symlink_to(node)
+    env = dict(PATH=str(bindir), HOME=str(home), PREFIX=str(root / "prefix"), LC_ALL="C",
+               npm_config_offline="true", npm_config_update_notifier="false")
+    (project / "package.json").write_text('{"name":"example","publishConfig":{"tag":"beta"}}')
+    listings = []
+    for command, name in ((oracle, "npm"), ([binary], "mod")):
+        out = subprocess.run([*command, "config", "list"], cwd=project, env=env,
+                             capture_output=True, text=True, timeout=15)
+        assert out.returncode == 0 and not out.stderr, out
+        assert f"; node bin location = {node}\n" in out.stdout, out.stdout
+        guidance = f"; Run `{name} config ls -l` to show all defaults.\n"
+        assert out.stdout.count(guidance) == 1, out.stdout
+        listings.append(out.stdout.replace(guidance, guidance.replace(name, "npm", 1)))
+    assert listings[0] == listings[1], listings
+    print("Matched npm config list footer, symlink resolution and publishConfig", flush=True)
+
+    # PERF-016 measures only the Rust child, not the Node launcher. Both paths
+    # must produce the exact same bytes before the measurements are reported.
+    expected = out.stdout.encode()
+    version = subprocess.check_output([node, "--version"], env=env, text=True).strip()
+    forwarded = dict(env, MODPKG_LAUNCHER_NODE_VERSION=version)
+    cases = [("direct probe", env), ("forwarded version", forwarded)]
+    samples = {name: [] for name, _ in cases}
+    for pair in range(33):
+        for name, settings in (cases if pair % 2 == 0 else reversed(cases)):
+            start = time.perf_counter_ns()
+            result = subprocess.run([binary, "config", "list"], cwd=project, env=settings,
+                                    capture_output=True, timeout=15)
+            elapsed = (time.perf_counter_ns() - start) / 1e6
+            assert result.returncode == 0 and not result.stderr, result
+            assert result.stdout == expected, (name, result.stdout)
+            if pair >= 2:
+                samples[name].append(elapsed)
+    for name, timings in samples.items():
+        timings.sort()
+        p95 = timings[math.ceil(len(timings) * .95) - 1]
+        print(f"PERF-016 config list native child ({Path(binary).parent.name}, {name}): "
+              f"n={len(timings)} median={timings[len(timings)//2]:.3f}ms p95={p95:.3f}ms",
+              flush=True)
+
+
 def config_long_listing(root):
     """Compare long output without replacing machine-specific config paths."""
     home, project, bindir = root / "home", root / "project", root / "bin"
@@ -1383,8 +1433,37 @@ def config_public_defaults(root):
     expected = read(oracle, *args)
     actual = read([binary], *args)
     assert "hidden-value" not in expected and "hidden-value" not in actual
+    assert json.loads(expected)["save-prefix"] == ""
     assert expected == actual, (list(json.loads(expected)), list(json.loads(actual)))
+    for flag, prefix in (("--save-exact", ""), ("--no-save-exact", "~")):
+        for command in (oracle, [binary]):
+            assert read(command, "get", "save-prefix", flag) == prefix + "\n"
+            assert json.loads(read(command, "list", "--json", flag))["save-prefix"] == prefix
     print("Matched full ordered npm config JSON for defaults and five override layers", flush=True)
+
+
+def config_array_types(root):
+    """Distinguish INI scalar conversion from list conversion in parseField."""
+    home = root / "home"
+    home.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    (root / ".npmrc").write_text(
+        'package=true\norgs[]=one\norgs[]=null\norgs="false"\ndiff=null\ndiff[]=two\n')
+    for command in (oracle, [binary]):
+        for args in (["list", "--json"], ["get", "package", "orgs", "diff"]):
+            out = subprocess.run([*command, "config", *args], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stderr, out
+            if args[0] == "list":
+                doc = json.loads(out.stdout)
+                assert doc["package"] is True, doc["package"]
+                assert doc["orgs"] == ["one", None, False], doc["orgs"]
+                assert doc["diff"] == [None, "two"], doc["diff"]
+            else:
+                assert out.stdout == "package=true\norgs=one,,false\ndiff=,two\n", out
+    print("Matched npm scalar and array INI literals in config list and get", flush=True)
 
 
 def config_editor_args(root):
@@ -1682,7 +1761,8 @@ with tempfile.TemporaryDirectory() as alias_root:
     failed = []
     for check in (config_switches, config_path_bases, config_json_types,
                   config_load_options, config_warning_order, config_set_choices,
-                  config_editor_args, config_write_order, config_public_defaults, config_long_listing):
+                  config_array_types, config_editor_args, config_write_order,
+                  config_public_defaults, config_short_listing, config_long_listing):
         directory = Path(alias_root) / check.__name__
         if check is config_switches:
             directory.mkdir()

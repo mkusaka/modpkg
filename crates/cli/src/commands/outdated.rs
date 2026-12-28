@@ -174,7 +174,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let (cfg, names) = super::config::parse_options(&rest)?;
-    let scope = selection.configured_scope(args, &cfg)?;
+    let scope = selection.inspection_scope(args, &cfg)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = matches!(cfg.get("color"), Some("true" | "always"));
     if omit.is_empty() {

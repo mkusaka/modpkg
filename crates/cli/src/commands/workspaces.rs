@@ -38,13 +38,13 @@ const WORKSPACE_CONFLICT: &str = "Cannot use --no-workspaces and --workspace at 
 struct Options<'a> {
     all: Option<bool>,
     filters: Vec<&'a str>,
-    include_root: bool,
+    include_root: Option<bool>,
     rest: Vec<String>,
 }
 
 fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
     let mut all = None;
-    let mut include_root = false;
+    let mut include_root = None;
     let mut filters = vec![];
     let mut rest = vec![];
     let mut it = args.iter();
@@ -57,9 +57,11 @@ fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
             }
             "--workspaces" | "--workspaces=true" | "-ws" => all = Some(true),
             "--no-workspaces" | "--workspaces=false" => all = Some(false),
-            "--include-workspace-root" | "--include-workspace-root=true" => include_root = true,
+            "--include-workspace-root" | "--include-workspace-root=true" => {
+                include_root = Some(true)
+            }
             "--no-include-workspace-root" | "--include-workspace-root=false" => {
-                include_root = false
+                include_root = Some(false)
             }
             "-w" | "--workspace" => {
                 filters.push(it.next().ok_or("EUSAGE: missing workspace")?.as_str())
@@ -123,6 +125,7 @@ pub(super) fn select_at(
         include_root,
         rest,
     } = options(args, false)?;
+    let include_root = include_root.unwrap_or(false);
     if implicit
         && all != Some(false)
         && filters.is_empty()
@@ -250,6 +253,47 @@ impl Selection {
     ) -> Result<Scope, String> {
         let enabled = configured(args, cfg, self.workspace_prefix.is_some())?;
         Ok(self.scope_with(args, enabled))
+    }
+
+    /// npm dispatches inspection commands to execWorkspaces when the
+    /// effective config selects members, even without a CLI selector.
+    pub(super) fn inspection_scope(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<Scope, String> {
+        let mut scope = self.configured_scope(args, cfg)?;
+        let filters = cfg.get_all("workspace");
+        if !scope.enabled && !filters.is_empty() {
+            return Err(WORKSPACE_CONFLICT.into());
+        }
+        if !scope.enabled
+            || self.workspace_prefix.is_none()
+                && filters.is_empty()
+                && cfg.get("workspaces") != Some("true")
+        {
+            return Ok(scope);
+        }
+        if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+            return Err("Workspaces not supported for global packages".into());
+        }
+        let include_root = options(args, false)?
+            .include_root
+            .unwrap_or_else(|| cfg.get("include-workspace-root") == Some("true"));
+        if self.workspace_prefix.is_some() {
+            scope.include_root = include_root;
+            return Ok(scope);
+        }
+
+        let (_, prefix) = self.targets.first().ok_or("No workspaces found!")?;
+        let mut effective = vec!["--workspaces".to_owned()];
+        effective.extend(filters.iter().map(|name| format!("--workspace={name}")));
+        if include_root {
+            effective.push("--include-workspace-root".into());
+        }
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let selected = select_at(&effective, false, prefix.clone(), &cwd)?;
+        Ok(selected.scope_with(&effective, true))
     }
 
     fn scope_with(&self, args: &[String], enabled: bool) -> Scope {

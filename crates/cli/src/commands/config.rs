@@ -526,7 +526,7 @@ fn publish_config() {
         eprintln!("mod warn {warning}");
     }
 }
-fn footer() {
+fn footer(cfg: &Config) {
     let path = |value: Option<std::path::PathBuf>| {
         value
             .and_then(|p| p.into_os_string().into_string().ok())
@@ -541,10 +541,18 @@ fn footer() {
             .map(|dir| dir.join(binary))
             .find(|p| p.is_file())
     });
-    let version = node
-        .as_ref()
-        .and_then(|_| super::run_script::engines::node_runtime())
-        .map(|v| format!("v{v}"))
+    // process.execPath resolves symlinks on Unix. Keep the normal Windows
+    // spelling instead of introducing a verbatim path prefix.
+    #[cfg(unix)]
+    let node = node.map(|path| path.canonicalize().unwrap_or(path));
+    let version = cfg
+        .launcher_node()
+        .map(str::to_owned)
+        .or_else(|| {
+            node.as_deref()
+                .and_then(super::run_script::engines::node_runtime_at)
+                .map(|v| format!("v{v}"))
+        })
         .unwrap_or_else(|| "unknown".to_string());
     println!("; node bin location = {}", path(node));
     println!("; node version = {version}");
@@ -575,6 +583,23 @@ fn legacy_auth(key: &str) -> bool {
 // any lower-priority values shown as overridden in the long listing.
 fn display_layers(cfg: &Config) -> BTreeMap<Source, BTreeMap<String, Value>> {
     let mut layers = cfg.display_layers();
+    // npm's save-exact flattener writes save-prefix back onto the current
+    // layer. A derived key follows the explicitly loaded keys in that layer.
+    let mut prefix = Value::Null;
+    let mut exact = false;
+    for layer in layers.values_mut() {
+        if let Some(value) = layer.get("save-exact") {
+            exact = value.as_bool().unwrap_or(false);
+        } else if !layer.contains_key("save-prefix") {
+            continue;
+        }
+        if exact {
+            prefix = Value::String(String::new());
+        } else if let Some(value) = layer.get("save-prefix") {
+            prefix = value.clone();
+        }
+        layer.insert("save-prefix".into(), prefix.clone());
+    }
     // @npmcli/config adds this read-only value during loadDefaults.
     layers
         .entry(Source::Default)
@@ -647,7 +672,13 @@ fn list_json(
 fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
     let mut public = BTreeMap::new();
     let mut groups = BTreeMap::new();
-    for (source, mut layer) in display_layers(cfg) {
+    let layers = display_layers(cfg);
+    let prefix_source = layers
+        .iter()
+        .rev()
+        .find(|(_, layer)| layer.contains_key("save-prefix"))
+        .map_or(Source::Default, |(&source, _)| source);
+    for (source, mut layer) in layers {
         if !json && source == Source::Default && cfg.get("long") != Some("true") {
             continue;
         }
@@ -672,6 +703,8 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
             }
             let effective = if version {
                 Source::Default
+            } else if key == "save-prefix" {
+                prefix_source
             } else {
                 cfg.source(&key).unwrap_or(Source::Default)
             };
@@ -728,7 +761,7 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
     }
     if !long {
         environment();
-        footer();
+        footer(cfg);
     }
     if cfg.get("global") != Some("true") && cfg.get("location") != Some("global") {
         publish_config();
@@ -738,7 +771,17 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
 fn get_text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        Value::Array(items) => items.iter().map(get_text).collect::<Vec<_>>().join(","),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                if item.is_null() {
+                    String::new()
+                } else {
+                    get_text(item)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
         value => value.to_string(),
     }
 }

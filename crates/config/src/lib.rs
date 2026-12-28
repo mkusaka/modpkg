@@ -51,6 +51,14 @@ pub enum Source {
     Cli,
 }
 
+// Keep only the positions of INI booleans and nulls. An unbracketed
+// literal bypasses list conversion even for options declared as arrays.
+#[derive(Clone, Default)]
+struct IniLiterals {
+    array: bool,
+    indexes: BTreeSet<usize>,
+}
+
 #[derive(Clone, Default)]
 pub struct Config {
     session: std::sync::Arc<()>,
@@ -60,7 +68,7 @@ pub struct Config {
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
     file_key_order: BTreeMap<Source, Vec<String>>,
-    ini_literals: BTreeMap<Source, BTreeSet<String>>,
+    ini_literals: BTreeMap<Source, BTreeMap<String, IniLiterals>>,
     invalid_project_prefix: bool,
     discovery_messages: Vec<String>,
     project_skip: Option<&'static str>,
@@ -333,6 +341,7 @@ impl Config {
         };
         let mut layer = Layer::new();
         let mut arrays = BTreeSet::new();
+        let mut literals = BTreeMap::<String, IniLiterals>::new();
         for line in raw.lines().map(str::trim) {
             if line.is_empty() || line.starts_with(['#', ';']) {
                 continue;
@@ -379,24 +388,35 @@ impl Config {
                     None
                 };
             }
-            // ini.decode handles these literals before parseField trims a
-            // String option or expands variables. Keep only the key and
-            // source so display never has to retain the raw file contents.
+            // Decode before parseField trims strings or expands variables.
             let decoded = unquote(val);
-            if matches!(decoded.as_str(), "true" | "false" | "null") {
-                self.ini_literals
-                    .entry(source)
-                    .or_default()
-                    .insert(key.clone());
-            } else if let Some(keys) = self.ini_literals.get_mut(&source) {
-                keys.remove(&key);
+            let array = arrays.contains(&key);
+            let literal = matches!(decoded.as_str(), "true" | "false" | "null");
+            if !array {
+                literals.remove(&key);
+            }
+            if literal {
+                let entry = literals.entry(key.clone()).or_default();
+                entry.array = array;
+                let index = if array {
+                    layer.get(&key).map_or(0, Vec::len)
+                } else {
+                    0
+                };
+                entry.indexes.insert(index);
+            } else if array && let Some(entry) = literals.get_mut(&key) {
+                // ini.decode promotes an earlier scalar on seeing key[].
+                entry.array = true;
             }
             let value = parse(&key, &decoded);
-            if arrays.contains(&key) {
+            if array {
                 layer.entry(key).or_default().push(value);
             } else {
                 layer.insert(key, vec![value]);
             }
+        }
+        if !literals.is_empty() {
+            self.ini_literals.insert(source, literals);
         }
         self.insert_layer(source, layer)
     }

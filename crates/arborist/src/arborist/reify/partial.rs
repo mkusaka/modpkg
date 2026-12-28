@@ -164,9 +164,14 @@ fn same_entry(parent: &std::os::fd::OwnedFd, name: &str, original: &fs::File) ->
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    Add,
+    Retire,
+}
+
 pub(super) struct Plan {
-    edits: BTreeSet<String>,
-    adding: bool,
+    edits: BTreeMap<String, Edit>,
     stamps: BTreeMap<PathBuf, Stamp>,
 }
 
@@ -203,8 +208,8 @@ impl Plan {
         let mut entries = installed_packages(&current, &mut stamps)?;
         let mut previous = IndexSet::new();
         let mut retained = Vec::new();
-        let mut edits = BTreeSet::new();
-        let mut adding = None;
+        let mut edits = BTreeMap::new();
+        let mut removed = 0;
         for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
             let name = &node.name;
             let dev = &root["devDependencies"][name];
@@ -242,21 +247,22 @@ impl Plan {
             if present == omitted {
                 // Missing direct dependencies can be added by the ordinary
                 // extractor. Only declared dev dependencies can be retired.
-                // Keep mixed edits and scope changes on whole-tree staging.
-                if name.starts_with('@')
-                    || (present && dev.is_null())
-                    || adding.is_some_and(|add| add == present)
-                    || edits.len() >= MAX_EDITS
-                {
+                // Both directions share one descriptor and edit budget.
+                if name.starts_with('@') || (present && dev.is_null()) || edits.len() >= MAX_EDITS {
                     return None;
                 }
-                adding = Some(!present);
-                edits.insert(name.clone());
+                let change = if present {
+                    removed += 1;
+                    Edit::Retire
+                } else {
+                    Edit::Add
+                };
+                if edits.insert(name.clone(), change).is_some() {
+                    return None;
+                }
             }
         }
-        let adding = adding?;
-        let removed = if adding { 0 } else { edits.len() };
-        if !entries.is_empty() || retained.len() <= removed {
+        if edits.is_empty() || !entries.is_empty() || retained.len() <= removed {
             return None;
         }
         let old: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
@@ -279,17 +285,13 @@ impl Plan {
                 return None;
             }
         }
-        Some(Self {
-            edits,
-            adding,
-            stamps,
-        })
+        Some(Self { edits, stamps })
     }
 
     pub(super) fn retains(&self, location: &str) -> bool {
         location
             .strip_prefix("node_modules/")
-            .is_some_and(|name| !self.edits.contains(name))
+            .is_some_and(|name| !self.edits.contains_key(name))
     }
 
     pub(super) fn publish(
@@ -299,8 +301,10 @@ impl Plan {
         finish: impl FnOnce() -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut expected = BTreeSet::from([LOCK.to_owned()]);
-        if self.adding {
-            expected.extend(self.edits.iter().cloned());
+        for (name, edit) in &self.edits {
+            if *edit == Edit::Add {
+                expected.insert(name.clone());
+            }
         }
         let stale = || Error::new("ESTALE", "Incremental installation changed during staging");
         let directory = |path: &Path| {
@@ -315,11 +319,18 @@ impl Plan {
         let source = directory(staged)?;
         let next = pin(&source, LOCK, false)?;
         let prior = pin(&live, LOCK, false)?;
-        let origin = if self.adding { &source } else { &live };
+        // Pin every source before the first rename, including staged
+        // additions and any existing dev packages about to be retired.
         let packages = self
             .edits
             .iter()
-            .map(|name| pin(origin, name, true).map(|file| (name.as_str(), file)))
+            .map(|(name, &edit)| {
+                let origin = match edit {
+                    Edit::Add => &source,
+                    Edit::Retire => &live,
+                };
+                pin(origin, name, true).map(|file| (name.as_str(), edit, file))
+            })
             .collect::<Result<Vec<_>, Error>>()?;
         if names(staged).as_ref() != Some(&expected)
             || self
@@ -338,16 +349,16 @@ impl Plan {
         let backup = directory(saved.path())?;
         let exclusive = RenameFlags::NOREPLACE;
         renameat_with(&source, LOCK, &backup, LOCK, exclusive).map_err(|e| io_error(e.into()))?;
-        let (from, to) = if self.adding {
-            (&source, &live)
-        } else {
-            (&live, &backup)
+        let endpoints = |edit| match edit {
+            Edit::Add => (&source, &live),
+            Edit::Retire => (&live, &backup),
         };
         let exchange = || renameat_with(&backup, LOCK, &live, LOCK, RenameFlags::EXCHANGE);
         let mut moved = 0;
         let mut committed = false;
         let result = (|| {
-            for (index, (name, package)) in packages.iter().enumerate() {
+            for (index, (name, edit, package)) in packages.iter().enumerate() {
+                let (from, to) = endpoints(*edit);
                 let name = *name;
                 if !same_entry(from, name, package) {
                     return Err(stale());
@@ -369,7 +380,8 @@ impl Plan {
                     || exchange().is_err());
             // Continue restoring earlier moves after a later conflict.
             let mut package_error = false;
-            for (name, package) in packages[..moved].iter().rev() {
+            for (name, edit, package) in packages[..moved].iter().rev() {
+                let (from, to) = endpoints(*edit);
                 let name = *name;
                 if !same_entry(to, name, package)
                     || renameat_with(to, name, from, name, exclusive).is_err()
@@ -409,8 +421,10 @@ mod tests {
         fs::create_dir(&package).unwrap();
         fs::write(package.join("asset"), "payload").unwrap();
         let plan = Plan {
-            edits: BTreeSet::from(["development".to_owned()]),
-            adding,
+            edits: BTreeMap::from([(
+                "development".to_owned(),
+                if adding { Edit::Add } else { Edit::Retire },
+            )]),
             stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
         };
         (root, current, staged, plan)
@@ -421,10 +435,99 @@ mod tests {
         let parent = if adding { &staged } else { &current };
         fs::create_dir(parent.join("second")).unwrap();
         fs::write(parent.join("second/asset"), "two").unwrap();
-        plan.edits.insert("second".into());
+        plan.edits.insert(
+            "second".into(),
+            if adding { Edit::Add } else { Edit::Retire },
+        );
         plan.stamps
             .insert(current.clone(), stamp(&current).unwrap());
         (root, current, staged, plan)
+    }
+
+    fn mixed(added: &str) -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {
+        let (root, current, staged, mut plan) = fixture(false);
+        fs::create_dir(current.join("stable")).unwrap();
+        fs::write(current.join("stable/asset"), "kept").unwrap();
+        fs::create_dir(staged.join(added)).unwrap();
+        fs::write(staged.join(added).join("asset"), "installed").unwrap();
+        plan.edits.insert(added.into(), Edit::Add);
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
+        assert!(plan.retains("node_modules/stable"));
+        assert!(!plan.retains("node_modules/development"));
+        assert!(!plan.retains(&format!("node_modules/{added}")));
+        (root, current, staged, plan)
+    }
+
+    #[test]
+    fn mixed_edits_commit_one_hidden_lock_and_preserve_the_untouched_package() {
+        let (root, current, staged, plan) = mixed("production");
+        let original = current.join("stable/asset").metadata().unwrap().ino();
+        let next = staged.join(LOCK).metadata().unwrap().ino();
+        plan.publish(&current, &staged, || Ok(())).unwrap();
+        assert_eq!(
+            names(&current).unwrap(),
+            BTreeSet::from([LOCK.into(), "production".into(), "stable".into()])
+        );
+        assert_eq!(current.join(LOCK).metadata().unwrap().ino(), next);
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
+        assert_eq!(current.join("stable/asset").metadata().unwrap().ino(), original);
+        assert_eq!(
+            fs::read_to_string(current.join("production/asset")).unwrap(),
+            "installed"
+        );
+        assert_eq!(names(root.path()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn interrupted_mixed_edits_reverse_both_directions_in_either_order() {
+        for added in ["added-first", "production"] {
+            let (root, current, staged, plan) = mixed(added);
+            let paths = [
+                current.join(LOCK),
+                current.join("development/asset"),
+                current.join("stable/asset"),
+                staged.join(added).join("asset"),
+            ];
+            let snapshot = || {
+                paths.each_ref().map(|path| {
+                    (path.metadata().unwrap().ino(), fs::read(path).unwrap())
+                })
+            };
+            let before = snapshot();
+            let failure = plan.publish(&current, &staged, || {
+                assert!(!current.join("development").exists());
+                assert!(current.join(added).join("asset").is_file());
+                assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
+                Err(Error::new("EINTR", "interrupted mixed publication"))
+            });
+            assert_eq!(failure.unwrap_err().code, "EINTR");
+            assert_eq!(snapshot(), before);
+            assert!(!current.join(added).exists());
+            assert_eq!(names(root.path()).unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_mixed_addition_collision_restores_an_already_retired_package() {
+        let (_root, current, staged, mut plan) = mixed("production");
+        let original = current.join("development/asset").metadata().unwrap().ino();
+        fs::create_dir(current.join("production")).unwrap();
+        fs::write(current.join("production/foreign"), "unowned").unwrap();
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
+        let result = plan.publish(&current, &staged, || panic!("unexpected commit"));
+        assert_eq!(result.unwrap_err().code, "EIO");
+        assert_eq!(current.join("development/asset").metadata().unwrap().ino(), original);
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+        assert_eq!(
+            fs::read_to_string(current.join("production/foreign")).unwrap(),
+            "unowned"
+        );
+        assert_eq!(
+            fs::read_to_string(staged.join("production/asset")).unwrap(),
+            "installed"
+        );
     }
 
     #[test]

@@ -25,6 +25,28 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The 44833f9a workspace run](https://github.com/mkusaka/modpkg/actions/runs/52276357770/job/161666349932)
+passed 108 focused tests and 68 offline tree comparisons, including
+disabled workspace conflicts. [All three project jobs](https://github.com/mkusaka/modpkg/actions/runs/52276357759)
+passed on the same revision.
+
+[Command parity at d6e7c2e2](https://github.com/mkusaka/modpkg/actions/runs/52276077043/job/161665287043)
+confirmed both complete global update prefixes, the publish preview
+exchange with a synthetic issuer, offline refusal and manifest registry
+isolation. The CLI matched 191 option definitions, 1,404 prefixes, 40
+shorthands, 2,025 boolean combinations and 207 config command pairs.
+The config comparison failed because save-prefix appeared at a different
+position in an ordered list of 190 fields.
+
+[Workspace parity at d6e7c2e2](https://github.com/mkusaka/modpkg/actions/runs/52276077010/job/161665004391)
+passed all 68 offline tree comparisons and both lockfile checks. This
+includes disabled workspace prune with and without development packages,
+retaining npm's hidden records even after the links were removed.
+
+[The oversized cache test at e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109290/job/161658001673)
+wrote 34,603,008 bytes per trial instead of 69,206,016. The Linux median
+fell from 24.80 to 13.44 ms. This measures the 33 MiB fixture only.
+
 [Linux at e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109218/job/161658001761)
 passed all 4,658 Nextest cases, both mapped compile-fail doctests and
 the 63-case comparison group. The separate npm command comparison failed
@@ -48,7 +70,7 @@ either side. This does not establish lifecycle or workspace prune parity.
 [Disabled workspace prune at d92f2592](https://github.com/mkusaka/modpkg/actions/runs/52274551749/job/161660905572)
 failed on the workspace link itself. Validate the exact target at the
 final slot while continuing to reject every symlinked ancestor. Both
-new prune comparisons need another run.
+new prune comparisons passed on d6e7c2e2.
 
 [The 6489aecf inventory](https://github.com/mkusaka/modpkg/actions/runs/52275592776/job/161662918238)
 verified 4,721 literal mappings, 9 differences and 3,255 dynamic cases
@@ -57,8 +79,8 @@ Execution evidence is collected separately.
 
 [Workspace flags at e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109362/job/161658079360)
 matched all 66 offline installations including both lockfiles. The two
-additional disabled-workspace prune probes observed npm only. Their
-differential checks were added in d92f2592.
+additional disabled-workspace prune probes observed npm only at this
+revision. Their differential checks were added in d92f2592.
 
 [Arborist before](https://github.com/mkusaka/modpkg/actions/runs/52274109250/job/161658001026)
 and [after sharing immutable lock data](https://github.com/mkusaka/modpkg/actions/runs/52274551741/job/161659492165)
@@ -1358,8 +1380,7 @@ current package. Only replacement paths are selected for rebuild. For a complete
 tree with scripts disabled, update-all may replace the whole package when
 the fresh ideal parent has integrity and the installed parent lacks it.
 [The original comparison](https://github.com/mkusaka/modpkg/actions/runs/52274551722/job/161660015600)
-found that npm discarded local edits in this situation. Verify the complete
-prefix including conflicting nested versions. Named repairs, nested links,
+found that npm discarded local edits in this situation. Both complete prefixes including conflicting nested versions passed on d6e7c2e2. Named repairs, nested links,
 binary links and non-leaf graph changes remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
@@ -1629,7 +1650,7 @@ exec cache metadata and local directory comparisons against pinned npm.
 
 [Staging and sequential exchange tests](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587378916)
 passed. The newer publish.js:1540 mapping checks the mock issuer and
-package exchange without an upload. It awaits the Linux test run.
+package exchange without an upload. It passed on Linux at d6e7c2e2.
 With a CI identity, a direct directory publish preview can now request
 a short-lived credential when --registry explicitly selects the npm
 registry. The credential is discarded within that operation. Use --offline

@@ -173,17 +173,33 @@ impl Config {
             let mut values = BTreeMap::new();
             for (key, items) in layer {
                 let prototype = defaults.get(key.as_str());
+                if let Some(literal) = literals.and_then(|keys| keys.get(key)) {
+                    let mut entries = items.iter().cloned().map(Value::String).collect::<Vec<_>>();
+                    for &index in &literal.indexes {
+                        if let Some(value) = entries.get_mut(index) {
+                            *value = match value.as_str() {
+                                Some("true") => Value::Bool(true),
+                                Some("false") => Value::Bool(false),
+                                Some("null") => Value::Null,
+                                _ => continue,
+                            };
+                        }
+                    }
+                    let value = if literal.array {
+                        Value::Array(entries)
+                    } else {
+                        entries.pop().unwrap_or(Value::Null)
+                    };
+                    values.insert(key.clone(), value);
+                    continue;
+                }
                 let value = match items.as_slice() {
                     _ if crate::typed_field::npm_array(key)
                         || prototype.is_some_and(Value::is_array) =>
                     {
                         json!(items)
                     }
-                    [v] if crate::typed_field::npm_string(key)
-                        && !literals.is_some_and(|keys| keys.contains(key)) =>
-                    {
-                        json!(v)
-                    }
+                    [v] if crate::typed_field::npm_string(key) => json!(v),
                     [v] if v == "true" || v == "false" => json!(v == "true"),
                     [v] if v == "null" => Value::Null,
                     [v] if prototype.is_some_and(Value::is_number)

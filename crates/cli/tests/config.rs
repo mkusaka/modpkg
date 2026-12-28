@@ -728,6 +728,60 @@ fn ini_literal_coercion_precedes_string_trimming_and_uses_the_last_key() {
 }
 
 #[test]
+fn ini_arrays_preserve_scalar_types_and_empty_null_slots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "package=true\norgs[]=one\norgs[]=null\norgs=\"false\"\ndiff=null\ndiff[]=two\n",
+    )
+    .unwrap();
+    let doc: Value = serde_json::from_str(&ok(root, &["list", "--json"])).unwrap();
+    assert_eq!(doc["package"], true);
+    assert_eq!(doc["orgs"], serde_json::json!(["one", null, false]));
+    assert_eq!(doc["diff"], serde_json::json!([null, "two"]));
+    assert_eq!(ok(root, &["get", "orgs"]), "one,,false\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn list_resolves_node_once_and_reuses_the_launcher_version() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let exe = root.join("node-runtime");
+    fs::write(&exe, "#!/bin/sh\necho ran >> probe\necho v20.1.2\n").unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&exe, bin.join("node")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    command
+        .current_dir(&root)
+        .env_clear()
+        .env("HOME", &root)
+        .env("PATH", &bin)
+        .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.0.1")
+        .args(["config", "list"]);
+    let launched = command.output().unwrap();
+    assert!(launched.status.success(), "{launched:?}");
+    let text = String::from_utf8(launched.stdout).unwrap();
+    assert!(text.contains(&format!("; node bin location = {}\n", exe.display())));
+    assert!(text.contains("; node version = v24.0.1\n"));
+    assert!(!root.join("probe").exists());
+    let direct = command
+        .env_remove("MODPKG_LAUNCHER_NODE_VERSION")
+        .output()
+        .unwrap();
+    assert!(direct.status.success(), "{direct:?}");
+    let text = String::from_utf8(direct.stdout).unwrap();
+    assert!(text.contains("; node version = v20.1.2\n"));
+    assert_eq!(fs::read_to_string(root.join("probe")).unwrap(), "ran\n");
+}
+
+#[test]
 fn read_scope_and_force_from_the_active_layer() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -934,6 +988,11 @@ fn json_lists_use_layer_then_insertion_order_after_redaction() {
     );
     assert_eq!(json["tag"], "cli");
     assert_eq!(json["save-exact"], true);
+    assert_eq!(json["save-prefix"], "");
+    let inherited = ok(root, &["get", "save-prefix", "--no-save-exact"]);
+    assert_eq!(inherited, "~\n");
+    let exact = ok(root, &["get", "save-prefix", "--save-exact"]);
+    assert_eq!(exact, "\n");
 }
 
 #[test]
