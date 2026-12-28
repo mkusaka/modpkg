@@ -227,11 +227,7 @@ fn location_layers_and_redacted_overrides() {
         "tag=from-user\nproxy=https://private:unprintable@example.invalid/\n",
     )
     .unwrap();
-    fs::write(
-        d.join("project/.npmrc"),
-        "tag=from-project\nproxy=false\nworkspace[]=pkg\n",
-    )
-    .unwrap();
+    fs::write(d.join("project/.npmrc"), "tag=from-project\nproxy=false\n").unwrap();
     let long = ok(d, &["ls", "-l"]);
     assert!(long.contains("; \"default\" config from default values"));
     assert!(long.contains("; tag = \"latest\" ; overridden by project"));
@@ -243,13 +239,60 @@ fn location_layers_and_redacted_overrides() {
     assert_eq!(ok(d, &["get", "tag", "--location=global"]), "from-user\n");
     assert_eq!(ok(d, &["get", "tag", "--location=user"]), "from-project\n");
     let list: Value = serde_json::from_str(&ok(d, &["list", "--json"])).unwrap();
+    assert_eq!(list["proxy"], false);
+    let warning = "mod warn invalid config location=\"bad\" set in command line options\n\
+                   mod warn invalid config Must be one of: global, user, project\n";
+    let invalid = invoke(d, &["get", "tag", "--location", "bad"]);
+    assert!(invalid.status.success(), "{invalid:?}");
+    assert_eq!(invalid.stdout, b"from-project\n");
+    assert_eq!(invalid.stderr, warning.as_bytes());
+
+    // With a configured selector npm rejects local config commands before
+    // rendering a list. The project layer still contains its original array.
+    fs::write(
+        d.join("project/.npmrc"),
+        "tag=from-project\nproxy=false\nworkspace[]=pkg\n",
+    )
+    .unwrap();
+    let env = ["HOME", "PREFIX", "USERPROFILE"]
+        .map(|key| (key.to_owned(), d.to_string_lossy().into_owned()))
+        .into_iter()
+        .collect();
+    let cfg = modpkg_config::Config::load_from(&d.join("project"), &env, &Default::default(), None)
+        .unwrap();
+    let layers = cfg.display_layers();
+    let list = &layers[&modpkg_config::Source::Project];
     assert_eq!(list["workspace"], serde_json::json!(["pkg"]));
     assert_eq!(list["proxy"], false);
-    assert!(
-        !invoke(d, &["get", "tag", "--location", "bad"])
-            .status
-            .success()
-    );
+    assert_eq!(ok(d, &["get", "tag", "--location=global"]), "from-user\n");
+    for args in [
+        &["ls", "-l"][..],
+        &["get", "tag", "--location=user"],
+        &["list", "--json"],
+        &["get", "tag", "--location", "bad"],
+    ] {
+        let mut args = args.to_vec();
+        args.push("--logs-max=0");
+        let out = invoke(d, &args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let prefix = if args.contains(&"bad") { warning } else { "" };
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "{prefix}mod error code ENOWORKSPACES\n\
+             mod error This command does not support workspaces.\n\
+             mod error Log files were not written due to the config logs-max=0\n"
+            )
+        );
+        if args.contains(&"--json") {
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+                serde_json::json!({"error":{"code":"ENOWORKSPACES","summary":"This command does not support workspaces.","detail":""}})
+            );
+        } else {
+            assert!(out.stdout.is_empty());
+        }
+    }
 }
 
 #[test]
@@ -1254,5 +1297,189 @@ fn config_set_warns_about_invalid_numbers_without_changing_saved_values() {
             "{quiet:?}"
         );
         fs::remove_file(&file).unwrap();
+    }
+}
+
+#[test]
+fn invalid_read_options_use_lower_layers_and_validate_only_the_final_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "fetch-retries=8\n").unwrap();
+    for (key, bad, expected, reason) in [
+        ("fetch-retries", "many", "8", "numeric value"),
+        ("depth", "many", "null", "one of: null, numeric value"),
+        (
+            "install-strategy",
+            "other",
+            "hoisted",
+            "one of: hoisted, nested, shallow, linked",
+        ),
+    ] {
+        let flag = format!("--{key}={bad}");
+        let out = invoke(root, &["get", key, &flag]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "mod warn invalid config {key}={bad:?} set in command line options\n\
+                 mod warn invalid config Must be {reason}\n"
+            )
+        );
+        let quiet = invoke(root, &["get", key, &flag, "--silent"]);
+        assert!(
+            quiet.status.success() && quiet.stderr.is_empty(),
+            "{quiet:?}"
+        );
+        assert_eq!(out.stdout, quiet.stdout);
+    }
+    let bad = "--fetch-retries=invalid-private-value";
+    let good = "--fetch-retries=5";
+    let out = invoke(root, &["get", "fetch-retries", good, bad]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"8\n");
+    let warning = String::from_utf8(out.stderr).unwrap();
+    assert!(warning.contains("(protected)") && !warning.contains("private"));
+    let out = invoke(root, &["get", "fetch-retries", bad, good]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert_eq!(out.stdout, b"5\n");
+}
+
+#[test]
+fn dependency_list_options_validate_each_value_without_falling_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "omit[]=optional\n").unwrap();
+    let out = invoke(
+        root,
+        &[
+            "get",
+            "omit",
+            "--omit=bad",
+            "--omit=peer",
+            "--omit=bad",
+            "--omit",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"peer\n");
+    let warning = |value: &str| {
+        format!(
+            "mod warn invalid config omit={value} set in command line options\n\
+         mod warn invalid config Must be one or more of: dev, optional, peer\n"
+        )
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        warning(r#""bad""#).repeat(2) + &warning("true")
+    );
+    let json = ok(
+        root,
+        &[
+            "ls",
+            "--json",
+            "--silent",
+            "--omit=dev,peer",
+            "--include=prod",
+            "--include=bad",
+        ],
+    );
+    let doc: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(doc["omit"], serde_json::json!([]));
+    assert_eq!(doc["include"], serde_json::json!(["prod"]));
+}
+
+#[test]
+fn missing_choice_operands_are_distinct_from_explicit_empty_strings() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (flag, display) in [
+        ("--install-strategy", "true"),
+        ("--install-strategy=", "\"\""),
+    ] {
+        let out = invoke(
+            tmp.path(),
+            &["get", "install-strategy", "--install-strategy=nested", flag],
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"hoisted\n");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "mod warn invalid config install-strategy={display} set in command line options\n\
+             mod warn invalid config Must be one of: hoisted, nested, shallow, linked\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn invalid_dependency_settings_warn_and_preserve_the_raw_assignment() {
+    for (key, raw, choices) in [
+        ("omit", "dev,peer", "dev, optional, peer"),
+        ("omit", "prod", "dev, optional, peer"),
+        ("include", "other", "prod, dev, optional, peer"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let field = format!("{key}={raw}");
+        let out = invoke(tmp.path(), &["set", &field]);
+        assert!(out.status.success(), "{out:?}");
+        let path = tmp.path().join(".npmrc");
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{field}\n"));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "mod warn invalid config {key}={raw:?} set in {}\n\
+             mod warn invalid config Must be one or more of: {choices}\n\
+             mod warn config omitting invalid config values\n",
+                path.display()
+            )
+        );
+    }
+}
+
+#[test]
+fn negated_choices_consume_only_recognized_operands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (key, value) in [("omit", "peer"), ("install-strategy", "nested")] {
+        let flag = format!("--no-{key}");
+        let out = invoke(root, &["get", key, &flag, value]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value);
+    }
+    let out = invoke(root, &["get", "omit", "--no-omit=bad"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"omit=\nbad=undefined\n");
+    assert_eq!(out.stderr, b"mod warn invalid config omit=false set in command line options\nmod warn invalid config Must be one or more of: dev, optional, peer\n");
+    let out = invoke(root, &["get", "access", "--no-access"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert_eq!(out.stdout, b"null\n");
+}
+
+#[test]
+fn nonfinite_numeric_settings_use_js_get_and_list_formats() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "cache-max=Infinity\nfetch-retries=+Infinity\nfetch-timeout=1e400\n",
+    )
+    .unwrap();
+    let fields = ["cache-max", "fetch-retries", "fetch-timeout", "depth"];
+    let mut args = vec!["get", "--silent", "--depth=-Infinity"];
+    args.extend(fields);
+    assert_eq!(
+        ok(root, &args),
+        "cache-max=Infinity\nfetch-retries=Infinity\nfetch-timeout=Infinity\ndepth=-Infinity\n"
+    );
+    let listing = ok(root, &["list", "--silent", "--depth=-Infinity"]);
+    let json: Value = serde_json::from_str(&ok(
+        root,
+        &["list", "--json", "--silent", "--depth=-Infinity"],
+    ))
+    .unwrap();
+    for key in fields {
+        assert!(listing.lines().any(|line| line == format!("{key} = null")));
+        assert_eq!(json.get(key), Some(&Value::Null));
     }
 }

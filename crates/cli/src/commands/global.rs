@@ -313,6 +313,7 @@ fn install_tree(
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
     let mut preserve = None;
+    let mut checked_commands = None;
     let refresh_nested = matches!(
         refresh,
         Refresh::All | Refresh::Named(_) | Refresh::NamedComplete
@@ -405,20 +406,54 @@ fn install_tree(
                             .get(path)
                             .is_some_and(|next| next.package["name"] == node.package["name"]))
             });
-        // A fresh global update can replace installed leaves at the
-        // same version. Use Arborist's source and executable comparison.
-        let compare_sources = refresh_parent
-            && (matches!(refresh, Refresh::All) || named_complete)
-            && !options.no_bin_links
-            && retained::complete_leaves(&target, &top, &actual, &ideal, named_complete);
+        // Determine which executables are fully owned before comparing
+        // versions. An incomplete command cannot authorize a different
+        // replacement version for a satisfying package.
         if named_complete {
-            if !compare_sources {
+            if !refresh_parent {
                 return Ok((name, false));
             }
-            preserve = retained::complete_siblings(&target, &top, &actual);
+            preserve = retained::complete_siblings(&target, &top, &actual, !options.no_bin_links);
             if preserve.is_none() {
                 return Ok((name, false));
             }
+        }
+        // Update-all compares every source, including already linked
+        // executables. Accept a populated .bin only after establishing
+        // ownership of all entries. Recheck them before publication.
+        if refresh_parent
+            && matches!(refresh, Refresh::All)
+            && target
+                .join("node_modules")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir())
+            && !target
+                .join("node_modules/.bin")
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            checked_commands =
+                retained::complete_siblings(&target, &top, &actual, !options.no_bin_links);
+        }
+        // --no-bin-links controls link creation, not source comparison.
+        // A fresh global update can replace leaves at the same version.
+        let compare_sources = refresh_parent
+            && (named_complete || matches!(refresh, Refresh::All))
+            && retained::complete_leaves(
+                &target,
+                &top,
+                &actual,
+                &ideal,
+                preserve.as_ref(),
+                checked_commands.is_some(),
+            );
+        if !compare_sources {
+            if named_complete {
+                return Ok((name, false));
+            }
+            // Different versions or layout changes use the existing
+            // version diff, without enabling same-version replacements.
+            checked_commands = None;
         }
         // A nested request may have moved due to hoisting. Compare its
         // source and specification before following the new destination.
@@ -536,6 +571,13 @@ fn install_tree(
                     .map(std::cmp::Reverse)
                     .cmp(b.path.split("/node_modules/").map(std::cmp::Reverse))
             });
+        }
+        if checked_commands
+            .as_ref()
+            .is_some_and(|leaves| leaves.len() != replacements.len())
+        {
+            // A whole-tree swap must not discard unselected siblings.
+            return Ok((name, false));
         }
         if replacements.is_empty() && !named_complete {
             return Ok((name, false));
@@ -677,6 +719,9 @@ fn install_tree(
                 if let Some(leaves) = &preserve {
                     retained::publish(base, &target, &source, leaves)?;
                 } else {
+                    if let Some(leaves) = &checked_commands {
+                        retained::validate_publication(&target, &source, leaves)?;
+                    }
                     replace_installation(base, &target, &source, &old, &manifest, false)?;
                 }
                 return Ok((name, true));
@@ -975,12 +1020,17 @@ fn update_one(
     super::link::check(name)?;
     let modules = base.join("node_modules");
     let target = modules.join(name);
-    if modules.is_symlink() || target.is_symlink() || target.parent().is_some_and(Path::is_symlink)
-    {
+    if modules.is_symlink() || target.parent().is_some_and(Path::is_symlink) {
         return Err("EINVALIDLOCATION: unexpected symlink".into());
     }
-    if !target.try_exists().map_err(io_error)? {
-        return Ok(false);
+    // Named updates skip global links, just as installed_names does.
+    // Inspect the entry itself without loading the linked project.
+    match target.symlink_metadata() {
+        Ok(meta) if meta.is_symlink() && !all => return Ok(false),
+        Ok(meta) if meta.is_symlink() => return Err("EINVALIDLOCATION: unexpected symlink".into()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(io_error(e)),
     }
     let old = PackageJson::load(&target)?.content;
     if old["name"] != name {
@@ -1039,11 +1089,11 @@ fn update_one(
             if repairs.is_empty() {
                 let options = super::ci::options(cfg, false);
                 if !options.ignore_scripts
-                    || options.no_bin_links
                     || name == "npm"
                     || !old["_integrity"].is_null()
                     || !old["bin"].is_null()
-                    || retained::complete_siblings(&target, &top, &tree).is_none()
+                    || retained::complete_siblings(&target, &top, &tree, !options.no_bin_links)
+                        .is_none()
                 {
                     return Ok(false);
                 }
@@ -1333,15 +1383,24 @@ pub(super) fn run_with_config(
     }
     let mut report = Report::new(&cfg);
     if cmd == "update" {
-        let all = specs.is_empty();
-        let names = if all {
-            let _preparing = modpkg_arborist::timing::start_user_requests();
-            installed_names(&base.join("node_modules"), true)?
+        if specs.is_empty() {
+            let names = {
+                let _preparing = modpkg_arborist::timing::start_user_requests();
+                installed_names(&base.join("node_modules"), true)?
+            };
+            for name in names {
+                update_one(&cfg, &base, &name, true, &mut report)?;
+            }
         } else {
-            specs.into_iter().cloned().collect()
-        };
-        for name in names {
-            update_one(&cfg, &base, &name, all, &mut report)?;
+            // npm marks each requested package once. Keep first-seen
+            // order without cloning names or repeating a staged update.
+            let deduplicate = specs.len() > 1;
+            let mut seen = std::collections::HashSet::new();
+            for name in specs {
+                if !deduplicate || seen.insert(name) {
+                    update_one(&cfg, &base, name, false, &mut report)?;
+                }
+            }
         }
     } else if cmd == "uninstall" {
         let dry = cfg.get("dry-run") == Some("true");

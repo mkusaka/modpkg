@@ -1424,15 +1424,19 @@ impl Arborist {
                     .ancestors()
                     .take_while(|p| *p != self.path)
                     .all(|p| !p.is_symlink());
-            let registry = (!node.edges_in.is_empty()).then(|| {
-                node.edges_in.iter().all(|(from, name)| {
-                    let edge = &tree.inventory.nodes[from].edges_out[name];
-                    resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|spec| {
-                        let target = spec.sub_spec.as_deref().unwrap_or(&spec);
-                        matches!(target.kind, Kind::Tag | Kind::Version | Kind::Range)
+            let registry = if linked_target && loc.starts_with("../") {
+                Some(false)
+            } else {
+                (!node.edges_in.is_empty()).then(|| {
+                    node.edges_in.iter().all(|(from, name)| {
+                        let edge = &tree.inventory.nodes[from].edges_out[name];
+                        resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(|spec| {
+                            let target = spec.sub_spec.as_deref().unwrap_or(&spec);
+                            matches!(target.kind, Kind::Tag | Kind::Version | Kind::Range)
+                        })
                     })
                 })
-            });
+            };
             let scripts = crate::install_scripts::get_install_scripts(
                 &node.package,
                 node.package["resolved"].as_str(),

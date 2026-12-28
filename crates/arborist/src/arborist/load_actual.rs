@@ -65,8 +65,14 @@ fn load_with_scratch(
         *data = Vec::new();
     }
     match manifest.and_then(|pkg| {
+        // An install slot can supply a missing dependency name. Preserve
+        // the absence of a project name separately from an explicit "".
+        let anonymous_root = location.is_empty() && pkg.get("name").is_none();
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
         let mut node = Node::with_target(location, pkg, target.map(str::to_owned))?;
+        if anonymous_root {
+            node.package.as_object_mut().unwrap().shift_remove("name");
+        }
         node.unnamed_local = unnamed;
         Ok(node)
     }) {
@@ -76,6 +82,9 @@ fn load_with_scratch(
         }
         Err(error) => {
             let mut node = Node::with_target(location, json!({}), target.map(str::to_owned))?;
+            if location.is_empty() {
+                node.package.as_object_mut().unwrap().shift_remove("name");
+            }
             node.errors.push(error);
             Ok(node)
         }
@@ -876,6 +885,32 @@ mod manifest_reads {
         let mut expected = vec![String::new()];
         expected.extend(names.map(|name| format!("node_modules/{name}")));
         assert_eq!(locations, expected);
+    }
+
+    #[test]
+    fn only_an_absent_project_name_lacks_an_install_slot_fallback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        assert!(load_fs_node("", root, None)
+            .unwrap()
+            .package
+            .get("name")
+            .is_none());
+        fs::write(&file, "{}").unwrap();
+        assert!(load_fs_node("", root, None)
+            .unwrap()
+            .package
+            .get("name")
+            .is_none());
+        let dep = load_fs_node("node_modules/@org/lib", root, None).unwrap();
+        assert_eq!(dep.package["name"], "@org/lib");
+        let link = load_fs_node("node_modules/lib", root, Some("packages/lib")).unwrap();
+        assert!(link.unnamed_local);
+        assert_eq!(link.name, "lib");
+        assert_eq!(link.package["name"], "lib");
+        fs::write(&file, r#"{"name":""}"#).unwrap();
+        assert_eq!(load_fs_node("", root, None).unwrap().package["name"], "");
     }
 
     #[test]

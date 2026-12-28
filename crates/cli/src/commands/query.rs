@@ -161,6 +161,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     } else {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };
+    selection.warn_inspection_config(&config);
     let frozen = frozen.unwrap_or_else(|| config.get("package-lock-only") == Some("true"));
     let expected = config
         .get("expect-results")
@@ -242,9 +243,15 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             continue;
         }
         for result in tree
-            .query_with_providers(
+            .query_with_providers_at(
                 selector,
                 &scope,
+                Some(&root),
+                |node| {
+                    super::ls::inspection_manifest(node, &root, frozen)
+                        .map(std::borrow::Cow::Owned)
+                        .map_err(|e| modpkg_arborist::Error::new("EINVALIDPACKAGEDATA", e))
+                },
                 |node, kind| releases.matches(&tree, node, kind, &config),
                 |payload| {
                     if payload.as_object().is_none_or(|items| items.is_empty()) {
@@ -280,7 +287,13 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             if n.errors.iter().any(|e| e.code == "ENOENT") {
                 item.as_object_mut().unwrap().shift_remove("name");
             }
-            item["pkgid"] = if !real.is_empty() && n.name != n.package_name() {
+            item["pkgid"] = if real.is_empty() && !result.missing {
+                json!(format!(
+                    "{}@{}",
+                    super::ls::project_name(n, &root),
+                    n.version.as_deref().unwrap_or_default()
+                ))
+            } else if !real.is_empty() && n.name != n.package_name() {
                 json!(format!("{}@npm:{id}", n.name))
             } else {
                 json!(id)
@@ -357,11 +370,14 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
             } else {
                 releases.context(node)
             };
-            let key = if result.missing {
-                format!("\0{}:{id}", n.edges_in[0].0)
-            } else {
-                real.clone()
-            };
+            // Query.#queryTree only deduplicates physical locations.
+            // Each queried workspace contributes its own root and missing
+            // records, including to --expect-result-count.
+            if result.missing || real.is_empty() {
+                values.push(item);
+                continue;
+            }
+            let key = real.clone();
             // Prefer the direct logical location, then a canonical store
             // node, then an internal consumer link. Preserve traversal order.
             let rank = if !node.location.contains("node_modules/.store/") {

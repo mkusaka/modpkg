@@ -202,3 +202,84 @@ fn installed_sibling_requires_a_fresh_grant_and_rejects_retargeting() {
     assert_eq!(arb.load_actual().unwrap_err().code, "EINVALIDLOCATION");
     check_link(&link, &other);
 }
+
+#[test]
+fn direct_external_hooks_are_reported_without_building_the_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("app");
+    let ext = tmp.path().join("external-pkg");
+    package(&root, &json!({"name":"app", "version":"1.0.0"}));
+    let hooks = json!({"preinstall":"echo pre > ran","install":"echo ran > ran",
+        "postinstall":"echo post > ran","prepare":"echo prepare > ran"});
+    package(
+        &ext,
+        &json!({"name":"external-pkg","version":"1.0.0","scripts":hooks}),
+    );
+    let before = fs::read(ext.join("package.json")).unwrap();
+    let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+    let arg = "file:../external-pkg";
+    arb.authorize_directory(arg).unwrap();
+    let tree = arb
+        .build_ideal_tree_from_disk(&[arg.into()], |_| unreachable!())
+        .unwrap();
+    let actual = arb
+        .reify_tree(tree, ReifyOptions::default(), |_, _| unreachable!())
+        .unwrap();
+    assert_eq!(
+        actual.unreviewed_scripts,
+        vec![json!({
+            "name":"external-pkg", "version":"1.0.0","path":ext, "scripts": hooks
+        })]
+    );
+    check_link(&root.join("node_modules/external-pkg"), &ext);
+    assert!(!ext.join("ran").exists());
+    assert_eq!(fs::read(ext.join("package.json")).unwrap(), before);
+    let approved = arb.with_allow_all_scripts(true);
+    assert_eq!(
+        install(&approved, &[arg.into()]).unwrap_err().code,
+        "ENOTSUP"
+    );
+    assert!(!ext.join("ran").exists());
+}
+
+#[test]
+fn sibling_review_matches_source_and_honors_explicit_refusal() {
+    for (policy, blocked) in [
+        (json!({"member":true}), true),
+        (json!({"member":false}), true),
+        (json!({"file:../member":false}), false),
+        (json!({"member@file:../member":false}), false),
+        (
+            json!({"member@file:../member":true,"file:../member":false}),
+            false,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        let source = tmp.path().join("member");
+        package(
+            &root,
+            &json!({"name":"app","version":"1.0.0","allowScripts":policy}),
+        );
+        package(
+            &source,
+            &json!({"name":"member","version":"1.0.0","scripts":{"install":"echo ran > ran"}}),
+        );
+        let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        let arg = "file:../member";
+        arb.authorize_directory(arg).unwrap();
+        let tree = arb
+            .build_ideal_tree_from_disk(&[arg.into()], |_| unreachable!())
+            .unwrap();
+        let actual = arb
+            .reify_tree(tree, ReifyOptions::default(), |_, _| unreachable!())
+            .unwrap();
+        assert_eq!(
+            actual.unreviewed_scripts.len(),
+            usize::from(blocked),
+            "{policy}"
+        );
+        assert!(!source.join("ran").exists());
+        check_link(&root.join("node_modules/member"), &source);
+    }
+}

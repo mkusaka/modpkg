@@ -308,6 +308,11 @@ def exercise(root, command, url):
                  ["info", "demo", "version", "--json", "--no-json"]):
         output = run(*args, "--cache", str(root / "view-cache"))
         result.append(json.loads(output) if args[0] == "--json" else output)
+    for args in (["view", "demo", "version", "--no-update-notifier"],
+                 ["--no-update-notifier", "true", "show", "demo", "version"],
+                 ["info", "--update-notifier", "false", "demo", "version"]):
+        output = run(*args, "--cache", str(root / "view-cache"))
+        assert output == result[-1], (args, output, result[-1])
     cache = root / "test-cache"
     marker = cache / "_cacache" / "marker"
     marker.parent.mkdir(parents=True)
@@ -2588,7 +2593,9 @@ def config_set_choices(root):
                npm_config_update_notifier="false")
     for field, quiet in (("access=private", False), ("access=foo", False),
                          ("auth-type=foo", False), ("install-strategy=foo", False),
-                         ("access=foo", True)):
+                         ("omit=peer", False), ("include=prod", False),
+                         ("omit=foo", False), ("include=foo", False),
+                         ("omit=foo", True), ("access=foo", True)):
         args = ["config", "set", field]
         if quiet:
             args.insert(0, "--silent")
@@ -2623,6 +2630,109 @@ def config_warning_order(root):
         logs.append(out.stderr)
     assert logs[0].count("npm warn config ") == 8, logs
     assert logs[0].replace("npm warn config ", "mod warn config ") == logs[1], logs
+
+
+def config_workspace_sources(root):
+    """Workspace dispatch includes loaded settings, after global config selection."""
+    project = root / "project"
+    project.mkdir(parents=True)
+    (root / ".npmrc").write_text("tag=from-user\n")
+    (project / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for setting, options, status in (
+        ("", ["get", "tag", "--location", "bad"], 0),
+        ("workspace[]=pkg", ["get", "tag", "--location", "bad"], 1),
+        ("workspace[]=pkg", ["ls", "-l"], 1),
+        ("workspace[]=pkg", ["list", "--json"], 1),
+        ("workspace[]=pkg", ["get", "tag", "--no-workspaces", "--silent", "--json"], 1),
+        ("workspace[]=pkg", ["get", "tag", "--location=global"], 0),
+        ("workspaces=true", ["get", "tag", "--silent", "--json"], 1),
+        ("workspaces=true", ["get", "tag", "--no-workspaces"], 0),
+    ):
+        (project / ".npmrc").write_text(f"tag=from-project\nproxy=false\n{setting}\n")
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", *options, "--logs-max=0"], cwd=project,
+                                 env=env, text=True, capture_output=True, timeout=15)
+            assert out.returncode == status, (setting, options, out)
+            results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ").replace(
+                "npm error ", "mod error ")))
+        assert results[0] == results[1], (setting, options, results)
+
+
+def config_invalid_reads(root):
+    """nopt validates only the final scalar and inherits on failure."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for key, bad, expected, reason in (
+        ("fetch-retries", "many", "2", "numeric value"),
+        ("depth", "many", "null", "one of: null, numeric value"),
+        ("install-strategy", "other", "hoisted", "one of: hoisted, nested, shallow, linked"),
+    ):
+        flag = f"--{key}={bad}"
+        cases = [([flag], expected, True), ([f"--{key}", bad, "--silent"], expected, False)]
+        if key == "fetch-retries":
+            cases += [(["--fetch-retries=5", flag], "2", True), ([flag, "--fetch-retries=5"], "5", False)]
+        for flags, result, warn in cases:
+            for label, command in (("npm", oracle), ("mod", [binary])):
+                args = [*command, "config", "get", key, *flags]
+                out = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True, timeout=15)
+                diagnostic = (f'{label} warn invalid config {key}="{bad}" set in command line options\n'
+                              f'{label} warn invalid config Must be {reason}\n') if warn else ""
+                assert (out.returncode, out.stdout, out.stderr) == (0, result + "\n", diagnostic), out
+
+    for key, expected, choices in (
+        ("install-strategy", "hoisted", "hoisted, nested, shallow, linked"),
+        ("audit-level", "null", "null, info, low, moderate, high, critical, none"),
+        ("location", "user", "global, user, project"),
+    ):
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            args = [*command, "config", "get", key, f"--{key}"]
+            out = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True, timeout=15)
+            diagnostic = (f"{label} warn invalid config {key}=true set in command line options\n"
+                          f"{label} warn invalid config Must be one of: {choices}\n")
+            assert (out.returncode, out.stdout, out.stderr) == (0, expected + "\n", diagnostic), out
+
+    (root / ".npmrc").write_text("omit[]=optional\n")
+    for key, flags, expected, invalid in (
+        ("omit", ["--omit=bad", "--omit=peer", "--omit=bad", "--omit"], "peer", ['"bad"', '"bad"', "true"]),
+        ("omit", ["--omit=dev,peer"], "", ['"dev,peer"']),
+        ("omit", ["--omit=prod"], "", ['"prod"']),
+        ("omit", ["--no-omit", "peer"], "peer", []),
+        ("omit", ["--no-omit", "--omit=peer"], "peer", ["false"]),
+        ("omit", ["--no-omit", "false"], "", ["true"]),
+        ("include", ["--no-include"], "", ["false"]),
+        ("include", ["--include=prod", "--include", "other"], "prod", ['"other"']),
+    ):
+        choices = "dev, optional, peer" if key == "omit" else "prod, dev, optional, peer"
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            args = [*command, "config", "get", key, *flags]
+            out = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True, timeout=15)
+            diagnostic = "".join(
+                f"{label} warn invalid config {key}={value} set in command line options\n"
+                f"{label} warn invalid config Must be one or more of: {choices}\n"
+                for value in invalid
+            )
+            assert (out.returncode, out.stdout, out.stderr) == (0, expected + "\n", diagnostic), out
+
+
+    (root / ".npmrc").write_text("cache-max=Infinity\nfetch-retries=+Infinity\nfetch-timeout=1e400\n")
+    fields = ["cache-max", "fetch-retries", "fetch-timeout", "depth"]
+    for command in (oracle, [binary]):
+        for args in (["get", *fields], ["list"], ["list", "--json"]):
+            out = subprocess.run([*command, "config", *args, "--depth=-Infinity", "--silent"],
+                                 cwd=root, env=env, text=True, capture_output=True, timeout=15)
+            assert out.returncode == 0 and not out.stderr, out
+            if args[0] == "get":
+                assert out.stdout == "".join(f"{key}={'-' if key == 'depth' else ''}Infinity\n" for key in fields)
+            elif "--json" in args:
+                data = json.loads(out.stdout)
+                assert all(data[key] is None for key in fields)
+            else:
+                assert all(f"{key} = null" in out.stdout.splitlines() for key in fields)
 
 
 def config_load_options(root):
@@ -2870,7 +2980,8 @@ with tempfile.TemporaryDirectory() as alias_root:
     import traceback
     failed = []
     for check in (config_switches, config_path_bases, config_json_types,
-                  config_load_options, config_warning_order, config_set_choices,
+                  config_load_options, config_invalid_reads, config_workspace_sources,
+                  config_warning_order, config_set_choices,
                   config_array_types, config_derived_fields, config_editor_args, config_write_order,
                   config_public_defaults, config_short_listing, config_long_listing,
                   workspace_save_booleans):

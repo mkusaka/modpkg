@@ -107,7 +107,7 @@ pub fn explain(
         .map_or(exit.json, |value| value == "true");
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
-    selection.warn_ignored_config(&config);
+    selection.warn_inspection_config(&config);
     let scope = selection.inspection_scope(input, &config)?;
     let global = config.get("global") == Some("true") || config.get("location") == Some("global");
     // npm explain passes npm.prefix directly to Arborist, even on Unix

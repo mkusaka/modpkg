@@ -61,7 +61,12 @@ pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a V
     let inner = matcher
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
-        .ok_or_else(|| Error::new("EQUERYATTR", selector))?
+        .ok_or_else(|| {
+            Error::new(
+                "EQUERYATTR",
+                "`:attr` pseudo-class expects an attribute matcher as the last value",
+            )
+        })?
         .trim();
     let (key, op, value) = if let Some((left, right)) = inner.split_once('=') {
         let left = left.trim();
@@ -79,7 +84,10 @@ pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a V
     };
     let key = unquote(key);
     if key.is_empty() {
-        return Err(Error::new("EQUERYATTR", selector));
+        return Err(Error::new(
+            "EQUERYATTR",
+            "`:attr` pseudo-class expects an attribute matcher as the last value",
+        ));
     }
     let insensitive = value.ends_with(" i");
     let mut value = unquote(value.strip_suffix(" i").unwrap_or(value));
@@ -95,64 +103,112 @@ pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a V
         .collect())
 }
 
-pub(super) fn semver_test(pkg: &Value, args: &str) -> Result<bool, Error> {
-    let parts = split(args)?;
-    let query = unquote(parts[0]);
-    let matcher = parts.get(1).copied().unwrap_or("[version]");
-    let op = parts.get(2).copied().unwrap_or("infer");
-    if semver::Range::parse(&query).is_err() {
-        return Err(Error::new("EQUERYINVALIDSEMVER", query));
-    }
-    if !matches!(
-        op,
-        "infer"
-            | "eq"
-            | "neq"
-            | "lt"
-            | "lte"
-            | "gt"
-            | "gte"
-            | "satisfies"
-            | "intersects"
-            | "subset"
-            | "ltr"
-            | "gtr"
-    ) {
-        return Err(Error::new("EQUERYINVALIDOPERATOR", op));
-    }
-    let version = semver::SemVer::parse(&query).is_ok();
-    for actual in attributes(pkg, matcher)?.iter().filter_map(|v| v.as_str()) {
-        let exact = semver::SemVer::parse(actual).is_ok();
-        let mode = match (op, version, exact) {
-            ("infer", true, true) => "eq",
-            ("infer", false, false) => "intersects",
-            ("infer", _, _) => "satisfies",
+// @npmcli/query's fixupSemverSpecs allows the static operand on either
+// side of the attribute. The comparison always uses the package value first.
+pub(super) struct SemverFilter<'a> {
+    query: &'a str,
+    pub(super) matcher: &'a str,
+    op: &'a str,
+    version: bool,
+}
+
+impl<'a> SemverFilter<'a> {
+    pub(super) fn parse(args: &'a str) -> Result<Self, Error> {
+        let parts = split(args)?;
+        let op = parts.get(2).copied().unwrap_or("infer");
+        let op = match op.chars().next() {
+            Some(ch @ ('"' | '\'')) => op
+                .strip_prefix(ch)
+                .and_then(|s| s.strip_suffix(ch))
+                .unwrap_or(op),
+            Some('[' | ':' | '.' | '#' | '*' | '>' | '~') => {
+                return Err(Error::new(
+                    "ESEMVERFUNC",
+                    "`:semver` pseudo-class expects a function name as last value",
+                ))
+            }
             _ => op,
         };
-        let (a, b) = if version {
-            (query.as_str(), actual)
-        } else {
-            (actual, query.as_str())
-        };
-        let matched = match mode {
-            "intersects" => semver::intersects(actual, &query).unwrap_or(false),
-            "subset" => semver::subset(actual, &query).unwrap_or(false),
-            "satisfies" => semver::satisfies(a, b),
-            "ltr" => semver::ltr(a, b).unwrap_or(false),
-            "gtr" => semver::gtr(a, b).unwrap_or(false),
-            _ => semver::compare(actual, &query).is_ok_and(|o| match mode {
-                "eq" => o.is_eq(),
-                "neq" => !o.is_eq(),
-                "gt" => o.is_gt(),
-                "gte" => o.is_ge(),
-                "lt" => o.is_lt(),
-                "lte" => o.is_le(),
-                _ => false,
-            }),
-        };
-        if matched {
-            return Ok(true);
+        let is_static = |s: &str| !s.starts_with(['[', ':', '.', '#', '*', '"', '\'']);
+        let (query, matcher) =
+            match parts.as_slice() {
+                [value] => (*value, "[version]"),
+                [first, second, ..] if is_static(first) => (*first, *second),
+                [first, second, ..] if is_static(second) => (*second, *first),
+                _ => return Err(Error::new(
+                    "ESEMVERVALUE",
+                    "`:semver` pseudo-class expects a static value in the first or second position",
+                )),
+            };
+        if semver::Range::parse(query).is_err() {
+            return Err(Error::new(
+                "EQUERYINVALIDSEMVER",
+                format!("`{query}` is not a valid semver version or range"),
+            ));
         }
+        Ok(Self {
+            query,
+            matcher,
+            op,
+            version: semver::SemVer::parse(query).is_ok(),
+        })
     }
-    Ok(false)
+
+    pub(super) fn test(&self, pkg: &Value) -> Result<bool, Error> {
+        let Self {
+            query,
+            matcher,
+            op,
+            version,
+        } = *self;
+        for actual in attributes(pkg, matcher)?.iter().filter_map(|v| v.as_str()) {
+            let exact = semver::SemVer::parse(actual).is_ok();
+            if !exact && semver::Range::parse(actual).is_err() {
+                continue;
+            }
+            let mode = match (op, version, exact) {
+                ("infer", true, true) => "eq",
+                ("infer", false, false) => "intersects",
+                ("infer", _, _) => "satisfies",
+                _ => op,
+            };
+            let (a, b) = if version {
+                (query, actual)
+            } else {
+                (actual, query)
+            };
+            let matched = match mode {
+                "intersects" => semver::intersects(actual, query).unwrap_or(false),
+                "subset" => semver::subset(actual, query).unwrap_or(false),
+                "satisfies" | "ltr" | "gtr" if !version && !exact => false,
+                "satisfies" => semver::satisfies(a, b),
+                "ltr" => semver::ltr(a, b).unwrap_or(false),
+                "gtr" => semver::gtr(a, b).unwrap_or(false),
+                "eq" | "neq" | "gt" | "gte" | "lt" | "lte" => {
+                    version
+                        && exact
+                        && semver::compare(actual, query).is_ok_and(|o| match mode {
+                            "eq" => o.is_eq(),
+                            "neq" => !o.is_eq(),
+                            "gt" => o.is_gt(),
+                            "gte" => o.is_ge(),
+                            "lt" => o.is_lt(),
+                            "lte" => o.is_le(),
+                            _ => false,
+                        })
+                }
+                // npm checks the operator only for a valid attribute value.
+                _ => {
+                    return Err(Error::new(
+                        "EQUERYINVALIDOPERATOR",
+                        format!("`semver.{op}` is not a supported operator."),
+                    ))
+                }
+            };
+            if matched {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }

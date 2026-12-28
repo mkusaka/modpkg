@@ -25,6 +25,24 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The linked installation comparison against npm 12.2.3 matched nine
+strategy and omission transitions, two external-link passes and two
+direct sibling installs with unapproved hooks. Strict mode reports
+all four hooks, including prepare. The test compares the JSON error
+after replacing only the executable name in the suggested commands.
+A bare package name cannot authorize a sibling directory. Explicit
+source refusals are covered separately in the Rust suite. Source-approved
+execution and blanket approvals remain outside this result.
+
+The previous stable workspace run passed 5,222 of 5,223 tests. The
+registry advice test failed at argument parsing before reaching the mock
+registry. The revised fixture passed alone, and 13 doctests passed.
+The registry parser now accepts update-notifier switches. The E403
+fixture again supplies the negative form to exercise this path.
+For a named global repair of two invalid direct children, npm emitted
+both child orders across repeated runs. The test accepts only those two
+npm reports, requires the parent first and fixes the native output order.
+
 [Linux at 2bf38f84](https://github.com/mkusaka/modpkg/actions/runs/52366803576/job/161972447145)
 traced directory reads during partial plan preparation only. Both fixtures
 had an installed directory with 16 empty scopes and a hidden lock. The

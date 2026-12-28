@@ -182,7 +182,7 @@ fn read_flag_ordered(
         } else {
             raw
         };
-        if choices.contains(&value) {
+        if raw != "--" {
             cli.insert(flag.into(), value.into());
             if inline.is_none() {
                 iter.next();
@@ -205,10 +205,9 @@ fn read_flag_ordered(
         let value = if modpkg_cli::npx::nullable_number(flag) && matches!(value, "null" | "false") {
             "null".to_owned()
         } else {
-            let number = modpkg_config::typed_field::number(value)
+            modpkg_config::typed_field::number(value)
                 .and_then(|n| n.as_f64())
-                .ok_or("EUSAGE: expected a numeric config value")?;
-            number.to_string()
+                .map_or_else(|| value.to_owned(), |n| n.to_string())
         };
         cli.insert(flag.into(), value);
         return Ok(true);
@@ -399,6 +398,9 @@ fn parse_with_loader(
     let mut cli = BTreeMap::new();
     let mut fields = Vec::new();
     let mut workspace = false;
+    // Preserve nopt's boolean operands separately from the literal strings
+    // "true" and "false" until we render option diagnostics.
+    let mut choice_booleans = BTreeMap::new();
     let mut iter = args.iter().peekable();
     while let Some(a) = iter.next() {
         let action = fields.first().map(String::as_str);
@@ -459,6 +461,58 @@ fn parse_with_loader(
                     continue;
                 }
             }
+            if matches!(action, Some("get" | "list" | "ls"))
+                && let Some(option) = a.strip_prefix("--")
+            {
+                let (flag, inline) = option
+                    .split_once('=')
+                    .map_or((option, None), |(k, v)| (k, Some(v)));
+                let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+                let list = matches!(key, "omit" | "include");
+                let choices = modpkg_cli::npx::npm_choices(key);
+                if !list {
+                    choice_booleans.remove(&(key, 0));
+                }
+                if (list || choices.is_some())
+                    && (flag != key || (inline.is_none() && iter.peek().is_none()))
+                {
+                    let repeated = cli.contains_key(key);
+                    if !repeated {
+                        order.push(key.to_owned());
+                    }
+                    let next = inline.or_else(|| iter.peek().copied().map(String::as_str));
+                    let literal = next.filter(|v| invalid_requirement(key, v).is_none());
+                    let boolean = next.filter(|v| matches!(*v, "true" | "false"));
+                    if literal.is_some() || boolean.is_some() {
+                        if inline.is_none() {
+                            iter.next();
+                        }
+                    } else if let Some(extra) = inline {
+                        fields.push(extra.to_owned());
+                    }
+                    let value = cli.entry(key.to_owned()).or_default();
+                    let index = if list {
+                        let index = value.matches("\n\n").count() + usize::from(repeated);
+                        if index > 0 {
+                            value.push_str("\n\n");
+                        }
+                        index
+                    } else {
+                        value.clear();
+                        0
+                    };
+                    let enabled = (boolean != Some("false")) != negated;
+                    if let Some(raw) = literal {
+                        value.push_str(raw);
+                    } else if !enabled && choices.is_some_and(|c| c.contains(&"null")) {
+                        value.push_str("null");
+                    } else {
+                        choice_booleans.insert((key, index), enabled);
+                        value.push_str(if enabled { "true" } else { "false" });
+                    }
+                    continue;
+                }
+            }
             if read_flag_ordered(a, &mut iter, &mut cli, order)? {
                 continue;
             }
@@ -470,6 +524,11 @@ fn parse_with_loader(
         let (key, value) = flag
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
+        if matches!(key, "update-notifier" | "no-update-notifier") {
+            let enabled = boolean_operand(value, &mut iter)? == (key == "update-notifier");
+            cli.insert("update-notifier".into(), enabled.to_string());
+            continue;
+        }
         if matches!(key, "json" | "no-json")
             || (!validate && matches!(key, "global" | "no-global" | "local"))
         {
@@ -549,16 +608,67 @@ fn parse_with_loader(
         };
         cli.insert(key.to_owned(), value.to_owned());
     }
-    let all_workspaces = cli.get("workspaces").is_some_and(|v| v == "true");
+    // nopt validates the last occurrence of each scalar. Omitting an
+    // invalid option reveals the value from the next config layer.
+    let mut invalid = Vec::new();
+    if !validate {
+        for key in order.iter() {
+            let Some(value) = cli.get(key) else { continue };
+            if matches!(key.as_str(), "omit" | "include")
+                && matches!(
+                    fields.first().map(String::as_str),
+                    Some("get" | "list" | "ls")
+                )
+            {
+                // nopt checks each list member, retaining valid siblings and
+                // reporting even duplicate invalid entries in key order.
+                let mut valid = Vec::new();
+                for (index, item) in value.split("\n\n").map(str::trim).enumerate() {
+                    if let Some(reason) = invalid_requirement(key, item) {
+                        let display = choice_booleans
+                            .get(&(key.as_str(), index))
+                            .map_or_else(|| invalid_display(key, item), bool::to_string);
+                        invalid.push((key, display, reason));
+                    } else {
+                        valid.push(item);
+                    }
+                }
+                cli.insert(key.clone(), valid.join("\n\n"));
+                continue;
+            }
+            if let Some(requirement) = invalid_requirement(key, value) {
+                if !matches!(
+                    fields.first().map(String::as_str),
+                    Some("get" | "list" | "ls")
+                ) {
+                    return Err("EUSAGE: invalid config option".into());
+                }
+                let display = choice_booleans
+                    .get(&(key.as_str(), 0))
+                    .map_or_else(|| invalid_display(key, value), bool::to_string);
+                invalid.push((key, display, requirement));
+                cli.remove(key);
+            }
+        }
+    }
     let cfg = load(cli, fields.first().map(String::as_str)).map_err(|e| e.to_string())?;
     if validate {
         crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     } else {
+        if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            for (key, display, requirement) in invalid {
+                eprintln!("mod warn invalid config {key}={display} set in command line options");
+                eprintln!("mod warn invalid config Must be {requirement}");
+            }
+        }
         crate::base_cmd::validate_extension_source(&cfg)?;
+        // npm checks workspace dispatch after loading all config sources.
+        // Global mode has already excluded the project npmrc at this point.
+        let workspace = workspace || !cfg.get_all("workspace").is_empty();
         if workspace && cfg.get("workspaces") == Some("false") {
             return Err(super::workspaces::WORKSPACE_CONFLICT.into());
         }
-        if workspace || all_workspaces {
+        if workspace || cfg.get("workspaces") == Some("true") {
             if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
                 return Err("Workspaces not supported for global packages".into());
             }
@@ -749,7 +859,18 @@ fn display_layers(cfg: &Config, order: &[String]) -> BTreeMap<Source, BTreeMap<S
             "production",
         ] {
             if let Some(value) = layer.get(key) {
-                inputs.insert(key.to_owned(), value.clone());
+                // An explicitly empty CLI list overrides inherited entries.
+                let value = if source == Source::Cli
+                    && matches!(key, "omit" | "include")
+                    && value
+                        .as_array()
+                        .is_some_and(|items| items.len() == 1 && items[0] == "")
+                {
+                    Value::Array(Vec::new())
+                } else {
+                    value.clone()
+                };
+                inputs.insert(key.to_owned(), value);
                 update_lists = true;
             }
         }
@@ -918,6 +1039,13 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
                 && value.is_null()
                 && matches!(key.as_str(), "cert" | "key" | "otp" | "token-description");
             let private = !unset && private_value(&key, &value);
+            let value = if modpkg_config::typed_field::npm_number(&key)
+                && value.as_str().and_then(infinite_number).is_some()
+            {
+                Value::Null
+            } else {
+                value
+            };
             if json {
                 if effective == source && !private {
                     public
@@ -1002,6 +1130,80 @@ fn location(cfg: &Config) -> Result<Source, String> {
         _ => Err("EUSAGE: invalid config location".into()),
     }
 }
+fn dependency_requirement(key: &str) -> &'static str {
+    if key == "omit" {
+        "one or more of: dev, optional, peer"
+    } else {
+        "one or more of: prod, dev, optional, peer"
+    }
+}
+
+// JSON has no representation for non-finite numbers. Keep their sign for
+// config get, but use JSON.stringify's null in both config list formats.
+fn infinite_number(raw: &str) -> Option<&'static str> {
+    let raw = raw.trim();
+    match raw {
+        "Infinity" | "+Infinity" => Some("Infinity"),
+        "-Infinity" => Some("-Infinity"),
+        // JavaScript Number also accepts decimal overflow. Reject Rust's
+        // inf shorthand and case-insensitive spellings.
+        _ if raw.bytes().any(|c| c.is_ascii_digit())
+            && raw.parse::<f64>().is_ok_and(f64::is_infinite) =>
+        {
+            Some(if raw.starts_with('-') {
+                "-Infinity"
+            } else {
+                "Infinity"
+            })
+        }
+        _ => None,
+    }
+}
+
+fn invalid_requirement(key: &str, value: &str) -> Option<String> {
+    if matches!(key, "omit" | "include") {
+        return (!(matches!(value, "dev" | "optional" | "peer")
+            || (key == "include" && value == "prod")))
+            .then(|| dependency_requirement(key).to_owned());
+    }
+    if let Some(choices) = modpkg_config::typed_field::npm_choices(key) {
+        if choices.contains(&value) {
+            return None;
+        }
+        Some(format!("one of: {}", choices.join(", ")))
+    } else if modpkg_config::typed_field::npm_number(key) {
+        let nullable = modpkg_config::typed_field::nullable_number(key);
+        if (nullable && value == "null")
+            || infinite_number(value).is_some()
+            || modpkg_config::typed_field::number(value).is_some()
+        {
+            return None;
+        }
+        if nullable {
+            Some("one of: null, numeric value".to_owned())
+        } else {
+            Some("numeric value".to_owned())
+        }
+    } else {
+        None
+    }
+}
+
+fn invalid_display(key: &str, value: &str) -> String {
+    // Display short plain words or comma-joined public dependency types.
+    if value.len() <= 24
+        && (value.bytes().all(|b| b.is_ascii_alphabetic())
+            || (matches!(key, "include" | "omit")
+                && value
+                    .split(',')
+                    .all(|s| matches!(s, "dev" | "optional" | "prod" | "peer"))))
+    {
+        format!("{value:?}")
+    } else {
+        "(protected)".to_owned()
+    }
+}
+
 fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
     let source = location(cfg)?;
     let mut changes = BTreeMap::new();
@@ -1051,33 +1253,10 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         if value.is_empty() {
             continue;
         }
-        let requirement = if let Some(choices) = modpkg_config::typed_field::npm_choices(key) {
-            if choices.contains(&value.as_str()) {
-                continue;
-            }
-            format!("one of: {}", choices.join(", "))
-        } else if modpkg_config::typed_field::npm_number(key) {
-            let nullable = modpkg_config::typed_field::nullable_number(key);
-            if (nullable && value == "null")
-                || matches!(value.as_str(), "Infinity" | "+Infinity" | "-Infinity")
-                || modpkg_config::typed_field::number(value).is_some()
-            {
-                continue;
-            }
-            if nullable {
-                "one of: null, numeric value".to_owned()
-            } else {
-                "numeric value".to_owned()
-            }
-        } else {
+        let Some(requirement) = invalid_requirement(key, value) else {
             continue;
         };
-        // Invalid values are untrusted. Show only short, plain words.
-        let display = if value.len() <= 24 && value.bytes().all(|b| b.is_ascii_alphabetic()) {
-            format!("{value:?}")
-        } else {
-            "(protected)".to_owned()
-        };
+        let display = invalid_display(key, value);
         eprintln!(
             "mod warn invalid config {key}={display} set in {}",
             source_description(cfg, source)
@@ -1154,6 +1333,9 @@ pub fn config(args: &[String]) -> Result<(), String> {
             Some(Value::Null) if key == "cache-max" && cfg.source(key).is_none() => {
                 "Infinity".into()
             }
+            Some(Value::String(raw)) if modpkg_config::typed_field::npm_number(key) => {
+                infinite_number(raw).unwrap_or(raw).to_owned()
+            }
             Some(v) => get_text(v),
             None => "undefined".into(),
         };
@@ -1177,6 +1359,33 @@ mod option_tests {
         cli: &mut BTreeMap<String, String>,
     ) -> Result<bool, String> {
         read_flag_ordered(arg, iter, cli, &mut Vec::new())
+    }
+
+    #[test]
+    fn notifier_switches_preserve_registry_operands() {
+        let root = tempfile::tempdir().unwrap();
+        for (flags, expected) in [
+            (&["--no-update-notifier"][..], "false"),
+            (&["--update-notifier", "false"], "false"),
+            (&["--no-update-notifier=false"], "true"),
+            (
+                &["--update-notifier", "--no-update-notifier", "true"],
+                "false",
+            ),
+        ] {
+            let args = flags
+                .iter()
+                .copied()
+                .chain(["demo", "version"])
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let (cfg, fields) = parse_with_loader(&args, true, &mut Vec::new(), |cli, _| {
+                Config::load_from(root.path(), &Default::default(), &cli, None)
+            })
+            .unwrap();
+            assert_eq!(cfg.get("update-notifier"), Some(expected));
+            assert_eq!(fields, ["demo", "version"]);
+        }
     }
 
     #[test]

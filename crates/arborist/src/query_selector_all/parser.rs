@@ -103,3 +103,75 @@ pub(super) fn unquote(text: &str) -> String {
     }
     result
 }
+
+// Resolve the filter before iterating over candidates. Like npm's AST
+// dispatch, an unsupported selector is still an error after an empty match.
+pub(super) enum Predicate<'a> {
+    Any,
+    Root,
+    Scope,
+    Empty,
+    Outdated,
+    Private,
+    Extraneous,
+    Link,
+    Deduped,
+    Overridden,
+    Has,
+    Invalid,
+    Workspace,
+    Bundled,
+    Prod,
+    EdgeType,
+    Semver(super::attribute::SemverFilter<'a>),
+    Attr,
+    Type,
+    Id(String),
+}
+
+impl<'a> Predicate<'a> {
+    pub(super) fn parse(key: &str, args: &'a str) -> Result<Self, Error> {
+        Ok(match key {
+            "*" | ":missing" => Self::Any,
+            ":root" => Self::Root,
+            ":scope" => Self::Scope,
+            ":empty" => Self::Empty,
+            ":outdated" => Self::Outdated,
+            ":private" => Self::Private,
+            ":extraneous" => Self::Extraneous,
+            ":link" => Self::Link,
+            ":deduped" => Self::Deduped,
+            ":overridden" => Self::Overridden,
+            ":has" => Self::Has,
+            ":invalid" => Self::Invalid,
+            ".workspace" => Self::Workspace,
+            ".bundled" => Self::Bundled,
+            ".prod" => Self::Prod,
+            ".dev" | ".optional" | ".peer" => Self::EdgeType,
+            ":semver" if args.is_empty() => Self::Any,
+            ":semver" => Self::Semver(super::attribute::SemverFilter::parse(args)?),
+            ":attr" => Self::Attr,
+            ":type" => Self::Type,
+            k if k.starts_with('[') => Self::Attr,
+            k if k.starts_with('#') => Self::Id(unquote(&k[1..])),
+            k if k.starts_with(':') => {
+                return Err(Error::new(
+                    "EQUERYNOPSEUDO",
+                    format!("`{k}` is not a supported pseudo selector."),
+                ))
+            }
+            k if k.starts_with('.') => {
+                return Err(Error::new(
+                    "EQUERYNODEPTYPE",
+                    format!("`{k}` is not a supported dependency type."),
+                ))
+            }
+            _ => {
+                return Err(Error::new(
+                    "EQUERYNOSELECTOR",
+                    "`tag` is not a supported selector.",
+                ))
+            }
+        })
+    }
+}

@@ -82,14 +82,15 @@ fn run(mut cmd: Command, root: &Path, args: &[&str], tool: &str, warn: bool) -> 
 #[test]
 fn root_config_controls_member_warnings_and_json_for_inspections() {
     let root = fixture();
-    for command in ["ls", "why"] {
+    for command in ["ls", "why", "query"] {
         for (flags, warn) in [
             (&[][..], true),
             (&["--silent"][..], false),
             (&["--loglevel=error"][..], false),
             (&["--silent", "--loglevel", "warn"][..], true),
         ] {
-            let mut args = vec![command, "demo"];
+            let operand = if command == "query" { "#demo" } else { "demo" };
+            let mut args = vec![command, operand];
             args.extend_from_slice(flags);
             let actual = run(
                 Command::new(env!("CARGO_BIN_EXE_mod")),
@@ -128,6 +129,53 @@ fn root_config_controls_member_warnings_and_json_for_inspections() {
                     "{args:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn inspecting_a_sibling_only_warns_about_the_invoking_member() {
+    let root = fixture();
+    let other = root.path().join("packages/other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(
+        other.join("package.json"),
+        r#"{"name":"other","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    let link = root.path().join("node_modules/other");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("../packages/other", link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(other, link).unwrap();
+    for args in [
+        &["ls", "--workspace=other"][..],
+        &["why", "other", "--workspace=other"][..],
+        &["query", ":scope", "--workspace=other"][..],
+        &["query", ":scope", "--workspace=lib", "--prefix", "../../.."][..],
+    ] {
+        let warn = !args.contains(&"--prefix");
+        let actual = run(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            root.path(),
+            args,
+            "mod",
+            warn,
+        );
+        let member = if args[0] == "ls" {
+            &actual["dependencies"]["other"]
+        } else {
+            &actual[0]
+        };
+        assert_eq!(
+            member["version"],
+            if warn { "2.0.0" } else { "1.0.0" },
+            "{actual}"
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            assert_eq!(actual, run(npm, root.path(), args, "npm", warn), "{args:?}");
         }
     }
 }

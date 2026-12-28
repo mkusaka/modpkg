@@ -169,6 +169,16 @@ fn parse_depth(value: &str) -> Result<f64, String> {
         .ok_or_else(|| "EUSAGE: invalid depth".into())
 }
 
+// A project without a name still has an installation identity. It is not
+// an enumerable manifest field in npm query or the short JSON listing.
+pub(super) fn project_name(root: &Node, cwd: &std::path::Path) -> String {
+    if root.name.is_empty() {
+        modpkg_arborist::node::detached::folder_name(cwd).unwrap_or_default()
+    } else {
+        root.name.clone()
+    }
+}
+
 pub(super) fn inspection_manifest(
     node: &Node,
     cwd: &std::path::Path,
@@ -179,6 +189,11 @@ pub(super) fn inspection_manifest(
     // This display pass must not scan bin directories or mutate the tree.
     let mut package = modpkg_package_json::PackageJson::create(cwd);
     package.content = node.package.clone();
+    // loadVirtual.#loadNode supplies nameFromFolder before the synchronous
+    // normalizer derives _id, even when the root manifest is empty.
+    if lock_only && node.location.is_empty() && node.package_name().is_empty() {
+        package.content["name"] = json!(project_name(node, cwd));
+    }
     if !lock_only || node.location.is_empty() {
         package.normalize_steps(&["_attributes", "bin"], None)?;
     }
@@ -207,7 +222,11 @@ fn details(
     }
     // npm writes the install name before assigning packageInfo. The
     // manifest can replace its value without changing the key position.
-    output["name"] = json!(node.name);
+    output["name"] = if node.location.is_empty() {
+        json!(project_name(node, cwd))
+    } else {
+        json!(node.name)
+    };
     for (key, value) in fields {
         output[key] = value;
     }
@@ -302,7 +321,7 @@ pub fn ls(
         .map_or(exit.json, |value| value == "true");
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
-    selection.warn_ignored_config(&config);
+    selection.warn_inspection_config(&config);
     let scope = selection.inspection_scope(input, &config)?;
     // ll.js sets long after config loading, including an explicit --no-long.
     let long = force_long || config.get("long") == Some("true");
@@ -365,15 +384,8 @@ pub fn ls(
     };
     let root = tree.root().ok_or("ENOENT: missing root")?;
     let broken = root.errors.iter().any(|e| e.code == "EJSONPARSE");
-    let root_name = if root.name.is_empty()
-        && (global || root.package.as_object().is_some_and(|obj| obj.len() > 1))
-    {
-        cwd.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-    } else {
-        &root.name
-    };
+    let root_name = project_name(root, &cwd);
+    let display_name = global || root.package.as_object().is_some_and(|pkg| !pkg.is_empty());
     let workspace_paths: HashSet<_> = root
         .edges_out
         .values()
@@ -392,7 +404,7 @@ pub fn ls(
     if let Some(version) = &root.version {
         output["version"] = json!(version);
     }
-    if !root_name.is_empty() {
+    if display_name && !root_name.is_empty() {
         output["name"] = json!(root_name);
     }
     if long && json {
@@ -729,7 +741,14 @@ pub fn ls(
             };
             let mut line = node_path(&cwd, &n.location).display().to_string();
             if long {
-                line.push_str(&format!(":{}", id(n)));
+                if n.location.is_empty() {
+                    line.push_str(&format!(
+                        ":{root_name}@{}",
+                        n.version.as_deref().unwrap_or_default()
+                    ));
+                } else {
+                    line.push_str(&format!(":{}", id(n)));
+                }
                 if let Some(target) = &n.target {
                     line.push_str(&format!(":{}", node_path(&cwd, target).display()));
                 }
@@ -752,7 +771,7 @@ pub fn ls(
         }
     } else {
         let bar = if display.ascii { "|" } else { "│" };
-        if root_name.is_empty() || global {
+        if !display_name || root_name.is_empty() || global {
             display.line(&cwd.display().to_string());
         } else {
             let id = format!(

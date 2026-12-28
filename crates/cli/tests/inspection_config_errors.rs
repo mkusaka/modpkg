@@ -314,5 +314,356 @@ fn long_json_normalizes_installed_package_metadata_without_rewriting_it() {
         assert_eq!(items[0][key], package[key], "{items}");
     }
     assert!(items[0].get("_where").is_none());
+    for (selector, count) in [
+        ("[_id]", 2),
+        ("[_where]", 0),
+        (":attr(bin,[demo])", 1),
+        (":attr(funding,[url])", 1),
+        (":attr(scripts,[bad])", 0),
+        (":not([_id])", 0),
+    ] {
+        let bytes = checked(root, &["query", selector], 0);
+        let selected: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(selected.len(), count, "{selector}");
+        if count == 1 {
+            assert_eq!(selected[0], items[0], "{selector}");
+        }
+    }
     assert_eq!(fs::read_to_string(&manifest).unwrap(), demo);
+}
+
+#[test]
+fn root_display_distinguishes_a_folder_identity_from_the_manifest_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (path, manifest, inferred, short) in [
+        ("plain", None, "plain", false),
+        ("blank", Some("{}"), "blank", false),
+        (
+            "@org/demo",
+            Some(r#"{"version":"1.2.3"}"#),
+            "@org/demo",
+            true,
+        ),
+        ("explicit", Some(r#"{"name":""}"#), "explicit", true),
+    ] {
+        let dir = tmp.path().join(path);
+        fs::create_dir_all(&dir).unwrap();
+        if let Some(text) = manifest {
+            fs::write(dir.join("package.json"), text).unwrap();
+        }
+        let version = if path == "@org/demo" { "1.2.3" } else { "" };
+        let id = format!("{inferred}@{version}");
+        let parseable = checked(&dir, &["ll", "--parseable"], 0);
+        assert!(parseable.ends_with(format!(":{id}\n").as_bytes()));
+        let listing: serde_json::Value =
+            serde_json::from_slice(&checked(&dir, &["ls", "--json"], 0)).unwrap();
+        assert_eq!(listing["name"].as_str(), short.then_some(inferred));
+        let long: serde_json::Value =
+            serde_json::from_slice(&checked(&dir, &["ll", "--json"], 0)).unwrap();
+        let explicit = path == "explicit";
+        assert_eq!(long["name"], if explicit { "" } else { inferred });
+        let query: serde_json::Value =
+            serde_json::from_slice(&checked(&dir, &["query", ":root"], 0)).unwrap();
+        assert_eq!(query[0]["pkgid"], id);
+        assert_eq!(query[0]["name"].as_str(), explicit.then_some(""));
+    }
+}
+
+#[test]
+fn querying_multiple_workspaces_only_deduplicates_physical_targets() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"absent":"^1","demo":"1"}});
+    let mut packages = json!({"":app, "node_modules/demo":{"version":"1.0.0"}});
+    for name in ["lib", "other"] {
+        let location = format!("packages/{name}");
+        let member = json!({"name":name, "version":"1.0.0"});
+        fs::create_dir_all(root.join(&location)).unwrap();
+        fs::write(
+            root.join(&location).join("package.json"),
+            member.to_string(),
+        )
+        .unwrap();
+        packages[location.as_str()] = member;
+        packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":location});
+    }
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        json!({"lockfileVersion":3,"packages":packages}).to_string(),
+    )
+    .unwrap();
+    for (selector, count) in [(":root", 3), (":missing", 3), ("#demo", 1)] {
+        let expectation = format!("--expect-result-count={count}");
+        let actual = checked(
+            root,
+            &[
+                "query",
+                selector,
+                "--package-lock-only",
+                "--workspaces",
+                "--include-workspace-root",
+                &expectation,
+            ],
+            0,
+        );
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&actual).unwrap();
+        assert_eq!(items.len(), count, "{selector}");
+        assert!(items.iter().all(|item| item == &items[0]));
+    }
+}
+
+#[test]
+fn a_virtual_root_gets_a_manifest_name_before_normalization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("fixture");
+    fs::create_dir(&dir).unwrap();
+    for pkg in [json!({}), json!({"version":"1.2.3"})] {
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(
+            dir.join("package-lock.json"),
+            json!({"lockfileVersion":3,"packages":{"":pkg}}).to_string(),
+        )
+        .unwrap();
+        for args in [
+            &["ll", "--json", "--package-lock-only"][..],
+            &["query", ":root", "--package-lock-only"][..],
+        ] {
+            let report: serde_json::Value =
+                serde_json::from_slice(&checked(&dir, args, 0)).unwrap();
+            let record = if args[0] == "query" {
+                &report[0]
+            } else {
+                &report
+            };
+            assert_eq!(record["name"], "fixture");
+            assert_eq!(
+                record["_id"].as_str(),
+                pkg.get("version").map(|_| "fixture@1.2.3")
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_and_dash_prefixed_inspection_filters_are_literal() {
+    let dir = workspace();
+    for selector in ["--workspace=", "--workspace=-x"] {
+        let summary = format!("No workspaces found:\n  {selector}");
+        for cmd in ["list", "why", "query"] {
+            compare(
+                dir.path(),
+                &[cmd, "absent", selector, "--json"],
+                Some(&summary),
+            );
+        }
+    }
+}
+
+#[test]
+fn requested_workspace_requires_a_project_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let dir = tmp.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let dir = tmp.path().to_owned();
+    let file = dir.join("package.json");
+    let status = if cfg!(windows) { -4058 } else { 254 };
+    for cmd in ["list", "why", "query"] {
+        let args = [cmd, "absent", "--workspace=x", "--json"];
+        let bytes = run(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            &dir,
+            &args,
+            status,
+            true,
+        );
+        let expected = json!({"error":{
+            "code":"ENOENT",
+            "summary":format!("Could not read package.json: Error: ENOENT: no such file or directory, open '{}'",file.display()),
+            "detail":"This is related to mod not being able to find a file."
+        }});
+        let actual = String::from_utf8(bytes).unwrap();
+        assert_eq!(
+            actual,
+            format!("{}\n", serde_json::to_string_pretty(&expected).unwrap())
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            assert_eq!(
+                actual
+                    .replace("related to mod not", "related to npm not")
+                    .as_bytes(),
+                run(npm, &dir, &args, status, true)
+            );
+        }
+    }
+    assert!(!file.exists());
+}
+
+#[test]
+fn missing_workspace_operands_use_nopt_defaults_before_a_separator() {
+    let dir = workspace();
+    for args in [
+        &["ls", "--silent", "--json", "-w"][..],
+        &["ll", "--silent", "--json", "--workspace", "--"][..],
+        &["why", "demo", "--json", "--silent", "--workspace"][..],
+        &["query", ":scope", "--silent", "-w", "--"][..],
+    ] {
+        let actual = run(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            dir.path(),
+            args,
+            1,
+            false,
+        );
+        let data: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+        assert_eq!(
+            data["error"]["summary"],
+            "No workspaces found:\n  --workspace=true"
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            assert_eq!(actual, run(npm, dir.path(), args, 1, false), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn query_id_accepts_the_project_folder_without_replacing_its_package_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("alias");
+    let dep = root.join("node_modules/alias");
+    fs::create_dir_all(&dep).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"alias":"npm:real@^1.0.0"}});
+    let package = json!({"name":"real","version":"1.0.0"});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(dep.join("package.json"), package.to_string()).unwrap();
+    for (selector, names) in [
+        ("#alias", &["app", "real"][..]),
+        ("#app", &["app"][..]),
+        ("#real", &["real"][..]),
+        ("[name=alias]", &[][..]),
+    ] {
+        let bytes = checked(&root, &["query", selector], 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        let actual: Vec<_> = items.iter().map(|n| n["name"].as_str().unwrap()).collect();
+        assert_eq!(actual, names, "{selector}");
+    }
+}
+
+#[test]
+fn query_path_resolves_absolute_globs_and_parent_segments_from_the_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("app");
+    let dep = root.join("node_modules/@scope/demo");
+    fs::create_dir_all(&dep).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"@scope/demo":"1"}});
+    let package = json!({"name":"@scope/demo","version":"1.0.0"});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(dep.join("package.json"), package.to_string()).unwrap();
+
+    let real = root.canonicalize().unwrap();
+    let path = real
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    for (value, expected) in [
+        (path.clone(), "app"),
+        (format!("{path}/node_modules/@scope/*"), "@scope/demo"),
+        ("../app/node_modules/@scope/demo".into(), "@scope/demo"),
+        (
+            "node_modules/../node_modules/@scope/demo".into(),
+            "@scope/demo",
+        ),
+    ] {
+        let selector = format!(":path({value})");
+        let bytes = checked(&root, &["query", &selector], 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(items.len(), 1, "{selector}");
+        assert_eq!(items[0]["name"], expected, "{selector}");
+    }
+    for selector in [
+        r#":path("node_modules/@scope/demo")"#,
+        ":path('node_modules/@scope/demo')",
+    ] {
+        assert_eq!(checked(&root, &["query", selector], 0), b"[]\n");
+    }
+}
+
+#[test]
+fn query_reports_selector_errors_even_after_an_empty_filter() {
+    let root = workspace();
+    for (selector, code, summary) in [
+        (
+            "invalid",
+            "EQUERYNOSELECTOR",
+            "`tag` is not a supported selector.",
+        ),
+        (
+            "#absent:bogus",
+            "EQUERYNOPSEUDO",
+            "`:bogus` is not a supported pseudo selector.",
+        ),
+        (
+            "#absent.unsupported",
+            "EQUERYNODEPTYPE",
+            "`.unsupported` is not a supported dependency type.",
+        ),
+        (
+            ":attr(foo,bar)",
+            "EQUERYATTR",
+            "`:attr` pseudo-class expects an attribute matcher as the last value",
+        ),
+        (
+            ":semver(garbage)",
+            "EQUERYINVALIDSEMVER",
+            "`garbage` is not a valid semver version or range",
+        ),
+        (
+            ":semver(1,[version],invalid)",
+            "EQUERYINVALIDOPERATOR",
+            "`semver.invalid` is not a supported operator.",
+        ),
+    ] {
+        let bytes = checked(root.path(), &["query", selector, "--no-json"], 1);
+        let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            report,
+            json!({"error":{"code":code,"summary":summary,"detail":""}}),
+            "{selector}"
+        );
+    }
+}
+
+#[test]
+fn query_semver_accepts_either_operand_order_and_quoted_operators() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"2.0.0","engines":{"node":">=18"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    for (args, count) in [
+        ("[version],^2.0.0", 1),
+        ("[version],1.0.0,gt", 1),
+        (":attr(engines,[node]),19.0.0", 1),
+        (r#"1.0.0,[version],"gt""#, 1),
+        ("1,[absent],unknown", 0),
+    ] {
+        let selector = format!(":semver({args})");
+        let bytes = checked(root, &["query", &selector], 0);
+        let selected: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(selected.len(), count, "{selector}");
+    }
+    for (args, code) in [
+        ("[version],[engines]", "ESEMVERVALUE"),
+        ("1,[version],[gt]", "ESEMVERFUNC"),
+        (r#""2.0.0""#, "EQUERYINVALIDSEMVER"),
+    ] {
+        let selector = format!(":semver({args})");
+        let bytes = checked(root, &["query", &selector], 1);
+        let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(report["error"]["code"], code, "{selector}");
+    }
 }

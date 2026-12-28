@@ -93,6 +93,7 @@ pub fn separate_code(code: &str) -> bool {
     matches!(
         code,
         "EUNKNOWNCONFIG"
+            | "ESTRICTALLOWSCRIPTS"
             | "ECIGLOBAL"
             | "ECIPATCHFLAG"
             | "ENOWORKSPACES"
@@ -103,6 +104,14 @@ pub fn separate_code(code: &str) -> bool {
             | "ENOAPPEND"
             | "ENOADDPROP"
             | "ENOQUERYABLEOBJ"
+            | "ESEMVERFUNC"
+            | "ESEMVERVALUE"
+            | "EQUERYINVALIDSEMVER"
+            | "EQUERYINVALIDOPERATOR"
+            | "EQUERYNOSELECTOR"
+            | "EQUERYNOPSEUDO"
+            | "EQUERYNODEPTYPE"
+            | "EQUERYATTR"
             | "EFORBIDDENKEY"
     )
 }

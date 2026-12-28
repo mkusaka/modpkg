@@ -832,6 +832,15 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, command: &s
     let mut write = 0;
     let mut skip_value = false;
     while read < args.len() {
+        // nopt supplies "true" for a missing workspace operand, without
+        // consuming a literal separator or a forwarded command argument.
+        if !skip_value
+            && matches!(command, "ls" | "ll" | "query" | "explain")
+            && matches!(args[read].as_str(), "-w" | "--workspace")
+            && args.get(read + 1).is_none_or(|next| next == "--")
+        {
+            args[read].push_str("=true");
+        }
         let flag = &mut args[read];
         if flag == "--" {
             break;
@@ -2492,6 +2501,27 @@ fn install_scope_obeys_last_switch_and_literal_boundaries() {
             normalize(&mut args).unwrap();
             assert_eq!(global_requested(&args[1..]), global, "{args:?}");
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn missing_workspace_operand_binding_is_limited_to_inspections() {
+    for args in [
+        ["exec", "tool", "--workspace"],
+        ["run", "--", "-w"],
+        ["ls", "--package", "--workspace"],
+        ["ls", "--", "--workspace"],
+        ["why", "-w", "--all"],
+    ] {
+        let mut actual = Vec::from(args.map(String::from));
+        normalize(&mut actual).unwrap();
+        let expected = if args[0] == "why" {
+            ["explain", "-w", "--all"]
+        } else {
+            args
+        };
+        assert_eq!(actual, expected);
     }
 }
 

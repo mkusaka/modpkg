@@ -160,6 +160,57 @@ def compare(args, base, port):
         print("external", attempt, tree["summary"](a), flush=True)
 
 
+def blocked_hooks(base, commands):
+    # An explicit sibling grant permits a link, never execution. Compare
+    # both first install and warm reuse with script review enabled.
+    expected = {name: f"echo {name} >> ran"
+                for name in ("preinstall", "install", "postinstall", "prepare")}
+    runs = []
+    for label, cmd in zip(("npm", "mod"), commands):
+        home = base / "blocked" / label
+        root, source = home / "app", home / "member"
+        root.mkdir(parents=True)
+        source.mkdir()
+        project = {"name": "app", "version": VERSION}
+        member = {"name": "member", "version": VERSION, "scripts": expected}
+        for folder, data in ((root, project), (source, member)):
+            (folder / "package.json").write_text(json.dumps(data, indent=2) + "\n")
+        manifest = (source / "package.json").read_bytes()
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                   npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
+        install = [*cmd, "install", "--install-strategy=linked", "--offline", "--json",
+                   "--no-audit", "--no-fund", "file:../member"]
+        strict = subprocess.run([*install, "--strict-allow-scripts"], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=60)
+        rejection = json.loads(strict.stdout)
+        error = rejection["error"]
+        if (strict.returncode != 1 or error["code"] != "ESTRICTALLOWSCRIPTS"
+                or "prepare: echo prepare >> ran" not in error["summary"]
+                or (source / "ran").exists()):
+            raise AssertionError((label, strict))
+        # Keep diagnostic text intact except for the executable in the advice.
+        error["summary"] = error["summary"].replace("`npm install-scripts ", "`mod install-scripts ")
+        samples = [rejection]
+        for _ in range(2):
+            output = subprocess.check_output(install, cwd=root, env=env, timeout=60)
+            data = json.loads(output)
+            entry, = data["unreviewedScripts"]
+            if entry.pop("path") != str(source) or entry != member:
+                raise AssertionError((label, data))
+            if (list(source.iterdir()) != [source / "package.json"]
+                    or (source / "package.json").read_bytes() != manifest
+                    or (root / "node_modules/member").resolve(strict=True) != source):
+                raise AssertionError(f"{label}: changed the sibling or created the wrong link")
+            files = tree["snapshot"](root)
+            if "package-lock.json" not in files or tree["HIDDEN"] not in files:
+                raise AssertionError(f"{label}: missing installation lock")
+            samples.append((data, files))
+        runs.append(samples)
+    if runs[0] != runs[1]:
+        raise AssertionError(("blocked external lifecycle", runs))
+    print("Matched both linked installations and four blocked sibling hooks")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -170,6 +221,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             compare(args, Path(tmp), server.server_port)
+            blocked_hooks(Path(tmp), [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]])
         finally:
             server.shutdown()
 

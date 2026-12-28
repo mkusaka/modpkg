@@ -248,7 +248,7 @@ fn forbidden_registry_labels_terminal_advice_without_echoing_remote_text() {
             "403 Forbidden",
             json!({"error":"private registry message"}),
         );
-        let mut args = vec!["view", "sample", "--json"];
+        let mut args = vec!["view", "sample", "--json", "--no-update-notifier"];
         if silent {
             args.push("--silent");
         }

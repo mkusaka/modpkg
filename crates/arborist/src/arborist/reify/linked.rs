@@ -213,6 +213,60 @@ impl Layout<'_> {
         Ok(hidden)
     }
 
+    // External leaves never enter the build queue. Report declarations
+    // from the authorized manifest without traversing or modifying the
+    // target. An explicit build still requires a supported execution path.
+    pub(super) fn blocked_sibling_hooks(&self) -> Result<Vec<Value>, Error> {
+        let mut blocked = Vec::new();
+        if self.options.ignore_scripts {
+            return Ok(blocked);
+        }
+        let mut seen = HashSet::new();
+        for target in self.plan.links.values() {
+            let Some(name) = target.strip_prefix("../") else {
+                continue;
+            };
+            if !seen.insert(target) {
+                continue;
+            }
+            let node = self
+                .tree
+                .inventory
+                .get(target)
+                .ok_or_else(|| Error::new("EINVALIDLOCATION", target))?;
+            let pkg = &node.package;
+            let scripts =
+                crate::install_scripts::get_install_scripts(pkg, None, Some(false), false, None);
+            if scripts.is_empty() {
+                continue;
+            }
+            let policy = self
+                .arb
+                .script_policy()
+                .unwrap_or(&self.project["allowScripts"]);
+            // The grant is rooted at the project. A bare package name
+            // cannot approve or reject a local directory.
+            let decision =
+                crate::script_allowed::is_script_allowed(policy, &format!("file:{target}"), false);
+            if !self.arb.allow_all_scripts && decision == Some(false) {
+                continue;
+            }
+            if self.arb.allow_all_scripts
+                || self.options.strict_allow_scripts
+                || decision == Some(true)
+            {
+                return Err(Error::new("ENOTSUP", format!("External build at {target}")));
+            }
+            let root = std::path::absolute(&self.arb.path).map_err(io_error)?;
+            let parent = root
+                .parent()
+                .ok_or_else(|| Error::new("EINVALIDLOCATION", target))?;
+            blocked.push(json!({"name": pkg["name"], "version":pkg["version"],
+                "path": parent.join(name), "scripts": scripts}));
+        }
+        Ok(blocked)
+    }
+
     // npm/cli #9613 keeps Windows companion files on a POSIX checkout
     // when the corresponding executable still belongs to the package.
     // Never carry across a symlink or a shim for a removed executable.

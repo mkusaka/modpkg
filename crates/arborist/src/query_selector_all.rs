@@ -4,12 +4,12 @@ mod attribute;
 mod parser;
 use crate::{EdgeType, Error, Flags, Node, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
-use parser::{compound, split, steps, unquote};
+use parser::{compound, split, steps, Predicate};
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
-    path::Path,
+    path::{Component, Path, PathBuf},
 };
 type Set = BTreeSet<usize>;
 
@@ -31,6 +31,8 @@ struct Query<'a> {
     children: Vec<Set>,
     parents: Vec<Set>,
     root: usize,
+    project_folder: Option<String>,
+    project: Option<PathBuf>,
     workspace: Set,
 }
 
@@ -63,6 +65,30 @@ impl Tree {
         &self,
         selector: &str,
         scope: &str,
+        outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
+        fetch: impl FnMut(&Value) -> Result<Value, Error>,
+    ) -> Result<Vec<QueryItem<'_>>, Error> {
+        self.query_with_providers_at(
+            selector,
+            scope,
+            None,
+            |node| Ok(Cow::Borrowed(&node.package)),
+            outdated,
+            fetch,
+        )
+    }
+
+    /// npm idType matches both the install name and the package name.
+    /// The root has no inventory path, so only a caller with the project
+    /// directory can supply its folder name. Preserve its manifest as-is.
+    /// Attribute predicates read the same package projection as the caller
+    /// displays. Resolving dependencies still uses the original inventory.
+    pub fn query_with_providers_at(
+        &self,
+        selector: &str,
+        scope: &str,
+        project: Option<&Path>,
+        manifest: impl Fn(&Node) -> Result<Cow<'_, Value>, Error>,
         mut outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
         mut fetch: impl FnMut(&Value) -> Result<Value, Error>,
     ) -> Result<Vec<QueryItem<'_>>, Error> {
@@ -171,6 +197,8 @@ impl Tree {
             children,
             parents,
             root: index[""],
+            project: project.map(Path::to_owned),
+            project_folder: project.and_then(crate::node::detached::folder_name),
             workspace,
         };
         let mut advisories = advisories::Advisories {
@@ -178,7 +206,14 @@ impl Tree {
             cache: None,
             context: Default::default(),
         };
-        let selected = q.select(selector, &all, scope, &mut outdated, &mut advisories)?;
+        let selected = q.select(
+            selector,
+            &all,
+            scope,
+            &manifest,
+            &mut outdated,
+            &mut advisories,
+        )?;
         let mut result: Vec<_> = q
             .items
             .into_iter()
@@ -231,6 +266,7 @@ impl Query<'_> {
         selector: &str,
         initial: &Set,
         scope: usize,
+        manifest: &impl Fn(&Node) -> Result<Cow<'_, Value>, Error>,
         outdated: &mut impl FnMut(&Node, &str) -> Result<bool, Error>,
         advisories: &mut advisories::Advisories<'_>,
     ) -> Result<Set, Error> {
@@ -247,7 +283,8 @@ impl Query<'_> {
                         .split_once('(')
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
                     if matches!(key, ":not" | ":is") {
-                        let inner = self.select(args, &current, scope, outdated, advisories)?;
+                        let inner =
+                            self.select(args, &current, scope, manifest, outdated, advisories)?;
                         if key == ":is" {
                             // A nested combinator can select nodes outside the input.
                             current = inner;
@@ -262,8 +299,18 @@ impl Query<'_> {
                     }
                     if key == ":path" {
                         if !args.is_empty() {
-                            let path_value = path_pattern(args);
-                            let pattern = globset::GlobBuilder::new(&path_value)
+                            // fixupPaths stringifies the selector, preserving
+                            // literal quotes and only unescaping slash tokens.
+                            let value = args.replace("\\/", "/");
+                            let path_value = resolve_location(self.project.as_deref(), &value);
+                            // Keep ordinary in-project matches on inventory
+                            // keys, without allocating an absolute path per node.
+                            let relative = self.project.as_deref().and_then(|root| {
+                                Path::new(&path_value).strip_prefix(root).ok()?.to_str()
+                            });
+                            let absolute = self.project.as_deref().filter(|_| relative.is_none());
+                            let path_value = relative.unwrap_or(&path_value);
+                            let pattern = globset::GlobBuilder::new(path_value)
                                 .literal_separator(true)
                                 .build()
                                 .map_err(|e| Error::new("EQUERYNOSELECTOR", e.to_string()))?
@@ -271,7 +318,9 @@ impl Query<'_> {
                             current.retain(|i| {
                                 let n = &self.items[*i].node;
                                 let path = n.target.as_deref().unwrap_or(&n.location);
-                                if path.is_empty() {
+                                if let Some(project) = absolute {
+                                    pattern.is_match(resolve_location(Some(project), path))
+                                } else if path.is_empty() {
                                     path_value.is_empty()
                                 } else {
                                     pattern.is_match(path)
@@ -280,22 +329,31 @@ impl Query<'_> {
                         }
                         continue;
                     }
+                    let predicate = Predicate::parse(key, args)?;
                     let mut filtered = Set::new();
                     for i in current {
                         let item = &self.items[i];
                         let n = &item.node;
-                        let matched = match key {
-                            "*" | ":missing" => true,
-                            ":root" => i == self.root,
-                            ":scope" => i == scope,
-                            ":empty" => n.edges_out.is_empty(),
-                            ":outdated" => {
+                        let package = || {
+                            let target = n
+                                .target
+                                .as_deref()
+                                .and_then(|loc| self.tree.inventory.get(loc))
+                                .unwrap_or(n.as_ref());
+                            manifest(target)
+                        };
+                        let matched = match &predicate {
+                            Predicate::Any => true,
+                            Predicate::Root => i == self.root,
+                            Predicate::Scope => i == scope,
+                            Predicate::Empty => n.edges_out.is_empty(),
+                            Predicate::Outdated => {
                                 i != self.root && n.package["private"] != true && outdated(n, args)?
                             }
-                            ":private" => n.package["private"] == true,
-                            ":extraneous" => item.flags.extraneous,
-                            ":link" => n.target.is_some() || n.is_top() && i != self.root,
-                            ":deduped" => {
+                            Predicate::Private => n.package["private"] == true,
+                            Predicate::Extraneous => item.flags.extraneous,
+                            Predicate::Link => n.target.is_some() || n.is_top() && i != self.root,
+                            Predicate::Deduped => {
                                 let target = n
                                     .target
                                     .as_deref()
@@ -303,26 +361,33 @@ impl Query<'_> {
                                     .unwrap_or(n.as_ref());
                                 target.edges_in.len() > 1
                             }
-                            ":overridden" => item.overridden,
-                            ":has" => {
+                            Predicate::Overridden => item.overridden,
+                            Predicate::Has => {
                                 let initial = Set::from([i]);
-                                let inner = self.select(args, &initial, i, outdated, advisories)?;
+                                let inner =
+                                    self.select(args, &initial, i, manifest, outdated, advisories)?;
                                 !inner.is_empty()
                             }
-                            ":invalid" => n.edges_in.iter().any(|(from, name)| {
+                            Predicate::Invalid => n.edges_in.iter().any(|(from, name)| {
                                 !self
                                     .tree
                                     .edge_valid(&self.tree.inventory.nodes[from].edges_out[name])
                             }),
-                            ".workspace" => self.workspace.contains(&i),
-                            ".bundled" => item.logical_bundle,
-                            ".prod" => !item.flags.dev,
-                            ".dev" | ".optional" | ".peer" => self.edge_type(i, key),
-                            ":semver" => {
-                                args.is_empty() || attribute::semver_test(&n.package, args)?
+                            Predicate::Workspace => self.workspace.contains(&i),
+                            Predicate::Bundled => item.logical_bundle,
+                            Predicate::Prod => !item.flags.dev,
+                            Predicate::EdgeType => self.edge_type(i, key),
+                            Predicate::Semver(filter) => {
+                                if filter.matcher == "[version]" {
+                                    filter.test(&n.package)?
+                                } else {
+                                    filter.test(package()?.as_ref())?
+                                }
                             }
-                            ":attr" => !attribute::attributes(&n.package, token)?.is_empty(),
-                            ":type" => {
+                            Predicate::Attr => {
+                                !attribute::attributes(package()?.as_ref(), token)?.is_empty()
+                            }
+                            Predicate::Type => {
                                 args.is_empty()
                                     || n.edges_in.iter().any(|(from, name)| {
                                         let edge = &self.tree.inventory.nodes[from].edges_out[name];
@@ -336,18 +401,12 @@ impl Query<'_> {
                                         )
                                     })
                             }
-                            k if k.starts_with('#') => {
-                                let id = unquote(&k[1..]);
-                                n.name == id || n.package_name() == id
+                            Predicate::Id(id) => {
+                                n.name == *id
+                                    || n.package_name() == id
+                                    || (i == self.root
+                                        && self.project_folder.as_deref() == Some(id.as_str()))
                             }
-                            k if k.starts_with('[') => {
-                                !attribute::attributes(&n.package, token)?.is_empty()
-                            }
-                            k if k.starts_with(':') => return Err(Error::new("EQUERYNOPSEUDO", k)),
-                            k if k.starts_with('.') => {
-                                return Err(Error::new("EQUERYNODEPTYPE", k))
-                            }
-                            _ => return Err(Error::new("EQUERYNOSELECTOR", token)),
                         };
                         if matched {
                             filtered.insert(i);
@@ -395,10 +454,24 @@ impl Query<'_> {
 // Paths in the inventory use forward slashes on every platform. Resolve
 // dot segments relative to the project before applying the glob, just as
 // npm resolves the selector against root.realpath before minimatch.
-fn path_pattern(args: &str) -> String {
-    let value = unquote(args);
+fn resolve_location(project: Option<&Path>, value: &str) -> String {
+    if let Some(project) = project {
+        // Both operands are lexical. A lockfile target or selector may
+        // name a non-existent path and must never cause a filesystem read.
+        let mut resolved = PathBuf::new();
+        for part in project.join(value).components() {
+            match part {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                part => resolved.push(part),
+            }
+        }
+        return resolved.to_string_lossy().replace('\\', "/");
+    }
     if value.starts_with('/') {
-        return value;
+        return value.to_owned();
     }
     let mut parts: Vec<&str> = Vec::new();
     for part in value.split('/') {

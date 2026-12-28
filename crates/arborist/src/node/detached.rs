@@ -4,7 +4,8 @@ use crate::{consistent_resolve::consistent_resolve, Error, Flags, Node, Tree};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-fn folder_name(path: &Path) -> Option<String> {
+/// npm infers the installation name from the directory and optional scope.
+pub fn folder_name(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let scope = path.parent()?.file_name().and_then(|s| s.to_str());
     match scope.filter(|s| s.starts_with('@')) {

@@ -443,15 +443,23 @@ impl Tree {
                 {
                     return Err(Error::new("EINVALIDLOCATION", loc));
                 }
+                // Only direct requests may report a blocked sibling hook.
+                // Workspace edges must not introduce external builds.
+                let direct = root
+                    .edges_out
+                    .get(package_name)
+                    .and_then(|edge| self.inventory.get(edge.to.as_deref()?))
+                    .is_some_and(|link| link.target.as_deref() == Some(loc));
                 if !node.edges_out.is_empty()
                     || !node.package["bin"].is_null()
                     || !node.package["directories"]["bin"].is_null()
                     || (!ignore_scripts
                         && (node.package["gypfile"] == true
                             || node.package["hasInstallScript"] == true
-                            || ["preinstall", "install", "postinstall", "prepare"]
-                                .iter()
-                                .any(|key| node.package["scripts"][*key].is_string())))
+                            || (!direct
+                                && ["preinstall", "install", "postinstall", "prepare"]
+                                    .iter()
+                                    .any(|key| node.package["scripts"][*key].is_string()))))
                     || !super::bundles::names(&node.package)?.is_empty()
                 {
                     return Err(Error::new("ENOTSUP", format!("External build at {loc}")));

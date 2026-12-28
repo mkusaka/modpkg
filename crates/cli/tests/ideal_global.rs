@@ -294,6 +294,94 @@ fn update_global_with_link() {
 }
 
 #[test]
+fn named_global_update_preserves_a_link_to_the_current_version() {
+    named_link_update("1.0.0");
+}
+
+#[test]
+fn named_global_update_preserves_a_link_to_an_older_version() {
+    named_link_update("0.9.0");
+}
+
+fn named_link_update(installed: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let target = root.join("project");
+    let link = modules(root).join("outer");
+    let manifest = json!({"name":"outer","version":installed});
+    let registry = json!([{"name":"outer","version":"1.0.0"}]);
+    let seed = |path: &Path| {
+        write_package(path, &manifest);
+        fs::write(path.join("local"), "edit").unwrap();
+    };
+    seed(&target);
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        fs::create_dir_all(modules(root)).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&target, &link).unwrap();
+        let original = fs::read_link(&link).unwrap();
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--long", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                report,
+                json!({"added":0,"add":[],"removed":0,"remove":[],"changed":0,"change":[],"funding":0,"audited":0})
+            );
+            assert_eq!(fs::read_link(&link).unwrap(), original);
+            compare_prefix(&target, &untouched);
+        }
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(root.join("prefix"), &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &root.join("prefix"));
+    }
+}
+
+#[test]
+fn named_global_update_rejects_a_linked_scope_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let target = root.join("outside");
+    let pkg = json!({"name":"@scope/outer","version":"1.0.0"});
+    write_package(&target.join("outer"), &pkg);
+    fs::create_dir_all(modules(root)).unwrap();
+    let scope = modules(root).join("@scope");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &scope).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&target, &scope).unwrap();
+    let out = run(
+        root,
+        &json!([pkg]),
+        &["update", "@scope/outer", "--json"],
+        true,
+    );
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCATION"),
+        "{out:?}"
+    );
+    assert!(scope.is_symlink());
+    assert_eq!(
+        scope.canonicalize().unwrap(),
+        target.canonicalize().unwrap()
+    );
+    assert_eq!(version(&target.join("outer")), "1.0.0");
+}
+
+#[test]
 fn resolve_global_link_from_cwd() {
     let tmp = tempfile::tempdir().unwrap();
     let cwd = tmp.path().join("lib/my-project");
@@ -618,6 +706,179 @@ fn global_uninstall_validates_all_targets_before_retiring_any() {
     assert!(!out.status.success(), "{out:?}");
     assert_eq!(version(&once), "1.4.0");
     assert_eq!(version(&other), "1.0.0");
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_direct_leaf_and_its_parent() {
+    invalid_named_update(&["keep"], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_direct_leaf_beside_a_satisfier() {
+    invalid_named_update(&["keep", "tool"], &["tool"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_two_invalid_direct_leaves() {
+    invalid_named_update(&["keep", "tool"], &["tool", "keep"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_a_shared_invalid_direct_leaf_once() {
+    invalid_named_update_graph(&["keep", "tool"], &["tool"], &[("keep", "tool", "1")], &[]);
+}
+
+#[test]
+fn current_global_parent_refreshes_a_shared_invalid_direct_leaf_with_two_ranges() {
+    invalid_named_update_graph(&["keep", "tool"], &["tool"], &[("keep", "tool", "^1")], &[]);
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_leaf_and_a_missing_direct_request() {
+    invalid_named_update_graph(
+        &["keep", "tool"],
+        &["tool"],
+        &[("outer", "once", "1")],
+        &["once"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_leaf_and_a_missing_hoist() {
+    invalid_named_update_graph(
+        &["keep", "tool"],
+        &["tool"],
+        &[("keep", "once", "1")],
+        &["once"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_leaf_and_a_missing_direct_chain() {
+    invalid_named_update_graph(
+        &["keep", "tool"],
+        &["tool"],
+        &[("outer", "once", "1"), ("once", "alpha", "1")],
+        &["alpha", "once"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_an_invalid_leaf_and_a_missing_hoisted_chain() {
+    invalid_named_update_graph(
+        &["keep", "tool"],
+        &["tool"],
+        &[("keep", "once", "1"), ("once", "alpha", "1")],
+        &["alpha", "once"],
+    );
+}
+
+fn invalid_named_update(children: &[&str], invalid: &[&str]) {
+    invalid_named_update_graph(children, invalid, &[], &[]);
+}
+
+fn invalid_named_update_graph(
+    children: &[&str],
+    invalid: &[&str],
+    edges: &[(&str, &str, &str)],
+    additions: &[&str],
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let manifest = |name: &str, version: &str| {
+        let mut pkg = json!({"name":name,"version":version});
+        for &(from, key, spec) in edges {
+            if name == from {
+                pkg["dependencies"][key] = json!(spec);
+            }
+        }
+        pkg
+    };
+    let mut owner = manifest("outer", "1.0.0");
+    let mut packages = Vec::new();
+    for name in additions {
+        packages.push(manifest(name, "1.0.0"));
+    }
+    for name in children {
+        owner["dependencies"][*name] = json!("1");
+        packages.push(manifest(name, "1.0.0"));
+    }
+    packages.push(owner.clone());
+    let registry = Value::Array(packages);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &owner);
+        fs::write(parent.join("local"), "edit").unwrap();
+        for name in children {
+            let version = if invalid.contains(name) {
+                "2.0.0"
+            } else {
+                "1.0.0"
+            };
+            let dir = parent.join("node_modules").join(name);
+            write_package(&dir, &manifest(name, version));
+            fs::write(dir.join("local"), "edit").unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let nested = parent.join("node_modules");
+        let outer = json!({"name":"outer","version":"1.0.0","path":parent});
+        let mut changes = vec![json!({"from":outer,"to":outer})];
+        for name in invalid {
+            changes.push(json!({
+                "from":{"name":name,"version":"2.0.0","path":nested.join(name)},
+                "to":{"name":name,"version":"1.0.0","path":nested.join(name)}
+            }));
+        }
+        let add: Vec<_> = additions
+            .iter()
+            .map(|name| json!({"name":name,"version":"1.0.0","path":nested.join(name)}))
+            .collect();
+        let expected = json!({"add":add,"added":add.len(),"remove":[],"removed":0,"change":changes,"changed":changes.len(),"funding":0,"audited":0});
+        for preview in [true, false] {
+            let mut args = vec!["update", "outer", "--long", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            // npm can finish the two independent invalid leaves in
+            // either order. The native preview and write must both
+            // produce the fixed order, and the parent remains first.
+            if oracle.is_some() && invalid == ["tool", "keep"] && report != expected {
+                let mut alternate = expected.clone();
+                alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
+            } else {
+                assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            }
+            if preview {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert!(!parent.join("local").exists());
+        for name in additions {
+            assert_eq!(version(&nested.join(name)), "1.0.0");
+        }
+        for name in children {
+            let dir = nested.join(name);
+            assert_eq!(version(&dir), "1.0.0");
+            assert_eq!(dir.join("local").exists(), !invalid.contains(name));
+        }
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
 }
 
 #[test]
@@ -1523,7 +1784,136 @@ fn current_global_parent_refreshes_two_named_executables_with_multiple_shims() {
     complete_leaves_update(CompleteUpdate::PairMulti);
 }
 
+#[test]
+fn current_global_parent_refreshes_without_bin_links_for_plain_siblings() {
+    complete_leaves_update(CompleteUpdate::NamedNoLinksPlain);
+}
+
+#[test]
+fn current_global_parent_refreshes_without_bin_links_for_missing_executable() {
+    complete_leaves_update(CompleteUpdate::NamedNoLinksTool);
+}
+
+#[test]
+fn current_global_parent_refreshes_an_existing_owned_command_on_update_all() {
+    update_all_existing_command(GlobalCommand::Current);
+}
+
+#[test]
+fn update_all_preserves_untracked_files_beside_an_owned_command() {
+    update_all_existing_command(GlobalCommand::Untracked);
+}
+
+#[test]
+fn current_global_parent_refreshes_an_upgraded_owned_command_on_update_all() {
+    update_all_existing_command(GlobalCommand::Upgrade);
+}
+
+#[test]
+fn current_global_parent_refreshes_on_update_all_without_links_for_a_plain_leaf() {
+    update_all_existing_command(GlobalCommand::PlainNoLinks);
+}
+
+#[test]
+fn current_global_parent_refreshes_on_update_all_without_links_for_an_owned_command() {
+    update_all_existing_command(GlobalCommand::OwnedNoLinks);
+}
+
+enum GlobalCommand {
+    Current,
+    Untracked,
+    Upgrade,
+    PlainNoLinks,
+    OwnedNoLinks,
+}
+
+fn update_all_existing_command(case: GlobalCommand) {
+    let wanted = if matches!(case, GlobalCommand::Upgrade) {
+        "1.1.0"
+    } else {
+        "1.0.0"
+    };
+    let untracked = matches!(case, GlobalCommand::Untracked);
+    let link = !matches!(
+        case,
+        GlobalCommand::PlainNoLinks | GlobalCommand::OwnedNoLinks
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"tool":"1"}});
+    let mut tool = json!({"name":"tool","version":"1.0.0"});
+    if !matches!(case, GlobalCommand::PlainNoLinks) {
+        tool["bin"] = json!({"tool":"bin.js"});
+    }
+    let mut registry = json!([outer, tool]);
+    registry[1]["version"] = json!(wanted);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        let dir = parent.join("node_modules/tool");
+        write_package(&parent, &outer);
+        write_package(&dir, &tool);
+        fs::write(parent.join("local"), "edit").unwrap();
+        fs::write(dir.join("local"), "edit").unwrap();
+        modpkg_bin_links::BinLinks::default()
+            .link(&dir, &tool, false, false, false)
+            .unwrap();
+        if untracked {
+            fs::write(parent.join("node_modules/.bin/local"), "edit").unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        let parent = modules(root).join("outer");
+        let child = parent.join("node_modules/tool");
+        let mut changes = vec![];
+        if !untracked {
+            for (name, path) in [("outer", &parent), ("tool", &child)] {
+                let entry = json!({"name":name,"version":"1.0.0","path":path});
+                let mut next = entry.clone();
+                if name == "tool" {
+                    next["version"] = json!(wanted);
+                }
+                changes.push(json!({"from":entry,"to":next}));
+            }
+        }
+        let expected = json!({"add":[],"added":0,"remove":[],"removed":0,"change":changes,"changed":changes.len(),"audited":0,"funding":0});
+        for preview in [true, false] {
+            let mut args = vec!["update", "--long", "--json"];
+            if !link {
+                args.push("--no-bin-links");
+            }
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            if preview || untracked {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        assert_eq!(version(&child), wanted);
+        assert_eq!(child.join("local").exists(), untracked);
+        assert_eq!(parent.join("local").exists(), untracked);
+        assert_eq!(parent.join("node_modules/.bin/tool").is_file(), link);
+        assert_eq!(parent.join("node_modules/.bin").exists(), link);
+    };
+    exercise(None);
+    if !untracked && let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
 enum CompleteUpdate {
+    NamedNoLinksPlain,
+    NamedNoLinksTool,
     Pair,
     PairEmpty,
     PairMulti,
@@ -1535,7 +1925,14 @@ enum CompleteUpdate {
 }
 
 fn complete_leaves_update(case: CompleteUpdate) {
-    let executable = !matches!(case, CompleteUpdate::Plain);
+    let link = !matches!(
+        case,
+        CompleteUpdate::NamedNoLinksPlain | CompleteUpdate::NamedNoLinksTool
+    );
+    let executable = !matches!(
+        case,
+        CompleteUpdate::Plain | CompleteUpdate::NamedNoLinksPlain
+    );
     let named = !matches!(case, CompleteUpdate::Plain | CompleteUpdate::Executable);
     let pair = matches!(
         case,
@@ -1599,6 +1996,9 @@ fn complete_leaves_update(case: CompleteUpdate) {
             if named {
                 args.push("outer");
             }
+            if !link {
+                args.push("--no-bin-links");
+            }
             if preview {
                 args.push("--dry-run");
             }
@@ -1609,7 +2009,13 @@ fn complete_leaves_update(case: CompleteUpdate) {
             assert_eq!(report["removed"], 0, "{report}");
             assert_eq!(
                 report["changed"],
-                if named && !pair { 2 } else { 3 },
+                if !executable && named {
+                    1
+                } else if named && !pair {
+                    2
+                } else {
+                    3
+                },
                 "{report}"
             );
             assert_eq!(report["change"][0]["to"]["name"], "outer");
@@ -1627,7 +2033,10 @@ fn complete_leaves_update(case: CompleteUpdate) {
             assert!(!nested.join("keep/local").exists());
         }
         assert!(!parent.join("local").exists());
-        assert!(!nested.join("tool/local").exists());
+        assert_eq!(nested.join("tool/local").exists(), named && !executable);
+        if !link {
+            assert!(!nested.join(".bin").exists());
+        }
         if pair {
             assert!(!nested.join("more/local").exists());
             for name in more["bin"].as_object().unwrap().keys() {
@@ -1641,7 +2050,7 @@ fn complete_leaves_update(case: CompleteUpdate) {
                 }
             }
         }
-        if executable {
+        if executable && link {
             let bin = nested.join(".bin/tool");
             assert!(bin.is_file());
             #[cfg(unix)]
@@ -1659,10 +2068,10 @@ fn complete_leaves_update(case: CompleteUpdate) {
         let entry = json!({"name":name,"version":"1.0.0","path":path});
         json!({"from":entry,"to":entry})
     };
-    let mut changes = vec![
-        change("outer", &parent),
-        change("tool", &parent.join("node_modules/tool")),
-    ];
+    let mut changes = vec![change("outer", &parent)];
+    if executable || !named {
+        changes.push(change("tool", &parent.join("node_modules/tool")));
+    }
     if pair {
         changes.push(change("more", &parent.join("node_modules/more")));
     }
@@ -1733,7 +2142,50 @@ enum OwnedCommands {
     Redirected,
 }
 
+#[test]
+fn named_binary_refresh_preserves_an_older_executable_beside_a_missing_command() {
+    owned_commands_with_newer_offers(OwnedCommands::One, &["tool"]);
+}
+
+#[test]
+fn named_binary_refresh_preserves_an_older_executable_beside_a_partial_command_set() {
+    owned_commands_with_newer_offers(OwnedCommands::Partial, &["tool"]);
+}
+
+#[test]
+fn named_binary_refresh_preserves_two_older_executables() {
+    owned_commands_with_newer_offers(OwnedCommands::All, &["tool", "more"]);
+}
+
 fn owned_commands_update(case: OwnedCommands) {
+    owned_commands_with_newer_offers(case, &[]);
+}
+
+#[test]
+fn named_binary_refresh_without_links_keeps_the_other_command() {
+    check_owned_commands(OwnedCommands::One, &[], false);
+}
+
+#[test]
+fn named_binary_refresh_without_links_keeps_the_other_command_and_plain_sibling() {
+    check_owned_commands(OwnedCommands::Sibling, &[], false);
+}
+
+#[test]
+fn named_binary_refresh_without_links_drops_commands_of_the_replaced_owner() {
+    check_owned_commands(OwnedCommands::Partial, &[], false);
+}
+
+#[test]
+fn named_binary_refresh_without_links_keeps_all_complete_commands() {
+    check_owned_commands(OwnedCommands::All, &[], false);
+}
+
+fn owned_commands_with_newer_offers(case: OwnedCommands, newer: &[&str]) {
+    check_owned_commands(case, newer, true);
+}
+
+fn check_owned_commands(case: OwnedCommands, newer: &[&str], link: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
@@ -1749,7 +2201,12 @@ fn owned_commands_update(case: OwnedCommands) {
     if sibling {
         outer["dependencies"]["keep"] = json!("1");
     }
-    let registry = json!([outer, tool, more, keep]);
+    let mut registry = json!([outer, tool, more, keep]);
+    for pkg in registry.as_array_mut().unwrap() {
+        if newer.contains(&pkg["name"].as_str().unwrap()) {
+            pkg["version"] = json!("1.1.0");
+        }
+    }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
         let nested = parent.join("node_modules");
@@ -1814,6 +2271,9 @@ fn owned_commands_update(case: OwnedCommands) {
         });
         for preview in [true, false] {
             let mut args = vec!["update", "outer", "--json", "--long"];
+            if !link {
+                args.push("--no-bin-links");
+            }
             if preview {
                 args.push("--dry-run");
             }
@@ -1837,9 +2297,13 @@ fn owned_commands_update(case: OwnedCommands) {
                     "edit"
                 );
             }
+            assert!(nested.join(".bin/tool").is_file());
             assert_eq!(nested.join("more/local").exists(), all);
+            for name in newer {
+                assert_eq!(version(&nested.join(name)), "1.0.0");
+            }
             for name in more["bin"].as_object().unwrap().keys() {
-                assert!(nested.join(".bin").join(name).is_file());
+                assert_eq!(nested.join(".bin").join(name).is_file(), link || all);
             }
         }
     };
@@ -2512,15 +2976,20 @@ fn current_global_parent_refreshes_a_conflict_alongside_both_direct_and_sibling_
 
 #[test]
 fn current_global_parent_refreshes_a_standalone_package_by_name() {
-    standalone_update(true);
+    standalone_update(&["outer"]);
 }
 
 #[test]
 fn current_global_parent_refreshes_a_standalone_package_on_update_all() {
-    standalone_update(false);
+    standalone_update(&[]);
 }
 
-fn standalone_update(named: bool) {
+#[test]
+fn current_global_parent_refreshes_a_repeated_named_request_once() {
+    standalone_update(&["outer", "outer"]);
+}
+
+fn standalone_update(requests: &[&str]) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
@@ -2543,9 +3012,7 @@ fn standalone_update(named: bool) {
         seed(root);
         for preview in [true, false] {
             let mut args = vec!["update", "--json", "--long"];
-            if named {
-                args.push("outer");
-            }
+            args.extend_from_slice(requests);
             if preview {
                 args.push("--dry-run");
             }
@@ -2613,7 +3080,56 @@ fn current_global_parent_refreshes_only_the_parent_of_a_satisfied_hoist() {
     grouped_update(&["keep", "tool"], &[("keep", &["tool"])], &[]);
 }
 
+#[test]
+fn current_global_parent_refreshes_while_preserving_an_older_satisfying_leaf() {
+    grouped_update_with_newer_offers(&["keep"], &[], &[], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_while_preserving_two_older_satisfying_leaves() {
+    grouped_update_with_newer_offers(&["keep", "tool"], &[], &[], &["keep", "tool"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_while_preserving_an_older_satisfying_shared_leaf() {
+    grouped_update_with_newer_offers(&["keep", "tool"], &[("keep", &["tool"])], &[], &["tool"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_while_preserving_an_older_hoist_owner() {
+    grouped_update_with_newer_offers(&["keep", "tool"], &[("keep", &["tool"])], &[], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_refreshes_while_preserving_an_older_cycle_member() {
+    grouped_update_with_newer_offers(
+        &["keep", "tool"],
+        &[("keep", &["tool"]), ("tool", &["keep"])],
+        &[],
+        &["keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_while_preserving_an_older_cycle() {
+    grouped_update_with_newer_offers(
+        &["keep", "tool"],
+        &[("keep", &["tool"]), ("tool", &["keep"])],
+        &[],
+        &["keep", "tool"],
+    );
+}
+
 fn grouped_update(installed: &[&str], edges: &[(&str, &[&str])], additions: &[&str]) {
+    grouped_update_with_newer_offers(installed, edges, additions, &[]);
+}
+
+fn grouped_update_with_newer_offers(
+    installed: &[&str],
+    edges: &[(&str, &[&str])],
+    additions: &[&str],
+    newer: &[&str],
+) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
@@ -2645,7 +3161,13 @@ fn grouped_update(installed: &[&str], edges: &[(&str, &[&str])], additions: &[&s
         std::iter::once("outer")
             .chain(installed.iter().copied())
             .chain(additions.iter().copied())
-            .map(manifest)
+            .map(|path| {
+                let mut pkg = manifest(path);
+                if newer.contains(&path) {
+                    pkg["version"] = json!("1.1.0");
+                }
+                pkg
+            })
             .filter(|pkg| seen.insert((pkg["name"].to_string(), pkg["version"].to_string())))
             .collect(),
     );
