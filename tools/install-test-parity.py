@@ -173,6 +173,58 @@ def exercise(root, command):
             assert not (case / "node_modules").exists()
             assert not (case / "package-lock.json").exists()
 
+    for i, (binary, files, link) in enumerate([
+        ("./index.js", ["other.js"], True),
+        ("./index.js", ["other.js"], False),
+        ("./index.js", ["index.js", "other.js"], False),
+        ({"tool": "./index.js"}, ["other.js"], False),
+    ]):
+        case = root / f"unnamed-bin-{i}"
+        (case / "lib").mkdir(parents=True)
+        package = json.dumps({"version": "1.0.0", "bin": binary, "files": files}).encode()
+        (case / "lib/package.json").write_bytes(package)
+        (case / "lib/index.js").write_text("#!/usr/bin/env node\n")
+        (case / "lib/other.js").write_text("included")
+        (case / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        for action in (["install", "@group/alias@file:./lib"], ["ci"]):
+            invoke(case, *action, "--ignore-scripts", "--no-install-links" if link else "--install-links")
+            target = case / "node_modules/@group/alias"
+            assert (target / "package.json").read_bytes() == package
+            assert target.samefile(case / "lib") == link
+            explicit = isinstance(binary, dict)
+            script = target / "index.js"
+            assert script.exists() == (link or explicit or "index.js" in files)
+            assert (case / "node_modules/.bin/tool").exists() == explicit
+            assert not (case / "node_modules/.bin/alias").exists()
+            if os.name != "nt" and script.exists():
+                assert bool(script.stat().st_mode & 0o111) == explicit
+            results.append(tuple((case / path).read_bytes() for path in
+                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    for flag in ["--install-links", "--no-install-links"]:
+        case = root / ("dir-bins" + flag)
+        lib = case / "lib"
+        (lib / "cmd").mkdir(parents=True)
+        package = b'{"name":"demo","version":"1.0.0","directories":{"bin":"cmd"},"files":["index.js"]}'
+        (lib / "package.json").write_bytes(package)
+        (lib / "index.js").write_bytes(b"one")
+        (lib / "cmd/run").write_bytes(b"#!/usr/bin/env node\n")
+        (lib / "cmd/.skip").write_bytes(b"ignored")
+        (case / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        packed = subprocess.run([*command, "pack", "--offline", "--json", "--dry-run", "--ignore-scripts"],
+                                cwd=lib, env=env, capture_output=True, timeout=30)
+        assert packed.returncode == 0 and not packed.stderr, packed
+        results.append((packed.stdout,))
+        for action in (["install", "alias@file:./lib"], ["ci"]):
+            invoke(case, *action, "--ignore-scripts", flag)
+            target = case / "node_modules/alias"
+            assert (target / "package.json").read_bytes() == package
+            assert (target / "cmd/run").is_file()
+            assert (case / "node_modules/.bin/run").exists()
+            assert not (case / "node_modules/.bin/.skip").exists()
+            results.append(tuple((case / path).read_bytes() for path in
+                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
     reports = root / "reify-output"
     local = reports / "local"
     local.mkdir(parents=True)

@@ -48,6 +48,12 @@ fn aliases_and_direct_links_recover_the_target_manifest() {
                 let entry = &data["packages"]["packages/demo"];
                 let expected = (manifest_name != "demo").then(|| json!(manifest_name));
                 assert_eq!(entry.get("name"), expected.as_ref());
+                let hidden = tree.hidden_lockfile().unwrap();
+                assert_eq!(&hidden["packages"]["packages/demo"], entry);
+                assert_eq!(
+                    entry.get("dev"),
+                    (field == "devDependencies").then(|| json!(true)).as_ref()
+                );
                 if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
                     let result = std::process::Command::new("node")
                         .arg(std::path::absolute(oracle).unwrap())
@@ -69,8 +75,7 @@ fn aliases_and_direct_links_recover_the_target_manifest() {
                     let bytes = fs::read(dir.path().join("package-lock.json")).unwrap();
                     let reference: Value = serde_json::from_slice(&bytes).unwrap();
                     let npm = &reference["packages"]["packages/demo"];
-                    assert_eq!(entry.get("name"), npm.get("name"));
-                    assert_eq!(entry["version"], npm["version"]);
+                    assert_eq!(entry, npm);
                 }
             }
         }

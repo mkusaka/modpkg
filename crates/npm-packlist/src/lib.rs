@@ -20,7 +20,9 @@ fn normalized(s: &str) -> String {
 
 pub fn bins(pkg: &Value) -> Vec<String> {
     match &pkg["bin"] {
-        Value::String(s) => vec![normalized(s)],
+        // A string bin derives its key from the declared package name.
+        // A dependency alias does not make a nameless bin executable.
+        Value::String(s) if pkg["name"].is_string() => vec![normalized(s)],
         Value::Array(a) => a.iter().filter_map(Value::as_str).map(normalized).collect(),
         Value::Object(m) => m
             .values()

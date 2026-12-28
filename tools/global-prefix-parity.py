@@ -47,6 +47,8 @@ CASES = {
         ("", "keep", "util"),
         ("scoped-", "@scope/keep", "util"),
         ("scoped-child-", "keep", "@scope/util"),
+        ("shared-scope-", "@scope/keep", "@scope/util"),
+        ("split-scope-", "@owner/keep", "@lib/util"),
     ]
     for case in [
         Case("complete"),
@@ -137,7 +139,7 @@ def compare(root, server, url, npm, mod, owner, child, case, modes, ignore):
     if case.missing:
         path = paths[case.missing]
         shutil.rmtree(path)
-        if child.startswith("@"):
+        if child.startswith("@") and not any(path.parent.iterdir()):
             path.parent.rmdir()
         if case.missing == "private" and not case.empty:
             (retained / "node_modules").rmdir()

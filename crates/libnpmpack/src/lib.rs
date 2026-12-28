@@ -254,9 +254,25 @@ impl Package {
             .workspace_prefix
             .as_deref()
             .filter(|_| workspaces.is_empty() || workspaces.contains(&self.root));
+        // A directories.bin entry supplies required packlist paths. Only
+        // explicit bin fields change archive modes. Preserve the on-disk
+        // manifest for both payload bytes and lifecycle metadata.
+        let mut expanded;
+        let packlist_manifest = if current.content["bin"].is_null()
+            && current.content["directories"]["bin"].is_string()
+        {
+            expanded = PackageJson::create(&self.root);
+            expanded.content = current.content.clone();
+            expanded
+                .normalize_steps(&["binDir"], None)
+                .map_err(io::Error::other)?;
+            &expanded.content
+        } else {
+            &current.content
+        };
         let mut report = modpkg_npm_packlist::packlist_report(
             &self.root,
-            &current.content,
+            packlist_manifest,
             options.global_ignore_file.as_deref(),
             workspace_prefix,
             workspaces,

@@ -455,6 +455,19 @@ impl Arborist {
                 }
                 pkg = edited.clone();
             }
+            // Normalize the source manifest before Node::new supplies a name
+            // from the install location. That fallback is not a bin name.
+            if !edge.workspace()
+                && (pkg.get("bin").is_some() || pkg["directories"]["bin"].is_string())
+            {
+                let mut manifest =
+                    modpkg_package_json::PackageJson::create(&self.path.join(&target));
+                manifest.content = pkg;
+                manifest
+                    .normalize_steps(&["binDir"], None)
+                    .map_err(|message| Error::new("EINVALIDPACKAGEDATA", message))?;
+                pkg = manifest.content;
+            }
             let location = format!("node_modules/{}", edge.name);
             // A frozen install may replay the link chosen by an explicit
             // file: argument. Its source has already passed local_package

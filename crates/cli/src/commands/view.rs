@@ -162,12 +162,7 @@ fn format_bytes(n: u64) -> String {
 mod display;
 pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
-    let (cfg, mut fields) = super::config::parse_project_options(
-        &package_args,
-        super::workspaces::explicit_switch(args),
-        None,
-        None,
-    )?;
+    let (cfg, mut fields) = super::config::parse_registry_read(&package_args, args, "view")?;
     let json = cfg.get("json") == Some("true");
     *exit_json = json;
     super::config::log_discovery(&cfg);

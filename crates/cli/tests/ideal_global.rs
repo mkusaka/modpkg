@@ -465,7 +465,49 @@ fn named_update_checks_the_archive_before_replacing_a_dangling_child() {
 }
 
 #[cfg(unix)]
+#[test]
+fn named_update_replaces_two_dangling_children_without_writing_destinations() {
+    dangling_siblings(Update::Named, false, LinkSibling::Broken);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_all_replaces_two_dangling_children_without_writing_destinations() {
+    dangling_siblings(Update::All, false, LinkSibling::Broken);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_update_checks_both_archives_before_replacing_two_dangling_children() {
+    dangling_siblings(Update::RejectNamed(Hook::Other), false, LinkSibling::Broken);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_update_retains_an_edited_sibling_of_a_dangling_child() {
+    dangling_siblings(Update::Named, false, LinkSibling::Installed);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_all_refreshes_an_edited_sibling_of_a_dangling_child() {
+    dangling_siblings(Update::All, false, LinkSibling::Installed);
+}
+
+#[cfg(unix)]
+enum LinkSibling {
+    None,
+    Broken,
+    Installed,
+}
+
+#[cfg(unix)]
 fn dangling_child_update(update: Update, absolute: bool) {
+    dangling_siblings(update, absolute, LinkSibling::None);
+}
+
+#[cfg(unix)]
+fn dangling_siblings(update: Update, absolute: bool, sibling: LinkSibling) {
     let tmp = tempfile::tempdir().unwrap();
     let root = &tmp.path().canonicalize().unwrap();
     let prefix = root.join("prefix");
@@ -477,29 +519,60 @@ fn dangling_child_update(update: Update, absolute: bool) {
     } else {
         PathBuf::from("../missing")
     };
-    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}});
-    let registry = json!([outer, {"name":"keep","version":"1.0.0"}]);
+    let second = parent.join("node_modules/util");
+    let second_target = parent.join("other");
+    let all = matches!(update, Update::All);
+    let broken = matches!(sibling, LinkSibling::Broken);
+    let installed = matches!(sibling, LinkSibling::Installed);
+    let mut outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}});
+    let util = json!({"name":"util","version":"1.0.0"});
+    let registry = if broken || installed {
+        outer["dependencies"]["util"] = json!("1");
+        json!([outer, {"name":"keep","version":"1.0.0"}, util])
+    } else {
+        json!([outer, {"name":"keep","version":"1.0.0"}])
+    };
     let seed = |base: &Path| {
         let dir = modules(base).join("outer");
         write_package(&dir, &outer);
         fs::write(dir.join("local"), "edit").unwrap();
         fs::create_dir(dir.join("node_modules")).unwrap();
         std::os::unix::fs::symlink(&raw, dir.join("node_modules/keep")).unwrap();
+        let path = dir.join("node_modules/util");
+        if broken {
+            std::os::unix::fs::symlink(&second_target, path).unwrap();
+        } else if installed {
+            write_package(&path, &util);
+            fs::write(path.join("local"), "edit").unwrap();
+        }
     };
     let untouched = root.join("untouched");
     seed(&untouched);
-    if matches!(update, Update::RejectNamed(Hook::Direct)) {
+    if let Update::RejectNamed(hook) = update {
         seed(root);
-        return reject_unexpected_hook(root, registry, "keep", true);
+        let name = if matches!(hook, Hook::Other) {
+            "util"
+        } else {
+            "keep"
+        };
+        return reject_unexpected_hook(root, registry, name, true);
     }
     let entry = json!({"name":"outer","version":"1.0.0","path":parent});
+    let mut changes = vec![json!({"from":entry,"to":entry})];
+    if broken || (installed && all) {
+        let to = json!({"name":"util","version":"1.0.0","path":second});
+        let from = if broken {
+            json!({"name":"util","path":second})
+        } else {
+            to.clone()
+        };
+        changes.push(json!({"from":from,"to":to}));
+    }
+    changes.push(json!({"from":{"name":"keep","path":child},
+        "to":{"name":"keep","path":child,"version":"1.0.0"}}));
     let expected = json!({
-        "added":0,"add":[],"removed":0,"remove":[],"changed":2,"funding":0,"audited":0,
-        "change":[
-            {"from":entry,"to":entry},
-            {"from":{"name":"keep","path":child},
-             "to":{"name":"keep","path":child,"version":"1.0.0"}}
-        ]
+        "added":0,"add":[],"removed":0,"remove":[],"changed":changes.len(),"funding":0,"audited":0,
+        "change": changes
     });
     let exercise = |oracle: Option<&Path>| {
         seed(root);
@@ -516,11 +589,22 @@ fn dangling_child_update(update: Update, absolute: bool) {
             }
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
-            assert_eq!(
-                serde_json::from_slice::<Value>(&out.stdout).unwrap(),
-                expected
-            );
-            assert!(!target.exists());
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            if oracle.is_some() && changes.len() == 3 && report != expected {
+                // npm can load either sibling first. Both native
+                // phases must use the same descending slot order.
+                let mut alternate = expected.clone();
+                alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                assert_eq!(report, alternate);
+            } else {
+                assert_eq!(report, expected);
+            }
+            for path in [&target, &second_target] {
+                assert!(
+                    path.symlink_metadata()
+                        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                );
+            }
             if dry {
                 compare_prefix(&prefix, &untouched.join("prefix"));
             }
@@ -528,6 +612,15 @@ fn dangling_child_update(update: Update, absolute: bool) {
         assert!(!parent.join("local").exists());
         assert!(child.symlink_metadata().unwrap().is_dir());
         assert_eq!(version(&child), "1.0.0");
+        if broken || installed {
+            assert!(second.symlink_metadata().unwrap().is_dir());
+            assert_eq!(version(&second), "1.0.0");
+            if installed && !all {
+                assert_eq!(fs::read_to_string(second.join("local")).unwrap(), "edit");
+            } else {
+                assert!(!second.join("local").exists());
+            }
+        }
     };
     exercise(None);
     if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
@@ -2699,6 +2792,82 @@ fn named_update_checks_a_replacement_archive_beside_a_scoped_private_child() {
     );
 }
 
+#[test]
+fn named_update_attaches_a_scoped_private_child_under_the_same_scope() {
+    shared_scope_update(Layout::MissingPrivate, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_attaches_a_scoped_private_child_under_the_same_scope() {
+    shared_scope_update(Layout::MissingPrivate, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_rejects_an_archive_hook_on_a_scoped_private_child_under_the_same_scope() {
+    shared_scope_update(
+        Layout::MissingPrivate,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_replaces_an_invalid_sibling_beside_a_scoped_private_child_owner() {
+    shared_scope_update(Layout::InvalidDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_replaces_an_invalid_sibling_beside_a_scoped_private_child_owner() {
+    shared_scope_update(Layout::InvalidDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_checks_the_replacement_archive_beside_a_scoped_private_child_owner() {
+    shared_scope_update(
+        Layout::InvalidDirect,
+        Offer::Current,
+        Update::RejectNamed(Hook::Direct),
+    );
+}
+
+#[test]
+fn named_update_attaches_a_scoped_private_child_under_another_scope() {
+    separate_scope_update(Layout::MissingPrivate, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_attaches_a_scoped_private_child_under_another_scope() {
+    separate_scope_update(Layout::MissingPrivate, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_rejects_an_archive_hook_on_a_scoped_private_child_under_another_scope() {
+    separate_scope_update(
+        Layout::MissingPrivate,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_replaces_an_invalid_direct_slot_beside_another_scoped_private_child_owner() {
+    separate_scope_update(Layout::InvalidDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_replaces_an_invalid_direct_slot_beside_another_scoped_private_child_owner() {
+    separate_scope_update(Layout::InvalidDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_checks_the_replacement_archive_beside_another_scoped_private_child_owner() {
+    separate_scope_update(
+        Layout::InvalidDirect,
+        Offer::Current,
+        Update::RejectNamed(Hook::Direct),
+    );
+}
+
 // The direct slot is util@2. A private copy satisfies keep's util@1
 // request. Each case selects its installed layout independently from
 // available registry versions, command arguments and archive-only hooks.
@@ -2748,6 +2917,14 @@ fn scoped_conflict_update(layout: Layout, offer: Offer, update: Update) {
 
 fn scoped_child_update(layout: Layout, offer: Offer, update: Update) {
     conflict_under("keep", "@scope/util", layout, offer, update);
+}
+
+fn shared_scope_update(layout: Layout, offer: Offer, update: Update) {
+    conflict_under("@scope/keep", "@scope/util", layout, offer, update);
+}
+
+fn separate_scope_update(layout: Layout, offer: Offer, update: Update) {
+    conflict_under("@owner/keep", "@lib/util", layout, offer, update);
 }
 
 fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, update: Update) {

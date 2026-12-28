@@ -155,12 +155,7 @@ pub fn search(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let options = super::workspaces::package_args(&args)?;
-    let (cfg, mut terms) = super::config::parse_project_options(
-        &options,
-        super::workspaces::explicit_switch(&args),
-        None,
-        None,
-    )?;
+    let (cfg, mut terms) = super::config::parse_registry_read(&options, &args, "search")?;
     super::config::log_discovery(&cfg);
     let json = cfg.get("json") == Some("true");
     *exit_json = json;

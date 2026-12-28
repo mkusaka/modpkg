@@ -212,6 +212,7 @@ impl<'a> QueryView<'a> {
             return Ok(vec![]);
         }
         let tree = self.tree;
+        let global = tree.inventory.global_root.is_some() || self.global_prefix.is_some();
         let flags = &self.flags;
         let bundled = &self.bundled;
         let mut index = HashMap::new();
@@ -226,7 +227,7 @@ impl<'a> QueryView<'a> {
                 advisories: None,
                 logical_bundle: bundled.contains(loc),
                 logical_top: node.is_top()
-                    || (self.global_prefix.is_some() && node.in_node_modules() == Some(""))
+                    || (global && node.in_node_modules() == Some(""))
                     || !self.virtual_tree
                         && node.store_slot().is_some_and(|slot| {
                             node.in_node_modules() == Some(slot)

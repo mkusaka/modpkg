@@ -330,7 +330,7 @@ fn install_tree(
     let mut script_free_replacement = false;
     let mut staged_additions = retained::Leaves::new();
     let mut plain_addition = false;
-    let mut dangling_child = None;
+    let mut dangling_children = std::collections::BTreeSet::new();
     let refresh_nested = matches!(
         refresh,
         Refresh::All | Refresh::Named(_) | Refresh::NamedComplete
@@ -501,10 +501,12 @@ fn install_tree(
                 retained::invalid_script_free_leaves(&target, &top, &actual, &ideal)
         {
             script_free_replacement = true;
-            if let Some((child, leaf)) = leaves.first_key_value()
-                && leaf.dangling()
-            {
-                dangling_child = Some(child.clone());
+            // Only the exact physical links validated for replacement
+            // can have missing versions or ENOENT load errors.
+            for (child, leaf) in &leaves {
+                if leaf.dangling() {
+                    dangling_children.insert(child.clone());
+                }
             }
             staged_additions = added;
             placement = order;
@@ -564,7 +566,7 @@ fn install_tree(
             && actual.inventory.iter().all(|(path, node)| {
                 !path.starts_with(&prefix)
                     || (node.target.is_none()
-                        && (node.errors.is_empty() || path.strip_prefix(&prefix) == dangling_child.as_deref())
+                        && (node.errors.is_empty() || path.strip_prefix(&prefix).is_some_and(|key| dangling_children.contains(key)))
                         && ideal
                             .inventory
                             .get(path)
@@ -715,7 +717,7 @@ fn install_tree(
                 || (!refresh_parent && !node.package["bin"].is_null())
                 || installed.is_some_and(|old| {
                     old.target.is_some()
-                        || (!old.errors.is_empty() && dangling_child.as_deref() != Some(child))
+                        || (!old.errors.is_empty() && !dangling_children.contains(child))
                         || old.package["name"] != leaf
                         || (!refresh_parent && !old.package["bin"].is_null())
                 })
@@ -789,7 +791,7 @@ fn install_tree(
         if refresh_nested {
             for child in replacements.iter().rev() {
                 let path = target.join("node_modules").join(&child.path);
-                if dangling_child.as_ref() == Some(&child.path) {
+                if dangling_children.contains(&child.path) {
                     report.change(&path, &child.name, None, Some(&child.wanted));
                     continue;
                 }

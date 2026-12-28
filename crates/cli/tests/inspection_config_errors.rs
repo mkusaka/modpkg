@@ -2448,6 +2448,12 @@ fn query_path_uses_one_of_extglobs_and_the_first_selector_argument() {
     let tmp = dependency_project();
     for (selector, expected) in [
         (":path(node_modules/@(dev|prod))", vec!["dev", "prod"]),
+        (":path(node_modules/+(d|e|v))", vec!["dev"]),
+        (":path(node_modules/+(d|de|ev))", vec!["dev"]),
+        (":path(node_modules/?(d|e|v))", vec![]),
+        (":path(node_modules/?(dev|opt))", vec!["dev", "opt"]),
+        (":path(node_modules/*(dev|opt))", vec!["dev", "opt"]),
+        (":path(**/+(dev|opt))", vec!["dev", "opt"]),
         (":path(node_modules/dev,node_modules/prod)", vec!["dev"]),
         (":path(node_modules/{dev,prod})", vec![]),
         (":path(**/opt)", vec!["opt"]),
@@ -3927,4 +3933,47 @@ fn global_listing_distinguishes_a_link_root_from_its_physical_children() {
     assert_eq!(dep["path"], json!(parent));
     assert_eq!(dep["_dependencies"]["child"], "^1");
     assert_eq!(dep["dependencies"]["child"]["path"], json!(child));
+}
+
+#[cfg(unix)]
+#[test]
+fn query_global_directory_links_follow_their_installed_target() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let prefix = root.join("store/lib");
+    let demo = prefix.join("vendor/demo");
+    let child = demo.join("node_modules/child");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir_all(prefix.join("node_modules")).unwrap();
+    fs::write(
+        demo.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","dependencies":{"child":"^1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"child","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../vendor/demo", prefix.join("node_modules/demo")).unwrap();
+    let query = |selector| global_query_locations(&root, "store", selector);
+    for selector in [
+        ":link",
+        ":type(directory)",
+        ":path(vendor/demo)",
+        ":root > *",
+    ] {
+        assert_eq!(query(selector), ["vendor/demo"], "{selector}");
+    }
+    for selector in [":type(range)", ":link > *", ":root > * > *"] {
+        assert_eq!(
+            query(selector),
+            ["vendor/demo/node_modules/child"],
+            "{selector}"
+        );
+    }
+    assert_eq!(
+        query(":empty"),
+        ["vendor/demo", "vendor/demo/node_modules/child"]
+    );
 }

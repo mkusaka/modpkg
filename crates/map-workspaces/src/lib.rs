@@ -44,6 +44,7 @@ fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
 // independently, so {*,.hidden} cannot also select .cache.
 enum Segment {
     Literal(Box<str>),
+    Repeated(Box<[Box<str>]>),
     Star,
     Globstar,
     Pattern {
@@ -85,6 +86,22 @@ impl Segment {
     fn matches(&self, name: &str) -> bool {
         match self {
             Self::Literal(text) => text.as_ref() == name,
+            Self::Repeated(choices) => {
+                // Track all possible word boundaries instead of committing
+                // to the first arm or backtracking through overlapping arms.
+                let mut reachable = vec![false; name.len() + 1];
+                reachable[0] = true;
+                for (start, _) in name.char_indices() {
+                    if reachable[start] {
+                        for choice in choices {
+                            if name[start..].starts_with(choice.as_ref()) {
+                                reachable[start + choice.len()] = true;
+                            }
+                        }
+                    }
+                }
+                !name.is_empty() && reachable[name.len()]
+            }
             Self::Star | Self::Globstar => !name.starts_with('.'),
             Self::Pattern { matcher, dotted } => {
                 if name.starts_with('.') && !explicit_dot(matcher.glob().glob()) {
@@ -227,11 +244,14 @@ impl Pattern {
 
 /// Match a complete inventory path without filesystem traversal. This uses
 /// the same minimatch segment and dot rules as virtual workspace discovery.
-pub struct PathPattern(Pattern);
+pub struct PathPattern {
+    compiled: Pattern,
+    extended: bool,
+}
 
 impl PathPattern {
     pub fn new(pattern: &str) -> Result<Self, Error> {
-        let compiled = Pattern::new(pattern).or_else(|err| {
+        let mut compiled = Pattern::new(pattern).or_else(|err| {
             // minimatch leaves unmatched braces literal. A selector parser
             // may have consumed the comma and everything following it.
             if pattern.contains(['{', '}']) {
@@ -240,11 +260,65 @@ impl PathPattern {
                 Err(err)
             }
         })?;
-        Ok(Self(compiled))
+        // Only inventory queries use these extensions. Do not change
+        // workspace discovery, directory traversal, or script selection.
+        let mut extended = false;
+        for (part, source) in compiled.parts.iter_mut().zip(pattern.split('/')) {
+            let Some(body) = source
+                .strip_prefix(['+', '*', '?'])
+                .and_then(|s| s.strip_prefix('('))
+                .and_then(|s| s.strip_suffix(')'))
+            else {
+                continue;
+            };
+            if body.contains(['*', '?', '(', ')', '[', ']', '{', '}', ',', '\\'])
+                || body.split('|').any(str::is_empty)
+            {
+                continue;
+            }
+            // A path component cannot be empty. ?() accepts one arm, and
+            // both *() and +() accept one or more complete literal arms.
+            *part = if source.starts_with('?') {
+                if body.contains('|') {
+                    Segment::new(&format!("{{{}}}", body.replace('|', ",")))?
+                } else {
+                    Segment::Literal(body.into())
+                }
+            } else {
+                Segment::Repeated(body.split('|').map(Box::from).collect())
+            };
+            extended = true;
+        }
+        Ok(Self { compiled, extended })
     }
 
     pub fn is_match(&self, key: &str) -> bool {
-        self.0.full.is_match(key) && self.0.visible(key, true)
+        if !self.extended {
+            return self.compiled.full.is_match(key) && self.compiled.visible(key, true);
+        }
+        // Globstar consumes zero or more non-dot components. Update the
+        // same row backwards for ordinary one-component transitions.
+        let names: Vec<_> = key.split('/').collect();
+        let mut matched = vec![false; names.len() + 1];
+        matched[0] = true;
+        for (pos, part) in self.compiled.parts.iter().enumerate() {
+            if part.globstar() {
+                // A trailing /** matches descendants, not the directory
+                // itself. Internal globstars may consume zero components.
+                if pos + 1 == self.compiled.parts.len() {
+                    matched[names.len()] = false;
+                }
+                for (idx, name) in names.iter().enumerate() {
+                    matched[idx + 1] |= matched[idx] && !name.starts_with('.');
+                }
+            } else {
+                for (idx, name) in names.iter().enumerate().rev() {
+                    matched[idx + 1] = matched[idx] && part.matches(name);
+                }
+                matched[0] = false;
+            }
+        }
+        matched[names.len()]
     }
 }
 
@@ -758,6 +832,28 @@ mod tests {
         let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
         assert_eq!(disk.len(), 2);
         assert!(map_virtual(&lock, root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn inventory_extglobs_repeat_complete_arms_and_preserve_globstar_dot_rules() {
+        let pattern = super::PathPattern::new("**/+(a|ab|bc)").unwrap();
+        for path in ["abc", "modules/ababc", "x/y/abcbc"] {
+            assert!(pattern.is_match(path), "{path}");
+        }
+        for path in ["ac", ".hidden/abc", "x/ab/extra", "x/", "abcb"] {
+            assert!(!pattern.is_match(path), "{path}");
+        }
+        let descendants = super::PathPattern::new("+(a|b)/**").unwrap();
+        assert!(!descendants.is_match("a"));
+        assert!(descendants.is_match("a/x/y"));
+        let optional = super::PathPattern::new("x/?(a|bc)").unwrap();
+        assert!(optional.is_match("x/bc"));
+        assert!(!optional.is_match("x/abc"));
+        let dotted = super::PathPattern::new("x/*(.dev|opt)").unwrap();
+        assert!(dotted.is_match("x/.devopt"));
+        assert!(!dotted.is_match("x/.opt"));
+        // Workspace mapping remains independent of query path extensions.
+        assert!(!Pattern::new("x/+(a|bc)").unwrap().directory_match("x/abc"));
     }
 
     #[test]

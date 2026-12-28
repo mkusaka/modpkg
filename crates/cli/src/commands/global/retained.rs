@@ -670,7 +670,6 @@ pub(super) fn invalid_script_free_leaves(
         };
         if old.version.is_none()
             && matches!(old.errors.as_slice(), [error] if error.code == "ENOENT")
-            && root.edges_out.len() == 1
             && from == top
             && !name.contains('/')
             && old.target.is_none()
@@ -735,6 +734,20 @@ pub(super) fn invalid_script_free_leaves(
                 action,
             },
         );
+    }
+    // A broken child may coexist with other direct broken links or
+    // unchanged, script-free leaves. Do not mix these repairs with
+    // missing placements, scoped paths, hoists or version upgrades.
+    if leaves.values().any(Leaf::dangling)
+        && (!added.is_empty()
+            || leaves.len() != root.edges_out.len()
+            || leaves.iter().any(|(name, leaf)| {
+                name.contains('/')
+                    || !matches!(leaf.action, Action::Keep | Action::Dangling(_))
+                    || !empty_dependencies(&leaf.dependencies)
+            }))
+    {
+        return None;
     }
     if !invalid || !script_free_files(parent, &leaves).ok()? {
         return None;
@@ -1091,9 +1104,11 @@ pub(super) fn no_runtime_entries(pkg: &Value) -> bool {
     same_runtime_entries(pkg, &Value::Null)
 }
 
+fn empty_dependencies(deps: &Value) -> bool {
+    deps.is_null() || deps.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
 fn same_runtime_entries(pkg: &Value, expected: &Value) -> bool {
-    let empty =
-        |deps: &Value| deps.is_null() || deps.as_object().is_some_and(serde_json::Map::is_empty);
     [
         "bin",
         "man",
@@ -1104,7 +1119,7 @@ fn same_runtime_entries(pkg: &Value, expected: &Value) -> bool {
     ]
     .iter()
     .all(|field| pkg[*field].is_null())
-        && ((empty(expected) && empty(&pkg["dependencies"]))
+        && ((empty_dependencies(expected) && empty_dependencies(&pkg["dependencies"]))
             || (expected.is_object() && &pkg["dependencies"] == expected))
 }
 
@@ -1908,9 +1923,11 @@ fn check_scope_repair(
         return Some(());
     };
     let prefix = format!("{top}/node_modules/");
+    // Every physical scope must contain the conflicting direct slot
+    // or an owner participating in the repair. plan_conflict checks
+    // the exact paths of both packages before allowing a transfer.
     if from == top {
-        // A scoped owner may retain an unscoped private copy, or a
-        // scoped direct slot can conflict with an unscoped owner's copy.
+        // A direct replacement must have a retained private copy.
         let root = actual.inventory.get(top)?;
         let request = root.edges_out.get(key)?;
         if repairs.len() != 1
@@ -1923,14 +1940,14 @@ fn check_scope_repair(
             let path = format!("{prefix}{owner}/node_modules/{key}");
             actual.inventory.get(&path).is_some()
         };
-        let conflict = if key.starts_with('@') {
-            members.contains(key)
-                && root
-                    .edges_out
-                    .keys()
-                    .any(|name| direct_slot(name, false) && has_copy(name))
+        let conflict = if members.contains(key) {
+            root.edges_out
+                .keys()
+                .any(|name| direct_slot(name, true) && has_copy(name))
         } else {
-            members.iter().any(|name| has_copy(name))
+            members
+                .iter()
+                .any(|name| root.edges_out.contains_key(name) && has_copy(name))
         };
         if !conflict {
             return None;
@@ -1939,10 +1956,14 @@ fn check_scope_repair(
         return direct.edges_out.is_empty().then_some(());
     }
     // A conflicting direct scope member can force one private copy
-    // below an unscoped owner. Transfer the entire validated scope.
+    // below its owner. Transfer the entire validated private scope.
     if key.starts_with('@') {
         let owner = from.strip_prefix(&prefix)?;
-        if repairs.len() != 1 || !direct_slot(owner, false) || !members.contains(key) {
+        if repairs.len() != 1
+            || !direct_slot(owner, true)
+            || !direct_slot(key, true)
+            || !members.iter().any(|name| name == key || name == owner)
+        {
             return None;
         }
         let child = ideal.inventory.get(&format!("{from}/node_modules/{key}"))?;
@@ -3579,6 +3600,36 @@ mod tests {
         for empty in [true, false] {
             for fail_at in [2, 3] {
                 failed_transfer_with_child(["a", "b", "c"], 1, fail_at, empty, "@scope/c");
+            }
+        }
+    }
+
+    #[test]
+    fn scoped_private_child_rollback_restores_both_members_of_one_scope() {
+        for empty in [true, false] {
+            for fail_at in [2, 3] {
+                failed_transfer_with_child(
+                    ["@scope/a", "@scope/c", "z"],
+                    1,
+                    fail_at,
+                    empty,
+                    "@scope/c",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn scoped_private_child_rollback_restores_both_separate_scopes() {
+        for empty in [true, false] {
+            for fail_at in [2, 3] {
+                failed_transfer_with_child(
+                    ["@a/owner", "@c/util", "z"],
+                    1,
+                    fail_at,
+                    empty,
+                    "@c/util",
+                );
             }
         }
     }

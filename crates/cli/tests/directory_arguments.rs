@@ -343,3 +343,108 @@ fn root_bundled_directory_copies_are_materialized_on_clean_install() {
         );
     }
 }
+
+#[test]
+fn unnamed_local_alias_does_not_supply_a_binary_name() {
+    for explicit in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let lib = project.join("lib");
+        fixture(&project, &lib);
+        let bin = if explicit {
+            json!({"tool":"./index.js"})
+        } else {
+            json!("./index.js")
+        };
+        let raw = json!({"version":"1.0.0","bin":bin,"files":["other.js"]}).to_string();
+        fs::write(lib.join("package.json"), &raw).unwrap();
+        fs::write(lib.join("other.js"), "included").unwrap();
+        fs::write(lib.join("index.js"), "#!/usr/bin/env node\n").unwrap();
+        for action in [&["install", "@group/alias@file:./lib"][..], &["ci"][..]] {
+            run(&project, action, true);
+            let target = project.join("node_modules/@group/alias");
+            assert_eq!(
+                fs::read_to_string(target.join("package.json")).unwrap(),
+                raw
+            );
+            assert_eq!(target.join("index.js").exists(), explicit);
+            assert!(target.join("other.js").is_file());
+            assert!(!project.join("node_modules/.bin/alias").exists());
+            assert_eq!(project.join("node_modules/.bin/tool").exists(), explicit);
+            for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let lock = json_file(&project.join(path));
+                let meta = &lock["packages"]["node_modules/@group/alias"];
+                if explicit {
+                    assert_eq!(meta["bin"], json!({"tool":"index.js"}));
+                } else {
+                    assert!(meta.get("bin").is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn directory_bin_entries_are_packed_and_recorded_without_editing_the_manifest() {
+    for copy in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let lib = project.join("lib");
+        fixture(&project, &lib);
+        let package =
+            r#"{"name":"demo","version":"1.0.0","directories":{"bin":"cmd"},"files":["index.js"]}"#;
+        fs::write(lib.join("package.json"), package).unwrap();
+        fs::create_dir(lib.join("cmd")).unwrap();
+        fs::write(lib.join("cmd/run"), "#!/usr/bin/env node\n").unwrap();
+        fs::write(lib.join("cmd/.skip"), "not a command").unwrap();
+        for action in [&["install", "alias@file:./lib"][..], &["ci"][..]] {
+            run(&project, action, copy);
+            let target = project.join("node_modules/alias");
+            assert_eq!(
+                fs::read_to_string(target.join("package.json")).unwrap(),
+                package
+            );
+            assert!(target.join("cmd/run").is_file());
+            assert!(project.join("node_modules/.bin/run").exists());
+            assert!(!project.join("node_modules/.bin/.skip").exists());
+            let location = if copy { "node_modules/alias" } else { "lib" };
+            for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let lock = json_file(&project.join(path));
+                assert_eq!(lock["packages"][location]["bin"], json!({"run":"cmd/run"}));
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_bin_does_not_follow_a_symlink_into_a_sibling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let lib = project.join("lib");
+    fixture(&project, &lib);
+    let sibling = tmp.path().join("sibling");
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("private"), "outside the package").unwrap();
+    std::os::unix::fs::symlink(&sibling, lib.join("cmd")).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","directories":{"bin":"cmd"},"files":["index.js"]}"#,
+    )
+    .unwrap();
+    let err = modpkg_libnpmpack::Package::archive_for_install(&lib, None).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("Refusing symlinked directories.bin")
+    );
+    for copy in [false, true] {
+        let out = command(&project, &["install", "alias@file:./lib"], copy);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Refusing symlinked directories.bin"),
+            "{out:?}"
+        );
+        assert!(!project.join("node_modules/alias").exists());
+        assert!(!project.join("package-lock.json").exists());
+    }
+}

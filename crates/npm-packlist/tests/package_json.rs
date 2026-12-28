@@ -290,3 +290,22 @@ fn nested_lock_and_core() {
         ]
     );
 }
+
+#[test]
+fn anonymous_string_bin_cannot_override_files_but_an_explicit_bin_can() {
+    let files = ["tool.js", "lib/index.js"];
+    for (bin, expected) in [
+        (json!("tool.js"), vec!["lib/index.js", "package.json"]),
+        (
+            json!({"tool":"tool.js"}),
+            vec!["lib/index.js", "tool.js", "package.json"],
+        ),
+    ] {
+        let packed = fixture(
+            json!({"version":"1.0.0","bin":bin,"files":["lib"]}),
+            &files,
+            &[],
+        );
+        assert_eq!(packed, expected);
+    }
+}

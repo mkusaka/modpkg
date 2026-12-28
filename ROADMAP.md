@@ -94,6 +94,23 @@ not establish parity for this failure after a prior install.
 A further 53 focused Ohm tests passed for file policies, scoped global
 repairs, global query roots and pacote remote tarball requests.
 
+On 6d384a80, Linux stable passed 5,838 of 5,839 Nextest cases and all
+13 doctests. The lone failure expected a redundant target name in a
+replayed v1 alias. Running npm 12.2.3 and mod with a fresh project and
+v1, v2 and v3 seeds confirmed both public and hidden targets contain the
+name only on fresh creation. With just the regression test corrected to
+compare both complete entries, all 243 cases in the affected shard passed.
+The combined results cover 4,736 of 4,743 mapped literals plus two
+compile-fail doctests, 3,219 of 3,255 dynamic inputs and nine known
+difference regressions. Windows cases remain outside this Linux run.
+These totals do not verify later production changes.
+
+Two subsequent Ohm runs passed 131 focused cases including scoped and
+dangling global links, directory binaries, alias replay and query paths.
+With an explicit user agent, ordinary and scoped view requests matched
+the six checked headers including npm-command. Search still requested
+application/json where npm sent */*.
+
 The Linux stable CLI run on 6d384a80 passed all 3,106 Nextest cases with
 no skips. The [four project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52406444784)
 and [archive and workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52406444808)
@@ -3144,22 +3161,29 @@ keep an existing private change immediately after its owner, and require
 one fixed native order for both preview and write. The private additions
 remain in the same order in every accepted report.
 
+With a scoped owner and two missing private children, 179 additional
+npm previews produced all six sibling orders. In two orders the
+unscoped siblings both preceded the owner. Each occurred once.
+
 The [global prefix matrix](tools/global-prefix-parity.py) starts from
-16 npm installations per run. Each case combines an unscoped or
-scoped owner with one of eight layouts or registry changes. The
-runner edits installed files, copies the same prefix for each engine,
-then checks named and update-all previews and writes. The loopback
+40 npm installations per run. Each of eight layouts or registry
+changes runs with an unscoped pair, only the owner scoped, only the
+child scoped, a shared scope and two different scopes. The runner
+edits installed files, copies the same prefix for each engine, then
+checks named and update-all previews and writes. The loopback
 registry serves the same version offers for raw and encoded names.
 
-On Linux with Node 24.24.0 and npm 12.2.3, all 64 local comparisons
-passed (32 with scripts enabled and 32 with `--ignore-scripts`).
-Every preview preserved the prefix, and every write matched npm on
-paths, file bytes, modes and symlink targets. Both reports matched
-exactly in 49 comparisons. In the other 15, npm visited the owner
-before the direct dependency in at least one report. The runner
-checks complete records in either observed npm order and requires
-one deterministic native order. These fixtures contain no install
-hooks. Archive-only hook rejection is tested separately in Rust.
+On Linux with Node 24.24.0 and npm 12.2.3, two successive builds
+covered all 160 local comparisons (96 for the first three layouts
+of package names, 64 for both packages scoped). Half ran with
+scripts enabled and half with `--ignore-scripts`. Every preview
+preserved the prefix, and every write matched npm on paths, file
+bytes, modes and symlink targets. Both reports matched exactly
+in 124 comparisons. In 36, npm visited the direct siblings in
+another order for at least one report. The runner checks complete
+records in either observed npm order and requires one deterministic
+native order. These fixtures contain no install hooks. Archive-only
+hook rejection is tested separately in Rust.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons
@@ -3171,9 +3195,16 @@ package now produces a change from an unversioned entry to a registry
 version. Four npm-installed prefixes matched both reports and the
 complete prefix for relative and absolute links. The original link
 text and destination absence are checked again at publication. The
-write replaces the link and never creates its destination. Other
-absolute spellings, multiple or external dangling children, deeper
-conflicting branches and mixed script-enabled repairs remain open.
+write replaces the link and never creates its destination.
+
+Eight more npm-installed prefixes checked two broken links and a
+broken link next to an edited sibling, with and without scripts.
+Every prefix matched. npm reported the two links in reverse order
+in one named write. A named repair preserved the installed sibling's
+edit, while update-all replaced it. These repairs require flat,
+unscoped, script-free leaves. Other absolute spellings, external
+dangling children, deeper conflicting branches and mixed
+script-enabled repairs remain open.
 
 Link preflight covers existing sources and validates save targets
 before requesting absent registry names.

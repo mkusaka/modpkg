@@ -301,3 +301,36 @@ fn query_attribute_validation_precedes_empty_candidates_and_semver_evaluation() 
         assert_eq!(error.code, code, "{query}");
     }
 }
+
+// The Arborist library can be queried directly without CLI projection.
+// node.js isTop includes globalTop, independent of the physical link type.
+#[test]
+fn loaded_global_inventory_keeps_scoped_top_level_packages_in_link_queries() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let direct = root.join("node_modules/@scope/demo");
+    let child = direct.join("node_modules/child");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(
+        direct.join("package.json"),
+        r#"{"name":"@scope/demo","version":"1.0.0","dependencies":{"child":"1"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        child.join("package.json"),
+        r#"{"name":"child","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let arb = Arborist::new(&root);
+    let global = arb.load_global_actual(|_| true).unwrap();
+    for (selector, location) in [
+        (":link", "node_modules/@scope/demo"),
+        (":link > *", "node_modules/@scope/demo/node_modules/child"),
+    ] {
+        let nodes = global.query_selector_all(selector, "").unwrap();
+        assert_eq!(nodes.len(), 1, "{selector}");
+        assert_eq!(nodes[0].node.location, location);
+    }
+    let local = arb.load_actual().unwrap();
+    assert!(local.query_selector_all(":link", "").unwrap().is_empty());
+}

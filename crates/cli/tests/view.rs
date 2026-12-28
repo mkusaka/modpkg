@@ -71,13 +71,28 @@ fn view_fields() {
             read += n;
         }
         assert!(buffer.starts_with(b"GET /purple "));
+        let request = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
+        for header in [
+            "user-agent: fixture/1.0",
+            "npm-command: view",
+            "pacote-version: 22.0.1",
+            "pacote-req-type: packument",
+            "pacote-pkg-id: registry:purple",
+            "accept: application/json",
+        ] {
+            assert_eq!(
+                request.lines().filter(|line| *line == header).count(),
+                1,
+                "{header}"
+            );
+        }
         let body=json!({"name":"purple","dist-tags":{"latest":"1.0.0"},"versions":{
           "1.0.0":{"name":"purple","version":"1.0.0","metadata":{"release":{"stable":true},"channels":["latest","next"],"empty":[]},"items":[{"tags":["one","two"]}]},
           "1.0.1":{"name":"purple","version":"1.0.1","metadata":{"channels":["next"]}},
           "invalid":{"version":"invalid"}}}).to_string();
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     });
-    let out = invoke(d, &["view", ".", "version"]);
+    let out = invoke(d, &["info", ".", "--user-agent=fixture/1.0", "version"]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"1.0.0\n");
     worker.join().unwrap();

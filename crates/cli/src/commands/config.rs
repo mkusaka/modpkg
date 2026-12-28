@@ -365,6 +365,22 @@ pub(super) fn log_discovery(config: &Config) {
     }
 }
 
+/// Registry reads report the canonical npm command even for aliases.
+pub(super) fn parse_registry_read(
+    options: &[String],
+    args: &[String],
+    command: &'static str,
+) -> Result<(Config, Vec<String>), String> {
+    parse_project_with_options(
+        options,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+        |_| true,
+        [("npm-command".into(), command.into())].into(),
+    )
+}
+
 /// Resolve project configuration before expanding workspace package specs.
 /// A caller-provided prefix disables implicit parent workspace discovery.
 pub(super) fn parse_project_options(
@@ -649,6 +665,7 @@ fn parse_with_loader(
             "loglevel"
             | "cache"
             | "registry"
+            | "user-agent"
             | "allow-remote"
             | "allow-git"
             | "allow-file"

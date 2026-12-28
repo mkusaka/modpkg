@@ -22,12 +22,7 @@ pub(super) fn registry_options(args: &[String]) -> Result<modpkg_config::Config,
 
 pub fn ping(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let options = registry_args(args)?;
-    let (cfg, _) = super::config::parse_project_options(
-        &options,
-        super::workspaces::explicit_switch(args),
-        None,
-        None,
-    )?;
+    let (cfg, _) = super::config::parse_registry_read(&options, args, "ping")?;
     super::config::log_discovery(&cfg);
     *exit_json = cfg.get("json") == Some("true");
     let reg = cfg.get("registry").ok_or("Invalid registry")?;
