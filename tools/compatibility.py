@@ -566,6 +566,22 @@ def offline_argv(root, command, registry):
             assert result.returncode == 0 and json.loads(result.stdout) == forwarded, result
         boundaries[tuple(args)] = (result.returncode, result.stdout,
                                    result.stderr.replace("npm notice run ", "mod notice run "))
+    # npm x parses its own options up to the first --. npx inserts that
+    # separator automatically before the first positional.
+    for option in (["--offline", "false"], ["--json", "false"], ["-p"],
+                   ["--prefer-offline"], ["--loglevel", "silent"]):
+        for separator in ([], ["--"]):
+            args = ["x", *separator, "argv-probe", "before", *option,
+                    "after", "--", *forwarded]
+            result = subprocess.run(command + args, cwd=root, env=env,
+                                    timeout=20, text=True, capture_output=True)
+            if command == oracle:
+                expected = ["before", "after", *forwarded]
+                if separator:
+                    expected = ["before", *option, "after", "--", *forwarded]
+                assert result.returncode == 0 and json.loads(result.stdout) == expected, result
+            boundaries[tuple(args)] = (result.returncode, result.stdout,
+                                       result.stderr.replace("npm notice run ", "mod notice run "))
     # Restrict the probe to known options. Never print unrelated config.
     (root / "show.cjs").write_text("""
         const keys = ['yes', 'dry_run', 'save', 'package_lock_only', 'offline',

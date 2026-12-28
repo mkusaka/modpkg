@@ -29,10 +29,17 @@ pub(super) fn trusted_root(offline: bool) -> Result<Vec<u8>, String> {
 fn public_failure(body: &Value) -> Option<&str> {
     let detail = body["error"].as_str()?;
     let mut words = detail.split(' ');
-    if detail.len() > 96 || !detail.contains(' ') || !words.all(|word| {
-        (1..=16).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_alphabetic())
-            && !matches!(word.to_ascii_lowercase().as_str(), "bearer" | "basic" | "token" | "password" | "secret")
-    }) {
+    if detail.len() > 96
+        || !detail.contains(' ')
+        || !words.all(|word| {
+            (1..=16).contains(&word.len())
+                && word.bytes().all(|b| b.is_ascii_alphabetic())
+                && !matches!(
+                    word.to_ascii_lowercase().as_str(),
+                    "bearer" | "basic" | "token" | "password" | "secret"
+                )
+        })
+    {
         return None;
     }
     Some(detail)

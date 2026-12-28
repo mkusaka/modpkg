@@ -684,7 +684,8 @@ fn upload(
 ) -> Result<(), String> {
     // Reject a mismatched signed artifact before contacting the packument
     // endpoint. Ordinary publishes defer metadata allocation until after GET.
-    let payload = opts.verifies_file()
+    let payload = opts
+        .verifies_file()
         .then(|| build_metadata(base, archive, opts, tag, access))
         .transpose()?;
     // npm publish --force skips the version lookup. Destination, access,

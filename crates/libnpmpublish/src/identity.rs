@@ -22,7 +22,13 @@ pub fn publish_with_identity<P: Publisher + ?Sized>(
     package: PackageIdentity<'_, P>,
 ) -> Result<Report, String> {
     let (active, target) = prepare(root, opts, registry, package)?;
-    publish_package(root, opts, workspaces, Some((registry.0, &active)), Some(&target))
+    publish_package(
+        root,
+        opts,
+        workspaces,
+        Some((registry.0, &active)),
+        Some(&target),
+    )
 }
 
 fn prepare<P: Publisher + ?Sized>(

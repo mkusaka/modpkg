@@ -1,0 +1,13 @@
+[
+  ["cli", "test/lib/commands/audit.js", 1049, "with key fallback to legacy API", "src/commands/audit/signatures/upstream.rs::with_key_fallback_to_legacy_api"],
+  ["cli", "test/lib/commands/audit.js", 1765, "errors when TUF errors", "src/commands/audit/signatures/upstream.rs::errors_when_tuf_errors"],
+  ["cli", "test/lib/commands/audit.js", 1938, "with valid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_valid_attestations"],
+  ["cli", "test/lib/commands/audit.js", 1964, "with valid attestations and --include-attestations (human-readable)", "src/commands/audit/signatures/upstream/attestations.rs::with_valid_attestations_and_include_attestations"],
+  ["cli", "test/lib/commands/audit.js", 1992, "with valid attestations --json --include-attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_valid_attestations_json_include_attestations"],
+  ["cli", "test/lib/commands/audit.js", 2025, "with valid attestations --json without --include-attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_valid_attestations_json_without_include_attestations"],
+  ["cli", "test/lib/commands/audit.js", 2053, "with keyless attestations and no registry keys", "src/commands/audit/signatures/upstream/attestations.rs::with_keyless_attestations_and_no_registry_keys"],
+  ["cli", "test/lib/commands/audit.js", 2094, "with multiple valid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_multiple_valid_attestations"],
+  ["cli", "test/lib/commands/audit.js", 2124, "with invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_invalid_attestations"],
+  ["cli", "test/lib/commands/audit.js", 2156, "json output with invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::json_output_with_invalid_attestations"],
+  ["cli", "test/lib/commands/audit.js", 2188, "with multiple invalid attestations", "src/commands/audit/signatures/upstream/attestations.rs::with_multiple_invalid_attestations"]
+]

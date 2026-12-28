@@ -31,7 +31,11 @@ fn supplied(in_manifest: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let path = root.join("bundle.json");
-    std::fs::write(&path, include_str!("../../tests/fixtures/sigstore-js-2.0.0.json")).unwrap();
+    std::fs::write(
+        &path,
+        include_str!("../../tests/fixtures/sigstore-js-2.0.0.json"),
+    )
+    .unwrap();
     let mut manifest = json!({"name":"sigstore","version":"2.0.0"});
     if in_manifest {
         manifest["publishConfig"] = json!({"provenance-file":path});
@@ -50,19 +54,31 @@ fn supplied(in_manifest: bool) {
         ..Default::default()
     };
     let cli = [
-        ("userconfig".into(), root.join("user.npmrc").display().to_string()),
+        (
+            "userconfig".into(),
+            root.join("user.npmrc").display().to_string(),
+        ),
         ("registry".into(), REGISTRY.into()),
     ];
     let config = Config::load_from(root, &Default::default(), &cli.into(), None).unwrap();
-    let prepare_only = || prepare(
-        root, &opts, (REGISTRY, &config),
-        PackageIdentity {
-            name: "sigstore",
-            identity: Identity { provider: Provider::Github { request_permitted: true }, token: None },
-            publisher: &Public,
-            sigstore_available: false,
-        },
-    );
+    let prepare_only = || {
+        prepare(
+            root,
+            &opts,
+            (REGISTRY, &config),
+            PackageIdentity {
+                name: "sigstore",
+                identity: Identity {
+                    provider: Provider::Github {
+                        request_permitted: true,
+                    },
+                    token: None,
+                },
+                publisher: &Public,
+                sigstore_available: false,
+            },
+        )
+    };
     let (active, target) = prepare_only().unwrap();
     assert_eq!(target.as_str(), "https://registry.invalid/sigstore");
     let key = "//registry.invalid/:_authToken";
@@ -71,7 +87,9 @@ fn supplied(in_manifest: bool) {
     if in_manifest {
         manifest["publishConfig"]["provenance-file"] = "another-bundle.json".into();
         std::fs::write(&package, manifest.to_string()).unwrap();
-        assert!(matches!(prepare_only(), Err(error) if error.contains("unsupported publishConfig")));
+        assert!(
+            matches!(prepare_only(), Err(error) if error.contains("unsupported publishConfig"))
+        );
     }
 }
 
