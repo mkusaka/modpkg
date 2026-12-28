@@ -8,6 +8,18 @@ parity = runpy.run_path(str(Path(__file__).with_name("project-parity.py")))
 
 
 class LifecycleOutputTests(unittest.TestCase):
+    def test_checkout_isolates_only_new_regular_scratch_files(self):
+        before = {"__test__/_temp/fixture": ("0o100644", "expected")}
+        files = {**before, "__test__/_temp/runner/a": ("0o100600", "one"),
+                 "__test__/_temp/runner/b": ("0o100600", "two"),
+                 "__test__/_temp/link": ("0o120777", "target"),
+                 "__test__/_temp-other/file": ("0o100644", "other"),
+                 "package-lock.json": ("0o100644", "lock")}
+        groups = parity["checkout_scratch"](files, before)
+        self.assertEqual(groups, {(str(Path("__test__/_temp/runner")), "0o100600"): 2})
+        self.assertEqual(set(files), {*before, "__test__/_temp/link",
+                                      "__test__/_temp-other/file", "package-lock.json"})
+
     def test_checkout_requires_exact_suites_and_total(self):
         suites = parity["CHECKOUT_SUITES"]
         self.assertEqual(len(suites), 10)

@@ -54,8 +54,27 @@ def project_files(project):
     return files
 
 
-def compare_projects(reference, native, stage, before=None):
+def checkout_scratch(files, before):
+    """Group disposable test files by parent and mode, keeping directories and links."""
+    groups = {}
+    for path, (mode, digest) in list(files.items()):
+        if (path.startswith("__test__/_temp/") and path not in before
+                and stat.S_ISREG(int(mode, 8))):
+            key = (str(Path(path).parent), mode)
+            groups[key] = groups.get(key, 0) + 1
+            del files[path]
+    return groups
+
+
+def compare_projects(reference, native, stage, before=None, *, checkout_test=False):
     expected, actual = project_files(reference), project_files(native)
+    if checkout_test:
+        # actions/checkout creates UUID names and embeds local paths in scratch files.
+        left = checkout_scratch(expected, before)
+        right = checkout_scratch(actual, before)
+        if left != right:
+            raise SystemExit("Checkout test scratch counts or modes differ")
+        print(json.dumps({"stage": "checkout-scratch", "temporary_files": sum(left.values())}))
     if expected != actual:
         diff = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
         raise SystemExit(f"{stage}: {len(diff)} different project entries, first 20: {diff[:20]}")
@@ -175,7 +194,7 @@ def exercise_project(project, pairs, installed):
         if results[0] != results[1]:
             raise SystemExit("The passing checkout test names differ")
         print(json.dumps({"stage": "jest", "suites": len(CHECKOUT_SUITES), "passed": len(results[0])}))
-        compare_projects(pairs[0][0], pairs[1][0], "test", built)
+        compare_projects(pairs[0][0], pairs[1][0], "test", built, checkout_test=True)
         return
     for root, command in pairs:
         subprocess.run([*command, "test"], cwd=root, check=True, timeout=240)
