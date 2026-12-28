@@ -3,23 +3,31 @@ use std::{fs, process::Command};
 fn install_strategy_flags_and_invalid_strategies() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("package.json"), "{}").unwrap();
-    let run = |args: &[&str], success: bool| {
+    let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root.path())
             .args(args)
             .args(["--offline", "--ignore-scripts"])
             .output()
             .unwrap();
-        assert_eq!(out.status.success(), success, "{args:?} {out:?}");
+        assert!(out.status.success(), "{args:?} {out:?}");
         String::from_utf8(out.stderr).unwrap()
     };
-    run(&["install", "--install-strategy", "nested"], true);
-    run(&["ci", "--install-strategy=shallow"], true);
-    run(&["install", "--legacy-bundling"], true);
-    run(&["ci", "--global-style"], true);
+    run(&["install", "--install-strategy", "nested"]);
+    run(&["ci", "--install-strategy=shallow"]);
+    run(&["install", "--legacy-bundling"]);
+    run(&["ci", "--global-style"]);
     let before = fs::read(root.path().join("package-lock.json")).unwrap();
-    run(&["install", "--install-strategy=linked"], true);
-    assert!(run(&["ci", "--install-strategy", "missing"], false).contains("EUSAGE"));
+    run(&["install", "--install-strategy=linked"]);
+    // npm 12.2.3 warns and uses the default strategy for an invalid choice.
+    let warning = run(&["ci", "--install-strategy", "missing"]);
+    assert_eq!(
+        warning.lines().collect::<Vec<_>>(),
+        [
+            r#"mod warn invalid config install-strategy="missing" set in command line options"#,
+            "mod warn invalid config Must be one of: hoisted, nested, shallow, linked",
+        ]
+    );
     assert_eq!(
         fs::read(root.path().join("package-lock.json")).unwrap(),
         before
