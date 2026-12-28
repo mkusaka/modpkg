@@ -265,11 +265,18 @@ fn shared_flags(left: [&str; 2], right: [&str; 2]) -> Flags {
     let optional_path = |p: &[&str; 2]| p.contains(&"optional") || p.contains(&"peerOptional");
     let optional = paths.iter().all(optional_path);
     let either = paths.iter().all(|p| p.contains(&"dev") || optional_path(p));
+    // npm queues a destination only when at least one flag clears.
+    // A development path ending in an optional peer clears none. If
+    // both routes do that, the whole cycle retains its initial flags
+    // and is absent from the final devOptional cleanup pass.
+    let unseen = paths.iter().all(|p| *p == ["dev", "peerOptional"]);
     Flags {
         dev,
         optional,
-        dev_optional: either && !dev && !optional,
-        peer: paths.iter().all(|p| p.iter().any(|k| k.starts_with("peer"))),
+        dev_optional: unseen || (either && !dev && !optional),
+        peer: paths
+            .iter()
+            .all(|p| p.iter().any(|k| k.starts_with("peer"))),
         extraneous: paths.iter().all(|p| p.contains(&"peerOptional")),
     }
 }

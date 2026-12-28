@@ -185,10 +185,14 @@ fn children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error>
     for item in fs::read_dir(dir).map_err(io_error)? {
         let entry = item.map_err(io_error)?;
         let kind = entry.file_type().map_err(io_error)?;
-        if (kind.is_dir() || kind.is_symlink() || files && kind.is_file())
-            && !entry.file_name().to_string_lossy().starts_with('.')
-        {
-            entries.push(entry.path());
+        if kind.is_dir() || kind.is_symlink() || files && kind.is_file() {
+            let child = entry.path();
+            if child
+                .file_name()
+                .is_some_and(|name| !name.to_string_lossy().starts_with('.'))
+            {
+                entries.push(child);
+            }
         }
     }
     entries.sort();
@@ -408,14 +412,22 @@ impl Arborist {
                 inventory.add(node);
                 continue;
             }
-            let target = relative(root, &actual)?;
-            if location != target {
-                let mut link = load_with_scratch(&location, &actual, Some(&target), &mut scratch)?;
-                if let Some(pkg) = link.package.as_object_mut() {
-                    pkg.shift_remove("packageExtensionsApplied");
+            // Canonicalization and access checks above remain mandatory.
+            // Reuse the logical spelling only on an exact native path match.
+            let target = if path.as_os_str() == actual.as_os_str() {
+                location
+            } else {
+                let target = relative(root, &actual)?;
+                if location != target {
+                    let mut link =
+                        load_with_scratch(&location, &actual, Some(&target), &mut scratch)?;
+                    if let Some(pkg) = link.package.as_object_mut() {
+                        pkg.shift_remove("packageExtensionsApplied");
+                    }
+                    inventory.add(link);
                 }
-                inventory.add(link);
-            }
+                target
+            };
             if !seen.insert(target.clone()) {
                 continue;
             }
@@ -714,6 +726,42 @@ mod manifest_reads {
 mod leaf_directories {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn direct_and_scoped_links_preserve_distinct_spellings_of_one_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        let target = modules.join("plain");
+        let scope = modules.join("@scope");
+        fs::create_dir_all(&target).unwrap();
+        fs::create_dir_all(scope.join("local")).unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(target.join("package.json"), r#"{"name":"plain"}"#).unwrap();
+        fs::write(
+            scope.join("local/package.json"),
+            r#"{"name":"@scope/local"}"#,
+        )
+        .unwrap();
+        symlink("plain", modules.join("direct")).unwrap();
+        symlink("../plain", scope.join("alias")).unwrap();
+        symlink("plain", modules.join(".hidden")).unwrap();
+        symlink("../plain", scope.join(".hidden")).unwrap();
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let index = tree.inventory;
+        assert_eq!(index.iter().len(), 5);
+        for real in ["node_modules/plain", "node_modules/@scope/local"] {
+            assert!(index.get(real).unwrap().target.is_none());
+        }
+        for alias in ["direct", "@scope/alias"] {
+            let node = index.get(&format!("node_modules/{alias}")).unwrap();
+            assert_eq!(node.target.as_deref(), Some("node_modules/plain"));
+            assert_eq!(node.package_name(), "plain");
+            assert_eq!(node.name, alias);
+        }
+        let shared = index.query("realpath", Some("node_modules/plain"));
+        assert_eq!(shared.count(), 3);
+    }
 
     #[test]
     fn linked_packages_keep_manifest_identity_errors_and_target_edges() {

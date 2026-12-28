@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Foreground comparisons on 339ea574](https://github.com/mkusaka/modpkg/actions/runs/52323325324/job/161823338563)
+passed all five tests with local archives. The selected workspace cases
+compared ci and install with a member alone, a member plus the root and
+workspaces disabled. The linked case resolved a private executable and
+a sibling dependency through NODE_PATH. Both lockfiles were compared.
+[The 024ad354 corpus](https://github.com/mkusaka/modpkg/actions/runs/52318980477)
+repeated the full Linux comparison with identical entry and lock digests
+for all 261 installations relative to d519ad07.
+[Manifest reads on 9e86e503](https://github.com/mkusaka/modpkg/actions/runs/52321716606/job/161817894664)
+saved 2,000 allocations, 998 reallocations and 143,434 requested bytes
+per 1,001-node scan for fresh, reusable and stale metadata. Retained
+bytes were unchanged. These allocation results do not measure latency.
+
 [Archive and lifecycle parity on 9e86e503](https://github.com/mkusaka/modpkg/actions/runs/52321716677/job/161817894467)
 matched the private v2 and root v1 bin selections and PATH entries for
 ci and install. The archive fixture covered gzip data in a .tar file,
