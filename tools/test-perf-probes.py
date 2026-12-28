@@ -9,6 +9,19 @@ probe = runpy.run_path(str(Path(__file__).with_name("check-perf-probes.py")))
 
 
 class Reports(unittest.TestCase):
+    def test_hidden_cache_checks_paired_samples_and_stale_control(self):
+        rows = [dict(case=name, nodes=1001) for name in
+                ("actual_hidden", "hidden_validation", "actual_hidden_stale")]
+        pair = dict(case="hidden_membership", packages=1000, passes_per_sample=32,
+                    original_ns=[320] * 8, single_lookup_ns=[32, 64] * 4)
+        check = probe["hidden"]
+        self.assertEqual(check(rows + [pair]), {"original_ns": 10, "single_lookup_ns": 1.5})
+        for invalid in (rows, rows[:-1] + [pair], rows + [pair, pair]):
+            self.assertRaises(ValueError, check, invalid)
+        for change in (dict(packages=999), dict(passes_per_sample=16), dict(original_ns=[32] * 7),
+                       dict(single_lookup_ns=[0] * 8), dict(original_ns=[True] * 8)):
+            self.assertRaises(ValueError, check, rows + [dict(pair, **change)])
+
     def test_location_counts_and_allocation_control(self):
         borrowed = dict(case="borrowed-location", nodes=10000, distinct_names=10000,
                         allocations=0, reallocations=0, requested_bytes=0, retained_bytes=0)

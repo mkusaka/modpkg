@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 116ebbd3](https://github.com/mkusaka/modpkg/actions/runs/52408547257/job/162114562427)
+passed the hidden cache tests for dangling links with an unrelated extra
+record, changed scope and parent timestamps, and invalid provenance.
+PERF-015 now compares the previous three membership probes per package
+with a single lookup on a complete, flat inventory. Run
+`target/release/examples/inventory-alloc --hidden` and pass its JSON lines
+to `python3 tools/check-perf-probes.py hidden REPORT`. The two variants
+share the same 1,000 packages and alternate execution order in eight
+pairs of 32 passes each. These timings exclude parsing, metadata and I/O.
+The surrounding validation checks every package and rejects a stale
+cache. A development build provides a separate functional check.
+
 [Legacy link and archive replay on 9421f17c](https://github.com/mkusaka/modpkg/actions/runs/52407657299)
 passed the alias migration that failed on 37a7d993. The pinned npm CLI
 omitted a redundant alias target name and kept a name that differed from

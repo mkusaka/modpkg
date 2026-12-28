@@ -155,7 +155,11 @@ jobs:
       - name: Measure flat and nested archive extraction allocations
         run: target/release/examples/inventory-alloc --extract
       - name: Measure valid and stale installed lock cache allocations
-        run: target/release/examples/inventory-alloc --hidden
+        shell: bash
+        run: |
+          set -euo pipefail
+          target/release/examples/inventory-alloc --hidden | tee "$RUNNER_TEMP/hidden.jsonl"
+          python3 tools/check-perf-probes.py hidden "$RUNNER_TEMP/hidden.jsonl"
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
       - name: Measure temporary writes for a compressed file above the extraction cache budget

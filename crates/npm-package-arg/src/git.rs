@@ -90,19 +90,29 @@ pub(super) fn from_hosted_git(res: &mut PackageSpec, spec: &str) -> Result<bool,
     Ok(true)
 }
 
-fn is_port(address: &str) -> bool {
-    let authority = address.split('/').next().unwrap_or_default();
-    authority
-        .rsplit_once(':')
-        .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()))
+fn scp_address(address: &str, fragment: &str) -> bool {
+    let Some((prefix, suffix)) = address.split_once(':') else {
+        return false;
+    };
+    if prefix.is_empty() || suffix.is_empty() {
+        return false;
+    }
+    if fragment.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+        return false;
+    }
+    // npm's isPortNumber checks the entire capture, including the path.
+    !address.split('/').any(|segment| {
+        segment
+            .rsplit_once(':')
+            .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()))
+    })
 }
 
 pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Result<(), Error> {
     res.save_spec = Some(spec.into());
     let (base, fragment) = spec.split_once('#').unwrap_or((spec, ""));
     if let Some(address) = base.strip_prefix("git+ssh://")
-        && address.contains(':')
-        && !is_port(address)
+        && scp_address(address, fragment)
     {
         res.kind = Kind::Git;
         res.fetch_spec = Some(address.into());
@@ -157,6 +167,36 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
 mod tests {
     use crate::{Kind, npa};
     use std::path::Path;
+
+    // Extend npm/npm-package-arg e63b9418 test/basic.js:202-222 with
+    // the boundaries of fromURL's SCP capture and isPortNumber regex.
+    #[test]
+    fn ssh_port_detection_checks_every_segment_before_the_fragment() {
+        let base = Path::new(".");
+        for (address, fetch) in [
+            ("mydomain.com:foo/bar", "mydomain.com:foo/bar"),
+            ("mydomain.com:1234", "ssh://mydomain.com:1234"),
+            ("mydomain.com:1234/hey", "ssh://mydomain.com:1234/hey"),
+            ("code.example:123repo/path", "code.example:123repo/path"),
+            ("code.example/repo:123", "ssh://code.example/repo:123"),
+            ("code.example/repo:123/x", "ssh://code.example/repo:123/x"),
+            ("code.example:", "ssh://code.example"),
+        ] {
+            let spec = format!("git+ssh://{address}#1.2.3");
+            let parsed = npa(&spec, base).unwrap();
+            assert_eq!(parsed.kind, Kind::Git);
+            assert_eq!(parsed.fetch_spec.as_deref(), Some(fetch));
+            assert_eq!(parsed.save_spec.as_deref(), Some(spec.as_str()));
+            assert_eq!(parsed.git_committish.as_deref(), Some("1.2.3"));
+        }
+        for spec in [
+            "git+ssh://:repo",
+            "git+ssh://code.example:owner/repo:123/path",
+            "git+ssh://code.example:owner/repo#line\nbreak",
+        ] {
+            assert_eq!(npa(spec, base).unwrap_err().code, "ERR_INVALID_URL");
+        }
+    }
 
     #[test]
     fn mixed_case_git_schemes_preserve_the_requested_spelling() {

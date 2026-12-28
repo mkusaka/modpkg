@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/ideal-tree.yml'
       - 'tools/bench-host.py'
+      - 'tools/check-perf-probes.py'
       - 'tools/ideal-tap-fixtures.cjs'
       - 'crates/arborist/examples/ideal_tap_full.rs'
       - 'crates/arborist/examples/inventory-alloc.rs'
@@ -57,6 +58,12 @@ jobs:
         run: cargo run --locked -p modpkg-arborist --example inventory-alloc
       - name: Record the Linux allocation and RSS profile environment
         run: python3 tools/bench-host.py target/debug/examples/inventory-alloc dev-debug-0
+      - name: Verify hidden cache samples and stale fallback in the development profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          target/debug/examples/inventory-alloc --hidden | tee "$RUNNER_TEMP/hidden-dev.jsonl"
+          python3 tools/check-perf-probes.py hidden "$RUNNER_TEMP/hidden-dev.jsonl"
       - name: Measure peak RSS for 64 linked workspaces and 10000 dependencies
         run: |
           for trial in 1 2 3; do
@@ -98,6 +105,6 @@ jobs:
           cargo test --locked -p modpkg-arborist --no-fail-fast \
             --test audit_selection --test audit_aliases --test audit_report \
             --test audit_snapshots --test audit_nonregistry
-      - name: Check extraction destination guards in both execution modes
+      - name: Check extraction destination guards and lock projections
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-arborist --lib arborist::reify::scheduler::tests
+        run: cargo test --locked -p modpkg-arborist --lib -- arborist::reify::scheduler::tests shrinkwrap::projection

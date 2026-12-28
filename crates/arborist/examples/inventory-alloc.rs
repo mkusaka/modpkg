@@ -367,6 +367,58 @@ fn lockfile(version: u64) {
     }
 }
 
+// PERF-015: time only the membership probes on an already validated flat
+// tree. Compare the original two forward lookups and reverse scan with
+// one forward lookup. Parsing, provenance checks and filesystem calls are
+// deliberately excluded. Both variants use the same maps and hash seeds.
+fn hidden_membership(inventory: &Inventory, lock: &Shrinkwrap) {
+    use std::{hint::black_box, time::Instant};
+
+    let count = lock.packages.len();
+    assert_eq!(inventory.iter().len(), count + 1);
+    let sample = |reverse: bool| {
+        let start = Instant::now();
+        for _ in 0..32 {
+            let mut matched = 0;
+            for (loc, _) in inventory.iter() {
+                if loc.is_empty() {
+                    continue;
+                }
+                if reverse {
+                    assert!(lock.packages.contains_key(black_box(loc)));
+                }
+                black_box(lock.packages.get(black_box(loc)).unwrap());
+                matched += 1;
+            }
+            assert_eq!(matched, count);
+            if reverse {
+                for loc in lock.packages.keys() {
+                    black_box(inventory.get(black_box(loc.as_str())).unwrap());
+                }
+            }
+        }
+        start.elapsed().as_nanos()
+    };
+    sample(true);
+    sample(false);
+    let mut before = [0; 8];
+    let mut after = [0; 8];
+    for i in 0..before.len() {
+        if i % 2 == 0 {
+            before[i] = sample(true);
+            after[i] = sample(false);
+        } else {
+            after[i] = sample(false);
+            before[i] = sample(true);
+        }
+    }
+    let report = json!({
+        "case": "hidden_membership", "packages": count, "passes_per_sample": 32,
+        "original_ns": before, "single_lookup_ns": after
+    });
+    println!("{report}");
+}
+
 fn actual_tree(hidden: bool) {
     use std::fs;
 
@@ -432,6 +484,7 @@ fn actual_tree(hidden: bool) {
             Shrinkwrap::load_hidden(root, &actual).unwrap()
         });
         assert_eq!(&loaded.packages, snapshot["packages"].as_object().unwrap());
+        hidden_membership(&actual.inventory, &loaded);
         fs::File::options()
             .write(true)
             .open(&cache)

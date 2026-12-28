@@ -96,6 +96,27 @@ def actual(rows):
             raise ValueError(f"Byte-identical reuse did not reduce {key}")
 
 
+def hidden(rows):
+    cases = {row["case"]: row for row in rows}
+    expected = {"actual_hidden", "hidden_validation", "hidden_membership", "actual_hidden_stale"}
+    if cases.keys() != expected or len(rows) != len(cases):
+        raise ValueError("Incomplete or duplicate hidden cache result")
+    pair = cases["hidden_membership"]
+    count = pair.get("packages")
+    if type(count) is not int or count < 1 or pair.get("passes_per_sample") != 32:
+        raise ValueError("Invalid hidden cache workload")
+    for name in expected - {"hidden_membership"}:
+        if cases[name].get("nodes") != count + 1:
+            raise ValueError("Hidden cache inventory size changed")
+    for key in ("original_ns", "single_lookup_ns"):
+        samples = pair.get(key)
+        if not isinstance(samples, list) or len(samples) != 8 or any(
+                type(n) is not int or n <= 0 for n in samples):
+            raise ValueError(f"Missing or invalid hidden membership samples: {key}")
+    return {key: statistics.median(pair[key]) / pair["passes_per_sample"]
+            for key in ("original_ns", "single_lookup_ns")}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(required=True, dest="mode")
@@ -105,12 +126,14 @@ if __name__ == "__main__":
     shape = edits.add_mutually_exclusive_group()
     shape.add_argument("--dev-parent", action="store_true")
     shape.add_argument("--chain", type=int, metavar="DEPTH")
-    for command in (edits, modes.add_parser("actual"), modes.add_parser("locations")):
+    for command in (edits, modes.add_parser("actual"), modes.add_parser("locations"), modes.add_parser("hidden")):
         command.add_argument("report", type=Path)
     args = parser.parse_args()
     rows = [json.loads(line) for line in args.report.read_text().splitlines()]
     if args.mode == "actual":
         actual(rows)
+    elif args.mode == "hidden":
+        print("Hidden membership median ns per inventory:", json.dumps(hidden(rows)))
     elif args.mode == "locations":
         locations(rows)
     else:

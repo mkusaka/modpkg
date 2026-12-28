@@ -72,6 +72,9 @@ jobs:
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test remote
+      - name: Verify Git package argument parsing
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli -p modpkg-npm-package-arg --lib 'git::tests::'
       - name: Verify the requested Git subdirectory before extraction
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test git git_subdir_extraction -- --exact

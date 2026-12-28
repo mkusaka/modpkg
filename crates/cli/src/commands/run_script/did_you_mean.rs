@@ -24,7 +24,11 @@ fn close(input: &[u16], candidate: &str, distances: &mut [usize]) -> bool {
     // npm uses UTF-16 lengths and a strict distance < length * 0.4.
     // Reject impossible lengths before filling the reusable work row.
     let limit = (input.len() * 2 - 1) / 5;
-    if candidate.len() > 512 || input.len().abs_diff(candidate.encode_utf16().count()) > limit {
+    // A UTF-16 unit needs at most three UTF-8 bytes. Only reject byte
+    // lengths that cannot fit within the allowed edit distance.
+    if candidate.len() > 3 * (input.len() + limit)
+        || input.len().abs_diff(candidate.encode_utf16().count()) > limit
+    {
         return false;
     }
     for (i, distance) in distances.iter_mut().enumerate() {
@@ -43,10 +47,12 @@ fn close(input: &[u16], candidate: &str, distances: &mut [usize]) -> bool {
 }
 
 pub fn suggest(pkg: &Value, event: &str) -> String {
-    if event.is_empty() || event.len() > 256 {
+    // Bound the work row in the same units as the distance calculation.
+    const MAX_UNITS: usize = 256;
+    let input = event.encode_utf16().take(MAX_UNITS + 1).collect::<Vec<_>>();
+    if input.is_empty() || input.len() > MAX_UNITS {
         return String::new();
     }
-    let input = event.encode_utf16().collect::<Vec<_>>();
     let mut distances = vec![0; input.len() + 1];
     let mut best = vec![];
     for (cmd, desc) in DESCRIPTIONS.iter() {
@@ -149,6 +155,24 @@ mod tests {
         let pkg = json!({"scripts":{"🦀b":"x","ab":"x"}});
         assert!(suggest(&pkg, "🦀a").contains("mod run 🦀b"));
         assert!(!suggest(&pkg, "aa").contains("mod run ab"));
+    }
+
+    // npm/cli test/lib/commands/run.js "script suggestions". The same
+    // one-character typo should match even when both names exceed 512 bytes.
+    #[test]
+    fn multibyte_script_suggestions_use_the_utf16_work_limit() {
+        let prefix = "確認".repeat(100);
+        let script = format!("{prefix}b");
+        let pkg = json!({"scripts":{(script.clone()):"echo ok"}});
+        let result = suggest(&pkg, &format!("{prefix}a"));
+        assert_eq!(
+            result,
+            format!(
+                "\n\nDid you mean this?\n  mod run {script} # run the \"{script}\" package script"
+            )
+        );
+        let over = "確認".repeat(129);
+        assert!(suggest(&pkg, &over).is_empty());
     }
 
     #[test]

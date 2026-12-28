@@ -534,23 +534,25 @@ impl crate::Tree {
                     .and_then(|lock| lock.packages.get(loc))
                     .is_some_and(|entry| entry["link"] == true && entry["resolved"] == target);
                 if !replayed {
-                    // Fresh root directory requests resolve in English name
-                    // order. An alias cannot rename an already created target.
+                    // The root resolves its directory requests before workspace
+                    // owners. Only requests from that same root compete in
+                    // English name order to establish the target's name.
                     let from_root = root
                         .edges_out
                         .get(&node.name)
                         .is_some_and(|edge| edge.to.as_deref() == Some(loc));
                     let canonical = root.edges_out.get(node.package_name());
-                    let canonical_first = from_root
-                        && canonical.is_some_and(|edge| {
-                            crate::printable::compare_english(&edge.name, &node.name).is_lt()
-                                && edge
-                                    .to
-                                    .as_deref()
-                                    .and_then(|to| self.inventory.get(to))
-                                    .and_then(|link| link.target.as_deref())
-                                    == Some(target)
-                        });
+                    let canonical_first = canonical.is_some_and(|edge| {
+                        let earlier = !from_root
+                            || crate::printable::compare_english(&edge.name, &node.name).is_lt();
+                        earlier
+                            && edge
+                                .to
+                                .as_deref()
+                                .and_then(|to| self.inventory.get(to))
+                                .and_then(|link| link.target.as_deref())
+                                == Some(target)
+                    });
                     if !canonical_first {
                         aliased_targets.push((target, node.package_name()));
                     }
@@ -749,6 +751,43 @@ mod projection {
             let packages = &data["packages"];
             assert_eq!(packages["host"], json!({"version":"1.0.0"}));
             assert_eq!(packages["peer"], json!({"name":"peer","version":"1.0.0"}));
+        }
+    }
+
+    // npm/cli 7acc3775 build-ideal-tree.js queues the root before workspace
+    // owners. The member's earlier-sorting peer alias cannot rename the
+    // existing target, nor can its canonical request undo a root alias.
+    #[test]
+    fn workspace_aliases_preserve_the_first_root_directory_name() {
+        use serde_json::json;
+
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"proj","workspaces":["ws/*"],
+                    "dependencies":{"app":"*","peer":"file:peer","uu":"file:bar"}},
+                "ws/app":{"version":"1.0.0",
+                    "peerDependencies":{"bb":"file:../../peer"},
+                    "dependencies":{"bar":"file:../../bar"}},
+                "peer":{"name":"peer","version":"1.0.0"},
+                "bar":{"name":"bar","version":"1.0.0"},
+                "node_modules/app":{"link":true,"resolved":"ws/app"},
+                "node_modules/bb":{"link":true,"resolved":"peer"},
+                "node_modules/peer":{"link":true,"resolved":"peer"},
+                "node_modules/bar":{"link":true,"resolved":"bar"},
+                "node_modules/uu":{"link":true,"resolved":"bar"}
+            }
+        }))
+        .unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.original = None;
+        let flags = tree.calc_dep_flags(Default::default());
+        assert!(flags["node_modules/bb"].peer);
+        assert!(!flags["peer"].peer);
+        for data in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+            let packages = &data["packages"];
+            assert_eq!(packages["peer"], json!({"version":"1.0.0"}));
+            assert_eq!(packages["bar"], json!({"name":"bar","version":"1.0.0"}));
         }
     }
 
