@@ -331,7 +331,14 @@ fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
     let node_path = linked.then_some("..");
     let expected = [
         json!(["consumer", "install", "2.0.0", local, "3.0.0", node_path]),
-        json!(["consumer", "postinstall", "2.0.0", local, "3.0.0", node_path]),
+        json!([
+            "consumer",
+            "postinstall",
+            "2.0.0",
+            local,
+            "3.0.0",
+            node_path
+        ]),
         json!(["app", "postinstall", "1.0.0", ["node_modules/.bin"]]),
     ];
     for action in ["ci", "install"] {
@@ -362,7 +369,10 @@ fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
                 assert!(modules.join("consumer").is_symlink());
                 assert!(!modules.join("modpkg-sibling").exists());
                 let consumer = modules.join("consumer").canonicalize().unwrap();
-                let manifest = consumer.parent().unwrap().join("modpkg-sibling/package.json");
+                let manifest = consumer
+                    .parent()
+                    .unwrap()
+                    .join("modpkg-sibling/package.json");
                 assert!(manifest.is_file());
             }
             assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);

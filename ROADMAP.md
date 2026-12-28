@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Archive and lifecycle parity on 9e86e503](https://github.com/mkusaka/modpkg/actions/runs/52321716677/job/161817894467)
+matched the private v2 and root v1 bin selections and PATH entries for
+ci and install. The archive fixture covered gzip data in a .tar file,
+plain tar data in a .tgz file and device and FIFO headers mixed with
+regular files. Both clients ignored the special entries, kept the bytes
+of a regular file with a duplicate device name and wrote identical locks.
+Both rejected a bad gzip size with exit 253 and an unchanged public lock.
+
 [Optional lifecycle failures on 3cc163ba](https://github.com/mkusaka/modpkg/actions/runs/52320859972/job/161815014461)
 matched npm for ci and install at preinstall, install and postinstall.
 The required sibling completed, the failed package and its executable

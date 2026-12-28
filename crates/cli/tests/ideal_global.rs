@@ -1037,3 +1037,45 @@ fn current_global_parent_refreshes_nested_executables_with_their_subtree() {
         );
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_each_requested_slot_once() {
+    let packages = json!([
+        {"name":"abbrev","version":"1.1.1"},
+        {"name":"abbrev","version":"1.0.0"}
+    ]);
+    let check = |oracle: Option<&Path>| {
+        for (first, second, expected) in [
+            ("abbrev", "abbrev", "1.1.1"),
+            ("abbrev@1.0.0", "abbrev@*", "1.0.0"),
+            ("abbrev@1.1.1", "abbrev@1.0.0", "1.0.0"),
+            ("abbrev@latest", "abbrev@1.0.0", "1.1.1"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            fs::create_dir_all(modules(root)).unwrap();
+            let path = modules(root).join("abbrev");
+            for dry in [true, false] {
+                let mut args = vec!["install", first, second, "--json"];
+                if dry {
+                    args.push("--dry-run");
+                }
+                let out = invoke(root, &packages, &args, true, oracle);
+                assert!(out.status.success(), "{args:?} {out:?}");
+                let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(report["added"], 1, "{args:?} {report}");
+                assert_eq!(report["changed"], 0, "{args:?} {report}");
+                assert_eq!(report["add"][0]["version"], expected, "{args:?}");
+                if dry {
+                    assert!(!path.exists());
+                } else {
+                    assert_eq!(version(&path), expected);
+                }
+            }
+        }
+    };
+    check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        check(Some(Path::new(&oracle)));
+    }
+}

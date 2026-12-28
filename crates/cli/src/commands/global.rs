@@ -987,6 +987,42 @@ pub(super) fn installed_names(
     Ok(names)
 }
 
+// Arborist collects user requests before reification. Named requests
+// share a single dependency edge. add-rm-pkg-deps keeps a preceding
+// selector for "*", and explicit tags resolve after synchronous ranges.
+fn install_requests(specs: Vec<&String>) -> Result<Vec<&String>, String> {
+    if specs.len() < 2 {
+        return Ok(specs);
+    }
+    let mut requests = Vec::with_capacity(specs.len());
+    let mut slots = std::collections::HashMap::<String, (usize, bool)>::new();
+    for raw in specs {
+        if raw.is_empty() {
+            return Err("EUSAGE: Usage: mod install -g <package>".into());
+        }
+        let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+        if let Some(name) = arg.name
+            && matches!(
+                arg.kind,
+                Kind::Tag | Kind::Range | Kind::Version | Kind::Alias
+            )
+        {
+            super::link::check(&name)?;
+            let tag = arg.kind == Kind::Tag;
+            if let Some((index, resolved_tag)) = slots.get_mut(&name) {
+                if tag || (!*resolved_tag && arg.raw_spec != "*") {
+                    requests[*index] = raw;
+                    *resolved_tag = tag;
+                }
+                continue;
+            }
+            slots.insert(name, (requests.len(), tag));
+        }
+        requests.push(raw);
+    }
+    Ok(requests)
+}
+
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let args = super::workspaces::global_args(args)?;
     if cmd == "ci" {
@@ -1117,7 +1153,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     } else {
         let dry = cfg.get("dry-run") == Some("true");
-        for spec in specs {
+        for spec in install_requests(specs)? {
             install_tree(
                 &cfg,
                 &base,
