@@ -438,3 +438,52 @@ fn cache_removal_does_not_follow_directory_links() {
         assert!(outside.join("safe").exists());
     }
 }
+
+#[test]
+fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache/_cacache");
+    let base = format!("{HTTP_KEY}https://registry.example.org");
+    let bare = format!("{base}/foo/-/foo-1.0.0.tgz");
+    let scoped = format!("{base}/@team/foo/-/foo-1.0.0.tgz");
+    let custom = format!("{base}/repo/foo/-/foo-1.0.0.tgz");
+    for key in [&bare, &scoped, &custom] {
+        put(&cache, key, b"fixture", Default::default()).unwrap();
+    }
+    let list = |spec: &str| {
+        let out = command(root).args(["cache", "ls", spec]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let reference = Command::new("node")
+                .current_dir(root)
+                .env("HOME", root)
+                .env("npm_config_cache", root.join("cache"))
+                .env("npm_config_offline", "true")
+                .env("npm_config_update_notifier", "false")
+                .arg(oracle)
+                .args(["cache", "ls", spec])
+                .output()
+                .unwrap();
+            assert!(reference.status.success(), "{reference:?}");
+            assert_eq!(out.stdout, reference.stdout, "{spec}");
+        }
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+    };
+    assert_eq!(list("foo"), format!("{bare}\n"));
+    assert!(list("@team/foo").is_empty());
+
+    let key = format!("{base}/@team%2ffoo");
+    let url = scoped.strip_prefix(HTTP_KEY).unwrap();
+    let data = json!({"versions":{"1.0.0":{"dist":{"tarball":url}}}});
+    put(
+        &cache,
+        &key,
+        data.to_string().as_bytes(),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(list("@team/foo@^1"), format!("{scoped}\n{key}\n"));
+    assert_eq!(list("@team/foo@^2"), format!("{key}\n"));
+    assert_eq!(list("foo"), format!("{bare}\n"));
+}

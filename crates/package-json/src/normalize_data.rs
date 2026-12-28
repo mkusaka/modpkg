@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 type Fields = Map<String, Value>;
 
-fn present(value: &Value) -> bool {
+pub(crate) fn present(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
         Value::String(s) => !s.is_empty(),

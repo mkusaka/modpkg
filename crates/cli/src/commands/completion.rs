@@ -31,6 +31,7 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
             if !matches!(
                 cmd,
                 "stage"
+                    | "help"
                     | "trust"
                     | "access"
                     | "team"

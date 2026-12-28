@@ -42,6 +42,16 @@ fn inputs() -> Value {
     serde_json::from_str(include_str!("fixtures/reify-dry-inputs.json")).unwrap()
 }
 
+fn observe_reify() -> (modpkg_arborist::timing::Guard, std::sync::mpsc::Receiver<String>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let guard = modpkg_arborist::timing::listen(move |phase, _| {
+        if let Some(name) = phase.strip_prefix("reify:") {
+            tx.send(name.to_owned()).unwrap();
+        }
+    });
+    (guard, rx)
+}
+
 fn dry_run(case: &str, expected_additions: usize) {
     let input = inputs();
     let snapshots: Value =
@@ -55,6 +65,7 @@ fn dry_run(case: &str, expected_additions: usize) {
     if case == "link-dep-empty" {
         manifest(&root.join("target"), &input["target"]);
     }
+    let (_guard, timed) = observe_reify();
     let mut extracted = 0;
     let (preview, diff) = Arborist::new(&root)
         .preview_reify(
@@ -73,6 +84,12 @@ fn dry_run(case: &str, expected_additions: usize) {
     let base = Path::new("{CWD}/test/arborist").join(folder);
     assert_eq!(preview.printable(&base), snapshots[case]);
     assert_eq!(extracted, usize::from(case == "testing-bundledeps-empty"));
+    let mut expected = vec!["loadTrees"];
+    if extracted != 0 {
+        expected.push("loadBundles");
+    }
+    expected.push("diffTrees");
+    assert_eq!(timed.try_iter().collect::<Vec<_>>(), expected);
     assert_eq!(diff.added.len(), expected_additions);
     assert!(diff.changed.is_empty() && diff.removed.is_empty());
     assert!(!root.join("node_modules").exists());
@@ -102,6 +119,7 @@ fn bundle_error_does_not_publish_partial_preview() {
     let root = input["testing-bundledeps-empty"].clone();
     let tmp = tempfile::tempdir().unwrap();
     manifest(tmp.path(), &root);
+    let (_guard, timed) = observe_reify();
     let error = Arborist::new(tmp.path())
         .preview_reify(
             root,
@@ -115,5 +133,9 @@ fn bundle_error_does_not_publish_partial_preview() {
         )
         .unwrap_err();
     assert_eq!(error.code, "EEXTRACT");
+    assert_eq!(
+        timed.try_iter().collect::<Vec<_>>(),
+        ["loadTrees", "loadBundles"]
+    );
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
 }

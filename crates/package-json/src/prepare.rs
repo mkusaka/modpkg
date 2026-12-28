@@ -270,10 +270,38 @@ impl PackageJson {
                 .unwrap()
                 .shift_remove("bundleDependencies");
         }
-        let readme_needed = pkg.content["readme"].as_str().is_none_or(str::is_empty);
         let name = pkg.content["name"].as_str().unwrap_or_default();
         let version = pkg.content["version"].as_str().unwrap_or_default();
         let id = format!("{name}@{version}");
+        // npm reads AUTHORS and README before normalizeData parses people
+        // and derives a description. Selected filesystem steps alone leave
+        // contributor lines as strings.
+        let files = package_files(&root)?;
+        let data = &mut pkg.content;
+        if enabled("authors")
+            && !crate::normalize::present(&data["contributors"])
+            && let Some(authors) = read(&root, "AUTHORS")
+        {
+            data["contributors"] = Value::Array(
+                authors
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                    .map(Value::from)
+                    .collect(),
+            );
+        }
+        if enabled("readme") && !crate::normalize::present(&data["readme"]) {
+            if let Some(name) = readme_file(&files)
+                && let Some(text) = read(&root, name)
+            {
+                data["readme"] = text.into();
+                data["readmeFilename"] = name.clone().into();
+            }
+            if !crate::normalize::present(&data["readme"]) {
+                data["readme"] = "ERROR: No README data found!".into();
+            }
+        }
         if let Some(steps) = steps {
             let selected: Vec<_> = SYNC.iter().copied().filter(|s| steps.contains(s)).collect();
             if !selected.is_empty() {
@@ -283,7 +311,6 @@ impl PackageJson {
             pkg.normalize_steps(SYNC, None)?;
         }
         let data = &mut pkg.content;
-        let files = package_files(&root)?;
         if enabled("gypfile")
             && data["scripts"]["install"].is_null()
             && data["scripts"]["preinstall"].is_null()
@@ -294,26 +321,6 @@ impl PackageJson {
         {
             data["scripts"]["install"] = "node-gyp rebuild".into();
             data["gypfile"] = true.into();
-        }
-        if enabled("authors")
-            && data["contributors"].is_null()
-            && let Some(authors) = read(&root, "AUTHORS")
-        {
-            let authors = authors
-                .lines()
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && !s.starts_with('#'))
-                .map(|s| json!({"name":s}))
-                .collect();
-            data["contributors"] = Value::Array(authors);
-        }
-        if enabled("readme")
-            && readme_needed
-            && let Some(name) = readme_file(&files)
-            && let Some(text) = read(&root, name)
-        {
-            data["readme"] = text.into();
-            data["readmeFilename"] = name.clone().into();
         }
         if enabled("mans") {
             manual_pages(&root, data);

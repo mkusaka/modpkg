@@ -100,6 +100,12 @@ fn sections_and_wildcards() {
 fn help_completion_takes_one_topic() {
     for (index, line, words) in [
         ("2", "mod help ", vec!["mod", "help", ""]),
+        ("2", "mod hlep ", vec!["mod", "hlep", ""]),
+        (
+            "4",
+            "mod --viewer man hlep ",
+            vec!["mod", "--viewer", "man", "hlep", ""],
+        ),
         ("3", "mod help whoami ", vec!["mod", "help", "whoami", ""]),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_mod"))
@@ -112,7 +118,7 @@ fn help_completion_takes_one_topic() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
-        if index == "2" {
+        if matches!(index, "2" | "4") {
             assert_eq!(text.lines().next(), Some("help"));
             assert!(text.lines().any(|line| line == "whoami"));
             for name in ["npmrc", "package-json", "package-lock-json"] {

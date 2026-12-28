@@ -295,6 +295,11 @@ pub fn usage_requested(args: &[String]) -> Option<Usage> {
     requested.filter(|_| deref(cmd).is_some())
 }
 
+// npm's color definition accepts the literal "always" as well as booleans.
+fn color_operand(value: &str) -> bool {
+    matches!(value, "true" | "false" | "always")
+}
+
 // nopt consumes only literal true and false after a boolean. Count
 // those values during command discovery so neither becomes the command.
 fn project_boolean(flag: &str) -> bool {
@@ -365,11 +370,16 @@ fn project_options(args: &mut Vec<String>, run: bool) {
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
+        let color = run && matches!(flag.as_str(), "--color" | "--no-color");
         let bind = !opaque
-            && project_boolean(flag)
-            && args
-                .get(read + 1)
-                .is_some_and(|s| matches!(s.as_str(), "true" | "false"));
+            && (color || project_boolean(flag))
+            && args.get(read + 1).is_some_and(|s| {
+                if color {
+                    color_operand(s)
+                } else {
+                    matches!(s.as_str(), "true" | "false")
+                }
+            });
         if write != read {
             args.swap(write, read);
         }
@@ -434,6 +444,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut prefixes = Vec::new();
     let mut first_value = None;
     let mut usage_only = None;
+    let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
     while let Some(a) = args.get_mut(i) {
@@ -465,6 +476,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 if args.get(i).is_some_and(|value| value == "true") {
                     usage_only.get_or_insert(i - 1);
                     args.remove(i);
+                }
+            }
+            "--color" | "--no-color" => {
+                leading_color.get_or_insert(i);
+                i += 1;
+                if args.get(i).is_some_and(|s| color_operand(s)) {
+                    i += 1;
                 }
             }
             "--viewer" | "--install-strategy" => {
@@ -502,6 +520,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut family = args.get(i).and_then(|s| deref(s));
     let usage = (usage_only.is_some() || first_value.is_some())
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
+    // Separated color operands are consumed only by the lifecycle dispatcher.
+    if let Some(index) = leading_color
+        && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     // The help command itself also accepts an explicit viewer before its name.
     let leading_viewer =
         family == Some("help") && usage_only.is_some_and(|index| args[index] == "--viewer");

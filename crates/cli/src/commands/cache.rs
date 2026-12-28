@@ -230,7 +230,14 @@ fn list(cfg: &Config, specs: &[String], json: bool) -> Result<(), String> {
             let Some(url) = key.strip_prefix(HTTP_KEY) else {
                 continue;
             };
-            if let Some((_, file)) = url.rsplit_once(&prefix)
+            // npm's searchMFH excludes a preceding /[@a-zA-Z]+. Otherwise
+            // an unscoped lookup can claim another package's tarball.
+            // Scoped tarballs are discovered through their packument.
+            if !name.starts_with('@')
+                && let Some((base, file)) = url.rsplit_once(&prefix)
+                && !base.rsplit_once('/').is_some_and(|(_, part)| {
+                    !part.is_empty() && part.bytes().all(|b| b == b'@' || b.is_ascii_alphabetic())
+                })
                 && file.strip_suffix(".tgz").is_some_and(matches)
             {
                 results.insert(key.clone());
@@ -257,7 +264,8 @@ fn list(cfg: &Config, specs: &[String], json: bool) -> Result<(), String> {
             }
         }
     }
-    results.retain(|s| visible(s));
+    let mut results: Vec<_> = results.into_iter().filter(|s| visible(s)).collect();
+    results.sort_by(|a, b| modpkg_arborist::printable::compare_english(a, b));
     if json {
         println!("{}", serde_json::to_string_pretty(&results).unwrap());
     } else {

@@ -196,20 +196,25 @@ impl Arborist {
         fetch: impl FnMut(&Edge) -> Result<serde_json::Value, Error>,
         mut extract: impl FnMut(&Node, &std::path::Path) -> Result<(), Error>,
     ) -> Result<(IdealPreview, crate::FilteredDiff), Error> {
+        let loading = crate::timing::start_load_trees();
         let actual = self.load_actual_for_diff()?;
         let mut preview = self.preview_ideal_tree(project, lock, updates, fetch)?;
+        drop(loading);
         let mut archives = Vec::new();
         for (location, node) in preview.inventory.iter() {
             if !node.inert() && preview.incomplete_bundle(node, false)? {
                 archives.push(location.to_owned());
             }
         }
+        let mut loads = None;
         for location in archives {
             preview
                 .0
-                .load_bundle(&location, &mut extract, false, None)?;
+                .load_bundle(&location, &mut extract, false, None, &mut loads)?;
         }
+        drop(loads);
         preview.validate_bundle_layout(false, false)?;
+        let _diff = crate::timing::start_diff_trees();
         let diff = crate::FilteredDiff::calculate(&actual, &preview, &[], &self.path)?;
         Ok((preview, diff))
     }

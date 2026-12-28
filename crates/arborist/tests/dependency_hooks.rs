@@ -7,6 +7,16 @@ use std::{fs, path::Path};
 
 const EVENTS: [&str; 3] = ["predependencies", "dependencies", "postdependencies"];
 
+fn observe_hooks() -> (modpkg_arborist::timing::Guard, std::sync::mpsc::Receiver<String>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let guard = modpkg_arborist::timing::listen(move |phase, _| {
+        if let Some(event) = phase.strip_prefix("reify:run:") {
+            tx.send(event.to_owned()).unwrap();
+        }
+    });
+    (guard, rx)
+}
+
 fn project() -> Value {
     let mut root = json!({"name":"root","version":"1.0.0","dependencies":{"abbrev":"^1.1.1"}});
     for event in EVENTS {
@@ -44,11 +54,14 @@ fn runs_dependencies_script_if_tree_changes() {
             root["dependencies"] = json!({});
         }
         let tree = plan(&arb, &root);
+        let (_guard, timed) = observe_hooks();
         arb.reify_incremental(tree, Default::default(), unpack)
             .unwrap();
         if run {
+            assert_eq!(timed.try_iter().collect::<Vec<_>>(), EVENTS);
             assert_eq!(events(&arb), EVENTS);
         } else {
+            assert!(timed.try_recv().is_err());
             assert!(!dir.path().join("events").exists());
         }
     }
@@ -74,10 +87,13 @@ fn clean_replay_runs_dependency_hooks_between_preinstall_and_install() {
             run_root_scripts: true,
             ..Default::default()
         };
+        let (_guard, timed) = observe_hooks();
         arb.reify_with_options(options, unpack).unwrap();
         if ignore {
+            assert!(timed.try_recv().is_err());
             assert!(!dir.path().join("events").exists());
         } else {
+            assert_eq!(timed.try_iter().collect::<Vec<_>>(), EVENTS);
             assert_eq!(
                 events(&arb),
                 [
@@ -120,10 +136,15 @@ fn dependency_script_failure_stops_later_phases() {
     let arb = Arborist::new(dir.path());
     let mut root = project();
     root["scripts"]["dependencies"] = "exit 8".into();
+    let (_guard, timed) = observe_hooks();
     let error = arb
         .reify_incremental(plan(&arb, &root), Default::default(), unpack)
         .unwrap_err();
     assert_eq!(error.code, "ELIFECYCLE");
+    assert_eq!(
+        timed.try_iter().collect::<Vec<_>>(),
+        ["predependencies", "dependencies"]
+    );
     assert_eq!(events(&arb), ["predependencies"]);
 }
 

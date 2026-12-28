@@ -409,3 +409,51 @@ fn skipping_steps() {
     expected["types"] = "./custom-path.d.ts".into();
     assert_eq!(run(&["fillTypes"]), expected);
 }
+
+#[test]
+fn filesystem_metadata_precedes_normalize_data() {
+    // npm/package-json v8.0.0 lib/normalize.js runs asyncSteps before syncSteps.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let author = "Taylor <taylor@example.org> (https://example.org/)";
+    let readme = "# Project\n\nThe first\nparagraph.\n\nDetails.\n";
+    write(root, "AUTHORS", &format!("  # comment\r\n {author} \r\n\r\n"));
+    write(root, "README.md", readme);
+    let data = prepare(root, json!({}));
+    assert_eq!(data["description"], "The first paragraph.");
+    assert_eq!(data["readme"], readme);
+    assert_eq!(data["readmeFilename"], "README.md");
+    assert_eq!(
+        data["contributors"],
+        json!([{"name":"Taylor","email":"taylor@example.org","url":"https://example.org/"}])
+    );
+    let steps = ["authors", "readme"];
+    let selected =
+        PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| unreachable!()).unwrap();
+    assert_eq!(
+        selected.content,
+        json!({"contributors":[author],"readme":readme,"readmeFilename":"README.md"})
+    );
+    let data = prepare(root, json!({"description":"Explicit","contributors":[]}));
+    assert_eq!(data["description"], "Explicit");
+    assert_eq!(data["contributors"], json!([]));
+}
+
+#[test]
+fn readme_step_alone_handles_empty_or_absent_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "package.json", "{}");
+    for exists in [false, true] {
+        if exists {
+            write(root, "README.md", "");
+        }
+        let steps = ["readme"];
+        let data = PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| unreachable!())
+            .unwrap()
+            .content;
+        assert_eq!(data["readme"], "ERROR: No README data found!");
+        assert_eq!(data.get("readmeFilename").is_some(), exists);
+        assert!(data.get("description").is_none());
+    }
+}

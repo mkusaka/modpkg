@@ -102,10 +102,13 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             "--silent" | "-s" => {
                 cli.insert("loglevel".into(), "silent".into());
             }
-            "--color" | "--color=true" | "--color=always" => {
+            "--color=always" | "--no-color=always" => {
                 cli.insert("color".into(), "always".into());
             }
-            "--no-color" | "--color=false" => {
+            "--color" | "--color=true" | "--no-color=false" => {
+                cli.insert("color".into(), "true".into());
+            }
+            "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
             "-f" => {
@@ -236,7 +239,8 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                     println!("{prefix}{name}:{}", cmd.as_str().unwrap_or_default())
                 }
             } else {
-                list(&pkg, &scripts, cfg.get("color") == Some("always"));
+                let color = flags.env.get("COLOR").is_some_and(|v| v == "1");
+                list(&pkg, &scripts, color);
                 if !last {
                     println!();
                 }

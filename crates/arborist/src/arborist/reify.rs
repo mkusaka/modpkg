@@ -912,12 +912,14 @@ impl Arborist {
             return Ok(());
         }
         let inert = tree.inert(options)?;
+        let mut loads = None;
         for loc in pending {
             if inert.contains(&loc) || self.outside_selection(&loc) {
                 continue;
             }
-            tree.load_bundle(&loc, &mut extract, false, None)?;
+            tree.load_bundle(&loc, &mut extract, false, None, &mut loads)?;
         }
+        drop(loads);
         self.validate_graph(tree, true)?;
         if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
             tree.preflight_scripts(self, options)?;
@@ -1670,6 +1672,7 @@ impl Arborist {
             if changed {
                 for event in events {
                     if project["scripts"][event].is_string() {
+                        let _run = crate::timing::start_node("reify:run", event);
                         self.run_project_script(&project, event, options, false)?;
                     }
                 }

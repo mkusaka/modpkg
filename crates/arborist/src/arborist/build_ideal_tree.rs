@@ -353,6 +353,7 @@ impl Arborist {
         let mut updated = Vec::new();
         drop(init);
         let deps = crate::timing::start("idealTree:buildDeps");
+        let mut loads = None;
         while let Some((from, peer_only)) = peer_queue
             .pop_front()
             .or_else(|| deferred_peers.pop_front())
@@ -382,7 +383,13 @@ impl Arborist {
                     && (tree.incomplete_bundle(source, true)?
                         || self.linked && tree.implicit_bundle(source)?)
                 {
-                    tree.load_bundle(&from, extract, false, Some(&mut replacements))?;
+                    tree.load_bundle(
+                        &from,
+                        extract,
+                        false,
+                        Some(&mut replacements),
+                        &mut loads,
+                    )?;
                     requests = crate::place_dep::Requests::default();
                     mutated = true;
                 }
@@ -697,6 +704,7 @@ impl Arborist {
                             extract,
                             global_archive,
                             Some(&mut replacements),
+                            &mut loads,
                         )?;
                         requests = crate::place_dep::Requests::default();
                     }
@@ -758,6 +766,7 @@ impl Arborist {
                 requests = crate::place_dep::Requests::default();
             }
         }
+        drop(loads);
         drop(deps);
         let fix_flags = crate::timing::start("idealTree:fixDepFlags");
         // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous

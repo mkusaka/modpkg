@@ -95,6 +95,12 @@ fn independently_hydrate_multiple_locked_bundles_before_walking_children() {
         Arborist::load_from_shrinkwrap(modpkg_arborist::Shrinkwrap::from_json(lock).unwrap(), None)
             .unwrap();
     for extra in [false, true] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _guard = modpkg_arborist::timing::listen(move |phase, _| {
+            if phase == "reify:loadBundles" {
+                tx.send(()).unwrap();
+            }
+        });
         let mut extracted = vec![];
         let built = arb.build_ideal_tree_with_bundles(
             pkg.clone(),
@@ -102,6 +108,7 @@ fn independently_hydrate_multiple_locked_bundles_before_walking_children() {
             &[],
             |edge| panic!("unexpected registry fetch {}", edge.name),
             |source, path| {
+                assert!(rx.try_recv().is_err(), "premature bundle completion");
                 extracted.push(source.name.clone());
                 for name in ["child", "unrelated"] {
                     if !extra && name == "unrelated" {
@@ -118,6 +125,7 @@ fn independently_hydrate_multiple_locked_bundles_before_walking_children() {
                 Ok(())
             },
         );
+        assert_eq!(rx.try_iter().count(), 1);
         if extra {
             assert_eq!(built.unwrap_err().code, "EINVALIDBUNDLE");
             assert_eq!(extracted, ["a"]);

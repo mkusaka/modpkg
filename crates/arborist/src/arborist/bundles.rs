@@ -184,11 +184,17 @@ impl Tree {
         extract: &mut impl FnMut(&Node, &Path) -> Result<(), Error>,
         global_archive: bool,
         replacements: Option<&mut HashSet<String>>,
+        loads: &mut Option<crate::timing::Batch>,
     ) -> Result<(), Error> {
         let node = &self.inventory.nodes[location];
         if names(&node.package)?.is_empty() {
             return Ok(());
         }
+        // npm reports one loadBundles timer across all archive depths.
+        // Measure only each actual extraction, graph import and validation.
+        let _loading = loads
+            .get_or_insert_with(|| crate::timing::Batch::new("reify:loadBundles"))
+            .interval();
         let tmp = tempfile::tempdir().map_err(|e| Error::new("EIO", e.to_string()))?;
         let mut source = node.clone();
         source.registry_names = self.registry_package_names(node);
