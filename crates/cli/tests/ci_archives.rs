@@ -39,9 +39,16 @@ fn reject(data: &[u8], expected: &str, code: i32) {
         let summary = "TAR_BAD_ARCHIVE: Unrecognized archive format";
         assert_eq!(report["error"]["summary"], summary);
         assert_eq!(report["error"]["detail"], "");
-        let stderr = String::from_utf8(out.stderr).unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("mod error code TAR_BAD_ARCHIVE"));
         assert!(stderr.contains(&format!("mod error {summary}")));
+    }
+    if expected == "Z_BUF_ERROR" {
+        assert_eq!(report["error"]["summary"], "zlib: unexpected end of file");
+        assert_eq!(report["error"]["detail"], "unexpected end of file");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("mod error errno -5"));
+        assert!(stderr.contains("mod error cause unexpected end of file"));
     }
     assert!(!root.join("node_modules/sample").exists());
     let public = fs::read_to_string(root.join("package-lock.json")).unwrap();
@@ -59,4 +66,12 @@ fn corrupt_gzip_exits_with_zlib_data_error() {
     payload[..3].copy_from_slice(&[0x1f, 0x8b, 8]);
     let code = if cfg!(windows) { -3 } else { 253 };
     reject(&payload, "Z_DATA_ERROR", code);
+}
+
+#[test]
+fn incomplete_gzip_name_reports_zlib_buffer_error() {
+    // FNAME is present but the name has no terminating NUL.
+    let payload = [31, 139, 8, 8, 0, 0, 0, 0, 0, 255, b'a'];
+    let code = if cfg!(windows) { -5 } else { 251 };
+    reject(&payload, "Z_BUF_ERROR", code);
 }

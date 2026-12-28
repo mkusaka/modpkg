@@ -208,16 +208,35 @@ impl ExitHandler {
         }
         // Preserve Arborist's ETAR classification for optional dependencies.
         // node-tar parse.js reports an empty or unrecognized stream this way.
-        if message == "ETAR: unrecognized archive" {
-            let code = "TAR_BAD_ARCHIVE";
-            let summary = "TAR_BAD_ARCHIVE: Unrecognized archive format";
+        let archive = match message.split_once(": ") {
+            Some(("ETAR", "unrecognized archive")) => Some((
+                "TAR_BAD_ARCHIVE",
+                "TAR_BAD_ARCHIVE: Unrecognized archive format",
+                "",
+                None,
+            )),
+            Some(("Z_BUF_ERROR", _)) => Some((
+                "Z_BUF_ERROR",
+                "zlib: unexpected end of file",
+                "unexpected end of file",
+                Some(-5),
+            )),
+            _ => None,
+        };
+        if let Some((code, summary, detail, errno)) = archive {
             if self.json && !self.written {
-                let error = merge_error([], Some(code), summary, "");
+                let error = merge_error([], Some(code), summary, detail);
                 println!("{error:#}");
             }
             if !self.silent {
                 eprintln!("mod error code {code}");
+                if let Some(errno) = errno {
+                    eprintln!("mod error errno {errno}");
+                }
                 eprintln!("mod error {summary}");
+                if !detail.is_empty() {
+                    eprintln!("mod error cause {detail}");
+                }
             }
             return;
         }

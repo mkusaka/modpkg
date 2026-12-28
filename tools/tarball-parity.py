@@ -123,7 +123,7 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
     return buf.getvalue()
 
 
-def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True, check_report=False):
+def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True, check_report=None):
     root.mkdir()
     (root / filename).write_bytes(payload)
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:" + filename}}
@@ -153,7 +153,13 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
             error = json.loads(result.stdout)["error"]
             expected = {"code": "TAR_BAD_ARCHIVE", "detail": "",
                         "summary": "TAR_BAD_ARCHIVE: Unrecognized archive format"}
-            if error != expected or b"error code TAR_BAD_ARCHIVE" not in result.stderr:
+            if check_report == "Z_BUF_ERROR":
+                expected = {"code": "Z_BUF_ERROR", "summary": "zlib: unexpected end of file",
+                            "detail": "unexpected end of file"}
+                if any(line not in result.stderr for line in (b"error errno -5",
+                                                             b"error cause unexpected end of file")):
+                    raise AssertionError((command, result.stderr))
+            if error != expected or b"error code " + check_report.encode() not in result.stderr:
                 raise AssertionError((command, error, result.stderr))
         return result.returncode
     for name in ("repeated", "executable-first", "executable-last"):
@@ -354,10 +360,16 @@ def replay(mod, npm):
                           ("bad-gzip-crc", bytes(corrupt)),
                           ("bad-gzip-size", bytes(size)),
                           ("bad-final-member-crc", bytes(damaged)),
+                          ("truncated-name", bytes([31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 65])),
                           ("truncated-gzip", valid[:-4])]:
+        report = None
+        if kind in ("not-tar", "empty-gzip", "end-blocks-only"):
+            report = "TAR_BAD_ARCHIVE"
+        elif kind in ("truncated-name", "truncated-gzip"):
+            report = "Z_BUF_ERROR"
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True,
-                             check_report=kind in ("not-tar", "empty-gzip", "end-blocks-only"))
+                             check_report=report)
                      for name, command in [("npm", npm), ("mod", mod)]]
             if codes[0] != codes[1]:
                 raise AssertionError((kind, codes))
