@@ -220,11 +220,11 @@ pub fn unpublish_versionless(
 pub fn unpublish_command(
     spec: &PackageSpec,
     registry: &str,
-    cfg:&Config,
-    force:bool,
-    dry:bool,
-) -> Result<usize,String> {
-    unpublish_inner(spec,registry,cfg,force,dry,Selection::Command)
+    cfg: &Config,
+    force: bool,
+    dry: bool,
+) -> Result<usize, String> {
+    unpublish_inner(spec, registry, cfg, force, dry, Selection::Command)
 }
 
 enum Selection<'a> {
@@ -301,9 +301,13 @@ fn unpublish_inner(
     let rev = revision(&doc, name)?.to_owned();
     let change = endpoint(target.as_str(), &format!("-rev/{rev}"))?;
     let whole = all || count == 1 || matches!(selection, Selection::Versionless);
-    let attachment = (!whole).then(|| tarball(registry, name, version, &doc["versions"][version])).transpose()?;
-    if matches!(selection, Selection::Command) && read(&target,cfg)?.as_ref() != Some(&doc) {
-        return Err(format!("ECONFLICT: {name} changed after unpublish validation"));
+    let attachment = (!whole)
+        .then(|| tarball(registry, name, version, &doc["versions"][version]))
+        .transpose()?;
+    if matches!(selection, Selection::Command) && read(&target, cfg)?.as_ref() != Some(&doc) {
+        return Err(format!(
+            "ECONFLICT: {name} changed after unpublish validation"
+        ));
     }
     if let Some(attachment) = attachment {
         remove_version(&mut doc, version)?;

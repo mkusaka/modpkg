@@ -129,12 +129,12 @@ fn forced_project_from_manifest() {
         let (out, req) = invoke(
             d.path(),
             &["--force"],
-            vec![single(PKG, "1.0.0"),single(PKG, "1.0.0"), json!({})],
+            vec![single(PKG, "1.0.0"), single(PKG, "1.0.0"), json!({})],
             true,
         );
         assert_eq!(out, "- test-package\n");
         assert_eq!(req[0].0, "GET /test-package?write=true");
-        assert_eq!(req[1].0,req[0].0);
+        assert_eq!(req[1].0, req[0].0);
         assert_eq!(req[2].0, "DELETE /test-package/-rev/1-old");
     }
 }
@@ -159,11 +159,11 @@ fn dry_run_and_silent() {
     let (out, req) = invoke(
         d.path(),
         &["test-package@1.0.1", "--force"],
-        vec![doc.clone(),doc, json!({}), updated, json!({})],
+        vec![doc.clone(), doc, json!({}), updated, json!({})],
         true,
     );
     assert_eq!(out, "");
-    assert_eq!(req[1].0,req[0].0);
+    assert_eq!(req[1].0, req[0].0);
     assert_eq!(req[2].0, "PUT /test-package/-rev/1-old");
     assert_eq!(req[2].1["dist-tags"]["latest"], "1.0.0");
     assert!(req[2].1["versions"].get("1.0.1").is_none());
@@ -406,7 +406,11 @@ fn explicit_force_overrides_generic_publish_registry() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].0, "GET /cli/test-package?write=true");
 
-    let replies = vec![("200 OK", single(PKG, "1.0.0")), ("200 OK",single(PKG, "1.0.0")), ("200 OK", json!({}))];
+    let replies = vec![
+        ("200 OK", single(PKG, "1.0.0")),
+        ("200 OK", single(PKG, "1.0.0")),
+        ("200 OK", json!({})),
+    ];
     let worker = registry::serve(cli.try_clone().unwrap(), replies);
     let out = run(&[]);
     assert!(out.status.success(), "{out:?}");
@@ -522,7 +526,11 @@ fn scoped_changes_require_the_preview_destination() {
         std::io::ErrorKind::WouldBlock
     );
 
-    let replies = vec![("200 OK", single(name, "1.0.0")), ("200 OK",single(name, "1.0.0")), ("200 OK", json!({}))];
+    let replies = vec![
+        ("200 OK", single(name, "1.0.0")),
+        ("200 OK", single(name, "1.0.0")),
+        ("200 OK", json!({})),
+    ];
     let worker = registry::serve(server, replies);
     let out = run("selected");
     assert!(out.status.success(), "{out:?}");
@@ -545,15 +553,24 @@ fn scoped_changes_require_the_preview_destination() {
 
 #[test]
 fn changed_registry_snapshot_prevents_unpublish() {
-    let d=tempfile::tempdir().unwrap();
-    let initial=single(PKG,"1.0.0");
-    for mut changed in [initial.clone(),single(PKG,"1.0.1")] {
+    let d = tempfile::tempdir().unwrap();
+    let initial = single(PKG, "1.0.0");
+    for mut changed in [initial.clone(), single(PKG, "1.0.1")] {
         if changed == initial {
-            changed["_rev"]="2-new".into();
+            changed["_rev"] = "2-new".into();
         }
-        let (error,requests)=invoke(d.path(),&[PKG,"--force"],vec![initial.clone(),changed],false);
-        assert!(error.contains("ECONFLICT"),"{error}");
-        assert_eq!(requests.len(),2);
-        assert!(requests.iter().all(|(line,_)|line=="GET /test-package?write=true"));
+        let (error, requests) = invoke(
+            d.path(),
+            &[PKG, "--force"],
+            vec![initial.clone(), changed],
+            false,
+        );
+        assert!(error.contains("ECONFLICT"), "{error}");
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|(line, _)| line == "GET /test-package?write=true")
+        );
     }
 }

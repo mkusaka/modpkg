@@ -134,7 +134,14 @@ def ledgers():
         for suite in json.loads((HERE / "suite-ports.json").read_text(encoding="utf-8"))
         for group in suite["targets"]
     ]
-    return {"Literal": literal, "Dynamic": list(dynamic_targets(dynamic)), "Parent call": parents}
+    outside = [
+        (row["crate"], group["rust"], len(group["calls"]))
+        for path in sorted(HERE.glob("module-ports-*.json"))
+        for row in json.loads(path.read_text(encoding="utf-8"))
+        for group in row["targets"]
+    ]
+    return {"Literal": literal, "Dynamic": list(dynamic_targets(dynamic)),
+            "Parent call": parents, "Outside call": outside}
 
 
 def test_groups(ledgers):

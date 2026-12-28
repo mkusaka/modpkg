@@ -433,9 +433,14 @@ mod registry_tests {
         let escaped = spec.escaped_name.as_deref().unwrap();
         let target = super::super::ping::endpoint(registry, escaped).unwrap();
         assert!(!modpkg_npm_registry_fetch::public_metadata(target.as_str(), &cfg).unwrap());
-        for route in [target.clone(),modpkg_npm_registry_fetch::endpoint(target.as_str(),"-rev/1-original").unwrap()] {
-            let header=modpkg_npm_registry_fetch::get_auth(route.as_str(),&cfg).unwrap().unwrap();
-            assert!(header=="Bearer test-other-token");
+        for route in [
+            target.clone(),
+            modpkg_npm_registry_fetch::endpoint(target.as_str(), "-rev/1-original").unwrap(),
+        ] {
+            let header = modpkg_npm_registry_fetch::get_auth(route.as_str(), &cfg)
+                .unwrap()
+                .unwrap();
+            assert!(header == "Bearer test-other-token");
         }
         diagnostics.take_warnings()
     }

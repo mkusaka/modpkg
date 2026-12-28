@@ -1,0 +1,9 @@
+[
+  [
+    "cli",
+    "test/lib/commands/publish.js",
+    1276,
+    "global try-catch failure via throw non Error",
+    "src/commands/publish/exchange_tests/provider.rs::unknown_issuer_failure_keeps_fallback"
+  ]
+]

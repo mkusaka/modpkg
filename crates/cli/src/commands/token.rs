@@ -151,7 +151,10 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         }
         rows.push(row);
     }
-    print!("{}", list::render(&rows, json, cfg.get("parseable") == Some("true")));
+    print!(
+        "{}",
+        list::render(&rows, json, cfg.get("parseable") == Some("true"))
+    );
     Ok(())
 }
 

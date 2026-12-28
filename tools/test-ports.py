@@ -271,22 +271,22 @@ def top_level_mappings():
     return reviews
 
 
-def suite_mappings():
+def call_mappings(paths, fields):
     result = {}
-    for row in json.loads((tools / "suite-ports.json").read_text()):
-        key = tuple(row[k] for k in ("crate", "file", "revision", "line", "name"))
+    for row in (r for path in paths for r in json.loads(path.read_text())):
+        key = tuple(row[k] for k in fields)
         if key in result or not row["targets"]:
-            raise ValueError(f"Duplicate or empty suite mapping: {key}")
+            raise ValueError(f"Duplicate or empty assertion mapping: {key}")
         calls = result[key] = {}
         for group in row["targets"]:
             if not group["calls"] or not group["rust"]:
-                raise ValueError(f"Empty suite group: {key}")
+                raise ValueError(f"Empty assertion group: {key}")
             for target in group["rust"]:
                 validate_target(row["crate"], target)
             for line, column, method in group["calls"]:
                 selector = line, column, method
                 if selector in calls:
-                    raise ValueError(f"Duplicate suite call: {key} {selector}")
+                    raise ValueError(f"Duplicate assertion call: {key} {selector}")
                 calls[selector] = group["rust"]
     return result
 
@@ -365,7 +365,8 @@ rows = json.loads(subprocess.check_output(
 files = json.loads(subprocess.check_output(
     ["node", "--expose-internals", tools / "test-ports.cjs"],
     input=json.dumps([source for row in rows for source in sources(row)]).encode()))
-suite_ports = suite_mappings()
+suite_ports = call_mappings([tools / "suite-ports.json"],
+                            ("crate", "file", "revision", "line", "name"))
 differences = known_differences()
 pending = pending_dynamic()
 top_level = top_level_mappings()
@@ -483,6 +484,21 @@ if args.check_roadmap:
 # nor a parent-suite call. Do not inflate the mapped leaf or suite totals.
 mixed_files = [file for file in files if file["records"] and file.get("outside_calls")]
 outside = Counter(call["scope"] for file in mixed_files for call in file["outside_calls"])
+module_ports = call_mappings(sorted(tools.glob("module-ports-*.json")),
+                             ("crate", "file", "revision"))
+outside_mapped = Counter()
+for file in mixed_files:
+    key = file["crate"], file["file"], file["revision"]
+    targets = module_ports.pop(key, {})
+    for call in file["outside_calls"]:
+        selected = targets.pop((call["line"], call["column"], call["method"]), None)
+        if selected:
+            call["rust"] = selected
+            outside_mapped[call["scope"]] += 1
+    if targets:
+        raise ValueError(f"Stale outside calls: {key} {list(targets)}")
+if module_ports:
+    raise ValueError(f"Stale outside mappings: {list(module_ports)}")
 if args.module_details:
     for file in mixed_files:
         print(json.dumps({"crate": file["crate"], "file": file["file"],
@@ -508,7 +524,7 @@ elif args.pending or args.pending_details:
 elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
                           upstream_inactive=upstream_inactive,
-                          outside_registrations=dict(files=len(mixed_files), module=outside["module"],
+                          outside_registrations=dict(mapped=dict(outside_mapped), files=len(mixed_files), module=outside["module"],
                                                      helper=outside["helper"]),
                           suite_review=dict(suites=len(suite_calls), calls=call_total,
                                             mapped=call_mapped, unmapped=call_total - call_mapped),
@@ -520,6 +536,8 @@ else:
           f"{call_total} candidate calls, {call_mapped} with mappings")
     print(f"Outside registrations in {len(mixed_files)} mixed files: "
           f"{outside['module']} module and {outside['helper']} helper call sites")
+    print(f"Outside calls mapped: {outside_mapped['module']} module and "
+          f"{outside_mapped['helper']} helper call sites")
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
           f"({progress['known_missing']} known cases outstanding in partial sites)")

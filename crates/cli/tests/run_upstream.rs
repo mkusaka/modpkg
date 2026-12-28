@@ -561,3 +561,50 @@ fn optional_workspace_script_still_runs_the_selected_main_event() {
     let args: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(args, json!(["--no-if-present", "--no-ignore-scripts"]));
 }
+
+#[test]
+fn lifecycle_project_flags_reach_hooks_without_consuming_child_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(
+        root,
+        json!({"scripts":{"pretest":"node show.cjs","test":"node show.cjs","posttest":"node show.cjs"}}),
+    );
+    fs::write(
+        root.join("show.cjs"),
+        "const e = process.env; console.log(JSON.stringify([e.npm_lifecycle_event,
+         e.npm_config_dry_run, e.npm_config_save, e.npm_config_save_exact,
+         e.npm_config_package_lock_only, ...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for alias in ["t", "tst"] {
+        let stdout = output(
+            root,
+            &[
+                "--dry-run",
+                "true",
+                alias,
+                "--silent",
+                "-E",
+                "--no-save",
+                "--package-lock-only",
+                "--",
+                "--save",
+                "true",
+            ],
+        );
+        let rows: Vec<Value> = stdout
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            json!(rows),
+            json!([
+                ["pretest", "true", "", "true", "true"],
+                ["test", "true", "", "true", "true", "--save", "true"],
+                ["posttest", "true", "", "true", "true"]
+            ])
+        );
+    }
+    assert!(!root.join("package-lock.json").exists());
+}

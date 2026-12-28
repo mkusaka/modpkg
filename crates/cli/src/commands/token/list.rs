@@ -17,7 +17,11 @@ pub(super) fn render(rows: &[Value], json: bool, parseable: bool) -> String {
         let created = field("created");
         let token = field("token");
         let ranges = row["cidr_whitelist"].as_array().map(|items| {
-            items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(",")
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(",")
         });
         if parseable {
             writeln!(
@@ -26,13 +30,15 @@ pub(super) fn render(rows: &[Value], json: bool, parseable: bool) -> String {
                 field("key"),
                 row["readonly"] == true,
                 ranges.as_deref().unwrap_or_default()
-            ).unwrap();
+            )
+            .unwrap();
         } else {
             writeln!(
                 out,
                 "Token {token}… with id {id} name {name} created {}",
                 created.chars().take(10).collect::<String>()
-            ).unwrap();
+            )
+            .unwrap();
             if let Some(ranges) = ranges {
                 writeln!(out, "with IP whitelist: {ranges}").unwrap();
             }
@@ -64,11 +70,14 @@ mod tests {
 
     #[test]
     fn list() {
-        assert_eq!(render(&rows(), false, false), concat!(
-            "Token efgh5678efgh5678… with id abcd123 name abcd001 created 2026-01-02\n\n",
-            "Token hgfe8765… with id abcd125 name abcd002 created 2026-01-02\n",
-            "with IP whitelist: 192.168.1.1/32\n\n",
-        ));
+        assert_eq!(
+            render(&rows(), false, false),
+            concat!(
+                "Token efgh5678efgh5678… with id abcd123 name abcd001 created 2026-01-02\n\n",
+                "Token hgfe8765… with id abcd125 name abcd002 created 2026-01-02\n",
+                "with IP whitelist: 192.168.1.1/32\n\n",
+            )
+        );
     }
 
     #[test]
@@ -81,10 +90,13 @@ mod tests {
 
     #[test]
     fn list_parseable() {
-        assert_eq!(render(&rows(), false, true), concat!(
-            "key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist\n",
-            "abcd1234abcd1234\tefgh5678efgh5678\tabcd123\tabcd001\t2026-01-02T03:04:05.000Z\tfalse\t\n",
-            "abcd1256\thgfe8765\tabcd125\tabcd002\t2026-01-02T03:04:05.000Z\ttrue\t192.168.1.1/32\n",
-        ));
+        assert_eq!(
+            render(&rows(), false, true),
+            concat!(
+                "key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist\n",
+                "abcd1234abcd1234\tefgh5678efgh5678\tabcd123\tabcd001\t2026-01-02T03:04:05.000Z\tfalse\t\n",
+                "abcd1256\thgfe8765\tabcd125\tabcd002\t2026-01-02T03:04:05.000Z\ttrue\t192.168.1.1/32\n",
+            )
+        );
     }
 }

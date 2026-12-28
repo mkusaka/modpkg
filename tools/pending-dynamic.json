@@ -1,16 +1,5 @@
 [
   {
-    "crate": "arborist",
-    "file": "test/arborist/rebuild.js",
-    "line": 1039,
-    "name": "approved ? 'approved' : 'unreviewed'",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "approved"
-    ]
-  },
-  {
     "crate": "cli",
     "file": "test/bin/windows-shims.js",
     "line": 321,

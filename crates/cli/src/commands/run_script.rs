@@ -145,9 +145,6 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
-            "-f" => {
-                cli.insert("force".into(), "true".into());
-            }
             "--node-gyp" | "--script-shell" | "--loglevel" => {
                 cli.insert(
                     s[2..].to_owned(),
@@ -164,16 +161,34 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                 let (key, value) = s[2..].split_once('=').unwrap();
                 cli.insert(key.into(), value.into());
             }
-            s if s.starts_with("--") && s != "--" => {
-                let (flag, inline) = s[2..]
-                    .split_once('=')
-                    .map_or((&s[2..], None), |(k, v)| (k, Some(v)));
+            // nopt leaves a lone dash among positional arguments.
+            s if s.starts_with('-') && s != "-" && s != "--" => {
+                let (option, inline) = s.split_once('=').map_or((s, None), |(k, v)| (k, Some(v)));
+                let flag = if let Some(flag) = option.strip_prefix("--") {
+                    flag
+                } else {
+                    let [long] = modpkg_cli::npx::npm_shorthand(&option[1..]) else {
+                        return Err(format!("EUSAGE: unsupported run option {s}"));
+                    };
+                    long.trim_start_matches('-')
+                };
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
                 if !matches!(
                     key,
                     "ignore-scripts"
                         | "force"
                         | "foreground-scripts"
+                        | "dry-run"
+                        | "package-lock-only"
+                        | "save"
+                        | "save-bundle"
+                        | "save-dev"
+                        | "save-exact"
+                        | "save-optional"
+                        | "save-peer"
+                        | "save-prod"
+                        | "long"
+                        | "prefer-dedupe"
                         | "if-present"
                         | "json"
                         | "parseable"
@@ -207,10 +222,6 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             "--" => {
                 pos.extend(it.cloned());
                 break;
-            }
-            // nopt leaves a lone dash among positional arguments.
-            s if s.len() > 1 && s.starts_with('-') => {
-                return Err(format!("EUSAGE: unsupported run option {s}"));
             }
             _ => pos.push(s.clone()),
         }

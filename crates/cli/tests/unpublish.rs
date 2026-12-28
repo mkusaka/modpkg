@@ -80,7 +80,10 @@ fn force_and_version_guards() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(req.len(), 1);
     for spec in ["one", "one@*", "one@1.2.3"] {
-        let (out, req) = invoke(&[spec, "--force"], vec![doc.clone(),doc.clone(), json!({})]);
+        let (out, req) = invoke(
+            &[spec, "--force"],
+            vec![doc.clone(), doc.clone(), json!({})],
+        );
         assert!(out.status.success(), "{out:?}");
         assert_eq!(req[1].0, req[0].0);
         assert_eq!(req[2].0, "DELETE /npm/one/-rev/22-a");
@@ -111,7 +114,7 @@ fn refuses_wrong_identity_revision_or_attachment() {
 fn concurrent_republish_keeps_attachment() {
     let mut updated = pkg();
     updated["_rev"] = "2-new".into();
-    let (out, req) = invoke(&["@org/pkg@2.0.0"], vec![pkg(),pkg(), json!({}), updated]);
+    let (out, req) = invoke(&["@org/pkg@2.0.0"], vec![pkg(), pkg(), json!({}), updated]);
     assert!(!out.status.success());
     assert_eq!(req.len(), 4);
     assert!(String::from_utf8_lossy(&out.stderr).contains("tarball deletion incomplete"));

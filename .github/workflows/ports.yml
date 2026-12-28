@@ -11,6 +11,7 @@ on:
       - 'tools/porting.py'
       - 'tools/port-differences.json'
       - 'tools/suite-ports.json'
+      - 'tools/module-ports-*.json'
       - '.github/workflows/ports.yml'
   workflow_dispatch:
 concurrency:

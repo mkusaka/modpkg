@@ -954,11 +954,11 @@ checks the complete request header subset and both snapshots with one
 request across anonymous and named fetchers. The JS launcher passes its
 Node version. A standalone binary identifies itself as modpkg.
 
-The reviewed literal count is 4,706 of 4,730, leaving 24 unmapped.
-304 dynamic sites have 3,252 reviewed cases tracked separately.
-Of 310 dynamic sites, 6 are unreviewed and 1 is partial with 1 known
-case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 3 test
-inputs across 2 active sites, including 1 in partial groups.
+The reviewed literal count is 4,707 of 4,730, leaving 23 unmapped.
+304 dynamic sites have 3,253 reviewed cases tracked separately.
+Of 310 dynamic sites, 6 are unreviewed and 0 are partial with 0 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 2 test
+inputs at one active site, in addition to explicit skips.
 [The f8652b6 Arborist job](https://github.com/mkusaka/modpkg/actions/runs/52239440044/job/161545303432)
 passed the five release-window cases and seven scheduler tests. The
 workspace report tests use synthetic inputs. The public-repository
@@ -1004,9 +1004,12 @@ project and dependency manifests and compares the regenerated Yarn lock.
 The Git clone ledger distinguishes Windows and POSIX for both repositories,
 two shallow settings and seven refs. Platform-specific entry points require
 passing results from both platforms in the combined job.
-A fresh malformed manifest cannot authorize a native build. The approved
-case remains open. Native build inference after prior identity validation
-has separate coverage.
+[Native policy and CLI dispatch](https://github.com/mkusaka/modpkg/actions/runs/52256835372/job/161600897249)
+matched the approved install event in recording mode. Real installation
+still rolls back before a malformed manifest can run a script. The same
+job checked 503 spellings against npm resolution, covering 68 commands,
+56 aliases and 64 ambiguous spellings. It also verified the fallback
+diagnostic on an issuer error without a message.
 Five more sites are explicit skips. Two are ESM fixtures. Three are
 conditional Windows shim branches, including repeated skip labels and
 a runtime-dependent reason. They cannot all occur together. Neither

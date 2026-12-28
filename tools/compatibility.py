@@ -933,6 +933,45 @@ def command_aliases(root):
           f"{ambiguous} ambiguous)", flush=True)
 
 
+def lifecycle_alias_options(root):
+    """Compare the environment and argv of all three lifecycle stages."""
+    root.mkdir()
+    events = ["pretest", "test", "posttest"]
+    manifest = json.dumps({"name": "project", "version": "1.0.0",
+                           "scripts": {event: "node hooks.cjs" for event in events}})
+    (root / "package.json").write_text(manifest)
+    (root / "hooks.cjs").write_text("""
+        const e = process.env
+        const keys = ['dry_run', 'package_lock_only', 'save', 'save_exact', 'save_dev',
+                      'save_prod', 'save_optional', 'save_bundle', 'long', 'prefer_dedupe']
+        console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_command,
+          keys.map(key => e['npm_config_' + key]), process.argv.slice(2)]))
+    """)
+    child = ["--save", "true", "--ignore-scripts", "a b", ""]
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               npm_config_registry="http://127.0.0.1:1/")
+    for leading in (["--dry-run", "true", "t", "-E", "--no-save", "--package-lock-only"],
+                    ["tst", "--dry-run=false", "-D", "--save-exact", "true"],
+                    ["--no-save", "rum", "test", "-S", "-P", "--prefer-dedupe"],
+                    ["runScript", "test", "-O", "-B", "--ignore-scripts=true"],
+                    ["urn", "test", "-l", "--no-save-exact"]):
+        results = []
+        for command in (oracle, [binary]):
+            args = [*command, *leading, "--silent", "--", *child]
+            out = subprocess.run(args, cwd=root, env=env, timeout=20,
+                                 capture_output=True, text=True)
+            assert out.returncode == 0, out
+            rows = [json.loads(line) for line in out.stdout.splitlines()]
+            assert [row[0] for row in rows] == (["test"] if "--ignore-scripts=true" in leading else events), out
+            assert all(row[-1] == (child if row[0] == "test" else []) for row in rows), out
+            assert (root / "package.json").read_text() == manifest
+            assert not (root / "package-lock.json").exists()
+            results.append((rows, out.stderr))
+        assert results[0] == results[1], (leading, results)
+    print("Matched npm lifecycle alias environments and argument forwarding", flush=True)
+
+
 def script_alias_completion(root):
     """Compare shell candidates using npm's completion protocol without running scripts."""
     (root / "package.json").write_text(json.dumps({
@@ -987,6 +1026,7 @@ npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
     command_aliases(Path(alias_root))
     script_alias_completion(Path(alias_root))
+    lifecycle_alias_options(Path(alias_root) / "hooks")
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

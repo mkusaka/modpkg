@@ -1,0 +1,168 @@
+"""Measure retained package files during offline install with one dev dependency."""
+import argparse
+import base64
+from contextlib import contextmanager
+import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import statistics
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+
+TOOLS = Path(__file__).resolve().parent
+snapshot = runpy.run_path(str(TOOLS / "tree-parity.py"))["snapshot"]
+
+
+class Registry(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        data = self.server.payloads.get(self.path)
+        if data is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream" if self.path.endswith(".tgz")
+                         else "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Listener(ThreadingHTTPServer):
+    connections = 0
+    request_queue_size = 64
+
+    def get_request(self):
+        stream = super().get_request()
+        self.connections += 1
+        return stream
+
+
+@contextmanager
+def registry(names, size):
+    with Listener(("127.0.0.1", 0), Registry) as server:
+        origin = f"http://127.0.0.1:{server.server_port}/"
+        server.payloads = {}
+        for name in names:
+            manifest = {"name": name, "version": "1.0.0"}
+            buf = io.BytesIO()
+            with tarfile.open(mode="w:gz", fileobj=buf) as tgz:
+                for file, data in [("package.json", json.dumps(manifest).encode()),
+                                   ("asset.bin", hashlib.shake_256(name.encode()).digest(size))]:
+                    member = tarfile.TarInfo("package/" + file)
+                    member.size = len(data)
+                    tgz.addfile(member, io.BytesIO(data))
+            body = buf.getvalue()
+            sri = "sha512-" + base64.b64encode(hashlib.sha512(body).digest()).decode()
+            manifest["dist"] = {"tarball": origin + name + ".tgz", "integrity": sri}
+            server.payloads["/" + name + ".tgz"] = body
+            server.payloads["/" + name] = json.dumps({
+                "name": name, "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": manifest}
+            }).encode()
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server, origin
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def fingerprint(path):
+    st = path.stat()
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def observed(root, retained):
+    paths = [root / "node_modules" / name / file for name in retained
+             for file in ("asset.bin", "package.json")]
+    paths.extend([root / "package-lock.json", root / "node_modules" / ".package-lock.json"])
+    return [fingerprint(path) for path in paths]
+
+
+def run(args):
+    names = [f"stable-{i:04}" for i in range(args.count)]
+    optional = "only-development"
+    manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, "1.0.0"),
+                    devDependencies={optional: "1.0.0"})
+    tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [str(args.binary.resolve())]}
+    with tempfile.TemporaryDirectory() as tmp, registry([*names, optional], args.bytes) as (server, url):
+        work = Path(tmp)
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
+                   npm_config_userconfig=str(work / "empty-user.npmrc"),
+                   npm_config_globalconfig=str(work / "empty-global.npmrc"),
+                   npm_config_registry=url, npm_config_update_notifier="false",
+                   npm_config_audit="false", npm_config_fund="false", npm_config_fetch_retries="0")
+
+        def invoke(label, command, *options):
+            root = work / label
+            cli = [*tools[label], command, "--cache", str(work / (label + "-cache")),
+                   "--ignore-scripts", *options]
+            output = subprocess.check_output([sys.executable, TOOLS / "measure-command.py", *cli],
+                                             env=env, cwd=root, timeout=190)
+            return json.loads(output)
+
+        # npm generates the canonical lock. Both clients seed a separate cache.
+        npm = work / "npm"
+        native = work / "mod"
+        npm.mkdir()
+        native.mkdir()
+        (npm / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        invoke("npm", "install")
+        for name in ("package.json", "package-lock.json"):
+            shutil.copyfile(npm / name, native / name)
+        invoke("mod", "ci")
+        if snapshot(npm) != snapshot(native):
+            raise RuntimeError("Seeded trees or locks differ")
+        connections = server.connections
+        records = {}
+        for trial in range(args.runs):
+            labels = list(tools) if trial % 2 == 0 else list(reversed(tools))
+            for phase, flag in [("unchanged", "--include=dev"), ("omit-one", "--omit=dev"),
+                                ("restore-one", "--include=dev")]:
+                trees = {}
+                for label in labels:
+                    root = work / label
+                    before = observed(root, names)
+                    sample = invoke(label, "install", "--offline", flag)
+                    after = observed(root, names)
+                    trees[label] = snapshot(root)
+                    present = (root / "node_modules" / optional / "asset.bin").is_file()
+                    if present != (phase != "omit-one") or server.connections != connections:
+                        raise RuntimeError(f"{label} {phase}: unexpected dependency or network activity")
+                    changed = [a != b for a, b in zip(before, after)]
+                    sample.update(changed_files=sum(changed[:-2]),
+                                  changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
+                                  public_lock_replaced=int(changed[-2]), hidden_lock_replaced=int(changed[-1]))
+                    records.setdefault((label, phase), []).append(sample)
+                if trees["npm"] != trees["mod"]:
+                    diff = sorted(k for k in trees["npm"].keys() | trees["mod"].keys()
+                                  if trees["npm"].get(k) != trees["mod"].get(k))
+                    raise RuntimeError(f"{phase}: output differs at {diff[:8]}")
+        for (label, phase), samples in records.items():
+            median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
+            print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
+                                  connections=server.connections - connections, median=median, samples=samples)))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("oracle", type=Path)
+    parser.add_argument("--count", type=int, default=24)
+    parser.add_argument("--bytes", type=int, default=65536)
+    parser.add_argument("--runs", type=int, default=3)
+    args = parser.parse_args()
+    if min(args.runs, args.count, args.bytes) < 1:
+        parser.error("runs, count and bytes must be positive")
+    run(args)

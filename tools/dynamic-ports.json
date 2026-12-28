@@ -9970,6 +9970,13 @@
       {
         "name": "unreviewed",
         "rust": "src/arborist/rebuild/native_policy.rs::unreviewed_native_with_invalid_extracted_manifest"
+      },
+      {
+        "name": "approved",
+        "rust": "src/arborist/rebuild/native_policy.rs::approved_unreadable_native_queues_install_without_execution",
+        "also": [
+          "src/arborist/rebuild/native_policy.rs::invalid_extracted_manifest_rolls_back_before_native_build"
+        ]
       }
     ],
     "expectedCases": 2
