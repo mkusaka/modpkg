@@ -94,6 +94,8 @@ fn shared_omit_flags_at_install_and_workspace_prepare() {
         (false, false, true),
         (true, false, true),
         (true, true, false),
+        (false, true, true),
+        (true, true, true),
     ] {
         let options = ReifyOptions {
             omit: Flags {

@@ -1,15 +1,19 @@
 """Check npm ci lifecycle flags and workspace order against local tarballs."""
 import base64
+import gzip
 import hashlib
 import io
 import json
+from itertools import combinations
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
 import tempfile
 
+snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 SHARED = ("prod-mix", "peer-mix", "dev-mix")
 NAMES = (*SHARED, "dev-peer", "opt-only", "dev-only")
 FLAGS = ("dev", "optional", "peer", "devOptional")
@@ -30,7 +34,9 @@ fs.appendFileSync('prepared', JSON.stringify(files.sort()) + '\\n')
 def archive(root, name):
     manifest = {"name": name, "version": "1.0.0", "scripts": {"install": "node probe.cjs"}}
     file = root / (name + ".tgz")
-    with tarfile.open(file, "w:gz") as tgz:
+    # Keep the integrity strings identical across independent fixture roots.
+    with (gzip.GzipFile(filename=file, mode="wb", mtime=0) as compressed,
+          tarfile.open(fileobj=compressed, mode="w") as tgz):
         for path, contents in [("package.json", json.dumps(manifest)), ("probe.cjs", PROBE)]:
             entry = tarfile.TarInfo("package/" + path)
             payload = contents.encode()
@@ -79,7 +85,8 @@ def exercise(root, command):
     env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root), "NODE_ENV": "fixture",
            "npm_config_offline": "true", "npm_config_cache": str(root / "cache"),
            "npm_config_ignore_scripts": "false"}
-    for omit in [(), ("dev",), ("optional",), ("peer",), ("dev", "peer"), ("dev", "optional")]:
+    kinds = ("dev", "optional", "peer")
+    for omit in (group for n in range(len(kinds) + 1) for group in combinations(kinds, n)):
         options = ["ci", "--offline", "--no-audit", "--no-fund", "--foreground-scripts"]
         options.extend("--omit=" + kind for kind in omit)
         run = subprocess.run(command + options, cwd=root, env=env, timeout=30,
@@ -94,13 +101,35 @@ def exercise(root, command):
         scripts = {n: json.loads((modules / n / "observed.json").read_text()) for n in installed}
         records = {n: [flag for flag in FLAGS if hidden["node_modules/" + n].get(flag)]
                    for n in NAMES if "node_modules/" + n in hidden}
-        yield omit, installed, events, scripts, records
+        yield omit, installed, events, scripts, records, snapshot(root)
+
+
+def verify_script_numbers(root, command):
+    # Check root manifest values in a separate run. During ci a dependency
+    # can have only the metadata from its lock record available to scripts.
+    values = [1.0, -0.0, 1e-6, 1e-7, 1e20, -1e21, 9007199254740993]
+    manifest = {"name": "numbers", "version": "1.0.0", "config": {"values": values},
+                "scripts": {"probe": "node numbers.cjs"}}
+    (root / "package.json").write_text(json.dumps(manifest))
+    (root / "numbers.cjs").write_text("""
+const values = Array.from({length: 7}, (_, i) => process.env['npm_package_config_values_' + i])
+require('node:fs').writeFileSync('values.json', JSON.stringify(values))
+""")
+    subprocess.run(command + ["run", "probe", "--offline"], cwd=root, check=True,
+                   env={**os.environ, "HOME": str(root), "USERPROFILE": str(root)},
+                   stdout=subprocess.PIPE, timeout=30)
+    actual = json.loads((root / "values.json").read_text())
+    assert actual == ["1", "0", "0.000001", "1e-7", "100000000000000000000",
+                      "-1e+21", "9007199254740992"], actual
 
 
 def verify(command):
     with tempfile.TemporaryDirectory() as tmp:
+        verify_script_numbers(Path(tmp), command)
+    with tempfile.TemporaryDirectory() as tmp:
         observed = list(exercise(Path(tmp), command))
-    for omit, installed, events, scripts, records in observed:
+    for omit, installed, events, scripts, records, tree in observed:
+        assert 'node_modules/.package-lock.json' in tree
         wanted = {"prod-mix": [], "peer-mix": []}
         if "dev" not in omit:
             wanted["dev-only"] = ["dev"]
@@ -123,8 +152,13 @@ if __name__ == "__main__":
     npm = ["node", str(Path(sys.argv[1]).resolve())]
     version = subprocess.check_output([*npm, "--version"], text=True).strip()
     reference = verify(npm)
-    print(f"Verified six offline omission cases with npm {version}")
+    print(f"Verified {len(reference)} offline omission cases with npm {version}")
     if len(sys.argv) > 2:
         actual = verify([str(Path(sys.argv[2]).resolve())])
-        assert actual == reference, (actual, reference)
-        print("Matched lifecycle flags, prepare order and installed and hidden entries")
+        for expected, result in zip(reference, actual, strict=True):
+            assert expected[:-1] == result[:-1], (expected[:-1], result[:-1])
+            a, b = expected[-1], result[-1]
+            delta = sorted(key for key in a.keys() | b.keys() if a.get(key) != b.get(key))
+            if delta:
+                raise AssertionError((expected[0], delta[:5], a.get(delta[0]), b.get(delta[0])))
+        print("Matched lifecycle flags, prepare order and complete module trees and both locks")
