@@ -254,9 +254,9 @@ fn install_tree(
         // the newly resolved node has integrity, even at the same version.
         // Restrict whole-tree replacement to complete, ordinary packages.
         refresh_parent = options.ignore_scripts
-            && previous.as_ref().is_some_and(|pkg| {
-                pkg["_integrity"].is_null() && pkg["bin"].is_null()
-            })
+            && previous
+                .as_ref()
+                .is_some_and(|pkg| pkg["_integrity"].is_null() && pkg["bin"].is_null())
             && ideal.inventory.get(&top).is_some_and(|node| {
                 node.package["integrity"].is_string() && node.package["bin"].is_null()
             })

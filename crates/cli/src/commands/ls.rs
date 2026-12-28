@@ -211,7 +211,7 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&cwd, &cli).map_err(|e| e.to_string())?;
-    let scope = selection.configured_scope(input, &config);
+    let scope = selection.configured_scope(input, &config)?;
     let omit = ["dev", "optional", "peer", "prod"]
         .into_iter()
         .filter(|kind| config.dependency_omitted(kind))

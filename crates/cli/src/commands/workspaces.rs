@@ -33,6 +33,8 @@ fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     )
 }
 
+const WORKSPACE_CONFLICT: &str = "Cannot use --no-workspaces and --workspace at the same time";
+
 struct Options<'a> {
     all: Option<bool>,
     filters: Vec<&'a str>,
@@ -69,7 +71,7 @@ fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
         }
     }
     if all == Some(false) && !filters.is_empty() {
-        return Err("Cannot use --no-workspaces and --workspace at the same time".into());
+        return Err(WORKSPACE_CONFLICT.into());
     }
     if (all == Some(true) || !filters.is_empty())
         && (global
@@ -241,9 +243,13 @@ impl Selection {
         self.scope_with(args, enabled(args))
     }
 
-    pub(super) fn configured_scope(&self, args: &[String], cfg: &modpkg_config::Config) -> Scope {
-        let enabled = self.workspace_prefix.is_some() || configured(args, cfg);
-        self.scope_with(args, enabled)
+    pub(super) fn configured_scope(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<Scope, String> {
+        let enabled = configured(args, cfg, self.workspace_prefix.is_some())?;
+        Ok(self.scope_with(args, enabled))
     }
 
     fn scope_with(&self, args: &[String], enabled: bool) -> Scope {
@@ -482,8 +488,16 @@ fn enabled(args: &[String]) -> bool {
 
 // Selection consumes CLI workspace switches before loading project config.
 // An explicit invocation still takes precedence over npmrc and environment.
-pub(super) fn configured(args: &[String], cfg: &modpkg_config::Config) -> bool {
-    explicit_switch(args).unwrap_or_else(|| cfg.get("workspaces") != Some("false"))
+pub(super) fn configured(
+    args: &[String],
+    cfg: &modpkg_config::Config,
+    selected: bool,
+) -> Result<bool, String> {
+    let enabled = explicit_switch(args).unwrap_or_else(|| cfg.get("workspaces") != Some("false"));
+    if selected && !enabled {
+        return Err(WORKSPACE_CONFLICT.into());
+    }
+    Ok(enabled)
 }
 
 fn explicit_switch(args: &[String]) -> Option<bool> {

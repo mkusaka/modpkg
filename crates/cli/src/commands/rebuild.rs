@@ -121,6 +121,9 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     } else {
         (super::ci::config(&flags)?, cwd.clone())
     };
+    if !global && !super::workspaces::configured(args, &cfg, filtered)? {
+        filtered = true;
+    }
     let arb = if global {
         let policy = policy(&cfg, &root, Mode::Global)?;
         let explicit = cfg.source("dangerously-allow-all-scripts") == Some(Source::Cli)
@@ -159,7 +162,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     let report = if global {
         let force = cfg.source("force") == Some(Source::Cli) && cfg.get("force") == Some("true");
         arb.rebuild_global_filtered_with_force(options, force, selected)
-    } else if specs.is_empty() && (filtered || !super::workspaces::configured(args, &cfg)) {
+    } else if specs.is_empty() && filtered {
         let members: Vec<_> = names.iter().map(String::as_str).collect();
         arb.rebuild_workspaces(options, &members, include_root)
     } else {

@@ -78,7 +78,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
         .clone()
         .unwrap_or_else(|| selection.targets[0].1.clone());
     let config = modpkg_config::Config::load_with_cli(&local, &cli).map_err(|e| e.to_string())?;
-    let scope = selection.configured_scope(input, &config);
+    let scope = selection.configured_scope(input, &config)?;
     let global = config.get("global") == Some("true") || config.get("location") == Some("global");
     // npm explain passes npm.prefix directly to Arborist, even on Unix
     // where query instead resolves the parent of npm.dir.

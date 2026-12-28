@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux at e619a26e](https://github.com/mkusaka/modpkg/actions/runs/52274109218/job/161658001761)
+passed all 4,658 Nextest cases, both mapped compile-fail doctests and
+the 63-case comparison group. The separate npm command comparison failed
+on the INI type assertion, corrected in a later revision. The Linux run
+matched 4,713 of the then 4,720 literal mappings by test name and 3,219
+of 3,255 dynamic cases. Cross-platform reconciliation is still required.
+
 [Focused Linux tests at d92f2592](https://github.com/mkusaka/modpkg/actions/runs/52274551722/job/161660015600)
 passed the global leaf script, rollback and unreviewed policy checks,
 four npm/mod cache producer-consumer combinations and usage checks for

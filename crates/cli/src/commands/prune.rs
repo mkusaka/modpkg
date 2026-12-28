@@ -10,6 +10,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let cfg = super::ci::config_at(&selection.args, root)?;
+    let enabled = super::workspaces::configured(args, &cfg, selection.workspace_prefix.is_some())?;
     let dry_run = cfg.get("dry-run") == Some("true");
     let pkg = PackageJson::load(root)?;
     for field in [
@@ -48,7 +49,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
         }
         arb.prune_selected(options, dry_run, &names, include_root)
     } else {
-        arb.prune_with_snapshot(options, dry_run, super::workspaces::configured(args, &cfg))
+        arb.prune_with_snapshot(options, dry_run, enabled)
     }
     .map_err(|e| e.to_string())?;
     if silent {

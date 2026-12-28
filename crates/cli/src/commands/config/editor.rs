@@ -43,6 +43,17 @@ fn edit_with(
     if editor.is_empty() || editor.chars().any(char::is_control) {
         return Err("Invalid editor".into());
     }
+    // npm config edit splits editor flags on whitespace. Never send the
+    // arguments through a shell or split an existing executable path.
+    let path = std::path::Path::new(&editor);
+    let mut command = if path.is_absolute() && path.is_file() {
+        Command::new(&editor)
+    } else {
+        let mut parts = editor.split_whitespace();
+        let mut command = Command::new(parts.next().ok_or("Invalid editor")?);
+        command.args(parts);
+        command
+    };
     let old = match file.symlink_metadata() {
         Ok(m) if m.is_file() => fs::read_to_string(file).map_err(|e| e.to_string())?,
         Ok(_) => return Err("expected a regular npmrc file".into()),
@@ -83,7 +94,7 @@ fn edit_with(
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
     tmp.persist(file).map_err(|e| e.error.to_string())?;
     input("start");
-    let result = run(Command::new(editor).arg(file));
+    let result = run(command.arg(file));
     input("end");
     let code = result.map_err(|e| e.to_string())?;
     if code != 0 {
@@ -96,6 +107,31 @@ fn edit_with(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn editor_flags_are_literal_arguments_before_the_config_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home with spaces");
+        let env = [("HOME".into(), home.display().to_string())].into();
+        let cli = [("editor".into(), "code  --wait ; *".into())].into();
+        let cfg = Config::load_from(dir.path(), &env, &cli, None).unwrap();
+        let err = edit_with(
+            &cfg,
+            Source::User,
+            |_| {},
+            |command| {
+                assert_eq!(command.get_program(), "code");
+                let mut args = command.get_args();
+                for arg in ["--wait", ";", "*"] {
+                    assert_eq!(args.next().unwrap(), arg);
+                }
+                assert!(args.eq([home.join(".npmrc").as_os_str()]));
+                Ok(7)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, "editor process exited with code: 7");
+    }
 
     #[test]
     fn edit_user_config() {

@@ -204,3 +204,40 @@ fn project_workspace_switch_applies_until_overridden() {
         );
     }
 }
+
+#[test]
+fn disabled_project_rejects_named_members_before_running_the_command() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
+    let check = |mut command: Command, name: &str| {
+        command.current_dir(root).arg(name).arg("--workspace=a");
+        if name == "explain" {
+            command.arg("shared");
+        }
+        let out = command
+            .env("npm_config_offline", "true")
+            .env("npm_config_ignore_scripts", "true")
+            .env("npm_config_update_notifier", "false")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{name}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("Cannot use --no-workspaces and --workspace at the same time"),
+            "{name}: {stderr}"
+        );
+    };
+    if let Some(npm) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut command = Command::new("node");
+        command.arg(npm);
+        check(command, "ls");
+    }
+    for name in [
+        "ls", "fund", "explain", "outdated", "ci", "install", "dedupe", "prune", "rebuild",
+    ] {
+        check(Command::new(env!("CARGO_BIN_EXE_mod")), name);
+    }
+    assert!(root.join("packages/a/node_modules/once/package.json").is_file());
+    assert!(!root.join("package-lock.json").exists());
+}

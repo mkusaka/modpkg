@@ -1387,6 +1387,35 @@ def config_public_defaults(root):
     print("Matched full ordered npm config JSON for defaults and five override layers", flush=True)
 
 
+def config_editor_args(root):
+    """Check editor arguments and paths independently of each editor template."""
+    home = root / "home with spaces"
+    home.mkdir(parents=True)
+    rc = home / ".npmrc"
+    marker = root / "editor.json"
+    (root / "package.json").write_text("{}")
+    (root / "editor.cjs").write_text(
+        "require('node:fs').writeFileSync('editor.json', JSON.stringify(process.argv.slice(2)))")
+    editor = "node editor.cjs  --wait * ;"
+    for via in ("flag", "environment"):
+        args = ["config", "edit"]
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_offline="true", npm_config_update_notifier="false")
+        if via == "flag":
+            args.extend(["--editor", editor])
+        else:
+            env["npm_config_editor"] = editor
+        for command in (oracle, [binary]):
+            marker.unlink(missing_ok=True)
+            rc.write_text("tag=beta\n")
+            out = subprocess.run([*command, *args], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stdout and not out.stderr, out
+            assert json.loads(marker.read_text()) == ["--wait", "*", ";", str(rc)]
+            assert "tag=beta" in rc.read_text().splitlines()
+    print("Matched npm config edit arguments from CLI and environment", flush=True)
+
+
 def config_write_order(root):
     """Compare npmrc bytes after each duplicate, replacement and escaped value."""
     root.mkdir()
@@ -1653,7 +1682,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     failed = []
     for check in (config_switches, config_path_bases, config_json_types,
                   config_load_options, config_warning_order, config_set_choices,
-                  config_write_order, config_public_defaults, config_long_listing):
+                  config_editor_args, config_write_order, config_public_defaults, config_long_listing):
         directory = Path(alias_root) / check.__name__
         if check is config_switches:
             directory.mkdir()
