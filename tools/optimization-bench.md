@@ -1521,6 +1521,30 @@ returned to zero.
 These measurements cover both changes together and do not establish
 an elapsed-time improvement.
 
+### Manifest storage during installed-tree scans (PERF-011 and PERF-013)
+
+The same `inventory-alloc` example compares 1,000 installed package
+manifests and their root, without a hidden lock. Each package still opens
+its own file, checks its location and parses fresh JSON. The scan reuses
+only the path and byte buffers. A read buffer larger than 64 KiB is
+discarded after either successful or failed parsing.
+
+[Before, 64590a96](https://github.com/mkusaka/modpkg/actions/runs/52321223598/job/161816200011)
+and [after, 9e86e503](https://github.com/mkusaka/modpkg/actions/runs/52321716606/job/161817894664)
+validated every package version, source and integrity. The stale reference
+uses a same-length edit of the public lock. Every case retained exactly
+2,188,635 bytes after the scan.
+
+| Public lock reference | Allocations before / after | Reallocations before / after | Requested bytes before / after |
+| --- | ---: | ---: | ---: |
+| None | 36,131 / 34,131 | 4,091 / 3,093 | 5,486,546 / 5,343,112 |
+| Matching | 27,110 / 25,110 | 4,082 / 3,084 | 4,533,687 / 4,390,253 |
+| Stale | 36,131 / 34,131 | 4,091 / 3,093 | 5,486,546 / 5,343,112 |
+
+The difference is 2,000 allocations, 998 reallocations and 143,434
+requested bytes per scan. These counters do not measure elapsed time
+or resident memory.
+
 ### Lock parsing and validated reuse (PERF-013 and PERF-015)
 
 ```sh

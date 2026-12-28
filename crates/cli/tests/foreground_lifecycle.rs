@@ -392,3 +392,112 @@ fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
         }
     }
 }
+
+#[test]
+fn workspace_selection_scopes_owner_hooks_and_separately_approved_dependencies() {
+    let fixture = tempfile::tempdir().unwrap();
+    let seed = fixture.path();
+    let app = json!({
+        "name":"project","version":"1.0.0","workspaces":["packages/*"],
+        "dependencies":{"hook-good":"file:good.tgz","hook.denied":"file:denied.tgz"},
+        "allowScripts":{"file:good.tgz":true,"file:denied.tgz":false}
+    });
+    let populate = |root: &Path| {
+        fs::write(root.join("package.json"), app.to_string()).unwrap();
+        for name in ["a", "b"] {
+            let member = root.join("packages").join(name);
+            fs::create_dir_all(&member).unwrap();
+            let manifest = json!({
+                "name":name,"version":"1.0.0",
+                "scripts":{
+                    "preinstall":"node owner.cjs","prepare":"node owner.cjs",
+                    "install":"node owner.cjs","postinstall":"node owner.cjs"
+                }
+            });
+            fs::write(member.join("package.json"), manifest.to_string()).unwrap();
+            fs::write(
+                member.join("owner.cjs"),
+                r#"const fs = require('node:fs')
+const path = require('node:path')
+const e = process.env
+const base = fs.realpathSync.native(e.INIT_CWD)
+const member = path.relative(base, process.cwd()).split(path.sep).join('/')
+const row = [e.npm_lifecycle_event, e.npm_package_name, member, e.npm_command]
+fs.appendFileSync(path.join(e.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
+"#,
+            )
+            .unwrap();
+        }
+    };
+    populate(seed);
+    fs::write(seed.join("good.tgz"), archive("hook-good", None)).unwrap();
+    fs::write(seed.join("denied.tgz"), archive("hook.denied", None)).unwrap();
+    let oracle = oracle();
+    run(
+        seed,
+        oracle.as_ref().map_or_else(native, |npm| npm()),
+        &["install", "--package-lock-only", "--ignore-scripts"],
+    );
+    let lock = fs::read(seed.join("package-lock.json")).unwrap();
+    for action in ["ci", "install"] {
+        for (flags, member, include_root) in [
+            (&["--workspace=a"][..], Some("a"), false),
+            (
+                &["--workspace=b", "--include-workspace-root"],
+                Some("b"),
+                true,
+            ),
+            (&["--workspaces=false"], None, true),
+        ] {
+            let mut expected = Vec::new();
+            if include_root {
+                expected.extend([
+                    json!(["preinstall", "hook-good", "production", action]),
+                    json!(["install", "hook-good", "production", action]),
+                    json!(["bin", "hook-good", "hook-good"]),
+                    json!(["postinstall", "hook-good", "production", action]),
+                ]);
+            }
+            if let Some(name) = member {
+                for phase in ["preinstall", "prepare", "install", "postinstall"] {
+                    expected.push(json!([phase, name, format!("packages/{name}"), action]));
+                }
+            }
+            let replay = |command: Command| {
+                let tmp = tempfile::tempdir().unwrap();
+                let root = tmp.path();
+                populate(root);
+                for name in ["package-lock.json", "good.tgz", "denied.tgz"] {
+                    fs::copy(seed.join(name), root.join(name)).unwrap();
+                }
+                let mut args = vec![
+                    action,
+                    "--foreground-scripts",
+                    "--strict-allow-scripts",
+                    "--omit=dev",
+                ];
+                args.extend_from_slice(flags);
+                run(root, command, &args);
+                assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+                let modules = root.join("node_modules");
+                for name in ["a", "b"] {
+                    assert_eq!(modules.join(name).is_symlink(), member == Some(name));
+                }
+                for name in ["hook-good", "hook.denied"] {
+                    assert_eq!(modules.join(name).is_dir(), include_root, "{args:?}");
+                }
+                let rows: Vec<Value> = fs::read_to_string(root.join("events"))
+                    .unwrap()
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert_eq!(rows, expected, "{args:?}");
+                fs::read(modules.join(".package-lock.json")).unwrap()
+            };
+            let actual = replay(native());
+            if let Some(npm) = &oracle {
+                assert_eq!(actual, replay(npm()), "{action} {flags:?}");
+            }
+        }
+    }
+}

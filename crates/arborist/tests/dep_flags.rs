@@ -256,3 +256,99 @@ fn missing_link_target_with_and_without_reset() {
         assert_eq!(flags["node_modules/foo"], initial);
     }
 }
+
+// This fixture has two simple root-to-shared paths. The cycle adds
+// no new entry path, so path classification is independent of queue order.
+fn shared_flags(left: [&str; 2], right: [&str; 2]) -> Flags {
+    let paths = [left, right];
+    let dev = paths.iter().all(|p| p.contains(&"dev"));
+    let optional_path = |p: &[&str; 2]| p.contains(&"optional") || p.contains(&"peerOptional");
+    let optional = paths.iter().all(optional_path);
+    let either = paths.iter().all(|p| p.contains(&"dev") || optional_path(p));
+    Flags {
+        dev,
+        optional,
+        dev_optional: either && !dev && !optional,
+        peer: paths.iter().all(|p| p.iter().any(|k| k.starts_with("peer"))),
+        extraneous: paths.iter().all(|p| p.contains(&"peerOptional")),
+    }
+}
+
+fn request(pkg: &mut Value, name: &str, kind: &str) {
+    let field = match kind {
+        "prod" => "dependencies",
+        "dev" => "devDependencies",
+        "optional" => "optionalDependencies",
+        "peer" | "peerOptional" => "peerDependencies",
+        _ => unreachable!(),
+    };
+    pkg[field][name] = json!("*");
+    if kind == "peerOptional" {
+        pkg["peerDependenciesMeta"][name] = json!({"optional": true});
+    }
+}
+
+// Exercise calc-dep-flags and Node.shouldOmit on a shared, cyclic branch.
+// Only the project root can supply development edges in this layout.
+#[test]
+fn converging_edges_and_cycles_under_all_omit_sets() {
+    use std::process::{Command, Stdio};
+
+    let kinds = ["prod", "optional", "peer", "peerOptional", "dev"];
+    let mut cases = Vec::new();
+    for left in kinds {
+        for right in kinds {
+            for &a in &kinds[..4] {
+                for &b in &kinds[..4] {
+                    let mut root = json!({"name":"root","version":"1.0.0"});
+                    request(&mut root, "left", left);
+                    request(&mut root, "right", right);
+                    let mut packages = json!({"":root});
+                    for (name, kind) in [("left", a), ("right", b)] {
+                        let mut pkg = json!({"name":name,"version":"1.0.0"});
+                        request(&mut pkg, "shared", kind);
+                        packages[format!("node_modules/{name}")] = pkg;
+                    }
+                    for (from, to) in [("shared", "tail"), ("tail", "shared")] {
+                        let mut pkg = json!({"name":from,"version":"1.0.0"});
+                        request(&mut pkg, to, "prod");
+                        packages[format!("node_modules/{from}")] = pkg;
+                    }
+                    let tree = graph(packages.clone());
+                    let flags = tree.calc_dep_flags(Flags::default());
+                    assert_eq!(flags.len(), 5);
+                    let expected = shared_flags([left, a], [right, b]);
+                    assert_eq!(flags["node_modules/shared"], expected, "{packages}");
+                    assert_eq!(flags["node_modules/tail"], expected, "{packages}");
+                    let mut rows = json!({});
+                    for (path, f) in flags {
+                        let mut omit = Vec::new();
+                        for mask in 0..8 {
+                            omit.push(f.should_omit(Flags {
+                                dev: mask & 1 != 0,
+                                optional: mask & 2 != 0,
+                                peer: mask & 4 != 0,
+                                ..Default::default()
+                            }));
+                        }
+                        let flags = [f.dev, f.optional, f.dev_optional, f.peer, f.extraneous];
+                        rows[path] = json!([flags, omit]);
+                    }
+                    cases.push(json!([packages, rows]));
+                }
+            }
+        }
+    }
+    assert_eq!(cases.len(), 400);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut child = Command::new("node")
+            .arg("-e")
+            .arg(include_str!("support/dep-flags.cjs"))
+            .arg(oracle)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        serde_json::to_writer(child.stdin.take().unwrap(), &cases).unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+}

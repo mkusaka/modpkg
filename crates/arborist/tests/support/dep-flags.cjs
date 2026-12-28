@@ -1,0 +1,32 @@
+// Compare Rust results with the pinned implementation using real Node edges.
+const assert = require('node:assert/strict')
+const { resolve, dirname, basename } = require('node:path')
+const fromNpm = require('node:module').createRequire(process.argv[1])
+const { Node } = fromNpm('@npmcli/arborist')
+const lib = dirname(fromNpm.resolve('@npmcli/arborist'))
+const calculate = require(resolve(lib, 'calc-dep-flags.js'))
+const cases = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+assert.equal(cases.length, 400)
+for (const [packages, actual] of cases) {
+  const root = new Node({ path: resolve('root'), pkg: packages[''] })
+  for (const [path, pkg] of Object.entries(packages)) {
+    if (path) {
+      new Node({ parent: root, name: basename(path), pkg })
+    }
+  }
+  for (const node of root.inventory.values()) {
+    node.resetDepFlags()
+  }
+  calculate(root)
+  const expected = {}
+  for (const node of root.inventory.values()) {
+    const omit = []
+    for (let mask = 0; mask < 8; mask++) {
+      const fields = ['dev', 'optional', 'peer'].filter((_, bit) => mask & (1 << bit))
+      omit.push(node.shouldOmit(new Set(fields)))
+    }
+    const flags = [node.dev, node.optional, node.devOptional, node.peer, node.extraneous]
+    expected[node.location] = [flags, omit]
+  }
+  assert.deepEqual(actual, expected, JSON.stringify(packages))
+}
