@@ -156,7 +156,8 @@ pub fn setter(
     for (position, part) in keys.iter().copied().enumerate() {
         let k = part.unwrap_or_default();
         let last = position + 1 == keys.len();
-        let index = numeric_key(k)
+        let number = numeric_key(k);
+        let index = number
             .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= usize::MAX as f64)
             .map(|n| n as usize);
         let array_key = index.is_some() || k.is_empty();
@@ -210,6 +211,12 @@ pub fn setter(
             let map = current
                 .as_object_mut()
                 .ok_or("EINVALIDSYNTAX: expected object")?;
+            // npm converts numeric setter keys before descending into
+            // objects too. Getters still use the literal property name.
+            let canonical = number
+                .filter(|n| n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0)
+                .map(|n| (n as i64).to_string());
+            let k = canonical.as_deref().unwrap_or(k);
             if last && value.is_none() {
                 map.shift_remove(k);
                 return Ok(());

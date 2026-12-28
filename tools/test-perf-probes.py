@@ -1,4 +1,5 @@
 """Regression checks for the incremental and allocation reporting gates."""
+from copy import deepcopy
 from pathlib import Path
 import runpy
 import unittest
@@ -14,15 +15,31 @@ class Reports(unittest.TestCase):
                       "alias-omit-one", "alias-restore-one", "shared-omit-one", "shared-restore-one"):
             control = "mod-restage" if phase.startswith(("alias-", "shared-")) else "mod-serial"
             for cli in ("npm", "mod", control):
+                replaced = 8 if cli == "mod-restage" else 0
+                sample = dict(changed_files=replaced, changed_bytes=replaced * 12,
+                              public_lock_replaced=0, hidden_lock_replaced=1,
+                              elapsed_ms=10, max_rss_bytes=4096, user_ms=2, system_ms=1,
+                              block_inputs=0, block_outputs=0)
                 rows.append(dict(phase=phase, cli=cli, runs=3, retained_files=8, connections=0,
-                                 samples=[dict(changed_files=8 if cli == "mod-restage" else 0)
-                                          for _ in range(3)]))
+                                 median=sample, samples=[dict(sample) for _ in range(3)]))
         check = probe["incremental"]
         check(rows, 3, 4)
         for bad in (rows[:-1], rows + rows[-1:], rows[:-1] + rows[:1]):
             self.assertRaises(ValueError, check, bad, 3, 4)
         self.assertRaises(ValueError, check, rows, 1, 4)
         self.assertRaises(ValueError, check, rows, 3, 24)
+        for key, value in [("changed_bytes", 0), ("hidden_lock_replaced", 2),
+                           ("elapsed_ms", float("nan")), ("max_rss_bytes", 0),
+                           ("user_ms", -1), ("block_outputs", None)]:
+            with self.subTest(key=key):
+                bad = deepcopy(rows)
+                bad[-1]["samples"][0][key] = value
+                self.assertRaises(ValueError, check, bad, 3, 4)
+        rows[0]["samples"][0]["elapsed_ms"] = 99
+        check(rows, 3, 4)
+        rows[0]["median"]["elapsed_ms"] = 99
+        self.assertRaises(ValueError, check, rows, 3, 4)
+        rows[0]["median"]["elapsed_ms"] = 10
         rows[-1]["samples"][0]["changed_files"] = 0
         self.assertRaises(ValueError, check, rows, 3, 4)
 

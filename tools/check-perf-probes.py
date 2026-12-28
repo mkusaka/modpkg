@@ -1,7 +1,32 @@
 """Reject incomplete incremental and lock reuse benchmark reports."""
 import argparse
 import json
+import math
+import statistics
 from pathlib import Path
+
+
+def check_samples(row, case, changed):
+    # Verify the raw measurements before trusting the summary. The forced
+    # restage control must replace nonempty files in every trial.
+    required = ("elapsed_ms", "max_rss_bytes", "user_ms", "system_ms", "block_inputs",
+                "block_outputs", "changed_files", "changed_bytes",
+                "public_lock_replaced", "hidden_lock_replaced")
+    for sample in row["samples"]:
+        for key in required:
+            value = sample.get(key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"Missing or invalid {key}: {case}")
+        if not sample["elapsed_ms"] or not sample["max_rss_bytes"]:
+            raise ValueError(f"Missing time or peak RSS: {case}")
+        if sample["changed_files"] != changed or bool(sample["changed_bytes"]) != bool(changed):
+            raise ValueError(f"Inconsistent replacement counts: {case}")
+        if any(sample[k] not in (0, 1) for k in ("public_lock_replaced", "hidden_lock_replaced")):
+            raise ValueError(f"Invalid lock replacement flag: {case}")
+    for key in required:
+        median = statistics.median(sample[key] for sample in row["samples"])
+        if row.get("median", {}).get(key) != median:
+            raise ValueError(f"Incorrect median for {key}: {case}")
 
 
 def incremental(rows, runs, count):
@@ -21,8 +46,7 @@ def incremental(rows, runs, count):
         if row["connections"] != 0 or row["retained_files"] != files:
             raise ValueError(f"Unexpected registry connection or payload count: {case}")
         changed = files if row["cli"] == "mod-restage" else 0
-        if any(sample["changed_files"] != changed for sample in row["samples"]):
-            raise ValueError(f"Expected {changed} files replaced in each trial: {case}")
+        check_samples(row, case, changed)
     if expected:
         raise ValueError(f"Missing incremental results: {sorted(expected)}")
 

@@ -156,3 +156,101 @@ impl Tree {
         flags
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Flags;
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    // npm/cli 7acc3775 workspaces/arborist/lib/calc-dep-flags.js and
+    // Node.shouldOmit. Bits 0, 1 and 2 omit dev, optional and peer.
+    #[test]
+    fn workspace_peer_cycle_with_missing_providers() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion": 3,
+            "packages": {
+                "": {"name":"root","workspaces":["app","kit"]},
+                "node_modules/app": {"link":true,"resolved":"app"},
+                "node_modules/kit": {"link":true,"resolved":"kit"},
+                "app": {"name":"app","devDependencies":{"shared":"*","local":"*"}},
+                "kit": {"name":"kit","optionalDependencies":{"shared":"*"}},
+                "app/node_modules/local": {"version":"1.0.0"},
+                "node_modules/shared": {
+                    "version":"1.0.0",
+                    "peerDependencies":{"plugin":"*","missing":"*","orphan":"*"},
+                    "peerDependenciesMeta":{"missing":{"optional":true},"orphan":{"optional":true}}
+                },
+                "node_modules/plugin": {
+                    "version":"1.0.0",
+                    "peerDependencies":{"shared":"*","absent":"*"},
+                    "dependencies":{"leaf":"*"}
+                },
+                "node_modules/leaf": {"version":"1.0.0"},
+                "node_modules/orphan": {"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let shared = tree.inventory.get("node_modules/shared").unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        assert!(shared.edges_out["missing"].to.is_none());
+        assert!(plugin.edges_out["absent"].to.is_none());
+        let back = &plugin.edges_out["shared"];
+        assert_eq!(back.to.as_ref(), Some(&shared.location));
+
+        let prod = Flags::default();
+        let local = Flags { dev: true, ..prod };
+        let overlap = Flags {
+            dev_optional: true,
+            ..prod
+        };
+        let peer = Flags {
+            peer: true,
+            ..overlap
+        };
+        let orphan = Flags {
+            peer: true,
+            optional: true,
+            extraneous: true,
+            ..prod
+        };
+        let expected: [(&str, Flags, &[u8]); 10] = [
+            ("", prod, &[]),
+            ("app", prod, &[]),
+            ("kit", prod, &[]),
+            ("node_modules/app", prod, &[]),
+            ("node_modules/kit", prod, &[]),
+            ("app/node_modules/local", local, &[1, 3, 5, 7]),
+            ("node_modules/shared", overlap, &[3, 7]),
+            ("node_modules/plugin", peer, &[3, 4, 5, 6, 7]),
+            ("node_modules/leaf", peer, &[3, 4, 5, 6, 7]),
+            ("node_modules/orphan", orphan, &[2, 3, 4, 5, 6, 7]),
+        ];
+        // Visit the cycle first from each branch. A later path must
+        // propagate cleared flags to peers already visited and their deps.
+        for reverse in [false, true] {
+            if reverse {
+                tree.inventory.nodes[""].edges_out.reverse();
+            }
+            let flags = tree.calc_dep_flags(prod);
+            assert_eq!(flags.len(), expected.len());
+            for (path, want, omitted) in expected {
+                assert_eq!(flags[path], want, "{path}");
+                for mask in 0..8 {
+                    let omit = Flags {
+                        dev: mask & 1 != 0,
+                        optional: mask & 2 != 0,
+                        peer: mask & 4 != 0,
+                        ..prod
+                    };
+                    assert_eq!(
+                        tree.should_omit_at(path, flags[path], omit),
+                        omitted.contains(&mask),
+                        "{path} mask={mask} reverse={reverse}"
+                    );
+                }
+            }
+        }
+    }
+}

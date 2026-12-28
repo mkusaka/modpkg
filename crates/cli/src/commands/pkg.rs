@@ -274,7 +274,7 @@ pub(super) fn order_properties(map: &mut serde_json::Map<String, Value>) {
     }
 }
 
-// Normalize only output projections and new JSON values. Most objects have
+// Normalize output projections and edited manifests. Most objects have
 // no index keys, so avoid allocating a sorted copy in the common case.
 fn normalize_projection(value: &mut Value) {
     match value {
@@ -333,6 +333,7 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
             };
             queryable::setter(&mut content, key, Some(value), force)?;
         }
+        normalize_projection(&mut content);
         pkg.replace(content)
     })
 }
@@ -352,6 +353,7 @@ pub fn delete(args: &[String], json: bool) -> Result<(), String> {
             }
             queryable::setter(&mut content, key, None, false)?;
         }
+        normalize_projection(&mut content);
         pkg.replace(content)
     })
 }

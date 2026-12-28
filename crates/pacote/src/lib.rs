@@ -340,10 +340,11 @@ fn visit_archive(
             skipped_special = true;
             continue;
         }
-        // pacote's filter also skips GNU incremental directory markers.
-        // Do not interpret incremental backup metadata or restore deletions.
-        let directory = kind.is_dir()
-            || (kind == tar::EntryType::new(b'D') && entry.size() == 0 && !mode.is_checkout());
+        // pacote v22.0.1 lib/fetcher.js admits only File types. Validate
+        // GNU dump directories and volume labels but never interpret their
+        // contents as files, deletion instructions or links.
+        let metadata = matches!(kind.as_byte(), b'D' | b'V') && !mode.is_checkout();
+        let directory = kind.is_dir() || metadata;
         if !directory && !kind.is_file() && !kind.is_contiguous() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -359,6 +360,19 @@ fn visit_archive(
         // node-tar header.js recognizes legacy directory headers by the
         // trailing slash even when the type flag says regular file.
         let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
+        if metadata {
+            let size = entry.size();
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+            if io::copy(&mut entry, &mut io::sink())? != size {
+                return Err(Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "truncated archive metadata",
+                ));
+            }
+            continue;
+        }
         if directory || legacy_dir {
             // npm's filter admits files and creates their parents on demand.
             continue;
@@ -541,6 +555,53 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let err = extract(&data, other.path()).unwrap_err();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+    }
+
+    #[test]
+    fn gnu_metadata_does_not_replace_files_or_hide_the_next_header() {
+        let mut archive = tar::Builder::new(Vec::new());
+        for (name, flag, payload) in [
+            ("package/volume", b'V', ""),
+            ("package/doc/old", b'0', "old"),
+            ("package/doc", b'D', "Ynew\0\0"),
+            ("package/doc/new", b'0', "new"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::new(flag));
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, name, payload.as_bytes())
+                .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive.into_inner().unwrap();
+        let files = extract_files(&bytes, dir.path()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(!dir.path().join("volume").exists());
+        for name in ["old", "new"] {
+            let path = dir.path().join("doc").join(name);
+            assert_eq!(fs::read_to_string(path).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn gnu_metadata_requires_complete_bounded_payloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::new(b'D'));
+        header.set_path("package/doc").unwrap();
+        header.set_mode(0o644);
+        for (size, expected) in [
+            (7, ErrorKind::UnexpectedEof),
+            (1_073_741_825, ErrorKind::Other),
+        ] {
+            header.set_size(size);
+            header.set_cksum();
+            let error = extract_files(header.as_bytes(), dir.path()).unwrap_err();
+            assert_eq!(error.kind(), expected);
+        }
+        assert!(!dir.path().join("doc").exists());
     }
 
     #[test]

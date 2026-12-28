@@ -433,3 +433,43 @@ fn pkg_delete_loads_the_manifest_before_validating_individual_keys() {
     delete(&["name", ""], "EUSAGE");
     assert_eq!(std::fs::read_to_string(path).unwrap(), original);
 }
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a lib/utils/queryable.js
+// The setter applies Number(key) to object paths. A query keeps the spelling.
+#[test]
+fn numeric_object_edits_preserve_literal_lookup_and_index_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("package.json");
+    let original = concat!(
+        r#"{"name":"demo","config":{"1":{"id":"old"},"01":{"id":"literal"},"#,
+        r#""2":"gone","0":"zero","mode":"keep"}}"#
+    );
+    std::fs::write(&file, original).unwrap();
+    let pkg = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .arg("pkg")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    };
+    pkg(&[
+        "set",
+        "config[01].id=new",
+        "config[-0]=changed",
+        "config[0b11]=added",
+    ]);
+    pkg(&["delete", "config[0x02]"]);
+    let expected = concat!(
+        r#"{"name":"demo","config":{"0":"changed","1":{"id":"new"},"#,
+        r#""3":"added","01":{"id":"literal"},"mode":"keep"}}"#
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), expected);
+    let out = pkg(&["get", "--json", "config[01].id", "config[1].id"]);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out).unwrap(),
+        serde_json::json!({"config[01].id":"literal","config[1].id":"new"})
+    );
+}
