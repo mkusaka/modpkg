@@ -1288,11 +1288,11 @@ to locate the controls and platform limits.
 | PERF-003 | PERF-P0 | Parallel fetch | Throughput and request limits under delay | [Measured](tools/optimization-bench.md#delayed-fetching-and-offline-extraction-perf-003-and-perf-004). The four-worker and larger limits apply to pending requests, independent of CPU use. |
 | PERF-004 | PERF-P0 | Parallel extraction | Sibling concurrency, collisions and CPU scaling | [Measured](tools/optimization-bench.md#delayed-fetching-and-offline-extraction-perf-003-and-perf-004). [Collision tests](crates/arborist/tests/reify_workers.rs) also require a clean rejection before worker writes. |
 | PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
-| PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). Check the release probe for the two authenticated paths after a 401. |
+| PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) checked both authenticated paths after a 401. |
 | PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
 | PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. macOS requires a volume probe and native parity verification. Nested dependency edits still require full staging. |
 | PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
-| PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). Confirm the 257-package queue and its one-item final batch in release CI. |
+| PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) confirmed the final single request at each limit. |
 | PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |
 | PERF-012 | PERF-P1 | String interning | Allocation counts and memory savings | [Measured](tools/optimization-bench.md#ordered-inventory-groups-perf-011-and-perf-012). Allocation savings apply to repeated names. Keep the distinct-name control. |
 | PERF-013 | PERF-P1 | JSON parsing | Parse cost, ordering and round trips | [Measured](tools/optimization-bench.md#lock-parsing-and-validated-reuse-perf-013-and-perf-015). Keep byte-order checks for both lock versions and the hidden projection. |
@@ -1304,6 +1304,35 @@ to locate the controls and platform limits.
 | PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size | [Decision measured](tools/optimization-bench.md#perf-019-bolt). Keep BOLT opt-in given binary growth and higher checkout RSS. |
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency | [Decision measured](tools/optimization-bench.md#native-loopback-transport-comparison). Keep HTTP/3 experimental given the release results and UDP failure cost. |
 | PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. The verified-copy optimization is Linux-specific. |
+
+### Linux release checks for PERF-006 and PERF-010
+
+[The 880ca41f release job](https://github.com/mkusaka/modpkg/actions/runs/52344276575/job/161895244256)
+used Linux x86-64, four logical CPUs, rustc 1.100.1 and Node 24.24.0.
+In three independent registry tests the first caller received 401 and
+three queued callers obtained the verified archive using the second
+registry path. Every run made two cold GETs and no warm GET. Median
+cold time for the four callers was 45.733 ms. A single verified warm
+read took 0.045 ms. Median process peak RSS was 26,432 KiB.
+
+The mixed-delay workload served 257 distinct archives on loopback and
+delayed every fifth response by 5 ms. Each row gives separate medians
+of three cold installations and three offline installations.
+
+| Client | Cold ms | Offline ms | Cold peak KiB | Offline peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| npm 12.2.3 | 1,310.04 | 681.07 | 179,064 | 142,160 |
+| mod default | 148.76 | 29.71 | 18,356 | 15,560 |
+
+The complete seven-client matrix matched all 42 installed trees and
+both locks. Each cold run fetched 257 archives. Offline runs made no
+connections. The last batch had one pending request at each explicit
+worker limit (1, 2, 4, 16 and 32). The 32-worker request is capped at
+16. These measurements cover synthetic packages with scripts disabled.
+
+- Binary SHA-256 `42d3e10cfe302966bb496da459242a8804e008e04a593ec0f975ddcc07d90571`
+- Archive corpus SHA-256 `3b712ebee816a188b988dcfb934bcc64cbeb5192518d46ef2c7bea2825397822`
+- [Reproduction commands](.github/workflows/release-bench.yml)
 
 ### PERF-005 overlap and failure probe
 

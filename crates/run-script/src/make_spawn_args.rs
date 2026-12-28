@@ -83,6 +83,21 @@ pub fn node_bin(opts: &RunOptions, pkg: &Value, path: &std::path::Path) -> io::R
     Ok(status.code().unwrap_or(1))
 }
 
+// Canonical package directories on Windows often carry a verbatim prefix.
+// Node's path.dirname and realpath preserve that prefix even when the
+// child process sees an ordinary drive path. Only shorten a drive path
+// if the ordinary spelling resolves back to the same file.
+#[cfg(windows)]
+fn manifest_path(path: PathBuf) -> PathBuf {
+    if let Some(plain) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
+        && std::path::Path::new(plain).is_absolute()
+        && std::fs::canonicalize(plain).is_ok_and(|resolved| resolved == path)
+    {
+        return PathBuf::from(plain);
+    }
+    path
+}
+
 fn configure(
     mut command: Command,
     opts: &RunOptions,
@@ -105,11 +120,14 @@ fn configure(
         command.env("NODE", &path).env("npm_node_execpath", path);
     }
     let path = set_path(opts, &cwd, shim)?;
+    let manifest = cwd.join("package.json");
+    #[cfg(windows)]
+    let manifest = manifest_path(manifest);
     command
         .current_dir(&cwd)
         .envs(&opts.env)
         .envs(package_envs(pkg))
-        .env("npm_package_json", cwd.join("package.json"))
+        .env("npm_package_json", manifest)
         .env("npm_lifecycle_event", &opts.event)
         .env("npm_lifecycle_script", cmd)
         .env("PATH", &path);
@@ -130,4 +148,20 @@ fn configure(
         command.env("npm_config_node_gyp", gyp);
     }
     Ok(command)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_env_uses_a_node_drive_path_for_canonical_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("package.json");
+        std::fs::write(&file, "{}").unwrap();
+        let full = file.canonicalize().unwrap();
+        let exposed = manifest_path(full.clone());
+        assert!(!exposed.to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(exposed.canonicalize().unwrap(), full);
+    }
 }

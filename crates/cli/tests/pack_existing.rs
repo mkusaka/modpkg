@@ -250,6 +250,14 @@ fn invalid_destination_reports_the_tarball_path_unless_dry_run() {
                 r#"{"name":"@local/pkg","version":"1.0.0"}"#,
             )
             .unwrap();
+            // The Windows runner's TEMP can use an 8.3 alias. Start both
+            // processes from the long drive path used in the expected error.
+            #[cfg(windows)]
+            let root = {
+                let full = root.canonicalize().unwrap();
+                let name = full.to_str().unwrap();
+                std::path::PathBuf::from(name.strip_prefix(r"\\?\").unwrap_or(name))
+            };
             let dest = root.join("not a directory");
             if is_file {
                 fs::write(&dest, b"keep").unwrap();
