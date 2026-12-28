@@ -1,0 +1,87 @@
+{
+  "children": {
+    "minimist": {
+      "edgesIn": [
+        {
+          "from": "node_modules/mkdirp",
+          "name": "minimist",
+          "spec": "0.0.8",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/minimist",
+      "name": "minimist",
+      "path": "{CWD}/test/fixtures/audit-mkdirp/node_modules/minimist",
+      "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.8.tgz",
+      "version": "0.0.8"
+    },
+    "mkdirp": {
+      "edgesIn": [
+        {
+          "from": "mkdirp-unfixable",
+          "name": "mkdirp",
+          "spec": "0.5.1",
+          "type": "prod"
+        }
+      ],
+      "edgesOut": {
+        "minimist": {
+          "name": "minimist",
+          "spec": "0.0.8",
+          "to": "node_modules/minimist",
+          "type": "prod"
+        }
+      },
+      "location": "node_modules/mkdirp",
+      "name": "mkdirp",
+      "path": "{CWD}/test/fixtures/audit-mkdirp/node_modules/mkdirp",
+      "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.1.tgz",
+      "version": "0.5.1"
+    },
+    "mkdirp-unfixable": {
+      "edgesIn": [
+        {
+          "from": "",
+          "name": "mkdirp-unfixable",
+          "spec": "file:mkdirp-unfixable",
+          "type": "prod"
+        }
+      ],
+      "location": "node_modules/mkdirp-unfixable",
+      "name": "mkdirp-unfixable",
+      "path": "{CWD}/test/fixtures/audit-mkdirp/node_modules/mkdirp-unfixable",
+      "realpath": "{CWD}/test/fixtures/audit-mkdirp/mkdirp-unfixable",
+      "resolved": "file:../mkdirp-unfixable",
+      "target": {
+        "location": "mkdirp-unfixable"
+      }
+    }
+  },
+  "edgesOut": {
+    "mkdirp-unfixable": {
+      "name": "mkdirp-unfixable",
+      "spec": "file:mkdirp-unfixable",
+      "to": "node_modules/mkdirp-unfixable",
+      "type": "prod"
+    }
+  },
+  "fsChildren": [
+    {
+      "edgesOut": {
+        "mkdirp": {
+          "name": "mkdirp",
+          "spec": "0.5.1",
+          "to": "node_modules/mkdirp",
+          "type": "prod"
+        }
+      },
+      "location": "mkdirp-unfixable",
+      "name": "mkdirp-unfixable",
+      "path": "{CWD}/test/fixtures/audit-mkdirp/mkdirp-unfixable"
+    }
+  ],
+  "isProjectRoot": true,
+  "location": "",
+  "name": "audit-mkdirp",
+  "path": "{CWD}/test/fixtures/audit-mkdirp"
+}

@@ -79,6 +79,52 @@ impl Arborist {
     ) -> Result<Tree, Error> {
         let invalid = || Error::new("EAUDIT", "Invalid direct dependency repair");
         let project = lock.root().ok_or_else(invalid)?;
+        if !project.edges_out.contains_key(fix.name)
+            && force
+            && fix.eligible.is_empty()
+            && modpkg_validate_npm_package_name::validate(fix.name).valid_for_old_packages
+        {
+            // A linked project owns its own dependency declarations. Rebuild
+            // the graph normally, but never redirect a repair to the root.
+            let mut linked = indexmap::IndexSet::new();
+            for edge in project.edges_out.values() {
+                if edge.workspace() || !lock.edge_valid(edge) {
+                    continue;
+                }
+                let Some(target) = edge
+                    .to
+                    .as_deref()
+                    .and_then(|to| lock.inventory.get(to))
+                    .and_then(|link| link.target.as_deref())
+                    .and_then(|path| lock.inventory.get(path))
+                else {
+                    continue;
+                };
+                if !lock.is_workspace(target)
+                    && target
+                        .edges_out
+                        .get(fix.name)
+                        .is_some_and(|dep| lock.edge_valid(dep))
+                {
+                    linked.insert(target.location.as_str());
+                }
+            }
+            if linked.is_empty() {
+                return Err(invalid());
+            }
+            let tree = self.build_ideal_tree_at(project.package.clone(), Some(lock), &[], fetch)?;
+            for path in linked {
+                let name = fix.name;
+                let range = fix.range.escape_default();
+                let path = path.escape_default();
+                let message = format!(
+                    "Manual fix required in linked project at ./{path} for {name}@{range}.\n\
+                     'cd ./{path}' and run 'npm audit' for details."
+                );
+                warn("audit", &message);
+            }
+            return Ok(tree);
+        }
         let request = project.edges_out.get(fix.name).ok_or_else(invalid)?;
         let location = request.to.as_deref().ok_or_else(invalid)?;
         let node = lock.inventory.get(location).ok_or_else(invalid)?;

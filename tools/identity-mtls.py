@@ -39,11 +39,31 @@ class Identity(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def do_PUT(self):
+        peer = self.connection.getpeercert(binary_form=True)
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        valid = (peer == self.server.client and "Authorization" not in self.headers
+                 and payload["name"] == self.server.package
+                 and payload["versions"]["1.0.0"]["name"] == self.server.package
+                 and len(payload["_attachments"]) == 1)
+        self.server.events.append((self.command, self.path, valid))
+        self.send_response(201 if valid else 403)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{}')
+
+    do_POST = do_PUT
+
     def do_GET(self):
         peer = self.connection.getpeercert(binary_form=True)
         valid = peer == self.server.client and "Authorization" not in self.headers
         self.server.events.append((self.path, valid))
-        if not valid or self.path != "/team/-/whoami":
+        if valid and self.path.lower() == self.server.lookup:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{}')
+        elif not valid or self.path != "/team/-/whoami":
             self.send_error(403)
         elif self.server.redirect:
             self.send_response(302)
@@ -77,6 +97,20 @@ def compare(root, server, binary):
         assert server.events == ([("/team/-/whoami", True)] if received else []), server.events
         return proc
 
+    if len(sys.argv) > 2:
+        stage = sys.argv[2] == "stage"
+        server.package = "@npmcli/test-package" if stage else "@npm/test-package"
+        server.lookup = "/team/" + server.package.replace("/", "%2f")
+        manifest = {"name": server.package, "version": "1.0.0"}
+        (project / "package.json").write_text(json.dumps(manifest))
+        args = ["stage", "publish"] if stage else ["publish"]
+        args.extend(["--registry", f"https:{scope}", "--ignore-scripts"])
+        result = subprocess.run([binary, *args], cwd=project, env=env, text=True,
+                                capture_output=True, timeout=30)
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        print(json.dumps([result.stdout, server.events]))
+        return
+
     assert run().stdout == "fixture\n"
     assert json.loads(run("--json").stdout) == "fixture"
     server.redirect = True
@@ -97,6 +131,7 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     root = Path(directory)
     context = credentials(root)
     server.client = ssl.PEM_cert_to_DER_cert((root / "client.pem").read_text())
+    server.lookup = None
     server.events = []
     server.redirect = False
     server.socket = context.wrap_socket(server.socket, server_side=True)

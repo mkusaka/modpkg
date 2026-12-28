@@ -73,7 +73,10 @@ mod tests {
             if users == count {
                 return;
             }
-            assert!(Instant::now() < deadline, "expected {count} users, got {users}");
+            assert!(
+                Instant::now() < deadline,
+                "expected {count} users, got {users}"
+            );
             thread::yield_now();
         }
     }

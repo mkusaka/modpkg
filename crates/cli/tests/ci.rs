@@ -2844,5 +2844,8 @@ fn reify_replaces_root_modules_symlink_without_touching_target() {
     let hidden = read(root, "node_modules/.package-lock.json");
     assert_eq!(hidden["packages"]["node_modules/abbrev"], dep);
     assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
-    assert_eq!(fs::read_to_string(target.join("keep")).unwrap(), "unchanged");
+    assert_eq!(
+        fs::read_to_string(target.join("keep")).unwrap(),
+        "unchanged"
+    );
 }

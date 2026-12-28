@@ -214,18 +214,91 @@ enum Submission<'a> {
     Delete,
 }
 fn submit(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<Vec<u8>> {
-    submit_body(raw, c, method)?
+    submit_with_identity(raw, c, method, None)
+}
+
+fn identity_agent(c: &Config, pair: &client_identity::Pair<'_>) -> io::Result<ureq::Agent> {
+    // Never share a client certificate with other requests, redirects, or a
+    // proxy. Only an explicit user CA may override the trust roots.
+    use ureq::tls::TlsConfig;
+    let timeout = setting(c, "fetch-timeout", 300_000)?;
+    let mut tls = TlsConfig::builder().client_cert(pair.client()?);
+    if c.source("cafile") == Some(modpkg_config::Source::User)
+        && let Some(path) = c.get("cafile")
+        && std::path::Path::new(path).is_absolute()
+    {
+        tls = tls.root_certs(load_roots(path)?);
+    }
+    Ok(ureq::Agent::config_builder()
+        .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
+        .tls_config(tls.build())
+        .build()
+        .into())
+}
+
+/// Check only for an identity scoped to an explicit publish destination.
+pub fn publication_identity(url: &Url, c: &Config, stage: bool) -> io::Result<bool> {
+    match client_identity::publication(url, c, stage) {
+        Some(pair) => Ok(pair.client()?.is_some()),
+        None => Ok(false),
+    }
+}
+
+pub fn publication_versions(url: &Url, c: &Config) -> io::Result<Vec<u8>> {
+    let Some(pair) = client_identity::publication(url, c, false) else {
+        return get_with_config(url.as_str(), c);
+    };
+    request_with_headers(
+        url.as_str(),
+        c,
+        false,
+        None,
+        &GetOptions::default(),
+        ExtraHeaders::Identity(pair),
+        buffered,
+    )
+    .map(|p| p.0)
+}
+
+pub fn publish_json(url: &Url, c: &Config, body: &[u8], stage: bool) -> io::Result<Vec<u8>> {
+    let method = if stage {
+        Submission::Post(body, "application/json")
+    } else {
+        Submission::Put(body)
+    };
+    let identity = client_identity::publication(url, c, stage);
+    submit_with_identity(url.as_str(), c, method, identity)
+}
+
+fn submit_with_identity(
+    raw: &str,
+    c: &Config,
+    method: Submission<'_>,
+    identity: Option<client_identity::Pair<'_>>,
+) -> io::Result<Vec<u8>> {
+    submit_body(raw, c, method, identity)?
         .with_config()
         .limit(64 * 1024 * 1024)
         .read_to_vec()
         .map_err(|_| Error::other("failed to read registry response"))
 }
-fn submit_body(raw: &str, c: &Config, method: Submission<'_>) -> io::Result<ureq::Body> {
+fn submit_body(
+    raw: &str,
+    c: &Config,
+    method: Submission<'_>,
+    identity: Option<client_identity::Pair<'_>>,
+) -> io::Result<ureq::Body> {
     if c.offline() {
         return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
     }
     let url = checked_url(raw)?;
-    let agent = agent_for(&url, c)?;
+    let agent = match identity {
+        Some(pair) => identity_agent(c, &pair)?,
+        None => agent_for(&url, c)?,
+    };
     if !matches!(method, Submission::Post(..) | Submission::Stream(..)) {
         validate_remote_url(raw)?;
     }
@@ -486,25 +559,7 @@ fn request_with_headers<T>(
     };
     let read = |key, default| setting(c, key, default);
     let agent = if let Some(pair) = &identity {
-        // Never share a client certificate with metadata, redirects, or a
-        // proxy. Only an explicit user CA may override the trust roots.
-        use ureq::tls::TlsConfig;
-        let timeout = read("fetch-timeout", 300_000)?;
-        let mut tls = TlsConfig::builder().client_cert(pair.client()?);
-        if c.source("cafile") == Some(modpkg_config::Source::User)
-            && let Some(path) = c.get("cafile")
-            && std::path::Path::new(path).is_absolute()
-        {
-            tls = tls.root_certs(load_roots(path)?);
-        }
-        ureq::Agent::config_builder()
-            .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .proxy(None)
-            .tls_config(tls.build())
-            .build()
-            .into()
+        identity_agent(c, pair)?
     } else {
         agent_for(&url, c)?
     };

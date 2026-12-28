@@ -1,0 +1,5 @@
+[
+  ["cli", "test/lib/commands/publish.js", 449, "has mTLS auth for scope configured registry", "tests/publish_mtls.rs::publish_with_registry_client_certificate"],
+  ["cli", "test/lib/commands/stage/index.js", 313, "stages with cert auth", "tests/publish_mtls.rs::stage_with_registry_client_certificate"],
+  ["arborist", "test/arborist/build-ideal-tree.js", 962, "no fix available, linked top package", "tests/ideal_audit.rs::no_fix_available_in_linked_project"]
+]

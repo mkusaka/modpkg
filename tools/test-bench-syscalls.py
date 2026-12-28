@@ -30,6 +30,17 @@ ZERO = """\
 
 
 class SummaryTests(unittest.TestCase):
+    def test_path_metadata_families(self):
+        count = bench["metadata_count"]
+        for name in ("stat", "stat64", "lstat", "lstat64", "statx", "newfstatat",
+                     "fstatat64", "access", "faccessat", "faccessat2"):
+            with self.subTest(name=name):
+                sample = parse_summary(ZERO.replace("statx", name))
+                self.assertEqual(count(sample, "calls"), 19)
+                self.assertEqual(count(sample, "errors"), 0)
+        for name in ("fstat", "openat", "readlink", "mkdir"):
+            self.assertEqual(count(parse_summary(ZERO.replace("statx", name)), "calls"), 0)
+
     def test_blank_errors(self):
         self.assertEqual(parse_summary(SAMPLE), {
             "calls": 13, "errors": 3,
@@ -80,6 +91,8 @@ class SummaryTests(unittest.TestCase):
             for result in results:
                 self.assertEqual(result["median_calls"], 16.5)
                 self.assertEqual(result["median_errors"], 1.5)
+                self.assertEqual(result["median_metadata_calls"], 12.5)
+                self.assertEqual(result["median_metadata_errors"], 0.5)
                 self.assertEqual(result["samples"][0], parse_summary(SAMPLE))
                 self.assertNotIn("median_ms", result)
                 self.assertNotIn("samples_ms", result)

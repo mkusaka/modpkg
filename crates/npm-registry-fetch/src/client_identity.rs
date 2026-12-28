@@ -1,4 +1,4 @@
-//! User-scoped client certificates for the registry identity endpoint.
+//! User-scoped client certificates for identity and explicit publish requests.
 //! The TLS identity belongs to one request, never an origin-wide pool.
 use modpkg_config::{Config, Source};
 use std::{
@@ -22,6 +22,31 @@ pub(super) fn scoped<'a>(url: &Url, cfg: &'a Config) -> Option<Pair<'a>> {
     if super::endpoint(registry, "-/whoami").ok()?.as_str() != url.as_str() {
         return None;
     }
+    pair(cfg, registry)
+}
+
+// Publication is an explicit operation. Never select a client certificate
+// for ordinary package lookups, archives, redirects or implicit registries.
+pub(super) fn publication<'a>(url: &Url, cfg: &'a Config, stage: bool) -> Option<Pair<'a>> {
+    if cfg.source("registry") != Some(Source::Cli)
+        || cfg.interpolated("registry")
+        || url.scheme() != "https"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let registry = cfg.get("registry")?;
+    let prefix = if stage { "-/stage/package/" } else { "" };
+    let base = super::endpoint(registry, prefix).ok()?;
+    let package = url.as_str().strip_prefix(base.as_str())?;
+    if package.is_empty() || package.contains('/') || package.starts_with('-') {
+        return None;
+    }
+    pair(cfg, registry)
+}
+
+fn pair<'a>(cfg: &'a Config, registry: &str) -> Option<Pair<'a>> {
     let base = super::endpoint(registry, "").ok()?;
     let scope = &base[Position::BeforeHost..Position::AfterPath];
     let path = |field: &str| {

@@ -7,7 +7,7 @@ use modpkg_config::Config;
 use modpkg_libnpmpack::{Archive, Options as PackOptions, Package};
 use modpkg_node_semver::{SemVer, valid_range};
 use modpkg_npm_package_arg::{Kind, resolve};
-use modpkg_npm_registry_fetch::{post_json, public_metadata, put_json, validate_remote_url};
+use modpkg_npm_registry_fetch::{public_metadata, publish_json, validate_remote_url};
 use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};
@@ -424,7 +424,11 @@ fn endpoint(
     }
     let anonymous = public_metadata(target.as_str(), config)
         .map_err(|_| "ENEEDAUTH: invalid registry credentials")?;
-    if anonymous && !matches!(target.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")) {
+    if anonymous
+        && !modpkg_npm_registry_fetch::publication_identity(&target, config, stage)
+            .map_err(|_| "ENEEDAUTH: invalid registry identity")?
+        && !matches!(target.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+    {
         return Err("ENEEDAUTH: scoped credentials required for publishing".into());
     }
     Ok((base, target))
@@ -505,7 +509,7 @@ fn check_registry_versions(
         base.as_str(),
         spec.escaped_name.as_deref().ok_or("Invalid package name")?,
     )?;
-    let bytes = match modpkg_npm_registry_fetch::get_with_config(target.as_str(), config) {
+    let bytes = match modpkg_npm_registry_fetch::publication_versions(&target, config) {
         Err(e) if e.to_string().starts_with("E404:") => return Ok(()),
         result => result.map_err(|e| e.to_string())?,
     };
@@ -554,11 +558,7 @@ fn upload_metadata(
     payload: &[u8],
     stage: bool,
 ) -> std::io::Result<Vec<u8>> {
-    if stage {
-        post_json(target.as_str(), config, payload)
-    } else {
-        put_json(target.as_str(), config, payload)
-    }
+    publish_json(target, config, payload, stage)
 }
 
 fn upload(

@@ -7,7 +7,9 @@ Only the first command needs Linux, strace and permission to trace a child.
 Every run emits one JSON record per mode and cache state. Counts include
 process startup and all native threads. The %file set covers pathname
 operations such as openat and statx. It excludes descriptor-only reads and
-writes. Failed calls include ordinary probes for absent files. Tracing
+writes. Metadata counts include path-based stat and access families only.
+They exclude open and readlink calls. Failed calls include ordinary probes
+for absent files, permission errors and other failures. Tracing
 distorts timings, so use bench.py separately for latency measurements.
 """
 import argparse
@@ -88,6 +90,16 @@ def parse_summary(raw):
     return {"calls": calls, "errors": errors, "syscalls": rows}
 
 
+# Linux libc and kernel versions choose different pathname metadata APIs.
+# Descriptor-only fstat and file opens are deliberately outside this group.
+METADATA = frozenset({"stat", "stat64", "lstat", "lstat64", "newfstatat",
+                      "fstatat64", "statx", "access", "faccessat", "faccessat2"})
+
+
+def metadata_count(sample, field):
+    return sum(values[field] for name, values in sample["syscalls"].items() if name in METADATA)
+
+
 def collect(report, directory, runs):
     records = []
     remaining = {(cli, warm) for cli in ("mod", "mod-serial") for warm in (False, True)}
@@ -105,9 +117,13 @@ def collect(report, directory, runs):
         record = {key: row[key] for key in (
             "platform", "cli", "warm", "packages", "unique", "extra_files", "file_bytes", "requests"
         )}
-        record.update(trace="%file", runs=runs, samples=samples,
-                      median_calls=statistics.median(s["calls"] for s in samples),
-                      median_errors=statistics.median(s["errors"] for s in samples))
+        record.update(
+            trace="%file", runs=runs, samples=samples,
+            median_calls=statistics.median(s["calls"] for s in samples),
+            median_errors=statistics.median(s["errors"] for s in samples),
+            median_metadata_calls=statistics.median(metadata_count(s, "calls") for s in samples),
+            median_metadata_errors=statistics.median(metadata_count(s, "errors") for s in samples),
+        )
         records.append(record)
     if remaining or len(list(directory.iterdir())) != 4 * runs:
         raise ValueError("incomplete or unexpected syscall summaries")

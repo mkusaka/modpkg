@@ -1213,12 +1213,11 @@ impl Arborist {
         // itself before preinstall, reuse checks or staging can see its target.
         // Workspace roots still require independent canonical path validation.
         let modules = self.path.join("node_modules");
-        if let Ok(meta) = modules.symlink_metadata()
-            && meta.is_symlink()
-        {
+        if modules.is_symlink() {
             #[cfg(windows)]
             {
                 use std::os::windows::fs::FileTypeExt;
+                let meta = modules.symlink_metadata().map_err(io_error)?;
                 if meta.file_type().is_symlink_dir() {
                     fs::remove_dir(&modules).map_err(io_error)?;
                 } else {

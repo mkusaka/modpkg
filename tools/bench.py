@@ -91,8 +91,18 @@ class Registry(BaseHTTPRequestHandler):
             server.pending += 1
             server.peak_pending = max(server.peak_pending, server.pending)
             gate = server.gate
-            if gate is not None and server.pending == server.target:
-                gate.set()
+            if gate is not None:
+                # The flat worker fixture has one unique GET per sibling and
+                # no retries. Arborist fixes its validation window before it
+                # adapts the worker budget for later batches.
+                if server.seen % server.window == 0:
+                    server.window_peaks.append(0)
+                    if server.pending != 1:
+                        server.overlap = True
+                server.seen += 1
+                server.window_peaks[-1] = max(server.window_peaks[-1], server.pending)
+                if server.pending == server.target:
+                    gate.set()
         try:
             if gate is not None and not gate.wait(timeout=15):
                 gate.set()
@@ -134,6 +144,10 @@ def trial(command, base, warm, resources):
         # queue. Never depend on machine speed to observe overlapping GETs.
         server.target = targets_by_label.get(base.name, 0)
         server.gate = threading.Event() if server.target and not warm else None
+        server.window = server.target * 8 if server.target > 1 else 1
+        server.seen = 0
+        server.window_peaks = []
+        server.overlap = False
     before = [s.requests for s in servers]
     accepted = [s.connections for s in servers]
     if resources:
@@ -165,7 +179,13 @@ def trial(command, base, warm, resources):
         raise RuntimeError(f"Offline network activity from {base.name}: {gets}, {sockets}")
     if args.keep_alive and base.name == "mod-serial" and not warm and any(n != 1 for n in sockets):
         raise RuntimeError(f"Expected one serial connection per origin: {sockets}")
-    return elapsed, sum(gets), sum(sockets), sample, server.peak_pending, gets, sockets
+    if server.overlap:
+        raise RuntimeError(f"{base.name} started a new batch with requests still pending")
+    if server.gate is not None:
+        expected_windows = (unique + server.window - 1) // server.window
+        if len(server.window_peaks) != expected_windows or server.window_peaks[0] != server.target:
+            raise RuntimeError(f"{base.name} unexpected request windows: {server.window_peaks}")
+    return elapsed, sum(gets), sum(sockets), sample, server.peak_pending, gets, sockets, server.window_peaks
 
 
 parser = argparse.ArgumentParser()
@@ -291,7 +311,7 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             for warm in (False, True):
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
     for (label, warm), observations in samples.items():
-        times, requests, connections, resources, peaks, gets, sockets = zip(*observations)
+        times, requests, connections, resources, peaks, gets, sockets, windows = zip(*observations)
         native = label in ("mod", "mod-serial") or label in targets_by_label
         if native:
             bound = targets_by_label.get(label, 1 if label == "mod-serial" else 16)
@@ -307,6 +327,7 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                               archive_bytes=sum(map(len, payload.values())),
                               extra_files=args.extra_files, file_bytes=args.file_bytes,
                               connections=connections, peak_pending=peaks, keep_alive=args.keep_alive,
+                              window_peaks=windows if label in targets_by_label else None,
                               unique=unique, mixed_integrity=args.mixed_integrity,
                               requests=requests, delay_every=args.delay_every,
                               resources=resources if args.resources else None,

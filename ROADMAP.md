@@ -786,8 +786,10 @@ always run together. The dedicated workflow also checks both full trees.
 
 ## Upstream inventory
 
-The reviewed
-literal count is 4,591 of 4,730, leaving 139 unmapped.
+The publication certificate ports use a temporary HTTPS server and a
+user-scoped CA on Linux. They supply the registry explicitly on the command
+line. Selection from implicit registry configuration remains a difference.
+The reviewed literal count is 4,594 of 4,730, leaving 136 unmapped.
 298 dynamic sites have 3,237 reviewed cases tracked separately.
 Of 310 dynamic sites, 12 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 18 test
