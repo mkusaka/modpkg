@@ -25,7 +25,41 @@ pub fn get_with_otp_prompt(
     })
 }
 
+/// Retry a profile change once, only after an explicit registry OTP challenge.
+pub fn post_profile_with_otp_prompt(
+    raw: &str,
+    config: &Config,
+    payload: &[u8],
+    prompt: impl FnOnce() -> io::Result<Option<String>>,
+) -> io::Result<Vec<u8>> {
+    let url = checked_url(raw)?;
+    let registry = config.get("registry").ok_or_else(|| Error::other("missing registry"))?;
+    let target = super::endpoint(registry, "-/npm/v1/user").map_err(Error::other)?;
+    if url != target || auth::authorization(&url, config)?.is_none() {
+        return Err(Error::other("unauthorized profile change"));
+    }
+    challenge("POST", &url, config, prompt, |headers| {
+        let mut req = agent_for(&url, config)?.post(url.as_str())
+            .header("content-type", "application/json")
+            .header("accept", "application/json");
+        for (key, value) in headers {
+            req = req.header(key.clone(), value.clone());
+        }
+        req.send(payload).map_err(|_| Error::other("registry request failed"))
+    })
+}
+
 fn exchange(
+    url: &Url,
+    config: &Config,
+    prompt: impl FnOnce() -> io::Result<Option<String>>,
+    send: impl FnMut(&HeaderMap) -> io::Result<Response<Body>>,
+) -> io::Result<Vec<u8>> {
+    challenge("GET", url, config, prompt, send)
+}
+
+fn challenge(
+    method: &str,
     url: &Url,
     config: &Config,
     prompt: impl FnOnce() -> io::Result<Option<String>>,
@@ -59,7 +93,7 @@ fn exchange(
                 "denied registry redirect",
             ));
         }
-        let error = errors::response("GET", url, None, &mut response);
+        let error = errors::response(method, url, None, &mut response);
         if !matches!(error.get_ref().and_then(|e|e.downcast_ref::<errors::HttpError>()),Some(http) if http.code=="EOTP")
         {
             return Err(error);

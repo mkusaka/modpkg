@@ -91,6 +91,19 @@ class Identity(BaseHTTPRequestHandler):
             valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
                      and body == {"email": "person@example.invalid",
                                   "password": {"old": "fixture-old", "new": "fixture-new"}})
+            if self.server.challenge:
+                first = len(self.server.events) == 1
+                valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
+                         and self.headers.get_all("npm-otp") == (None if first else ["123456"])
+                         and body == {"tfa": {"mode": "auth-only", "password": "fixture-old"}})
+                self.server.events.append(("POST", valid))
+                self.send_response((401 if first else 200) if valid else 400)
+                if first:
+                    self.send_header("WWW-Authenticate", "OTP")
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{}' if first else b'{"tfa":{"mode":"auth-only"}}')
+                return
             if self.server.factor:
                 valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
                          and self.headers.get_all("npm-otp") == ["123456"]
@@ -170,6 +183,8 @@ def login_case(binary, project, env, user, scope, trust, server):
     if server.factor:
         action = "disable-2fa" if mode == "profile-disable" else "enable-2fa"
         args = [binary, "profile", action, "--otp=123456", "--registry", registry]
+    if server.challenge:
+        args = [binary, "profile", "enable-2fa", "auth-only", "--registry", registry]
     if server.create_token:
         args = [binary, "token", "create", "--name", "fixture-token",
                 "--packages-and-scopes-permission=read-only", "--registry", registry]
@@ -200,7 +215,16 @@ def login_case(binary, project, env, user, scope, trust, server):
                     assert server.events == [("POST", True)]
                     return
                 if server.factor:
-                    if mode == "profile-disable":
+                    if server.challenge:
+                        wait_for(b"Password: ")
+                        assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                        os.write(master, b"fixture-old\n")
+                        wait_for(b"Enter OTP:")
+                        assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                        os.write(master, b"123456\n")
+                        wait_for(b"Two factor authentication mode changed to: auth-only")
+                        assert server.events == [("GET", True), ("POST", True), ("POST", True)]
+                    elif mode == "profile-disable":
                         wait_for(b"Password: ")
                         assert not termios.tcgetattr(slave)[3] & termios.ECHO
                         os.write(master, b"fixture-old\n")
@@ -347,7 +371,8 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.expected = None
     server.login = len(sys.argv) > 2 and sys.argv[2].startswith("login-")
     server.create_token = sys.argv[2:] == ["token-create"]
-    server.factor = sys.argv[2:] in (["profile-disable"], ["profile-active"])
+    server.challenge = sys.argv[2:] == ["profile-otp"]
+    server.factor = server.challenge or sys.argv[2:] in (["profile-disable"], ["profile-active"])
     server.profile = server.factor or sys.argv[2:] == ["profile-password"]
     if server.profile or server.create_token:
         server.expected = "Bearer old-fixture"

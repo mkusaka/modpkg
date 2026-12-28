@@ -76,3 +76,8 @@ fn disable_with_configured_otp() {
 fn already_active_with_configured_otp() {
     check("profile-active");
 }
+
+#[test]
+fn profile_change_retries_the_same_request_once_after_otp_challenge() {
+    check("profile-otp");
+}

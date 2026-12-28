@@ -1,0 +1,23 @@
+[
+  ["cli", "test/lib/commands/publish.js", 1098, "oidc token 500 with fallback", "src/commands/publish/exchange_tests/provider.rs::issuer_status_falls_back"],
+  ["cli", "test/lib/commands/publish.js", 1115, "oidc token invalid body with fallback", "src/commands/publish/exchange_tests/provider.rs::issuer_empty_value_falls_back"],
+  ["cli", "test/lib/commands/publish.js", 1132, "token exchange 500 with fallback", "src/commands/publish/exchange_tests/provider.rs::exchange_rejection_falls_back"],
+  ["cli", "test/lib/commands/publish.js", 1156, "token exchange 500 with no body message with fallback", "src/commands/publish/exchange_tests/provider.rs::exchange_missing_message_falls_back"],
+  ["cli", "test/lib/commands/publish.js", 1178, "token exchange invalid body with fallback", "src/commands/publish/exchange_tests/provider.rs::exchange_missing_token_falls_back"],
+  ["cli", "test/lib/commands/publish.js", 1201, "github missing ACTIONS_ID_TOKEN_REQUEST_URL", "src/commands/publish/exchange_tests/provider.rs::github_missing_request_url"],
+  ["cli", "test/lib/commands/publish.js", 1214, "gitlab missing NPM_ID_TOKEN", "src/commands/publish/exchange_tests/provider.rs::gitlab_missing_identity"],
+  ["cli", "test/lib/commands/publish.js", 1227, "no ci", "src/commands/publish/exchange_tests/provider.rs::no_ci_provider"],
+  ["cli", "test/lib/commands/publish.js", 1239, "default registry success github", "src/commands/publish/exchange_tests/provider.rs::github_default_registry_route"],
+  ["cli", "test/lib/commands/publish.js", 1259, "global try-catch failure via malformed url", "src/commands/publish/exchange_tests/provider.rs::malformed_provider_url"],
+  ["cli", "test/lib/commands/publish.js", 1308, "default registry success gitlab", "src/commands/publish/exchange_tests/provider.rs::gitlab_default_registry_route"],
+  ["cli", "test/lib/commands/publish.js", 1324, "circleci missing NPM_ID_TOKEN", "src/commands/publish/exchange_tests/provider.rs::circle_missing_identity"],
+  ["cli", "test/lib/commands/publish.js", 1337, "default registry success circleci", "src/commands/publish/exchange_tests/provider.rs::circle_default_registry_route"],
+  ["cli", "test/lib/commands/publish.js", 1355, "custom registry config success github", "src/commands/publish/exchange_tests/provider.rs::github_custom_registry"],
+  ["cli", "test/lib/commands/publish.js", 1375, "custom registry scoped config success github", "src/commands/publish/exchange_tests/provider.rs::github_custom_scope_mapping"],
+  ["cli", "test/lib/commands/publish.js", 1398, "custom registry publishConfig success github", "src/commands/publish/exchange_tests/provider.rs::github_publish_config_route"],
+  ["cli", "test/lib/commands/publish.js", 1610, "default registry success gitlab without SIGSTORE_ID_TOKEN", "src/commands/publish/exchange_tests/provider.rs::gitlab_without_sigstore"],
+  ["cli", "test/lib/commands/publish.js", 1653, "setting provenance false in config should not use provenance", "src/commands/publish/exchange_tests/provider.rs::explicit_false_prevents_inference"],
+  ["cli", "test/lib/commands/publish.js", 1955, "token exchange 500 with fallback should not have provenance by default", "src/commands/publish/exchange_tests/provider.rs::rejected_exchange_does_not_attest"],
+  ["cli", "test/lib/commands/publish.js", 1980, "attempt to publish a private package with OIDC provenance should be false", "src/commands/publish/exchange_tests/provider.rs::private_package_does_not_attest"],
+  ["cli", "test/lib/commands/publish.js", 2003, "attempt to publish a private repository with OIDC provenance should be false", "src/commands/publish/exchange_tests/provider.rs::private_repository_skips_visibility"]
+]

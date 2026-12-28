@@ -32,7 +32,10 @@ impl Fixture<'_> {
 
 impl Transport for Fixture<'_> {
     fn github(&self, url: &Url, authorization: &str) -> Option<Value> {
-        assert_eq!(url.as_str(), "https://issuer.invalid/id?audience=npm%3A127.0.0.1");
+        assert_eq!(
+            url.as_str(),
+            "https://issuer.invalid/id?audience=npm%3A127.0.0.1"
+        );
         assert_eq!(authorization, "fixture-request");
         self.events.borrow_mut().push("issuer");
         match self.case {
@@ -77,7 +80,9 @@ impl Transport for Fixture<'_> {
     }
 
     fn log(&self, level: &str, message: &str) {
-        self.logs.borrow_mut().push(format!("{level} oidc {message}"));
+        self.logs
+            .borrow_mut()
+            .push(format!("{level} oidc {message}"));
     }
 }
 
@@ -94,7 +99,12 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
     assert_eq!(registry, format!("https://127.0.0.1:{port}/"));
     let events = RefCell::default();
     let logs = RefCell::default();
-    let transport = Fixture { case, registry: &registry, events: &events, logs: &logs };
+    let transport = Fixture {
+        case,
+        registry: &registry,
+        events: &events,
+        logs: &logs,
+    };
     let identity = transport.token();
     let provider = match case {
         "fallback-local" => "",
@@ -105,16 +115,24 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
     let env = |key: &str| {
         match key {
             key if key == provider => Some("true"),
-            "NPM_ID_TOKEN" if matches!(case, "gitlab" | "gitlab-public" | "circle") => Some(identity),
+            "NPM_ID_TOKEN" if matches!(case, "gitlab" | "gitlab-public" | "circle") => {
+                Some(identity)
+            }
             "ACTIONS_ID_TOKEN_REQUEST_URL" if case == "fallback-url" => Some("//github.com"),
-            "ACTIONS_ID_TOKEN_REQUEST_URL" if case != "fallback-github" => Some("https://issuer.invalid/id"),
+            "ACTIONS_ID_TOKEN_REQUEST_URL" if case != "fallback-github" => {
+                Some("https://issuer.invalid/id")
+            }
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN" => Some("fixture-request"),
             _ => None,
         }
         .map(str::to_owned)
     };
     let source = Ci::detect(env, transport);
-    let mut args = vec!["--ignore-scripts".into(), "--registry".into(), registry.clone()];
+    let mut args = vec![
+        "--ignore-scripts".into(),
+        "--registry".into(),
+        registry.clone(),
+    ];
     if case == "dry-run" {
         args.push("--dry-run".into());
     }
@@ -137,59 +155,99 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
         execute_with_source(&args, false, case == "stage", source).unwrap();
     }
     let expected: &[&str] = match case {
-        "dry-run" | "fallback-local" | "fallback-github" | "fallback-gitlab" | "fallback-circle" | "fallback-url" => &[],
+        "dry-run" | "fallback-local" | "fallback-github" | "fallback-gitlab"
+        | "fallback-circle" | "fallback-url" => &[],
         "fallback-status" | "fallback-value" => &["issuer"],
         "circle" | "gitlab" | "gitlab-public" => &["exchange"],
         "private-package" => &["issuer", "exchange", "visibility"],
-        "sequence" => &["issuer", "exchange", "issuer", "exchange", "issuer", "exchange"],
+        "sequence" => &[
+            "issuer", "exchange", "issuer", "exchange", "issuer", "exchange",
+        ],
         _ => &["issuer", "exchange"],
     };
     assert_eq!(events.borrow().as_slice(), expected);
     if let Some(message) = warning {
-        assert!(logs.borrow().iter().any(|entry| entry == message), "{logs:?}");
+        assert!(
+            logs.borrow().iter().any(|entry| entry == message),
+            "{logs:?}"
+        );
     }
 }
 
 // Line 1098.
 #[test]
 fn issuer_status_falls_back() {
-    exercise("issuer_status_falls_back", "fallback-status", Some("verbose oidc Failed to fetch id_token from GitHub: received an invalid response"));
+    exercise(
+        "issuer_status_falls_back",
+        "fallback-status",
+        Some("verbose oidc Failed to fetch id_token from GitHub: received an invalid response"),
+    );
 }
 
 // Line 1115.
 #[test]
 fn issuer_empty_value_falls_back() {
-    exercise("issuer_empty_value_falls_back", "fallback-value", Some("verbose oidc Failed to fetch id_token from GitHub: missing value"));
+    exercise(
+        "issuer_empty_value_falls_back",
+        "fallback-value",
+        Some("verbose oidc Failed to fetch id_token from GitHub: missing value"),
+    );
 }
 
 // Line 1132.
 #[test]
 fn exchange_rejection_falls_back() {
-    exercise("exchange_rejection_falls_back", "fallback-reject", Some("verbose oidc Failed token exchange request with body message: oidc token exchange failed"));
+    exercise(
+        "exchange_rejection_falls_back",
+        "fallback-reject",
+        Some(
+            "verbose oidc Failed token exchange request with body message: oidc token exchange failed",
+        ),
+    );
 }
 
 // Line 1156.
 #[test]
 fn exchange_missing_message_falls_back() {
-    exercise("exchange_missing_message_falls_back", "fallback-no-message", Some("verbose oidc Failed token exchange request with body message: Unknown error"));
+    exercise(
+        "exchange_missing_message_falls_back",
+        "fallback-no-message",
+        Some("verbose oidc Failed token exchange request with body message: Unknown error"),
+    );
 }
 
 // Line 1178.
 #[test]
 fn exchange_missing_token_falls_back() {
-    exercise("exchange_missing_token_falls_back", "fallback-invalid", Some("verbose oidc Failed because token exchange was missing the token in the response body"));
+    exercise(
+        "exchange_missing_token_falls_back",
+        "fallback-invalid",
+        Some(
+            "verbose oidc Failed because token exchange was missing the token in the response body",
+        ),
+    );
 }
 
 // Line 1201.
 #[test]
 fn github_missing_request_url() {
-    exercise("github_missing_request_url", "fallback-github", Some("silly oidc Skipped because incorrect permissions for id-token within GitHub workflow"));
+    exercise(
+        "github_missing_request_url",
+        "fallback-github",
+        Some(
+            "silly oidc Skipped because incorrect permissions for id-token within GitHub workflow",
+        ),
+    );
 }
 
 // Line 1214.
 #[test]
 fn gitlab_missing_identity() {
-    exercise("gitlab_missing_identity", "fallback-gitlab", Some("silly oidc Skipped because no id_token available"));
+    exercise(
+        "gitlab_missing_identity",
+        "fallback-gitlab",
+        Some("silly oidc Skipped because no id_token available"),
+    );
 }
 
 // Line 1227.
@@ -207,7 +265,11 @@ fn github_default_registry_route() {
 // Line 1259.
 #[test]
 fn malformed_provider_url() {
-    exercise("malformed_provider_url", "fallback-url", Some("verbose oidc Failure with message: Invalid URL"));
+    exercise(
+        "malformed_provider_url",
+        "fallback-url",
+        Some("verbose oidc Failure with message: Invalid URL"),
+    );
 }
 
 // Line 1308.
@@ -219,7 +281,11 @@ fn gitlab_default_registry_route() {
 // Line 1324.
 #[test]
 fn circle_missing_identity() {
-    exercise("circle_missing_identity", "fallback-circle", Some("silly oidc Skipped because no id_token available"));
+    exercise(
+        "circle_missing_identity",
+        "fallback-circle",
+        Some("silly oidc Skipped because no id_token available"),
+    );
 }
 
 // Line 1337.
@@ -261,7 +327,13 @@ fn explicit_false_prevents_inference() {
 // Line 1955.
 #[test]
 fn rejected_exchange_does_not_attest() {
-    exercise("rejected_exchange_does_not_attest", "fallback-public", Some("verbose oidc Failed token exchange request with body message: oidc token exchange failed"));
+    exercise(
+        "rejected_exchange_does_not_attest",
+        "fallback-public",
+        Some(
+            "verbose oidc Failed token exchange request with body message: oidc token exchange failed",
+        ),
+    );
 }
 
 // Line 1980.
@@ -279,7 +351,11 @@ fn private_repository_skips_visibility() {
 // publish.js:1479. Three operations reuse the same detected CI source.
 #[test]
 fn sequential_exchange_failure_then_recovery() {
-    exercise("sequential_exchange_failure_then_recovery", "sequence", None);
+    exercise(
+        "sequential_exchange_failure_then_recovery",
+        "sequence",
+        None,
+    );
 }
 
 // stage/index.js:35. Verify both the version GET and the stage POST.
@@ -292,5 +368,9 @@ fn stage_with_exchanged_identity() {
 // keeps dry runs offline, including both the issuer and the registry.
 #[test]
 fn dry_run_keeps_identity_and_registry_offline() {
-    exercise("dry_run_keeps_identity_and_registry_offline", "dry-run", None);
+    exercise(
+        "dry_run_keeps_identity_and_registry_offline",
+        "dry-run",
+        None,
+    );
 }

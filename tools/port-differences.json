@@ -189,32 +189,8 @@
   {
     "crate": "cli",
     "file": "test/lib/commands/publish.js",
-    "line": 1610,
-    "name": "default registry success gitlab without SIGSTORE_ID_TOKEN",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "config:src/oidc/publish/tests.rs::public_providers"
-    ],
-    "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/publish.js",
     "line": 1631,
     "name": "setting provenance true in config should enable provenance",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "config:src/oidc/publish/tests.rs::explicit_config_wins"
-    ],
-    "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/publish.js",
-    "line": 1653,
-    "name": "setting provenance false in config should not use provenance",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
@@ -231,42 +207,6 @@
     "kind": "test",
     "rust": [
       "config:src/oidc/publish/tests.rs::workspace_file_disables_inference"
-    ],
-    "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/publish.js",
-    "line": 1955,
-    "name": "token exchange 500 with fallback should not have provenance by default",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "config:src/oidc/publish/tests.rs::failed_exchange_preserves_fallback"
-    ],
-    "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/publish.js",
-    "line": 1980,
-    "name": "attempt to publish a private package with OIDC provenance should be false",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "config:src/oidc/publish/tests.rs::private_package_or_repository"
-    ],
-    "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/publish.js",
-    "line": 2003,
-    "name": "attempt to publish a private repository with OIDC provenance should be false",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "config:src/oidc/publish/tests.rs::private_package_or_repository"
     ],
     "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
   },

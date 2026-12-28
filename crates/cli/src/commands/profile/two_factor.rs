@@ -24,10 +24,13 @@ pub(super) fn execute(
         pending,
         super::super::login::secret,
         |body| {
-            let bytes = modpkg_npm_registry_fetch::post_json(
+            let bytes = modpkg_npm_registry_fetch::post_profile_with_otp_prompt(
                 url.as_str(),
                 cfg,
                 body.to_string().as_bytes(),
+                || super::super::login::secret(
+                    "This operation requires a one-time password.\nEnter OTP:",
+                ).map(Some).map_err(std::io::Error::other),
             )
             .map_err(|_| "Unable to change two-factor authentication")?;
             let reply: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid profile")?;
