@@ -1,0 +1,182 @@
+//! Workspace selection follows npm/cli workspaces/arborist/lib/diff.js.
+use modpkg_arborist::{Arborist, ReifyOptions};
+use serde_json::{json, Value};
+use std::{fs, path::Path};
+
+const A: &str = "packages/a/node_modules/extra";
+const B: &str = "packages/b/node_modules/extra";
+const DIRECT: &str = "node_modules/root-dep/node_modules/extra";
+const ROOT: &str = "node_modules/root-extra";
+const CACHE: &str = "node_modules/.package-lock.json";
+
+fn package(root: &Path, location: &str, pkg: Value) {
+    let dir = root.join(location);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+}
+
+fn project(root: &Path) -> Arborist {
+    let host = json!({
+        "name":"app","workspaces":["packages/*"],
+        "dependencies":{"root-dep":"1"}
+    });
+    package(root, "", host.clone());
+    let mut hidden = json!({"name":"app","lockfileVersion":3,"requires":true,"packages":{}});
+    for name in ["a", "b"] {
+        let loc = format!("packages/{name}");
+        let mut pkg = json!({
+            "name":name,"version":"1.0.0","dependencies":{"shared":"1"},
+            "devDependencies":{"shared-dev":"1"}
+        });
+        if name == "a" {
+            pkg["devDependencies"]["only-a"] = "1".into();
+        }
+        package(root, &loc, pkg.clone());
+        hidden["packages"][&loc] = pkg;
+    }
+    for name in ["shared", "shared-dev", "only-a", "root-dep"] {
+        let loc = format!("node_modules/{name}");
+        package(root, &loc, json!({"name":name,"version":"1.0.0"}));
+        hidden["packages"][&loc] = json!({"version":"1.0.0"});
+    }
+    for loc in [A, B, DIRECT, ROOT] {
+        let name = loc.rsplit('/').next().unwrap();
+        package(root, loc, json!({"name":name,"version":"1.0.0"}));
+        hidden["packages"][loc] = json!({"version":"1.0.0","extraneous":true});
+    }
+    hidden["packages"][B]["custom"] = json!({"preserved":true});
+    fs::write(root.join(CACHE), hidden.to_string()).unwrap();
+    hidden["packages"][""] = host;
+    fs::write(root.join("package-lock.json"), hidden.to_string()).unwrap();
+    Arborist::new(root)
+}
+
+#[test]
+fn member_without_link_retains_shared_providers_and_unselected_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    let public = fs::read(root.join("package-lock.json")).unwrap();
+    let before = fs::read(root.join(CACHE)).unwrap();
+    let mut options = ReifyOptions::default();
+    options.omit.dev = true;
+    let select = |dry| arb.prune_selected(options, dry, &["a".into()], false).unwrap();
+    let (plan, snapshot) = select(true);
+    assert_eq!(plan, ["node_modules/only-a", A]);
+    assert!(snapshot.root().unwrap().edges_out["a"].to.is_none());
+    assert!(root.join(A).is_dir());
+    assert_eq!(fs::read(root.join(CACHE)).unwrap(), before);
+    let (removed, snapshot) = select(false);
+    assert_eq!(removed, plan);
+    let mut expected: Value = serde_json::from_slice(&before).unwrap();
+    for loc in removed {
+        assert!(snapshot.inventory.get(&loc).is_some());
+        assert!(!root.join(&loc).exists());
+        expected["packages"].as_object_mut().unwrap().remove(&loc);
+    }
+    for loc in [B, DIRECT, ROOT, "node_modules/shared", "node_modules/shared-dev"] {
+        assert!(root.join(loc).is_dir(), "{loc}");
+    }
+    let after: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
+    assert_eq!(after, expected);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
+    assert!(select(false).0.is_empty());
+}
+
+#[test]
+fn root_selection_seeds_direct_dependencies_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    let (removed, _) = arb
+        .prune_selected(Default::default(), false, &["b".into()], true)
+        .unwrap();
+    assert_eq!(removed, [DIRECT, B]);
+    assert!(root.join(ROOT).is_dir());
+    assert!(root.join(A).is_dir());
+    assert!(!root.join(DIRECT).exists());
+    assert!(!root.join(B).exists());
+}
+
+#[test]
+fn unknown_or_empty_selection_never_expands_to_all() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    for names in [vec![], vec!["a".into(), "absent".into()]] {
+        let err = arb
+            .prune_selected(Default::default(), false, &names, true)
+            .unwrap_err();
+        assert_eq!(err.code, "EWORKSPACES");
+    }
+    assert!(root.join(A).is_dir() && root.join(B).is_dir() && root.join(DIRECT).is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn canonical_member_links_are_traversed_but_never_retired() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    for name in ["a", "b"] {
+        std::os::unix::fs::symlink(
+            format!("../packages/{name}"),
+            root.join("node_modules").join(name),
+        )
+        .unwrap();
+    }
+    let (removed, _) = arb
+        .prune_selected(Default::default(), false, &["a".into(), "b".into()], false)
+        .unwrap();
+    assert_eq!(removed, [A, B]);
+    for name in ["a", "b"] {
+        assert!(root.join("node_modules").join(name).is_symlink());
+        assert!(root.join("packages").join(name).join("package.json").is_file());
+    }
+    assert!(root.join(DIRECT).is_dir() && root.join(ROOT).is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn reject_redirected_removals_before_any_directory_moves() {
+    for outside in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("project");
+        let arb = project(&root);
+        let linked = root.join("packages/b/node_modules/redirect");
+        let target = if outside {
+            let dir = tmp.path().join("outside");
+            package(&dir, "", json!({"name":"outside"}));
+            dir
+        } else {
+            root.join("node_modules/shared")
+        };
+        std::os::unix::fs::symlink(&target, &linked).unwrap();
+        let before = fs::read(root.join(CACHE)).unwrap();
+        assert!(arb
+            .prune_selected(Default::default(), false, &["a".into(), "b".into()], false)
+            .is_err());
+        assert!(linked.is_symlink());
+        assert!(target.join("package.json").is_file());
+        assert!(root.join(A).is_dir() && root.join(B).is_dir());
+        assert_eq!(fs::read(root.join(CACHE)).unwrap(), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_cache_is_rejected_before_prune() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    let saved = root.join("cache-copy");
+    fs::rename(root.join(CACHE), &saved).unwrap();
+    let before = fs::read(&saved).unwrap();
+    std::os::unix::fs::symlink(&saved, root.join(CACHE)).unwrap();
+    let err = arb
+        .prune_selected(Default::default(), false, &["a".into()], false)
+        .unwrap_err();
+    assert_eq!(err.code, "EINVALIDLOCATION");
+    assert!(root.join(A).is_dir() && root.join(CACHE).is_symlink());
+    assert_eq!(fs::read(&saved).unwrap(), before);
+}

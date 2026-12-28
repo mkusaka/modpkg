@@ -6,25 +6,12 @@ use modpkg_package_json::PackageJson;
 use std::{collections::HashSet, path::Path};
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
-    super::workspaces::require_unfiltered_tree(args, "prune")?;
-    let enabled = super::workspaces::enabled(args);
-    let flags: Vec<_> = args
-        .iter()
-        .filter(|arg| {
-            !matches!(
-                arg.as_str(),
-                "--no-workspaces"
-                    | "--workspaces=false"
-                    | "--workspaces"
-                    | "--workspaces=true"
-                    | "-ws"
-            )
-        })
-        .cloned()
-        .collect();
-    let cfg = super::ci::config(&flags)?;
+    let selection = super::workspaces::select_implicit(args)?;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
+    let cfg = super::ci::config_at(&selection.args, root)?;
     let dry_run = cfg.get("dry-run") == Some("true");
-    let pkg = PackageJson::load(Path::new("."))?;
+    let pkg = PackageJson::load(root)?;
     for field in [
         "dependencies",
         "devDependencies",
@@ -37,16 +24,33 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             return Err(format!("EINVALIDPACKAGEDATA: {field}"));
         }
     }
-    let arb = pruner(&cfg, Path::new("."))?;
+    let arb = pruner(&cfg, root)?;
     let json = json || cfg.get("json") == Some("true");
     let silent = cfg.get("loglevel") == Some("silent");
     let long = cfg.get("long") == Some("true");
     let fund = cfg.get("fund") != Some("false");
     let show = json || dry_run || long;
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let (removed, tree) = arb
-        .prune_with_snapshot(super::ci::options(&cfg, false), dry_run, enabled)
-        .map_err(|e| e.to_string())?;
+    let options = super::ci::options(&cfg, false);
+    let (removed, tree) = if selection.workspace_prefix.is_some() {
+        // npm passes the selected member names to Arborist. Including the
+        // root seeds its dependencies separately, never the root as a member.
+        let mut names = Vec::new();
+        let mut include_root = false;
+        for (name, path) in &selection.targets {
+            if path == root {
+                include_root = true;
+            } else if let Some(name) = name {
+                names.push(name.clone());
+            }
+        }
+        if names.is_empty() {
+            return Err("No workspaces found!".into());
+        }
+        arb.prune_selected(options, dry_run, &names, include_root)
+    } else {
+        arb.prune_with_snapshot(options, dry_run, super::workspaces::enabled(args))
+    }
+    .map_err(|e| e.to_string())?;
     if silent {
         return Ok(());
     }
@@ -55,7 +59,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     if show {
         for loc in &removed {
             let node = tree.inventory.get(loc);
-            let mut path = cwd.clone();
+            let mut path = root.to_path_buf();
             path.extend(loc.split('/'));
             details.remove(Package {
                 name: node.map_or_else(
@@ -74,8 +78,7 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             .map(|(loc, _)| loc)
             .filter(|loc| removed.binary_search_by(|r| r.as_str().cmp(loc)).is_err())
             .collect();
-        let info =
-            modpkg_libnpmfund::read_tree_with_options(&tree, None, true, Some(&retained))?;
+        let info = modpkg_libnpmfund::read_tree_with_options(&tree, None, true, Some(&retained))?;
         funding = info["length"].as_u64().unwrap_or(0);
     }
     if json {

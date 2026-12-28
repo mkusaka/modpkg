@@ -1,4 +1,6 @@
 //! Prune the actual tree using the same reachability and omission flags as reify.
+mod selected;
+
 use crate::{shrinkwrap::LockfileEditor, Arborist, Error, Flags, ReifyOptions, Tree};
 use std::{
     collections::HashSet,
@@ -157,12 +159,39 @@ impl Arborist {
             }
             removals.push(loc.to_owned());
         }
+        self.finish_prune(tree, root, removals, dry_run, false)
+    }
+
+    /// Restrict the removal transaction to named workspace members. Return
+    /// the original inventory, including entries left outside the selection.
+    pub fn prune_selected(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        names: &[String],
+        include_root: bool,
+    ) -> Result<(Vec<String>, Tree), Error> {
+        let root = self.path.canonicalize().map_err(io_error)?;
+        selected::check_modules(&root)?;
+        let mut tree = self.load_actual_force()?;
+        let removals = selected::removals(&root, &mut tree, names, include_root, options.omit)?;
+        self.finish_prune(tree, root, removals, dry_run, true)
+    }
+
+    fn finish_prune(
+        &self,
+        tree: Tree,
+        root: PathBuf,
+        mut removals: Vec<String>,
+        dry_run: bool,
+        filtered: bool,
+    ) -> Result<(Vec<String>, Tree), Error> {
         removals.sort();
         if dry_run {
             return Ok((removals, tree));
         }
         let mut baseline = None;
-        let lock = if removals.is_empty() && !root.join("package-lock.json").is_file() {
+        let lock = if filtered || removals.is_empty() && !root.join("package-lock.json").is_file() {
             None
         } else {
             self.prune_lock(&root, &tree, &mut baseline)?
@@ -219,7 +248,7 @@ impl Arborist {
         let hidden = root.join("node_modules/.package-lock.json");
         let cacheable = match hidden.symlink_metadata() {
             Ok(meta) if meta.is_file() => {
-                paths.push(hidden);
+                paths.push(hidden.clone());
                 true
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
@@ -227,7 +256,14 @@ impl Arborist {
         };
         let data = if !cacheable {
             None
+        } else if filtered {
+            let data = selected::hidden(&hidden, &removals)?;
+            if data.is_none() {
+                paths.retain(|path| path != &hidden);
+            }
+            data
         } else if tree.inventory.iter().len() == removals.len() + 1 {
+            let flags = tree.calc_dep_flags(Flags::default());
             let inert = removals.iter().cloned().collect();
             Some(tree.hidden_lockfile_for(&flags, &inert)?)
         } else {

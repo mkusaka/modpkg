@@ -41,6 +41,25 @@ fn prune_reports_removed_package_identity_before_and_after_retirement() {
     let unused = root.join("node_modules").join("@scope").join("unused");
     let report = |args: &[&str]| serde_json::from_str::<Value>(&prune(root, args)).unwrap();
     let plan = report(&["--dry-run", "--json=true"]);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let output = Command::new("node")
+            .current_dir(root)
+            .env("npm_config_cache", root.join("cache"))
+            .env("npm_config_update_notifier", "false")
+            .arg(oracle)
+            .args([
+                "prune",
+                "--offline",
+                "--no-audit",
+                "--ignore-scripts",
+                "--dry-run",
+                "--json=true",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), plan);
+    }
     assert_eq!(plan["remove"][0]["name"], "@scope/unused");
     assert_eq!(plan["remove"][0]["version"], "2.3.4");
     let path = Path::new(plan["remove"][0]["path"].as_str().unwrap());

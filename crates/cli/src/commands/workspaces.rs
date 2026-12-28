@@ -93,7 +93,7 @@ fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
     })
 }
 
-// Prune and dedupe operate on a single tree. Validate explicit workspace
+// Dedupe and find-dupes operate on a single tree. Validate explicit workspace
 // names and paths before the generic config parser can discard a selector.
 pub(super) fn require_unfiltered_tree(args: &[String], command: &str) -> Result<(), String> {
     if !options(args, false)?.filters.is_empty() {

@@ -1,0 +1,190 @@
+//! Installed-graph filtering for workspace prune. Only filesystem locations
+//! observed by load_actual are ever passed to the retirement transaction.
+use super::io_error;
+use crate::arborist::{reify, workspace_modules};
+use crate::{EdgeType, Error, FilteredDiff, Flags, Tree};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashSet};
+use std::{fs, io, path::Path};
+
+pub(super) fn check_modules(root: &Path) -> Result<(), Error> {
+    let modules = root.join("node_modules");
+    match modules.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => match modules.join(".package-lock.json").symlink_metadata() {
+            Ok(info) if info.is_file() => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Ok(_) => Err(Error::new("EINVALIDLOCATION", "node_modules/.package-lock.json")),
+            Err(err) => Err(io_error(err)),
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err(Error::new("EINVALIDLOCATION", "node_modules")),
+        Err(err) => Err(io_error(err)),
+    }
+}
+
+pub(super) fn removals(
+    root: &Path,
+    tree: &mut Tree,
+    names: &[String],
+    include_root: bool,
+    omit: Flags,
+) -> Result<Vec<String>, Error> {
+    let project = tree.root().ok_or_else(|| Error::new("ENOENT", "package.json"))?;
+    let workspaces = workspace_modules::workspace_paths(project);
+    let requested: HashSet<_> = names.iter().map(String::as_str).collect();
+    if requested.is_empty()
+        || requested.iter().any(|name| {
+            !project.edges_out.get(*name).is_some_and(|edge| {
+                edge.kind == EdgeType::Workspace && edge.raw_spec != "file:"
+            })
+        })
+    {
+        return Err(Error::new("EWORKSPACES", "Unknown or empty workspace selection"));
+    }
+    workspace_modules::check(root, &workspaces)?;
+    let mut missing = Vec::new();
+    for edge in project.edges_out.values().filter(|e| e.kind == EdgeType::Workspace) {
+        let Some(path) = edge.raw_spec.strip_prefix("file:").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !tree.inventory.get(path).is_some_and(|node| {
+            node.target.is_none() && node.package_name() == edge.name && node.errors.is_empty()
+        }) {
+            return Err(Error::new("EINVALIDLOCATION", path));
+        }
+        if let Some(slot) = &edge.to {
+            if tree.inventory.get(slot).and_then(|node| node.target.as_deref()) != Some(path) {
+                return Err(Error::new("EINVALIDLOCATION", slot));
+            }
+        } else {
+            missing.push((edge.name.clone(), path.to_owned()));
+        }
+    }
+
+    // A member may already have installed dependencies but no root link.
+    // Seed reachability at its declared target without inventing a physical
+    // link in the returned snapshot or authorizing a lockfile-only target.
+    for (name, path) in &missing {
+        tree.inventory.nodes[""].edges_out[name].to = Some(path.clone());
+    }
+    let result = plan(root, tree, &workspaces, &requested, include_root, omit);
+    for (name, _) in missing {
+        tree.inventory.nodes[""].edges_out[&name].to = None;
+    }
+    result
+}
+
+fn plan(
+    root: &Path,
+    tree: &Tree,
+    workspaces: &BTreeSet<String>,
+    requested: &HashSet<&str>,
+    include_root: bool,
+    omit: Flags,
+) -> Result<Vec<String>, Error> {
+    let mut filters = Vec::new();
+    let mut excluded = Vec::new();
+    for edge in tree.inventory.nodes[""].edges_out.values() {
+        let Some(node) = edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) else {
+            continue;
+        };
+        let include = if edge.kind == EdgeType::Workspace {
+            requested.contains(edge.name.as_str())
+        } else {
+            include_root
+        };
+        if include {
+            filters.push(node);
+        } else {
+            excluded.push(node);
+        }
+    }
+    let scope = FilteredDiff::installed_scope(tree, &filters)?;
+    let mut protected = FilteredDiff::installed_scope(tree, &excluded)?;
+    let flags = tree.calc_dep_flags(Flags::default());
+    // A shared hoist stays installed. An unused direct child of that
+    // hoist is still in the selected diff, as in npm's Diff traversal.
+    protected.retain(|loc| !flags[*loc].extraneous);
+    let mut removals = Vec::new();
+    for &loc in scope.difference(&protected) {
+        let node = tree.inventory.get(loc).ok_or_else(|| Error::new("EINVALIDLOCATION", loc))?;
+        if workspaces.contains(loc) {
+            continue;
+        }
+        if let Some(target) = &node.target {
+            if workspaces.contains(target) && tree.is_workspace(node) {
+                continue;
+            }
+            return Err(Error::new("EINVALIDLOCATION", loc));
+        }
+        if !flags[loc].extraneous && !flags[loc].should_omit(omit) {
+            if let Some(error) = node.errors.first() {
+                return Err(error.clone());
+            }
+            continue;
+        }
+        let (base, relative) = if loc.starts_with("node_modules/") {
+            ("", loc)
+        } else {
+            workspace_modules::split(loc, workspaces)
+                .ok_or_else(|| Error::new("EINVALIDLOCATION", loc))?
+        };
+        reify::validate_parents(relative, |part| {
+            let path = if base.is_empty() {
+                part.to_owned()
+            } else {
+                format!("{base}/{part}")
+            };
+            tree.inventory.get(&path).is_some_and(|parent| parent.target.is_none())
+        })?;
+        let path = root.join(loc);
+        if !path.symlink_metadata().map_err(io_error)?.is_dir()
+            || path.canonicalize().map_err(io_error)? != path
+        {
+            return Err(Error::new("EINVALIDLOCATION", loc));
+        }
+        removals.push(loc.to_owned());
+    }
+    if removals.is_empty() {
+        return Ok(removals);
+    }
+    // Retiring a directory also removes its physical children. Block
+    // aliases, referenced targets and any protected subtree in that case.
+    let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
+    let inside = |path: &str| {
+        targets.contains(path)
+            || path.match_indices('/').any(|(i, _)| targets.contains(&path[..i]))
+    };
+    for (loc, node) in tree.inventory.iter() {
+        if (inside(loc) && (protected.contains(loc) || node.target.is_some()))
+            || node.target.as_deref().is_some_and(inside)
+        {
+            return Err(Error::new("EINVALIDLOCATION", loc));
+        }
+    }
+    Ok(removals)
+}
+
+// Preserve the installed cache's source metadata and all unselected entries.
+// It can be stale precisely because extra directories appeared after install.
+// No path from the cache is used for filesystem access.
+pub(super) fn hidden(path: &Path, removals: &[String]) -> Result<Option<Value>, Error> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_error(err)),
+    };
+    let Ok(mut data) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(None);
+    };
+    let Some(packages) = data.get_mut("packages").and_then(Value::as_object_mut) else {
+        return Ok(None);
+    };
+    let old = packages.len();
+    let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
+    packages.retain(|path, _| {
+        !targets.contains(path.as_str())
+            && !path.match_indices('/').any(|(i, _)| targets.contains(&path[..i]))
+    });
+    Ok((packages.len() != old).then_some(data))
+}

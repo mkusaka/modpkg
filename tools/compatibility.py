@@ -547,6 +547,54 @@ def filtered_update(base, command, registry):
     return results
 
 
+def workspace_prune(home, command, registry):
+    """Prune one workspace offline without removing other extraneous nodes."""
+    root = home / "app"
+    root.mkdir(parents=True)
+    manifests = {}
+    for name in ("app", "a", "b"):
+        location = root if name == "app" else root / "packages" / name
+        location.mkdir(parents=True, exist_ok=True)
+        manifest = {"name": name, "version": "1.0.0"}
+        if name == "app":
+            manifest["workspaces"] = ["packages/*"]
+        path = location / "package.json"
+        manifests[path] = (json.dumps(manifest, indent=2) + "\n").encode()
+        path.write_bytes(manifests[path])
+
+    def run(*args):
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_userconfig=str(home / "user.npmrc"),
+                   npm_config_globalconfig=str(home / "global.npmrc"),
+                   npm_config_update_notifier="false")
+        subprocess.run([*command, *args, "--registry", registry, "--cache", str(home / "cache"),
+                        "--offline", "--ignore-scripts", "--no-audit", "--no-fund"],
+                       cwd=root, env=env, timeout=30, check=True, stdout=subprocess.PIPE)
+
+    run("install")
+    orphans = {}
+    for name, owner in [("root", root), ("a", root / "packages/a"), ("b", root / "packages/b")]:
+        loc = owner / "node_modules" / f"{name}-orphan"
+        loc.mkdir(parents=True)
+        raw = json.dumps({"name": loc.name, "version": "1.0.0"}).encode()
+        (loc / "package.json").write_bytes(raw)
+        orphans[name] = loc, raw
+
+    run("prune", "-w", "a")
+    for name, (loc, raw) in orphans.items():
+        if name == "a":
+            assert not os.path.lexists(loc), loc
+        else:
+            assert (loc / "package.json").read_bytes() == raw, loc
+    for name in ("a", "b"):
+        assert (root / "node_modules" / name).resolve(strict=True) == (root / "packages" / name).resolve()
+    for path, raw in manifests.items():
+        assert path.read_bytes() == raw, path
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    return ((root / "package-lock.json").read_bytes(),
+            (root / "node_modules/.package-lock.json").read_bytes(), snapshot(root))
+
+
 def dedupe_chain(home, command, registry, operation):
     """A valid shadowing copy must survive install until explicitly deduplicated."""
     root = home / "app"
@@ -769,6 +817,12 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
+    expected = workspace_prune(Path(d) / "npm-prune", oracle, registry)
+    found = workspace_prune(Path(d) / "mod-prune", [binary], registry)
+    for label, actual, reference in zip(("public lock", "hidden lock", "installed paths"),
+                                        found, expected, strict=True):
+        assert actual == reference, (label, actual, reference)
+    print("Matched offline npm prune -w a, preserving root and sibling orphans and both locks")
     expected = workspace_conflict(Path(d) / "npm-conflict", oracle, registry)
     found = workspace_conflict(Path(d) / "mod-conflict", [binary], registry)
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):

@@ -1,7 +1,7 @@
 //! A workspace selector must never be interpreted as permission to edit
 //! the entire dependency tree.
-use serde_json::json;
-use std::{fs, process::Command};
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command};
 
 #[test]
 fn validate_filters_before_touching_the_root_tree() {
@@ -23,15 +23,18 @@ fn validate_filters_before_touching_the_root_tree() {
     let baseline = json!({"lockfileVersion":3,"packages":{"":manifest}}).to_string();
     fs::write(&lock, &baseline).unwrap();
     for command in ["prune", "dedupe", "find-dupes"] {
-        for (args, error) in [
-            (vec!["--workspace=a"], "ENOTSUP"),
-            (vec!["-w", "packages/b"], "ENOTSUP"),
+        let mut cases = vec![
             (vec!["--workspace=missing"], "No workspaces found"),
             (
                 vec!["--workspace=a", "--no-workspaces"],
                 "Cannot use --no-workspaces",
             ),
-        ] {
+        ];
+        if command != "prune" {
+            cases.push((vec!["--workspace=a"], "ENOTSUP"));
+            cases.push((vec!["-w", "packages/b"], "ENOTSUP"));
+        }
+        for (args, error) in cases {
             let out = Command::new(env!("CARGO_BIN_EXE_mod"))
                 .current_dir(root)
                 .args([command, "--offline", "--ignore-scripts"])
@@ -48,4 +51,126 @@ fn validate_filters_before_touching_the_root_tree() {
             assert!(!root.join("node_modules/.package-lock.json").exists());
         }
     }
+}
+
+fn package(root: &Path, path: &str, manifest: Value) {
+    let dir = root.join(path);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+}
+
+fn link(root: &Path, name: &str) {
+    let target = root.join("packages").join(name);
+    let dest = root.join("node_modules").join(name);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, dest).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, dest).unwrap();
+}
+
+fn fixture() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    package(
+        root,
+        "",
+        json!({
+            "name":"host","version":"1.0.0","workspaces":["packages/*"],
+            "dependencies":{"rootdep":"1.0.0"}
+        }),
+    );
+    for member in ["a", "b"] {
+        package(
+            root,
+            &format!("packages/{member}"),
+            json!({"name":member,"version":"1.0.0","dependencies":{"shared":"1.0.0"}}),
+        );
+    }
+    for (location, name) in [
+        ("node_modules/shared", "shared"),
+        ("node_modules/rootdep", "rootdep"),
+        ("node_modules/loose", "loose"),
+        ("node_modules/shared/node_modules/nested", "nested"),
+        ("node_modules/rootdep/node_modules/other", "other"),
+        ("packages/a/node_modules/once", "once"),
+        ("packages/b/node_modules/abbrev", "abbrev"),
+    ] {
+        package(root, location, json!({"name":name,"version":"1.0.0"}));
+    }
+    link(root, "a");
+    link(root, "b");
+    temp
+}
+
+fn plan(cwd: &Path, args: &[&str], dry: bool) -> Value {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    command
+        .current_dir(cwd)
+        .args([
+            "prune",
+            "--offline",
+            "--ignore-scripts",
+            "--json",
+            "--no-fund",
+        ])
+        .args(args);
+    if dry {
+        command.arg("--dry-run");
+    }
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{args:?}: {out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+// npm/cli workspaces/arborist/test/diff.js:359 plus a shared hoist.
+// Only extras of the selected member and its dependencies are in scope.
+#[test]
+fn selected_prune_matches_the_plan_without_touching_unselected_members() {
+    let temp = fixture();
+    let root = temp.path();
+    let preview = plan(root, &["--workspace=a"], true);
+    assert_eq!(preview["removed"], 2, "{preview}");
+    assert_eq!(plan(&root.join("packages/a"), &[], true), preview);
+    for path in [
+        "packages/a/node_modules/once",
+        "node_modules/shared/node_modules/nested",
+    ] {
+        let dir = root.join(path);
+        assert!(dir.join("package.json").is_file());
+        let mut paths = preview["remove"].as_array().unwrap().iter().map(|item| {
+            Path::new(item["path"].as_str().unwrap())
+                .canonicalize()
+                .unwrap()
+        });
+        let expected = dir.canonicalize().unwrap();
+        assert!(paths.any(|p| p == expected));
+    }
+    assert_eq!(plan(root, &["-w", "packages/a"], false), preview);
+    assert!(!root.join("packages/a/node_modules/once").exists());
+    assert!(!root.join("node_modules/shared/node_modules/nested").exists());
+    for path in [
+        "node_modules/loose",
+        "node_modules/shared",
+        "node_modules/rootdep/node_modules/other",
+        "packages/b/node_modules/abbrev",
+    ] {
+        assert!(root.join(path).join("package.json").is_file(), "{path}");
+    }
+}
+
+#[test]
+fn include_root_adds_root_dependencies_without_selecting_loose_root_entries() {
+    let temp = fixture();
+    let root = temp.path();
+    let all = plan(root, &["--workspaces"], true);
+    let both = plan(root, &["-w", "a", "--workspace=b"], true);
+    assert_eq!(all, both);
+    assert_eq!(all["removed"], 3, "{all}");
+    let selected = plan(root, &["-w", "b", "--include-workspace-root"], false);
+    assert_eq!(selected["removed"], 3, "{selected}");
+    assert!(!root.join("packages/b/node_modules/abbrev").exists());
+    assert!(!root.join("node_modules/rootdep/node_modules/other").exists());
+    assert!(!root.join("node_modules/shared/node_modules/nested").exists());
+    assert!(root.join("node_modules/loose").exists());
+    assert!(root.join("packages/a/node_modules/once").exists());
 }

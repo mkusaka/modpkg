@@ -25,6 +25,33 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Placement and request tests
+
+[Linux on 2ec3731](https://github.com/mkusaka/modpkg/actions/runs/52217635475/job/161475864866)
+checked install, explicit deduplication and offline replay against npm 12.2.3.
+A second copy of the six-package fixture uses an exact named install
+instead of dedupe. Both paths remove three private nodes and keep the
+shared dependency. Each step compares installed files and both lockfiles
+without normalizing their bytes. The scope of automatic branch pruning is
+ordinary registry dependencies with validated incoming and outgoing edges.
+Workspaces, overrides, links and incomplete graphs need separate handling.
+
+The dependency closure uses the pinned gatherDepSet fixed point. After
+discovery, excluding a package can give each of its dependencies a new
+dependent outside the set. A work list propagates those exclusions
+before one ordered compaction. The Rust comparison checks all 32 initial
+sets and four edge filters on a cyclic graph. For a reversed chain of
+128 nodes the reference makes 8,256 candidate visits during pruning.
+The new implementation scans the 128 candidates once, then processes 128
+exclusions. The test also checks 255 total filter calls including discovery.
+These are algorithmic counts, not end-to-end latency measurements.
+
+[Linux on 37ddecc](https://github.com/mkusaka/modpkg/actions/runs/52214644527/job/161466287372)
+passed 3,999 Nextest tests and 43 tests with the npm oracle available,
+including forced color for failed workspace lifecycle hooks. A direct
+replacement test checks the candidate version from place-dep.js line 503.
+The full report-driven placement and pruning assertions remain unmapped.
+
 ### Results on 5b4ef39
 
 [Linux](https://github.com/mkusaka/modpkg/actions/runs/52211686750/job/161456852705)

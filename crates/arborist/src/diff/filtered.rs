@@ -108,6 +108,14 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
 }
 
 impl FilteredDiff {
+    /// Prune inspects a single installed graph. It has no new ideal edges.
+    pub(crate) fn installed_scope<'a>(
+        tree: &'a Tree,
+        filters: &[&'a Node],
+    ) -> Result<HashSet<&'a str>, Error> {
+        selected(tree, tree, filters)
+    }
+
     /// Evaluate npm's CHANGE predicate for a package present in both trees.
     /// Callers traversing an existing selection handle additions and removals
     /// separately, without allocating a second, unfiltered diff.
