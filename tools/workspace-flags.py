@@ -345,6 +345,28 @@ def main():
                     for name in ("mixed", "shared-peer", "shared-prod"):
                         link = project / "node_modules" / name
                         assert link.is_symlink() and link.is_dir(), link
+        # Exercise include precedence on an installed tree in both argument
+        # orders. Restore all three classes before repeating the initial state.
+        omit_all = ["--omit=" + key for key in FLAGS[:3]]
+        includes = [["--include=" + key for key in keys]
+                    for keys in itertools.combinations(FLAGS[:3], 2)]
+        includes.append(["--include=" + key for key in FLAGS[:3]])
+        for layout in ([], [linked]):
+            with tempfile.TemporaryDirectory(dir=root) as trial:
+                pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
+                replay = [omit_all]
+                for selected in includes:
+                    replay.extend([selected + omit_all, omit_all + selected])
+                replay += [omit_all, []]
+                previous = None
+                for index, options in enumerate(replay):
+                    if not compare("install", layout + options, pair, f"include replay {index}"):
+                        break
+                    oracle = TREE["snapshot"](pair[0][0])
+                    if 0 < index <= 2 * len(includes) and index % 2 == 0:
+                        assert oracle == previous, (layout, index, "include precedence")
+                    previous = oracle
+
         # Replay manifest edits under a fixed omit policy. The registry is
         # already stopped and each chain starts with its own warm cache.
         extra = dict(ALPHA, dependencies=deps("beta", "shared-prod"))

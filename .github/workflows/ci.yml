@@ -78,7 +78,14 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/test-port-results.py
-          cargo nextest run --locked --workspace --no-fail-fast 2>&1 | tee target/port-nextest.log
+          if ! cargo nextest run --locked --workspace --no-fail-fast 2>&1 | tee target/port-nextest.log; then
+            # Show failed test names without waiting for the remaining parity checks.
+            awk '/^[[:space:]]*(FAIL|TIMEOUT|LEAK FAIL) +\[/ && !seen[$0]++ && ++count <= 10 {
+              gsub(/%/, "%25"); gsub(/\r/, "")
+              print "::error title=Nextest (" ENVIRON["RUNNER_OS"] ")::" $0
+            }' target/port-nextest.log
+            exit 1
+          fi
           python3 tools/port-results.py target/port-nextest.log --job-output
       - name: Repeat stale lease takeover on Windows
         if: runner.os == 'Windows'

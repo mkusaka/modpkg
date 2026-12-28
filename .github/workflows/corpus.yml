@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/build-comparison-cli.yml'
       - '.github/workflows/corpus.yml'
       - 'tools/projects.txt'
       - 'tools/lifecycle-parity.py'
@@ -31,7 +32,10 @@ concurrency:
   group: corpus-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  build:
+    uses: ./.github/workflows/build-comparison-cli.yml
   compare:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -45,7 +49,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
-      - run: cargo build --locked --bin mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mod-linux-${{ github.sha }}
+          path: target/debug
+          digest-mismatch: error
+      - run: chmod +x target/debug/mod
       - name: Compare all installation entries with npm
         shell: bash
         env:
