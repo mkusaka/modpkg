@@ -476,3 +476,62 @@ check().catch(err => { console.error(err); process.exitCode = 1 })
         assert!(status.success());
     }
 }
+
+#[test]
+fn bin_directory_glob_includes_subdirectories_and_preserves_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("bin/sub")).unwrap();
+    for file in ["bin/foo", "bin/.hidden", "bin/sub/bar"] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let mut cases = Vec::new();
+    for (raw, prefix) in [
+        ("bin", "bin"),
+        ("./bin/", "bin/"),
+        ("../bin", "bin"),
+        ("/bin", "bin"),
+        ("tools:..:bin", "bin"),
+        (r"tools\..\bin", "bin"),
+    ] {
+        let input = json!({"directories":{"bin":raw},"bin":false});
+        let expected = json!({
+            "directories":{"bin":raw},
+            "bin":{
+                "sub":format!("{prefix}/sub"),
+                "foo":format!("{prefix}/foo"),
+                "bar":format!("{prefix}/sub/bar")
+            }
+        });
+        let mut pkg = PackageJson::create(root);
+        pkg.content = input.clone();
+        pkg.normalize_steps(&["binDir"], None).unwrap();
+        assert_eq!(pkg.content, expected, "{raw}");
+        cases.push((input, expected));
+    }
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let script = r#"
+const Pkg = require('node:module').createRequire(process.argv[1])('@npmcli/package-json')
+const assert = require('node:assert/strict')
+async function check () {
+  for (const [input, expected] of JSON.parse(process.argv[3])) {
+    const pkg = await Pkg.load(process.argv[2])
+    Object.assign(pkg.content, input)
+    await pkg.normalize({ steps: ['binDir'] })
+    assert.deepEqual(JSON.parse(JSON.stringify(pkg.content)), expected)
+  }
+}
+check().catch(err => { console.error(err); process.exitCode = 1 })
+"#;
+        let status = std::process::Command::new("node")
+            .arg("-e")
+            .arg(script)
+            .arg(oracle)
+            .arg(root)
+            .arg(serde_json::to_string(&cases).unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}

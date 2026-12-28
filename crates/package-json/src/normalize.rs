@@ -43,13 +43,17 @@ fn normalize_bin(
     changes: Option<&mut Vec<String>>,
 ) -> Result<(), String> {
     if let Some(root) = root
-        && data["bin"].is_null()
+        && !present(&data["bin"])
         && let Some(dir) = data["directories"]["bin"]
             .as_str()
             .filter(|s| !s.is_empty())
     {
+        let mut prefix = crate::prepare::relative(dir);
+        if !prefix.is_empty() && dir.ends_with(['/', '\\', ':']) {
+            prefix.push('/');
+        }
         let mut path = root.to_owned();
-        for component in Path::new(dir).components() {
+        for component in Path::new(&prefix).components() {
             match component {
                 Component::CurDir => continue,
                 Component::Normal(part) => path.push(part),
@@ -61,7 +65,8 @@ fn normalize_bin(
         }
         let mut result = Map::new();
         if path.is_dir() {
-            let walk = walkdir::WalkDir::new(path)
+            let walk = walkdir::WalkDir::new(&path)
+                .min_depth(1)
                 .sort_by_file_name()
                 .into_iter()
                 .filter_entry(|e| {
@@ -69,13 +74,14 @@ fn normalize_bin(
                 });
             for item in walk {
                 let item = item.map_err(|e| e.to_string())?;
-                if item.file_type().is_file() {
-                    let relative = item.path().strip_prefix(root).map_err(|e| e.to_string())?;
-                    result.insert(
-                        item.file_name().to_string_lossy().into_owned(),
-                        relative.to_string_lossy().replace('\\', "/").into(),
-                    );
+                // npm's glob("**") includes nested directories as well as files.
+                let name = item.file_name().to_string_lossy();
+                if item.file_type().is_symlink() || name == "__proto__" {
+                    continue;
                 }
+                let file = item.path().strip_prefix(&path).map_err(|e| e.to_string())?;
+                let target = crate::prepare::relative(&file.to_string_lossy());
+                result.insert(name.into_owned(), format!("{prefix}/{target}").into());
             }
         }
         data["bin"] = result.into();

@@ -365,15 +365,7 @@ impl PackageJson {
             manual_pages(&root, data);
         }
         if enabled("binDir") {
-            let original = data["directories"]["bin"].as_str().map(str::to_owned);
-            if let Some(ref raw) = original {
-                data["directories"]["bin"] = relative(raw).into();
-            }
             pkg.normalize_steps(&["binDir"], None)?;
-            let data = &mut pkg.content;
-            if let Some(raw) = original {
-                data["directories"]["bin"] = raw.into();
-            }
         }
         let data = &mut pkg.content;
         if enabled("gitHead")
