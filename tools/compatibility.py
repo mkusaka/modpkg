@@ -860,6 +860,30 @@ def filtered_update(base, command, registry):
     return results
 
 
+def rebuild_scope(home, command):
+    """Global and local installs share a package name but have different bin directories."""
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    outputs = {}
+    for i, args in enumerate((("--global", "true", "rb"), ("rebuild", "--no-global=false"),
+                              ("-L", "global", "rb"), ("--global", "false", "rebuild"),
+                              ("rb", "--global", "--local"))):
+        prefix = home / str(i)
+        for base in (prefix, prefix / "lib"):
+            pkg = base / "node_modules/demo"
+            pkg.mkdir(parents=True)
+            (pkg / "package.json").write_text('{"name":"demo","version":"1.0.0","bin":"demo.js"}')
+            (pkg / "demo.js").write_text("#!/usr/bin/env node\n")
+        (prefix / "package.json").write_text('{"name":"root","dependencies":{"demo":"1.0.0"}}')
+        out = subprocess.run([*command, *args, "--ignore-scripts", "--prefix", str(prefix), "demo"],
+                             cwd=home, env=env, timeout=30, capture_output=True, check=True)
+        local = (prefix / "node_modules/.bin/demo").is_file()
+        global_bin = (prefix / "bin/demo").is_file()
+        assert local != global_bin, (args, local, global_bin)
+        outputs[args] = (out.stdout, local, global_bin)
+    return outputs
+
+
 def offline_rebuild(home, command):
     """Exercise a local bin and an explicitly approved marker script without registry access."""
     # Name-only allowScripts entries target the default registry. Both CLIs
@@ -1277,6 +1301,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
+    expected = rebuild_scope(Path(d) / "npm-rebuild-scope", oracle)
+    found = rebuild_scope(Path(d) / "mod-rebuild-scope", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm global and local rebuild bin placement")
     expected = offline_rebuild(Path(d) / "npm-rebuild", oracle)
     found = offline_rebuild(Path(d) / "mod-rebuild", [binary])
     assert found == expected, (found, expected)

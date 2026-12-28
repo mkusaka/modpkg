@@ -93,7 +93,7 @@ impl<'a> AuditReport<'a> {
         Self::with_selection(Some(tree), options, |loc| !arb.outside_selection(loc))
     }
 
-    fn with_selection(
+    pub(crate) fn with_selection(
         tree: Option<&'a Tree>,
         options: AuditOptions<'a>,
         selected: impl Fn(&str) -> bool,

@@ -17,6 +17,13 @@ use std::{
 
 const BODY: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
 
+fn padded_archive() -> Vec<u8> {
+    // Preserve the gzip member and exercise the disk-backed path.
+    let mut bytes = BODY.to_vec();
+    bytes.resize(4 * 1024 * 1024 + 4096, 0);
+    bytes
+}
+
 fn config(root: &Path, offline: bool) -> Config {
     let path = root.display().to_string();
     let env = [("HOME".into(), path.clone()), ("PREFIX".into(), path)];
@@ -58,8 +65,16 @@ fn serve(stream: TcpStream, id: usize, events: &Mutex<Vec<(usize, String)>>, don
                 break;
             }
         }
-        let close = path == "/close";
-        let body = if path == "/bad" { &b"bad"[..] } else { BODY };
+        let truncate = path == "/large-short";
+        let close = path == "/close" || truncate;
+        let mut large = path.starts_with("/large").then(padded_archive);
+        if path == "/large-corrupt" {
+            *large.as_mut().unwrap().last_mut().unwrap() ^= 1;
+        }
+        let body = match path.as_str() {
+            "/bad" => &b"bad"[..],
+            _ => large.as_deref().unwrap_or(BODY),
+        };
         events.lock().unwrap().push((id, path));
         let socket = reader.get_mut();
         let connection = if close { "close" } else { "keep-alive" };
@@ -69,7 +84,8 @@ fn serve(stream: TcpStream, id: usize, events: &Mutex<Vec<(usize, String)>>, don
             "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: {connection}\r\n\r\n"
         )
         .unwrap();
-        socket.write_all(body).unwrap();
+        let sent = size - usize::from(truncate);
+        socket.write_all(&body[..sent]).unwrap();
         if close {
             break;
         }
@@ -173,4 +189,41 @@ fn verified_aliases_share_only_successful_downloads_in_one_cache() {
     let paths: Vec<_> = events.iter().map(|(_, path)| path.as_str()).collect();
     assert_eq!(paths, ["/bad", "/good", "/good"]);
     assert_ne!(events[1].0, events[2].0);
+}
+
+#[test]
+fn streamed_archives_publish_only_after_length_and_integrity_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = config(root.path(), false);
+    let offline = config(root.path(), true);
+    let archive = padded_archive();
+    let pin = from_data(&archive, "sha512").unwrap().to_string();
+    let events = trace(|registry| {
+        let good = format!("{registry}large");
+        for path in ["large-short", "large-corrupt"] {
+            let url = format!("{registry}{path}");
+            let Err(error) = verified_registry(&cfg, registry, &url, &pin) else {
+                panic!("accepted {path}");
+            };
+            if path == "large-corrupt" {
+                assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+                assert!(error.to_string().contains("EINTEGRITY"));
+            }
+            let Err(miss) = verified_registry(&offline, registry, &good, &pin) else {
+                panic!("cached {path}");
+            };
+            assert_eq!(miss.to_string(), "ENOTCACHED");
+        }
+        let data = verified_registry(&cfg, registry, &good, &pin).unwrap();
+        assert!(data.as_slice().is_none());
+        assert_eq!(data.size(), archive.len() as u64);
+        let dest = tempfile::tempdir().unwrap();
+        modpkg_pacote::extracted::extract_verified(data, &pin, dest.path(), None).unwrap();
+        assert!(dest.path().join("abbrev.js").is_file());
+        let replay = verified_registry(&offline, registry, &good, &pin).unwrap();
+        assert!(replay.as_slice().is_none());
+        assert_eq!(replay.into_bytes().unwrap(), archive);
+    });
+    let paths: Vec<_> = events.iter().map(|(_, path)| path.as_str()).collect();
+    assert_eq!(paths, ["/large-short", "/large-corrupt", "/large"]);
 }

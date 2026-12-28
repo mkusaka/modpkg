@@ -71,3 +71,6 @@ jobs:
         run: |
           cargo test --locked -p modpkg-arborist --no-fail-fast \
             --test inventory --test ideal_audit --test reify_invalid_registry --test reify_bin_paths
+      - name: Check extraction destination guards in both execution modes
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-arborist --lib arborist::reify::scheduler::tests

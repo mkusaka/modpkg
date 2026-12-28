@@ -67,17 +67,7 @@ fn repair_before(spec: &str, force: bool, unavailable: bool, before: Option<i64>
         range: if unavailable { "*" } else { "<0.5.2" },
         eligible: &eligible,
     };
-    // Publication times from the pinned registry-mocks/content/mkdirp.json.
-    let mut pack = json!({"name":"mkdirp","versions":{}, "time":{
-        "0.5.2":"2020-03-17T16:27:28.746Z",
-        "0.5.3":"2020-03-17T16:28:33.897Z",
-        "0.5.4":"2020-03-23T17:53:03.257Z",
-        "0.5.5":"2020-04-03T17:12:26.436Z",
-        "1.0.4":"2020-04-03T17:03:08.825Z"
-    }});
-    for pkg in registry["mkdirp"].as_array().unwrap() {
-        pack["versions"][pkg["version"].as_str().unwrap()] = pkg.clone();
-    }
+    let pack = registry_pack(&registry);
     let fetch = |edge: &Edge| {
         let pkg = registry[&edge.name]
             .as_array()
@@ -271,4 +261,90 @@ fn linked_pins_stay_private_for_nested_strategy_or_root_conflict() {
     }
     let root_pin = conflict.inventory.get("node_modules/minimist").unwrap();
     assert_eq!(root_pin.version(), "1.2.5");
+}
+
+fn registry_pack(registry: &Value) -> Value {
+    // Publication times from the pinned registry-mocks/content/mkdirp.json.
+    let mut pack = json!({"name":"mkdirp","versions":{}, "time":{
+        "0.5.2":"2020-03-17T16:27:28.746Z",
+        "0.5.3":"2020-03-17T16:28:33.897Z",
+        "0.5.4":"2020-03-23T17:53:03.257Z",
+        "0.5.5":"2020-04-03T17:12:26.436Z",
+        "1.0.4":"2020-04-03T17:03:08.825Z"
+    }});
+    for pkg in registry["mkdirp"].as_array().unwrap() {
+        pack["versions"][pkg["version"].as_str().unwrap()] = pkg.clone();
+    }
+    pack
+}
+
+// npm/cli workspaces/arborist/test/audit-report.js. The candidate list is
+// supplied up front. Only release timing and alias resolution are exercised.
+fn blocked_fix(cutoff: &str, exclude: bool, alias: bool) -> Option<String> {
+    let registry: Value =
+        serde_json::from_str(include_str!("fixtures/ideal-audit-registry.json")).unwrap();
+    let pack = registry_pack(&registry);
+    let (name, spec) = if alias {
+        ("novulnshereiswear", "npm:mkdirp@^0.5.0")
+    } else {
+        ("mkdirp", "^0.5.0")
+    };
+    let manifest = json!({"dependencies":{(name):spec}});
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":manifest,
+        (format!("node_modules/{name}")):{"name":"mkdirp","version":"0.5.1"}
+    }});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let tree = Arborist::new(root).load_virtual().unwrap();
+    let edge = &tree.root().unwrap().edges_out[name];
+    let window = ReleaseWindow {
+        packument: &pack,
+        before: modpkg_npm_pick_manifest::timestamp(cutoff).unwrap(),
+    };
+    let fix = RootFix {
+        name: "mkdirp",
+        range: "<0.5.2",
+        eligible: &["0.5.5", "0.5.2", "0.5.4", "0.5.3", "1.0.4"],
+    };
+    let excluded = if exclude {
+        vec!["mkdirp".into()]
+    } else {
+        vec![]
+    };
+    window
+        .fix_blocked_by_release_age(edge, &fix, &excluded)
+        .unwrap()
+}
+
+#[test]
+fn release_age_blocks_available_fix() {
+    let result = blocked_fix("2020-01-01", false, false);
+    assert_eq!(result.as_deref(), Some("0.5.5"));
+}
+
+#[test]
+fn old_enough_fix_is_available() {
+    assert_eq!(blocked_fix("2021-01-01", false, false), None);
+    assert_eq!(blocked_fix("2020-03-20", false, false), None);
+}
+
+#[test]
+fn release_age_excludes_named_package() {
+    assert_eq!(blocked_fix("2020-01-01", true, false), None);
+}
+
+#[test]
+fn release_age_excludes_every_version() {
+    let result = blocked_fix("2000-01-01", false, false);
+    assert_eq!(result.as_deref(), Some("0.5.5"));
+}
+
+#[test]
+fn release_age_uses_the_alias_target() {
+    let result = blocked_fix("2020-01-01", false, true);
+    assert_eq!(result.as_deref(), Some("0.5.5"));
+    assert_eq!(blocked_fix("2020-01-01", true, true), None);
 }

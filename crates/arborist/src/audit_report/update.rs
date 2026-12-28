@@ -23,6 +23,43 @@ pub struct ReleaseWindow<'a> {
 }
 
 impl ReleaseWindow<'_> {
+    /// Explain a release window's effect on an already supplied repair plan.
+    /// A usable in-range alternative means the update is not blocked.
+    pub fn fix_blocked_by_release_age(
+        &self,
+        edge: &Edge,
+        fix: &RootFix<'_>,
+        excluded: &[String],
+    ) -> Result<Option<String>, Error> {
+        let invalid = || Error::new("EAUDIT", "Invalid release policy input");
+        let requested = modpkg_npm_package_arg::resolve(
+            Some(&edge.name),
+            &edge.spec,
+            std::path::Path::new("."),
+        )
+        .map_err(|_| invalid())?;
+        let target = requested.sub_spec.as_deref().unwrap_or(&requested);
+        if target.registry != Some(true)
+            || target.name.as_deref() != Some(fix.name)
+            || excluded.iter().any(|name| name == fix.name)
+        {
+            return Ok(None);
+        }
+        let range = Range::parse(&target.raw_spec).map_err(|_| invalid())?;
+        let mut blocked = None;
+        for value in fix.eligible {
+            let candidate = SemVer::parse(value).map_err(|_| invalid())?;
+            if !range.test(&candidate) {
+                continue;
+            }
+            if !self.blocked(fix.name, value)? {
+                return Ok(None);
+            }
+            blocked = blocked.max(Some(candidate));
+        }
+        Ok(blocked.map(|version| version.to_string()))
+    }
+
     fn blocked(&self, name: &str, version: &str) -> Result<bool, Error> {
         let invalid = || Error::new("EAUDIT", "Invalid repair metadata");
         let manifest = &self.packument["versions"][version];

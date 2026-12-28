@@ -1,0 +1,7 @@
+[
+  ["arborist", "test/audit-report.js", 184, "min-release-age blocks an available fix", "tests/ideal_audit.rs::release_age_blocks_available_fix"],
+  ["arborist", "test/audit-report.js", 201, "min-release-age does not block a fix that is old enough", "tests/ideal_audit.rs::old_enough_fix_is_available"],
+  ["arborist", "test/audit-report.js", 216, "min-release-age-exclude exempts a package from the block", "tests/ideal_audit.rs::release_age_excludes_named_package"],
+  ["arborist", "test/audit-report.js", 234, "min-release-age blocks when no version is old enough at all", "tests/ideal_audit.rs::release_age_excludes_every_version"],
+  ["arborist", "test/audit-report.js", 489, "release-age block detection unwraps alias specs", "tests/ideal_audit.rs::release_age_uses_the_alias_target"]
+]

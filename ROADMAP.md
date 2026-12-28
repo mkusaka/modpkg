@@ -25,6 +25,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[All three project builds on 9892fa8](https://github.com/mkusaka/modpkg/actions/runs/52239058083)
+passed. The [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52239057994/job/161544091671)
+passed both linked-name projections and all four full updated trees.
+The release-age report tests use a supplied repair plan and cover exact
+window boundaries, named exclusions and aliases without querying a registry.
+
 [Linux on 9a965ff](https://github.com/mkusaka/modpkg/actions/runs/52237588433/job/161539385815)
 passed 4,240 of 4,242 tests. All six explicit publication fixtures passed
 over loopback HTTPS. The two failures were a relative warning path and
@@ -834,7 +840,7 @@ runtime command is installed by these fixtures.
 The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
-The reviewed literal count is 4,604 of 4,730, leaving 126 unmapped.
+The reviewed literal count is 4,609 of 4,730, leaving 121 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test

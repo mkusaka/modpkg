@@ -183,7 +183,11 @@ mod tests {
         std::fs::write(&file, "unchanged").unwrap();
         let dir = stage(root, "directory");
         let missing = root.join("missing");
-        let jobs = [(&node, file.clone()), (&node, dir.clone()), (&node, missing)];
+        let jobs = [
+            (&node, file.clone()),
+            (&node, dir.clone()),
+            (&node, missing),
+        ];
         for limit in [1, 2] {
             let calls = AtomicUsize::new(0);
             let results = Scheduler::new(limit).run(&jobs, &|_, path| {
@@ -193,7 +197,10 @@ mod tests {
             });
             let error = results[0].as_ref().unwrap_err();
             assert_eq!(error.code, "ENOTDIR");
-            assert_eq!(error.message, format!("not a directory, {}", file.display()));
+            assert_eq!(
+                error.message,
+                format!("not a directory, {}", file.display())
+            );
             assert!(results[1].is_ok());
             assert_eq!(results[2].as_ref().unwrap_err().code, "EIO");
             assert_eq!(calls.load(Ordering::Relaxed), 1);
