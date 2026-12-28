@@ -278,9 +278,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "keep, but dedupe",
-      "replace higher up, and dedupe descendants",
-      "replace higher up, and dedupe descendants",
       "pathologically nested dependency cycle",
       "bounce off an existing dep that is newer, preferDedupe",
       "peers with peerConflicted edges in peerSet",
@@ -335,15 +332,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        371
-      ],
-      [
-        423
-      ],
-      [
-        516
-      ],
       [
         638
       ],
@@ -514,15 +502,20 @@
     ]
   },
   {
-    "crate": "cli",
-    "file": "test/lib/commands/install.js",
-    "line": 611,
-    "name": "name",
+    "crate": "arborist",
+    "file": "test/shrinkwrap.js",
+    "line": 1367,
+    "name": "root",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "linked strategy",
-      "global"
+      "pnpm",
+      "external-link/root",
+      "external-link-cached-dummy-dep/root",
+      "link-dep-nested/root",
+      "symlinked-node-modules/example",
+      "other",
+      "tap-with-yarn-lock"
     ]
   }
 ]

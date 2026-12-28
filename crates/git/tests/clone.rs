@@ -386,15 +386,37 @@ fn local_matrix(repo: &Path, links: &[(&str, &str)]) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn local_clone_references() {
+    local_clone_references_matrix();
+}
+
+#[cfg(windows)]
+#[test]
+fn local_clone_references_windows() {
+    local_clone_references_matrix();
+}
+
+fn local_clone_references_matrix() {
     let root = tempfile::tempdir().unwrap();
     init(root.path());
     local_matrix(root.path(), &[]);
 }
 
+#[cfg(unix)]
 #[test]
 fn local_clone_with_authorized_gitlink() {
+    local_clone_with_authorized_gitlink_matrix();
+}
+
+#[cfg(windows)]
+#[test]
+fn local_clone_with_authorized_gitlink_windows() {
+    local_clone_with_authorized_gitlink_matrix();
+}
+
+fn local_clone_with_authorized_gitlink_matrix() {
     use modpkg_git::{LocalCloneOptions, clone_local};
     let sub = tempfile::tempdir().unwrap();
     init(sub.path());

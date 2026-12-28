@@ -1169,9 +1169,44 @@ fn incomplete_optional_proxy_manifest_is_not_installed() {
     }
 }
 
-// npm/cli test/lib/commands/install.js uses a mock registry to conceal
+fn node_gyp_probe_path(root: &Path) -> std::ffi::OsString {
+    let bin = root.join("stub");
+    fs::create_dir(&bin).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shim = bin.join("node-gyp");
+        fs::write(
+            &shim,
+            "#!/bin/sh\nprintf '%s %s %s\\n' \"$npm_lifecycle_event\" \"$npm_lifecycle_script\" \"$*\" >> \"$MOD_GYP_LOG\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(windows)]
+    fs::write(
+        bin.join("node-gyp.cmd"),
+        "@>>\"%MOD_GYP_LOG%\" echo %npm_lifecycle_event% %npm_lifecycle_script% %*\r\n",
+    )
+    .unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
+    std::env::join_paths(paths).unwrap()
+}
+
+enum NativeInstall {
+    Local,
+    Linked,
+    Global,
+    Optional,
+    Upgrade,
+}
+
+// npm/cli test/lib/commands/install.js:611 uses a mock registry to conceal
 // binding.gyp until extraction. Seed the real cache with a local archive.
-fn strict_native_install(optional: bool, upgrade: bool) {
+fn strict_native_install(mode: NativeInstall) {
+    let optional = matches!(mode, NativeInstall::Optional);
+    let upgrade = matches!(mode, NativeInstall::Upgrade);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let mut project = json!({"name":"project","version":"1.0.0","scripts":{"preinstall":"echo preinstall >> events","install":"echo install >> events"}});
@@ -1182,7 +1217,18 @@ fn strict_native_install(optional: bool, upgrade: bool) {
         project["dependencies"] = json!({"native-addon":"1.0.0"});
     }
     fs::write(root.join("package.json"), project.to_string()).unwrap();
-    let installed = root.join("node_modules/native-addon");
+    let prefix = root.join("global-prefix");
+    let target = if matches!(mode, NativeInstall::Global) {
+        fs::create_dir(&prefix).unwrap();
+        if cfg!(windows) {
+            prefix.clone()
+        } else {
+            prefix.join("lib")
+        }
+    } else {
+        root.to_path_buf()
+    };
+    let installed = target.join("node_modules/native-addon");
     fs::create_dir_all(root.join("node_modules")).unwrap();
     fs::write(root.join("node_modules/keep.txt"), "keep").unwrap();
     let lock = json!({"name":"project","version":"1.0.0","lockfileVersion":3,"packages":{
@@ -1217,7 +1263,18 @@ fn strict_native_install(optional: bool, upgrade: bool) {
         ])
         .env("npm_config_cache", root.join("cache"))
         .env("HOME", root)
-        .env("USERPROFILE", root);
+        .env("USERPROFILE", root)
+        .env("PATH", node_gyp_probe_path(root))
+        .env("MOD_GYP_LOG", root.join("events"));
+    match mode {
+        NativeInstall::Global => {
+            command.args(["--global", "--prefix"]).arg(&prefix);
+        }
+        NativeInstall::Linked => {
+            command.arg("--install-strategy=linked");
+        }
+        _ => {}
+    }
     if !optional {
         command.arg(if upgrade {
             "native-addon@2.0.0"
@@ -1225,6 +1282,7 @@ fn strict_native_install(optional: bool, upgrade: bool) {
             "native-addon"
         });
     }
+    assert!(!installed.join("binding.gyp").exists());
     let out = command.output().unwrap();
     assert!(!out.status.success(), "{out:?}");
     let error = String::from_utf8(out.stderr).unwrap();
@@ -1248,7 +1306,10 @@ fn strict_native_install(optional: bool, upgrade: bool) {
             "keep"
         );
     } else {
-        assert!(installed.symlink_metadata().is_err());
+        assert_eq!(
+            installed.symlink_metadata().unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
         assert!(!root.join("package-lock.json").exists());
     }
     if optional {
@@ -1262,15 +1323,23 @@ fn strict_native_install(optional: bool, upgrade: bool) {
 }
 #[test]
 fn strict_rejects_native_addition() {
-    strict_native_install(false, false);
+    strict_native_install(NativeInstall::Local);
+}
+#[test]
+fn strict_rejects_native_linked_addition() {
+    strict_native_install(NativeInstall::Linked);
+}
+#[test]
+fn strict_rejects_native_global_addition() {
+    strict_native_install(NativeInstall::Global);
 }
 #[test]
 fn strict_rejects_native_optional_dependency() {
-    strict_native_install(true, false);
+    strict_native_install(NativeInstall::Optional);
 }
 #[test]
 fn strict_native_upgrade_preserves_previous_package() {
-    strict_native_install(false, true);
+    strict_native_install(NativeInstall::Upgrade);
 }
 
 #[test]
@@ -2610,28 +2679,7 @@ fn native_approval(strategy: &str, approved: bool, registry_opt_out: bool) {
     }
     seed_peer_packument(root, "native-addon", &[meta]);
 
-    let bin = root.join("stub");
-    fs::create_dir(&bin).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let shim = bin.join("node-gyp");
-        fs::write(
-            &shim,
-            "#!/bin/sh\nprintf '%s %s %s\\n' \"$npm_lifecycle_event\" \"$npm_lifecycle_script\" \"$*\" >> \"$MOD_GYP_LOG\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    #[cfg(windows)]
-    fs::write(
-        bin.join("node-gyp.cmd"),
-        "@>>\"%MOD_GYP_LOG%\" echo %npm_lifecycle_event% %npm_lifecycle_script% %*\r\n",
-    )
-    .unwrap();
-    let path = std::env::var_os("PATH").unwrap();
-    let paths = std::iter::once(bin).chain(std::env::split_paths(&path));
-    let path = std::env::join_paths(paths).unwrap();
+    let path = node_gyp_probe_path(root);
     let events = root.join("events");
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)

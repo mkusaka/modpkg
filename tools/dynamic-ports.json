@@ -143,6 +143,27 @@
       {
         "name": "audit fix replaces a vulnerable dep with an older safe version",
         "rust": "tests/place_audit.rs::audit_replaces_vulnerable_dependency_with_older_safe_version"
+      },
+      {
+        "name": "keep, but dedupe",
+        "inputs": [
+          371
+        ],
+        "rust": "tests/place_snapshot.rs::keep_but_dedupe_snapshot"
+      },
+      {
+        "name": "replace higher up, and dedupe descendants",
+        "inputs": [
+          423
+        ],
+        "rust": "tests/place_snapshot.rs::audit_replaces_higher_up_snapshot"
+      },
+      {
+        "name": "replace higher up, and dedupe descendants",
+        "inputs": [
+          516
+        ],
+        "rust": "tests/place_snapshot.rs::filesystem_child_replacement_snapshot"
       }
     ],
     "expectedCases": 75
@@ -178,6 +199,14 @@
       {
         "name": "local",
         "rust": "tests/ci.rs::strict_rejects_native_addition"
+      },
+      {
+        "name": "linked strategy",
+        "rust": "tests/ci.rs::strict_rejects_native_linked_addition"
+      },
+      {
+        "name": "global",
+        "rust": "tests/ci.rs::strict_rejects_native_global_addition"
       },
       {
         "name": "optional dependency",
@@ -5125,7 +5154,8 @@
         "name": "deeproot/root",
         "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
       }
-    ]
+    ],
+    "expectedCases": 29
   },
   {
     "crate": "arborist",
@@ -5477,6 +5507,16 @@
       {
         "name": "ref=undefined",
         "inputs": [
+          "win32",
+          true,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          "posix",
           true,
           "undefined"
         ],
@@ -5485,6 +5525,16 @@
       {
         "name": "ref=null",
         "inputs": [
+          "win32",
+          true,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          "posix",
           true,
           "null"
         ],
@@ -5493,6 +5543,16 @@
       {
         "name": "ref=refs/rando/file",
         "inputs": [
+          "win32",
+          true,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          "posix",
           true,
           "refs/rando/file"
         ],
@@ -5501,6 +5561,16 @@
       {
         "name": "ref=pull/1",
         "inputs": [
+          "win32",
+          true,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          "posix",
           true,
           "pull/1"
         ],
@@ -5509,6 +5579,16 @@
       {
         "name": "ref=699007199254740992.0.0^^",
         "inputs": [
+          "win32",
+          true,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          "posix",
           true,
           "699007199254740992.0.0^^"
         ],
@@ -5517,6 +5597,16 @@
       {
         "name": "ref=semver:1.x",
         "inputs": [
+          "win32",
+          true,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          "posix",
           true,
           "semver:1.x"
         ],
@@ -5525,6 +5615,16 @@
       {
         "name": "ref=repoSha",
         "inputs": [
+          "win32",
+          true,
+          "repoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=repoSha",
+        "inputs": [
+          "posix",
           true,
           "repoSha"
         ],
@@ -5533,6 +5633,16 @@
       {
         "name": "ref=undefined",
         "inputs": [
+          "win32",
+          null,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          "posix",
           null,
           "undefined"
         ],
@@ -5541,6 +5651,16 @@
       {
         "name": "ref=null",
         "inputs": [
+          "win32",
+          null,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          "posix",
           null,
           "null"
         ],
@@ -5549,6 +5669,16 @@
       {
         "name": "ref=refs/rando/file",
         "inputs": [
+          "win32",
+          null,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          "posix",
           null,
           "refs/rando/file"
         ],
@@ -5557,6 +5687,16 @@
       {
         "name": "ref=pull/1",
         "inputs": [
+          "win32",
+          null,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          "posix",
           null,
           "pull/1"
         ],
@@ -5565,6 +5705,16 @@
       {
         "name": "ref=699007199254740992.0.0^^",
         "inputs": [
+          "win32",
+          null,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          "posix",
           null,
           "699007199254740992.0.0^^"
         ],
@@ -5573,6 +5723,16 @@
       {
         "name": "ref=semver:1.x",
         "inputs": [
+          "win32",
+          null,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          "posix",
           null,
           "semver:1.x"
         ],
@@ -5581,12 +5741,23 @@
       {
         "name": "ref=repoSha",
         "inputs": [
+          "win32",
+          null,
+          "repoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_references_windows"
+      },
+      {
+        "name": "ref=repoSha",
+        "inputs": [
+          "posix",
           null,
           "repoSha"
         ],
         "rust": "tests/clone.rs::local_clone_references"
       }
-    ]
+    ],
+    "expectedCases": 28
   },
   {
     "crate": "git",
@@ -5598,6 +5769,16 @@
       {
         "name": "ref=undefined",
         "inputs": [
+          "win32",
+          true,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          "posix",
           true,
           "undefined"
         ],
@@ -5606,6 +5787,16 @@
       {
         "name": "ref=null",
         "inputs": [
+          "win32",
+          true,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          "posix",
           true,
           "null"
         ],
@@ -5614,6 +5805,16 @@
       {
         "name": "ref=refs/rando/file",
         "inputs": [
+          "win32",
+          true,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          "posix",
           true,
           "refs/rando/file"
         ],
@@ -5622,6 +5823,16 @@
       {
         "name": "ref=pull/1",
         "inputs": [
+          "win32",
+          true,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          "posix",
           true,
           "pull/1"
         ],
@@ -5630,6 +5841,16 @@
       {
         "name": "ref=699007199254740992.0.0^^",
         "inputs": [
+          "win32",
+          true,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          "posix",
           true,
           "699007199254740992.0.0^^"
         ],
@@ -5638,6 +5859,16 @@
       {
         "name": "ref=semver:1.x",
         "inputs": [
+          "win32",
+          true,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          "posix",
           true,
           "semver:1.x"
         ],
@@ -5646,6 +5877,16 @@
       {
         "name": "ref=submodsRepoSha",
         "inputs": [
+          "win32",
+          true,
+          "submodsRepoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=submodsRepoSha",
+        "inputs": [
+          "posix",
           true,
           "submodsRepoSha"
         ],
@@ -5654,6 +5895,16 @@
       {
         "name": "ref=undefined",
         "inputs": [
+          "win32",
+          null,
+          "undefined"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=undefined",
+        "inputs": [
+          "posix",
           null,
           "undefined"
         ],
@@ -5662,6 +5913,16 @@
       {
         "name": "ref=null",
         "inputs": [
+          "win32",
+          null,
+          "null"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=null",
+        "inputs": [
+          "posix",
           null,
           "null"
         ],
@@ -5670,6 +5931,16 @@
       {
         "name": "ref=refs/rando/file",
         "inputs": [
+          "win32",
+          null,
+          "refs/rando/file"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=refs/rando/file",
+        "inputs": [
+          "posix",
           null,
           "refs/rando/file"
         ],
@@ -5678,6 +5949,16 @@
       {
         "name": "ref=pull/1",
         "inputs": [
+          "win32",
+          null,
+          "pull/1"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=pull/1",
+        "inputs": [
+          "posix",
           null,
           "pull/1"
         ],
@@ -5686,6 +5967,16 @@
       {
         "name": "ref=699007199254740992.0.0^^",
         "inputs": [
+          "win32",
+          null,
+          "699007199254740992.0.0^^"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=699007199254740992.0.0^^",
+        "inputs": [
+          "posix",
           null,
           "699007199254740992.0.0^^"
         ],
@@ -5694,6 +5985,16 @@
       {
         "name": "ref=semver:1.x",
         "inputs": [
+          "win32",
+          null,
+          "semver:1.x"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=semver:1.x",
+        "inputs": [
+          "posix",
           null,
           "semver:1.x"
         ],
@@ -5702,12 +6003,23 @@
       {
         "name": "ref=submodsRepoSha",
         "inputs": [
+          "win32",
+          null,
+          "submodsRepoSha"
+        ],
+        "rust": "tests/clone.rs::local_clone_with_authorized_gitlink_windows"
+      },
+      {
+        "name": "ref=submodsRepoSha",
+        "inputs": [
+          "posix",
           null,
           "submodsRepoSha"
         ],
         "rust": "tests/clone.rs::local_clone_with_authorized_gitlink"
       }
-    ]
+    ],
+    "expectedCases": 28
   },
   {
     "crate": "node-semver",

@@ -464,6 +464,10 @@ verified. Use [bench.py](tools/bench.py) for the serial and parallel baseline.
 
 ### PERF-005 overlap and failure probe
 
+[Linux on 16ef953](https://github.com/mkusaka/modpkg/actions/runs/52227612086/job/161507772037)
+extracted dep-07 while the registry held dep-00. The first 16 of 24
+requests ran, the next eight were never sent and rollback succeeded.
+
 [The pipeline probe](tools/test-pipeline.py) holds the first response until
 another package manifest is readable in Arborist's staging tree. With two
 workers, a required 404 must prevent the second batch of eight packages
@@ -702,15 +706,18 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,555 of 4,730, leaving 175 unmapped.
-292 dynamic sites have 3,116 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 4 are partial with 59 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 104 test
-inputs across 17 active sites, including 59 in partial groups.
+292 dynamic sites have 3,149 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 4 are partial with 61 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 106 test
+inputs across 17 active sites, including 61 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-20 have mapped cases. The 55 pending entries include source lines for the
+23 have mapped cases. The 52 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
-script matrix has two pending modes, global and linked.
+script matrix now covers local, optional, global and linked modes.
+The Git clone ledger distinguishes Windows and POSIX for both repositories,
+two shallow settings and seven refs. Platform-specific entry points require
+passing results from both platforms in the combined job.
 A fresh malformed manifest cannot authorize a native build. The approved
 case remains open. Native build inference after prior identity validation
 has separate coverage.

@@ -61,6 +61,7 @@ fn refresh_corrupt_stream() {
         )
         .unwrap();
         let dest = root.join("badcache");
+        std::fs::create_dir(&dest).unwrap();
         let info = file.extract(&dest).unwrap();
         assert_eq!(info["integrity"], SRI);
         let resolved = root.join(name).canonicalize().unwrap();
