@@ -8,6 +8,7 @@ on:
       - 'tools/tarball-parity.py'
       - 'crates/cli/tests/ci_archives.rs'
       - 'crates/pacote/src/lib.rs'
+      - 'crates/pacote/src/gzip_header.rs'
       - 'crates/pacote/tests/remote.rs'
       - 'crates/npm-registry-fetch/src/deflate.rs'
       - 'crates/npm-registry-fetch/src/lib.rs'
@@ -44,7 +45,7 @@ jobs:
       - name: Check local source review for hoisted and linked installs
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-arborist --test rebuild_strategy_ports
-      - run: cargo test --locked -p modpkg-pacote --lib gzip_trailer_errors_are_distinct_from_tar_errors
+      - run: cargo test --locked -p modpkg-pacote --lib -- gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors
         if: ${{ !cancelled() }}
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}

@@ -218,6 +218,7 @@ impl ExitHandler {
             "incorrect length check",
             "invalid stored block lengths",
             "invalid block type",
+            "too many length or distance symbols",
         ];
         let archive = match message.split_once(": ") {
             Some(("ETAR", "unrecognized archive")) => Some(("TAR_BAD_ARCHIVE", "", None)),

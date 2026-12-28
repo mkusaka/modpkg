@@ -38,8 +38,9 @@ impl Edge {
             "peer" => Peer,
             "peerOptional" => PeerOptional,
             "workspace" => {
-                use modpkg_npm_package_arg::{resolve, Kind};
-                if !resolve(None, spec, std::path::Path::new("."))
+                use modpkg_npm_package_arg::{npa, Kind};
+                // Parse the full request before interpreting slashes as paths.
+                if !npa(spec, std::path::Path::new("."))
                     .is_ok_and(|request| request.kind == Kind::Directory)
                 {
                     return Err(invalid("workspace edges must be a symlink"));

@@ -243,6 +243,30 @@ fn request_validation_order() {
     assert_eq!(edge.raw_spec, "file:bar/baz");
 }
 
+// npm/cli 7acc3775 workspaces/arborist/test/edge.js:651-663.
+// A slash in a scoped name or a named remote is not a directory request.
+#[test]
+fn workspace_edges_parse_full_package_requests() {
+    let root = Node::new("", json!({"name":"top"})).unwrap();
+    let parse = |s| Edge::from_request(Some(&root), "workspace", Some("foo"), s);
+    for spec in [
+        "*",
+        "@scope/pkg",
+        "@scope/pkg@1.0.0",
+        "@scope/pkg@latest",
+        "dep@https://host/path",
+        "foo@bar/baz",
+    ] {
+        let error = parse(spec).unwrap_err();
+        assert_eq!(error.message, "workspace edges must be a symlink", "{spec}");
+    }
+    for spec in ["file:dir", "@scope/pkg@file:./dir", "./dir"] {
+        let edge = parse(spec).unwrap();
+        assert!(edge.workspace());
+        assert_eq!(edge.raw_spec, spec);
+    }
+}
+
 // edge.js:751,758. Preserve the ordered fields before util.inspect.
 #[test]
 fn printable_conflict_at_root() {

@@ -6,13 +6,48 @@ import math
 import os
 from pathlib import Path
 import platform
+import runpy
 import shutil
 import statistics
 import subprocess
 import sys
 
 
+def validate_trace(row, runs, metadata_count):
+    samples = row.get("samples")
+    if (row.get("trace") != "%file" or row.get("platform") != "linux"
+            or type(row.get("runs")) is not int or row["runs"] != runs
+            or not isinstance(samples, list) or len(samples) != runs):
+        raise ValueError("missing or mismatched syscall samples")
+    if any(key in row for key in ("samples_ms", "median_ms", "resources")):
+        raise ValueError("traced measurements cannot establish latency or peak memory")
+    for sample in samples:
+        counters = sample.get("syscalls") if isinstance(sample, dict) else None
+        if not isinstance(counters, dict) or not counters:
+            raise ValueError("missing per-syscall counters")
+        for values in counters.values():
+            if (not isinstance(values, dict) or type(values.get("calls")) is not int
+                    or type(values.get("errors")) is not int or values["calls"] < 1
+                    or not 0 <= values["errors"] <= values["calls"]):
+                raise ValueError("invalid syscall counter")
+        for field in ("calls", "errors"):
+            total = sum(values[field] for values in counters.values())
+            if type(sample.get(field)) is not int or sample[field] != total:
+                raise ValueError("inconsistent syscall total")
+    # Take the median of per-trial totals. Adding independent syscall
+    # medians can report a value that was never observed in any trial.
+    for field in ("calls", "errors"):
+        totals = statistics.median(s[field] for s in samples)
+        metadata = statistics.median(metadata_count(s, field) for s in samples)
+        for label, expected in [(f"median_{field}", totals), (f"median_metadata_{field}", metadata)]:
+            if type(row.get(label)) not in (int, float) or row[label] != expected:
+                raise ValueError(f"inconsistent {label}")
+
+
 def validate(raw, runs, trace, comparisons=()):
+    if trace:
+        # Reuse the trace producer's definition of the metadata syscall family.
+        metadata_count = runpy.run_path(str(Path(__file__).with_name("bench-syscalls.py")))["metadata_count"]
     labels = ("mod", "mod-serial", *comparisons)
     remaining = {(cli, warm) for cli in labels for warm in (False, True)}
     rows = []
@@ -34,8 +69,7 @@ def validate(raw, runs, trace, comparisons=()):
                 type(n) is not int or not low <= n <= high for n in row["requests"]):
             raise ValueError("unexpected loopback request counts")
         if trace:
-            if row["trace"] != "%file" or len(row["samples"]) != runs:
-                raise ValueError("missing syscall samples")
+            validate_trace(row, runs, metadata_count)
         else:
             # bench.py rotates all binaries through one generated archive corpus.
             # Compare digests within this invocation, not across zlib versions.

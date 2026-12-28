@@ -12,7 +12,7 @@ fn invalid(reason: &'static str) -> Error {
 }
 
 // flate2 reports a generic deflate error. At the first block boundary
-// RFC 1951 gives us enough information for two more specific zlib errors.
+// RFC 1951 gives us enough information for more specific zlib errors.
 fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
     let mut prefix = io::Cursor::new([0; 5]);
     prefix.set_position(5);
@@ -29,6 +29,23 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
                 return Err(invalid("invalid stored block lengths"));
             }
             prefix.set_position(0);
+        }
+        2 => {
+            // zlib waits for the entire 17-bit dynamic block header before
+            // checking HLIT and HDIST. Keep contiguous input on the fast path.
+            let fields = if let Some(bytes) = source.fill_buf()?.get(..3) {
+                [bytes[0], bytes[1]]
+            } else {
+                let bytes = &mut prefix.get_mut()[2..];
+                source.read_exact(bytes)?;
+                let fields = [bytes[0], bytes[1]];
+                prefix.set_position(2);
+                fields
+            };
+            // 257 + HLIT <= 286 and 1 + HDIST <= 30.
+            if (fields[0] >> 3) > 29 || (fields[1] & 31) > 29 {
+                return Err(invalid("too many length or distance symbols"));
+            }
         }
         3 => return Err(invalid("invalid block type")),
         _ => {}
@@ -175,6 +192,46 @@ mod tests {
         data[10] = 7;
         let err = ArchiveDecoder::new(&data[..]).err().unwrap();
         assert_eq!(err.to_string(), "invalid block type");
+    }
+
+    #[test]
+    fn dynamic_counts_are_checked_after_all_header_bits_arrive() {
+        for capacity in [1, 2, 64] {
+            for header in [[245, 0, 0], [5, 30, 0], [253, 31, 0]] {
+                let mut data = PLAIN.to_vec();
+                data.extend(header);
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                assert_eq!(err.to_string(), "too many length or distance symbols");
+                let reader = BufReader::with_capacity(capacity, &data[..12]);
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
+            }
+            // Both counts are at the zlib limit. HCLEN starts in bit 5.
+            let mut data = PLAIN.to_vec();
+            data.extend([237, 253, 1]);
+            let reader = BufReader::with_capacity(capacity, data.as_slice());
+            assert!(ArchiveDecoder::new(reader).is_ok());
+        }
+    }
+
+    #[test]
+    fn dynamic_headers_replay_the_first_three_bytes_across_small_buffers() {
+        // gzip.compress(b'A' * 2600, mtime=0) without the fixed header.
+        let mut data = PLAIN.to_vec();
+        data.extend(b"\xed\xc1\x81\x00\x00\x00\x00\xc3\x20\xb6\xf9\x4b\x1d\xe0");
+        data.extend(b"\x0a\x55\x01\x00\xc0\x1b\x7d\xe9\xd8\x6f\x28\x0a\x00\x00");
+        data.extend(stream(b"tail"));
+        let mut expected = vec![b'A'; 2600];
+        expected.extend(b"tail");
+        for capacity in [1, 2, 3, 64] {
+            let reader = BufReader::with_capacity(capacity, data.as_slice());
+            let mut decoder = ArchiveDecoder::new(reader).unwrap();
+            let mut output = Vec::new();
+            decoder.read_to_end(&mut output).unwrap();
+            assert_eq!(output, expected);
+        }
     }
 
     #[test]

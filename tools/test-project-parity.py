@@ -31,6 +31,19 @@ class LifecycleOutputTests(unittest.TestCase):
         self.assertNotEqual(expected, groups(b, a, hosts="two", other="one"))
         self.assertNotEqual(expected, groups(b, a, mode="0o100644"))
 
+    def test_lowdb_requires_distinct_passing_names_and_complete_totals(self):
+        parse = parity["lowdb_results"]
+        cases = [f"✔ case ({i}) (1.23ms)" for i in range(27)]
+        totals = "ℹ tests 27\nℹ suites 0\nℹ pass 27\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0"
+        report = "\n".join([*cases, totals])
+        reordered = "\n".join([*reversed(cases), totals]).replace("1.23ms", "700ms")
+        self.assertEqual(parse(report), parse(reordered))
+        self.assertNotEqual(parse(report), parse(report.replace("case (0)", "other")))
+        for broken in (report.replace(cases[0], cases[1]), report.replace("skipped 0", "skipped 1"),
+                       report.replace(cases[0], ""), report + "\nℹ tests 27"):
+            with self.assertRaises(ValueError):
+                parse(broken)
+
     def test_checkout_requires_exact_suites_and_total(self):
         suites = parity["CHECKOUT_SUITES"]
         self.assertEqual(len(suites), 10)

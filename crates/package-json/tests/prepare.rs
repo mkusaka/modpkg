@@ -559,3 +559,28 @@ fn readme_suffixes_and_case_sensitive_fallback() {
     assert_eq!(data["readme"], "ERROR: No README data found!");
     assert!(data.get("readmeFilename").is_none());
 }
+
+// Extend @npmcli/package-json ebc5daff test/prepare.js:591,612. The
+// fillTypes step uses main || 'index.js', then checks property presence.
+#[test]
+fn fill_types_distinguishes_falsy_main_from_explicit_declaration_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "index.d.ts", "export {}");
+    let run = |input: Value| {
+        let steps = ["fillTypes"];
+        write(root, "package.json", &input.to_string());
+        PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| unreachable!())
+    };
+    for main in [json!(0), json!(0.0), json!(false), json!(""), Value::Null] {
+        let data = run(json!({"main":main})).unwrap().content;
+        assert_eq!(data, json!({"main":main,"types":"./index.d.ts"}));
+    }
+    for input in [json!({"main":0,"types":null}), json!({"typings":false})] {
+        assert_eq!(run(input.clone()).unwrap().content, input);
+    }
+    for main in [json!(1), json!(-1), json!(true), json!([]), json!({})] {
+        let err = run(json!({"main":main})).unwrap_err();
+        assert_eq!(err, r#"The "main" attribute must be of type string."#);
+    }
+}

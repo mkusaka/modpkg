@@ -6,7 +6,7 @@ mod retained;
 use modpkg_arborist::{Arborist, Error};
 use modpkg_bin_links::{BinLinks, bin_target, get_paths};
 use modpkg_config::{Config, Source};
-use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use modpkg_package_json::PackageJson;
 use report::Report;
 use serde_json::json;
@@ -1325,10 +1325,48 @@ pub(super) fn installed_names(
     Ok(names)
 }
 
+// npm/cli build-ideal-tree.js #add resolves local manifests before reify
+// publishes any request. Recheck at installation instead of retaining all
+// archive payloads or trusting that a local source has not changed.
+fn preflight_local(cfg: &Config, base: &Path, arg: &PackageSpec) -> Result<(), String> {
+    let manifest = match arg.kind {
+        Kind::Directory => {
+            if cfg.get("allow-directory") == Some("none") {
+                return Err("EALLOWDIRECTORY".into());
+            }
+            let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
+            let pkg = super::pkg::load_manifest(source, false)?;
+            let modules = base.join("node_modules");
+            let bins = cfg.get("bin-links") != Some("false");
+            super::link::place_with_status(source, &modules, true, bins, true)?;
+            pkg.content
+        }
+        Kind::File => {
+            if cfg.get("allow-file") == Some("none") {
+                return Err("EALLOWFILE".into());
+            }
+            let pkg = modpkg_pacote::file::global_manifest(Path::new("."), &arg.raw_spec)?;
+            super::link::check(pkg["name"].as_str().ok_or("Missing package name")?)?;
+            pkg
+        }
+        Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => return Ok(()),
+        _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
+    };
+    // Emit non-fatal engine warnings only once, during installation.
+    if cfg.get("engine-strict") == Some("true") && cfg.get("force") != Some("true") {
+        super::run_script::engines::check(&manifest, cfg, false, false)?;
+    }
+    Ok(())
+}
+
 // Arborist collects user requests before reification. Named requests
 // share a single dependency edge. add-rm-pkg-deps keeps a preceding
 // selector for "*", and explicit tags resolve after synchronous ranges.
-fn install_requests(specs: Vec<&String>) -> Result<Vec<&String>, String> {
+fn install_requests<'a>(
+    specs: Vec<&'a String>,
+    cfg: &Config,
+    base: &Path,
+) -> Result<Vec<&'a String>, String> {
     if specs.len() < 2 {
         return Ok(specs);
     }
@@ -1339,6 +1377,10 @@ fn install_requests(specs: Vec<&String>) -> Result<Vec<&String>, String> {
             return Err("EUSAGE: Usage: mod install -g <package>".into());
         }
         let arg = npa(raw, Path::new(".")).map_err(|e| e.to_string())?;
+        // The first request already validates itself before any writes.
+        if !requests.is_empty() && cfg.get("dry-run") != Some("true") {
+            preflight_local(cfg, base, &arg)?;
+        }
         if let Some(name) = arg.name
             && matches!(
                 arg.kind,
@@ -1526,7 +1568,7 @@ pub(super) fn run_with_config(
         }
     } else {
         let dry = cfg.get("dry-run") == Some("true");
-        for spec in install_requests(specs)? {
+        for spec in install_requests(specs, &cfg, &base)? {
             install_tree(
                 &cfg,
                 &base,

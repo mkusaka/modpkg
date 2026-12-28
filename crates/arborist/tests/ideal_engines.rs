@@ -124,3 +124,114 @@ fn omit_skips_engine_checks() {
             .contains(&format!("node_modules/{pkg}")));
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// #checkEngineAndPlatform, optional-set.js and diff.js diffNode.
+fn shared_cycle(section: &str, broken_first: bool, platform: bool) -> Tree {
+    let mut packages = json!({
+        "": {
+            "name":"root",
+            (section):{"left":"*"},
+            "optionalDependencies":{"broken":"*"}
+        }
+    });
+    let mut names = ["left", "broken", "private", "shared", "tail"];
+    if broken_first {
+        names.reverse();
+    }
+    for name in names {
+        let mut pkg = json!({
+            "name":name, "version":"1.0.0", "integrity":"sha512-fixture",
+            "resolved":format!("https://registry.example/{name}/-/{name}-1.0.0.tgz")
+        });
+        match name {
+            "left" | "tail" => pkg["dependencies"] = json!({"shared":"*"}),
+            "shared" => pkg["dependencies"] = json!({"tail":"*"}),
+            "broken" => {
+                pkg["dependencies"] = json!({"shared":"*","private":"*"});
+                if platform {
+                    pkg["os"] = json!(["unsupported-test-os"]);
+                } else {
+                    pkg["engines"] = json!({"node":"4.0.0"});
+                }
+            }
+            _ => {}
+        }
+        packages[format!("node_modules/{name}")] = pkg;
+    }
+    let data = json!({"lockfileVersion":3,"packages":packages});
+    let lock = modpkg_arborist::Shrinkwrap::from_json(data).unwrap();
+    Arborist::load_from_shrinkwrap(lock, None).unwrap()
+}
+
+#[test]
+fn optional_failure_and_omission_follow_separate_phases() {
+    for section in ["dependencies", "devDependencies", "peerDependencies"] {
+        for broken_first in [false, true] {
+            for platform in [false, true] {
+                let tree = shared_cycle(section, broken_first, platform);
+                for mask in 0..8 {
+                    let omit = Flags {
+                        dev: mask & 1 != 0,
+                        optional: mask & 2 != 0,
+                        peer: mask & 4 != 0,
+                        ..Default::default()
+                    };
+                    let inert = tree.inert(options(omit)).unwrap();
+                    let mut expected = vec!["node_modules/broken", "node_modules/private"];
+                    if section == "devDependencies" && omit.dev
+                        || section == "peerDependencies" && omit.peer
+                    {
+                        expected.push("node_modules/left");
+                    }
+                    if section == "devDependencies" && omit.dev && omit.optional {
+                        expected.extend(["node_modules/shared", "node_modules/tail"]);
+                    }
+                    let mut actual: Vec<_> = inert.iter().map(String::as_str).collect();
+                    actual.sort_unstable();
+                    expected.sort_unstable();
+                    let case = (section, broken_first, platform, mask);
+                    assert_eq!(actual, expected, "{case:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn omitted_dev_consumer_still_protects_cycle_during_platform_check() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tree = shared_cycle("devDependencies", false, true);
+    let pkg = &tree.root().unwrap().package;
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let lock = tree.lockfile_v3().unwrap().to_string();
+    fs::write(root.join("package-lock.json"), &lock).unwrap();
+    let opts = options(Flags {
+        dev: true,
+        ..Default::default()
+    });
+    let installed = Arborist::new(root)
+        .reify_tree(tree, opts, |node, path| {
+            fs::write(path.join("package.json"), node.package.to_string()).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+    let hidden: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for name in ["left", "broken", "private", "shared", "tail"] {
+        let loc = format!("node_modules/{name}");
+        let kept = matches!(name, "shared" | "tail");
+        assert_eq!(installed.inventory.get(&loc).is_some(), kept);
+        assert_eq!(root.join(&loc).join("package.json").is_file(), kept);
+        if kept {
+            assert_eq!(hidden["packages"][&loc]["devOptional"], true);
+        } else {
+            assert!(hidden["packages"].get(&loc).is_none());
+        }
+    }
+    let saved = fs::read_to_string(root.join("package-lock.json")).unwrap();
+    assert_eq!(saved, lock);
+}

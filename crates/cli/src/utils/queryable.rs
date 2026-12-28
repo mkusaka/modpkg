@@ -54,7 +54,7 @@ fn property_index(key: &str) -> Option<usize> {
 
 // Queryable's setter applies Number(key) before editing an array. A
 // getter uses the original spelling for lookup, even for numeric keys.
-fn numeric_key(key: &str) -> Option<f64> {
+pub(crate) fn numeric_key(key: &str) -> Option<f64> {
     let key = key.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     if key.is_empty() {
         return Some(0.0);

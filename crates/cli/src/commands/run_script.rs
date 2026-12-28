@@ -597,12 +597,14 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
     }
     let invalid = || "Invalid array length".to_owned();
     let length = if let Some(value) = scripts.get("length") {
-        let raw = value.as_str().ok_or_else(invalid)?.trim();
-        if raw.is_empty() {
-            0
-        } else {
-            raw.parse::<u32>().map_err(|_| invalid())?
-        }
+        // Object.assign([], scripts) assigns length after the index keys.
+        // ArraySetLength accepts any numeric spelling equal to its uint32.
+        value
+            .as_str()
+            .and_then(crate::utils::queryable::numeric_key)
+            .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= f64::from(u32::MAX))
+            .map(|n| n as u32)
+            .ok_or_else(invalid)?
     } else {
         scripts
             .keys()

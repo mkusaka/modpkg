@@ -68,7 +68,8 @@ fn corrupt_gzip_exits_with_zlib_data_error() {
     let code = if cfg!(windows) { -3 } else { 253 };
     let stored = (0, "invalid stored block lengths");
     let reserved = (7, "invalid block type");
-    for (first, cause) in [stored, reserved] {
+    let dynamic = (245, "too many length or distance symbols");
+    for (first, cause) in [stored, reserved, dynamic] {
         payload[10] = first;
         let report = reject(&payload, "Z_DATA_ERROR", code);
         assert_eq!(report["error"]["detail"], cause);

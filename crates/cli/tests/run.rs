@@ -1014,6 +1014,29 @@ fn zero_script_key_projects_an_array_without_allocating_huge_holes() {
     let out = run(r#"{"2":"third","0":"first","other":"ignored"}"#);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"[\n  \"first\",\n  null,\n  \"third\"\n]\n");
+    // npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a
+    // lib/utils/display.js getArrayOrObject uses Object.assign([], ...items).
+    for (length, expected) in [
+        ("2.0", r#"["first",null]"#),
+        ("0x03", r#"["first",null,"third"]"#),
+        ("1e0", r#"["first"]"#),
+        ("0b10", r#"["first",null]"#),
+        ("-0", "[]"),
+    ] {
+        let scripts = format!(r#"{{"0":"first","2":"third","length":"{length}"}}"#);
+        let out = run(&scripts);
+        assert!(out.status.success(), "{length}: {out:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::from_str::<serde_json::Value>(expected).unwrap()
+        );
+    }
+    for length in ["2.5", "-1", "4294967296", "Infinity"] {
+        let out = run(&format!(r#"{{"0":"first","length":"{length}"}}"#));
+        assert!(!out.status.success(), "{length}: {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["summary"], "Invalid array length");
+    }
     let out = run(r#"{"0":"zero","4294967294":"last"}"#);
     assert!(!out.status.success());
     assert!(out.stdout.len() < 1024);

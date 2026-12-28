@@ -274,17 +274,26 @@ impl Tree {
             Some(platform) => platform,
             None => Environment::current(),
         };
+        // npm checks optional failures in build-ideal-tree before diff.js
+        // marks omitted nodes inert. An omitted consumer still protects its
+        // shared descendants during optionalSet, regardless of lock order.
+        let mut omitted = Vec::new();
         let mut inert = IndexSet::new();
         for (location, node) in self.inventory.iter() {
             if node.inert() {
                 inert.insert(location.to_owned());
                 continue;
             }
+            let optional = flags[location].optional;
             if self.should_omit_at(location, flags[location], options.omit) {
-                inert.insert(location.to_owned());
+                omitted.push(location);
+                if !optional {
+                    continue;
+                }
+            }
+            if optional && inert.contains(location) {
                 continue;
             }
-            let optional = flags[location].optional;
             if let Some(policy) = options.dependency_engines {
                 // The CLI checks the root before resolving packages. Check
                 // a local dependency once, at the link that carries its flags.
@@ -333,6 +342,7 @@ impl Tree {
                 inert.extend(self.optional_set(location, &inert).unwrap());
             }
         }
+        inert.extend(omitted.into_iter().map(str::to_owned));
         Ok(inert)
     }
 }

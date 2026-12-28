@@ -187,6 +187,17 @@ def exercise_labeler(pairs, installed):
     compare_projects(pairs[0][0], pairs[1][0], "test", built)
 
 
+def lowdb_results(stdout):
+    """Validate Node 24.24's spec reporter for lowdb 6a6a4398, ignoring timings."""
+    names = re.findall(r"^✔ (.+) \([0-9.]+ms\)$", stdout, re.MULTILINE)
+    totals = re.findall(r"^ℹ (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)$", stdout, re.MULTILINE)
+    wanted = {"tests": 27, "suites": 0, "pass": 27, "fail": 0, "cancelled": 0, "skipped": 0, "todo": 0}
+    if (len(totals) != len(wanted) or {k: int(n) for k, n in totals} != wanted
+            or len(names) != 27 or len(set(names)) != 27):
+        raise ValueError(f"Incomplete lowdb test run: {totals}, {len(names)} names")
+    return sorted(names)
+
+
 def exercise_project(project, pairs, installed):
     """Run the pinned build and test commands on both installations."""
     if project == "actions/labeler":
@@ -211,8 +222,19 @@ def exercise_project(project, pairs, installed):
         print(json.dumps({"stage": "jest", "suites": len(CHECKOUT_SUITES), "passed": len(results[0])}))
         compare_projects(pairs[0][0], pairs[1][0], "test", built, checkout_test=True)
         return
+    if project != "typicode/lowdb":
+        raise ValueError(f"Unreviewed project: {project}")
+    results = []
     for root, command in pairs:
-        subprocess.run([*command, "test"], cwd=root, check=True, timeout=240)
+        run = subprocess.run([*command, "test"], cwd=root, stdout=subprocess.PIPE,
+                             encoding="utf-8", timeout=240)
+        print(run.stdout, flush=True)
+        run.check_returncode()
+        results.append(lowdb_results(run.stdout))
+    if results[0] != results[1]:
+        raise SystemExit("The passing lowdb test names differ")
+    print(json.dumps({"stage": "node-test", "passed": len(results[0])}))
+    compare_projects(pairs[0][0], pairs[1][0], "test", installed)
 
 
 def check_template(project):

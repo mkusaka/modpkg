@@ -357,6 +357,8 @@ def replay(mod, npm):
                    "invalid-gzip": "invalid stored block lengths",
                    "bad-stored-member": "invalid stored block lengths",
                    "reserved-block": "invalid block type",
+                   "excess-lengths": "too many length or distance symbols",
+                   "excess-distances": "too many length or distance symbols",
                    "bad-gzip-size": "incorrect length check"}
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
@@ -366,6 +368,9 @@ def replay(mod, npm):
                           ("bad-stored-member", gzip.compress(b"", mtime=0) + CORRUPT_GZIP),
                           ("reserved-block", CORRUPT_GZIP[:10] + bytes([7]) + bytes(12)),
                           ("truncated-stored", CORRUPT_GZIP[:14]),
+                          ("excess-lengths", CORRUPT_GZIP[:10] + bytes([245, 0, 0])),
+                          ("excess-distances", CORRUPT_GZIP[:10] + bytes([5, 30, 0])),
+                          ("truncated-counts", CORRUPT_GZIP[:10] + bytes([245, 0])),
                           ("bad-gzip-header-crc", bad_header),
                           ("bad-gzip-method", valid[:2] + bytes([9]) + valid[3:]),
                           ("bad-member-magic", valid + b"junk"),
@@ -376,7 +381,7 @@ def replay(mod, npm):
                           ("truncated-gzip", valid[:-4])]:
         if kind in ("not-tar", "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
-        elif kind in ("truncated-name", "truncated-gzip", "truncated-stored"):
+        elif kind in ("truncated-name", "truncated-gzip", "truncated-stored", "truncated-counts"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
         else:
             report = ("Z_DATA_ERROR", data_errors[kind])

@@ -22,7 +22,15 @@ def lines(trace=False, comparisons=()):
             row = dict(cli=cli, warm=warm, packages=12, unique=3, extra_files=4,
                        file_bytes=4096, requests=[0 if warm else 3] * 3)
             if trace:
-                row.update(trace="%file", samples=[{"calls": 20}] * 3)
+                samples = []
+                for opened, stats, access in [(7, 1, 5), (1, 3, 1), (10, 6, 1)]:
+                    counts = {"openat": {"calls": opened, "errors": 0},
+                              "statx": {"calls": stats, "errors": 1},
+                              "access": {"calls": access, "errors": 0}}
+                    samples.append(dict(calls=opened + stats + access, errors=1, syscalls=counts))
+                row.update(trace="%file", platform="linux", runs=3, samples=samples,
+                           median_calls=13, median_errors=1,
+                           median_metadata_calls=6, median_metadata_errors=1)
             else:
                 row.update(resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6],
                            median_ms=7, archive_corpus_sha256="a" * 64)
@@ -70,6 +78,28 @@ class ReleaseEvidence(unittest.TestCase):
                     data = lines(comparisons=["npm"])
                     data[-1] = json.dumps({**json.loads(data[-1]), key: value})
                     validate("\n".join(data), 3, False, ["npm"])
+
+    def test_inconsistent_syscall_reports(self):
+        for key, invalid in [("platform", "darwin"), ("runs", 7), ("trace", "all"),
+                             ("samples_ms", [1, 2, 3]), ("median_ms", 2), ("resources", []),
+                             ("median_calls", 12), ("median_errors", True),
+                             ("median_metadata_calls", 13), ("median_metadata_errors", 0)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                data = lines(True)
+                data[-1] = json.dumps({**json.loads(data[-1]), key: invalid})
+                validate("\n".join(data), 3, True)
+
+    def test_syscall_samples_must_reconcile_even_off_the_median(self):
+        for change in [{"syscalls": {}}, {"calls": 20}, {"errors": True}, {"errors": 0},
+                       {"syscalls": {"statx": {"calls": 17, "errors": True}}},
+                       {"syscalls": {"statx": {"calls": 0, "errors": 1},
+                                     "openat": {"calls": 17, "errors": 0}}}]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                data = lines(True)
+                row = json.loads(data[0])
+                row["samples"][2].update(change)
+                data[0] = json.dumps(row)
+                validate("\n".join(data), 3, True)
 
     def test_comparison_alias_requests(self):
         for label in ("baseline", "npm"):

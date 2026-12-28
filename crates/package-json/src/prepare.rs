@@ -158,6 +158,7 @@ fn manual_pages(root: &Path, data: &mut Value) {
 fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
     let main = match &data["main"] {
         Value::Null | Value::Bool(false) => "index.js",
+        Value::Number(n) if n.as_f64() == Some(0.0) => "index.js",
         Value::String(s) if s.is_empty() => "index.js",
         Value::String(s) => s,
         _ => return Err(r#"The "main" attribute must be of type string."#.into()),
