@@ -25,10 +25,13 @@ fn git_shorthand_requires_permission() {
         let temp = tempfile::tempdir().unwrap();
         let message = install(temp.path(), &args, false);
         assert!(
-            message.contains(r#"EALLOWGIT: Fetching packages of type "git" have been disabled"#),
+            message.contains("mod error code EALLOWGIT\nmod error Fetching packages of type \"git\" have been disabled\n"),
             "{message}"
         );
-        assert!(message.contains("github:npm/npm"), "{message}");
+        assert!(
+            message.contains("mod error Refusing to fetch \"github:npm/npm\"\n"),
+            "{message}"
+        );
         assert!(!temp.path().join("node_modules").exists());
     }
 }
@@ -73,6 +76,50 @@ fn remote_spec_is_not_a_registry_request() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("package.json"),json!({"name":"@npmcli/test-package","version":"1.0.0","dependencies":{"abbrev":"https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz"}}).to_string()).unwrap();
         let message = install(temp.path(), &args, false);
-        assert!(message.contains("mod error EALLOWREMOTE:"), "{message}");
+        assert!(message.contains("mod error code EALLOWREMOTE\nmod error Fetching packages of type \"remote\" have been disabled\nmod error Refusing to fetch \"abbrev@https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz\"\n"), "{message}");
+    }
+}
+
+#[test]
+fn blocked_urls_do_not_disclose_private_paths_or_parameters() {
+    for (policy, source, code) in [
+        (
+            "--allow-remote=none",
+            "https://registry.npmjs.org/demo/-/demo-1.0.0.tgz?private_marker=1",
+            "EALLOWREMOTE",
+        ),
+        (
+            "--allow-remote=none",
+            "https://registry.npmjs.org/private_marker/demo/-/demo-1.0.0.tgz",
+            "EALLOWREMOTE",
+        ),
+        (
+            "--allow-git=none",
+            "git+https://127.0.0.1:1/private_marker.git",
+            "EALLOWGIT",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args([
+                "install",
+                "--offline",
+                "--json",
+                "--ignore-scripts",
+                "--no-audit",
+                policy,
+                source,
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let error = &serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["error"];
+        assert_eq!(error["code"], code);
+        assert_eq!(error["detail"], "");
+        for bytes in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(bytes).contains("private_marker"));
+        }
+        assert!(!tmp.path().join("node_modules").exists());
     }
 }

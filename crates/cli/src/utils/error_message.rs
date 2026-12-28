@@ -96,6 +96,8 @@ pub fn separate_code(code: &str) -> bool {
             | "ENOTCACHED"
             | "EALLOWDIRECTORY"
             | "EALLOWFILE"
+            | "EALLOWGIT"
+            | "EALLOWREMOTE"
             | "ESTRICTALLOWSCRIPTS"
             | "ECIGLOBAL"
             | "EDEDUPEGLOBAL"
@@ -153,7 +155,7 @@ pub fn describe(message: &str) -> (&str, String) {
             (summary, String::new()),
             |(message, _)| (message.trim(), "[object Object]".into()),
         ),
-        "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
+        "EALLOWGIT" | "EALLOWREMOTE" | "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
         "E404" => not_found(summary),
         "EMISSINGTARGET" if summary.starts_with("Missing target in lock file: ") => (summary, String::new()),
         "ELOCKFILEVERSION" if summary.starts_with("Unsupported lockfileVersion ") => (summary, String::new()),

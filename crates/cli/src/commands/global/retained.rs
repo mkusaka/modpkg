@@ -1820,16 +1820,20 @@ fn missing_conflicts(
             || before.raw_spec != before.spec
             || before.spec != after.spec
             || !direct_slot(key, true)
-            || (key.contains('/')
-                && !repairs.is_empty()
-                && (old.edges_out.len() != 1
-                    || repairs.len() != 1
-                    || repairs
-                        .first()
-                        .is_none_or(|(from, name)| from != &old.location || name != key)))
             || !seen.insert(key.to_ascii_lowercase())
         {
             return None;
+        }
+        if key.contains('/') && !repairs.is_empty() {
+            let (from, name) = repairs.first()?;
+            let top = prefix.strip_suffix("/node_modules/")?;
+            if repairs.len() != 1
+                || old.edges_out.len() != 1
+                || name != key
+                || (from != &old.location && from != top)
+            {
+                return None;
+            }
         }
         super::super::link::check(key).ok()?;
         let location = format!("{}/node_modules/{key}", old.location);
@@ -1905,17 +1909,30 @@ fn check_scope_repair(
     };
     let prefix = format!("{top}/node_modules/");
     if from == top {
-        // Replacing an invalid direct leaf must not retire the
-        // private copy of the same name under a scoped owner.
-        let request = actual.inventory.get(top)?.edges_out.get(key)?;
+        // A scoped owner may retain an unscoped private copy, or a
+        // scoped direct slot can conflict with an unscoped owner's copy.
+        let root = actual.inventory.get(top)?;
+        let request = root.edges_out.get(key)?;
         if repairs.len() != 1
-            || !direct_slot(key, false)
+            || !direct_slot(key, true)
             || actual.edge_error(request) != Some("INVALID")
-            || !members.iter().any(|member| {
-                let path = format!("{prefix}{member}/node_modules/{key}");
-                actual.inventory.get(&path).is_some()
-            })
         {
+            return None;
+        }
+        let has_copy = |owner: &str| {
+            let path = format!("{prefix}{owner}/node_modules/{key}");
+            actual.inventory.get(&path).is_some()
+        };
+        let conflict = if key.starts_with('@') {
+            members.contains(key)
+                && root
+                    .edges_out
+                    .keys()
+                    .any(|name| direct_slot(name, false) && has_copy(name))
+        } else {
+            members.iter().any(|name| has_copy(name))
+        };
+        if !conflict {
             return None;
         }
         let direct = actual.inventory.get(&format!("{prefix}{key}"))?;
@@ -2090,7 +2107,20 @@ pub(super) fn plan_conflict(
         }
         let mut children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
         let dir = modules.join(&name);
-        if name.starts_with('@')
+        let scoped_replacement = replace && name.starts_with('@');
+        if scoped_replacement {
+            // The replacement is a script-free leaf. Its sibling's
+            // satisfying private copy stays at a separate location.
+            if old.edges_in.len() != 1
+                || !old.edges_out.is_empty()
+                || !next.edges_out.is_empty()
+                || !no_runtime_entries(&next.package)
+                || !script_free_parent(&old.package, &dir)
+                || !script_free(&next.package, None)
+            {
+                return None;
+            }
+        } else if name.starts_with('@')
             && !children.needs_transfer()
             && (children.staged.is_empty() || !repairs.is_empty())
             && (old.version != next.version || children.installed != children.staged)
@@ -2123,7 +2153,7 @@ pub(super) fn plan_conflict(
             action: if replace {
                 Action::Replace {
                     version: next.version.clone()?,
-                    require_unpinned: false,
+                    require_unpinned: scoped_replacement,
                 }
             } else {
                 Action::Keep

@@ -2680,6 +2680,25 @@ fn update_all_rejects_a_hidden_hook_in_the_scoped_private_child_offer() {
     );
 }
 
+#[test]
+fn named_update_replaces_an_invalid_direct_version_beside_a_scoped_private_child() {
+    scoped_child_update(Layout::InvalidDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_replaces_an_invalid_direct_version_beside_a_scoped_private_child() {
+    scoped_child_update(Layout::InvalidDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_checks_a_replacement_archive_beside_a_scoped_private_child() {
+    scoped_child_update(
+        Layout::InvalidDirect,
+        Offer::Current,
+        Update::RejectNamed(Hook::Direct),
+    );
+}
+
 // The direct slot is util@2. A private copy satisfies keep's util@1
 // request. Each case selects its installed layout independently from
 // available registry versions, command arguments and archive-only hooks.

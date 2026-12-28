@@ -628,15 +628,15 @@ pub fn ls(
     if let Some(version) = &root.version {
         output["version"] = json!(version);
     }
-    // A global store reached through a symlink is an Arborist Link.
-    // Its resolved spec is relative to the logical root's parent.
-    if cfg!(unix)
-        && global
-        && json
-        && !lock_only
-        && let Ok(target) = cwd.canonicalize()
-        && target != cwd
-    {
+    // loadActual preserves the logical path for a global root Link.
+    // Its children belong to the physical target, even for parseable output.
+    let global_target = if cfg!(unix) && global && !lock_only {
+        cwd.canonicalize().ok().filter(|target| target != &cwd)
+    } else {
+        None
+    };
+    let modules_root = global_target.as_deref().unwrap_or(&cwd);
+    if json && let Some(target) = &global_target {
         let resolved = link_resolved(&cwd.to_string_lossy(), &target.to_string_lossy());
         output["resolved"] = json!(resolved);
         if long {
@@ -647,6 +647,10 @@ pub fn ls(
     }
     if long && json {
         details(&mut output, root, &cwd, lock_only)?;
+        if global_target.is_some() {
+            // The global wildcard requests exist on the target only.
+            output["_dependencies"] = json!({});
+        }
     }
     let mut items = vec![Item {
         node: Some(root),
@@ -830,9 +834,9 @@ pub fn ls(
                     output["overridden"] = json!(tree.overridden(n));
                 }
                 if long && json {
-                    details(&mut output, n, &cwd, lock_only)?;
+                    details(&mut output, n, modules_root, lock_only)?;
                 }
-                let path = node_path(&cwd, &n.location);
+                let path = node_path(modules_root, &n.location);
                 if let Some(e) = edge
                     && !tree.edge_valid_with_install_links(e, install_links)
                     && !n.inspection_root_tarball(&cwd, e)
@@ -1046,7 +1050,11 @@ pub fn ls(
             let Some(n) = item.node else {
                 continue;
             };
-            let mut line = node_path(&cwd, &n.location).display().to_string();
+            let mut line = if n.location.is_empty() {
+                cwd.display().to_string()
+            } else {
+                node_path(modules_root, &n.location).display().to_string()
+            };
             if long {
                 if n.location.is_empty() {
                     line.push_str(&format!(
@@ -1056,8 +1064,12 @@ pub fn ls(
                 } else {
                     line.push_str(&format!(":{}", id(n)));
                 }
-                if let Some(target) = &n.target {
-                    line.push_str(&format!(":{}", node_path(&cwd, target).display()));
+                if n.location.is_empty()
+                    && let Some(target) = &global_target
+                {
+                    line.push_str(&format!(":{}", target.display()));
+                } else if let Some(target) = &n.target {
+                    line.push_str(&format!(":{}", node_path(modules_root, target).display()));
                 }
                 if item.output["extraneous"] == true {
                     line.push_str(":EXTRANEOUS");
@@ -1079,7 +1091,9 @@ pub fn ls(
         }
     } else {
         let bar = if display.ascii { "|" } else { "│" };
-        if !display_name || root_name.is_empty() || global {
+        if global_target.is_some() {
+            display.line(&format!("{} -> ./", cwd.display()));
+        } else if !display_name || root_name.is_empty() || global {
             display.line(&cwd.display().to_string());
         } else {
             let id = format!(

@@ -41,8 +41,12 @@ class Case:
 
 
 CASES = {
-    scope + case.label: (owner, case)
-    for scope, owner in [("", "keep"), ("scoped-", "@scope/keep")]
+    scope + case.label: (owner, child, case)
+    for scope, owner, child in [
+        ("", "keep", "util"),
+        ("scoped-", "@scope/keep", "util"),
+        ("scoped-child-", "keep", "@scope/util"),
+    ]
     for case in [
         Case("complete"),
         Case("offers", upgrades=("owner", "private")),
@@ -54,6 +58,12 @@ CASES = {
         Case("invalid", invalid=True),
     ]
 }
+
+
+def sync_routes(server, name):
+    if name.startswith("@"):
+        for separator in ("%2f", "%2F"):
+            server.payloads["/" + name.replace("/", separator)] = server.payloads["/" + name]
 
 
 def offer(server, url, name):
@@ -77,19 +87,19 @@ def offer(server, url, name):
     doc["versions"][pkg["version"]] = pkg
     if doc["dist-tags"]["latest"] == "1.0.0":
         doc["dist-tags"]["latest"] = pkg["version"]
-    for separator in ("/", "%2f", "%2F"):
-        server.payloads["/" + name.replace("/", separator)] = json.dumps(doc).encode()
+    server.payloads["/" + name] = json.dumps(doc).encode()
+    sync_routes(server, name)
 
 
-def compare(root, server, url, npm, mod, owner, case, modes, ignore):
+def compare(root, server, url, npm, mod, owner, child, case, modes, ignore):
     prefix = root / "prefix"
     outer = prefix / "lib/node_modules/outer"
     retained = outer / "node_modules" / owner
     paths = {
-        "outer": outer, "direct": outer / "node_modules/util",
-        "owner": retained, "private": retained / "node_modules/util",
+        "outer": outer, "direct": outer / "node_modules" / child,
+        "owner": retained, "private": retained / "node_modules" / child,
     }
-    names = {"outer": "outer", "owner": owner, "direct": "util", "private": "util"}
+    names = {"outer": "outer", "owner": owner, "direct": child, "private": child}
     initial = {key: "1.0.0" for key in paths}
     initial["direct"] = "2.0.0"
     wanted = {**initial, **dict.fromkeys(case.upgrades, "1.1.0")}
@@ -126,8 +136,10 @@ def compare(root, server, url, npm, mod, owner, case, modes, ignore):
     if case.missing:
         path = paths[case.missing]
         shutil.rmtree(path)
-        if case.missing == "private" and not case.empty:
+        if child.startswith("@"):
             path.parent.rmdir()
+        if case.missing == "private" and not case.empty:
+            (retained / "node_modules").rmdir()
         del initial[case.missing]
     if case.invalid:
         file = paths["direct"] / "package.json"
@@ -144,8 +156,14 @@ def compare(root, server, url, npm, mod, owner, case, modes, ignore):
     def entry(key, versions):
         return {"name": names[key], "path": str(paths[key]), "version": versions[key]}
 
+    groups = [["direct"], ["owner", "private"]]
+    groups.sort(key=lambda group: names[group[0]], reverse=True)
+
+    def sequence(order):
+        return ["outer"] + [key for group in order for key in group if key in initial]
+
     for mode in modes:
-        changes = list(initial) if mode == "all" else ["outer"] + (["direct"] if case.invalid else [])
+        changes = sequence(groups) if mode == "all" else ["outer"] + (["direct"] if case.invalid else [])
         added = [entry(key, wanted) for key in paths if key not in initial]
         final = {key: initial[key] if key in initial and key not in changes else wanted[key]
                  for key in paths}
@@ -162,7 +180,7 @@ def compare(root, server, url, npm, mod, owner, case, modes, ignore):
         # npm can visit either direct sibling first. A private child
         # always follows its owner. No other reordering is accepted.
         if mode == "all" and "direct" in changes:
-            accepted.append(report(["outer", *changes[2:], "direct"]))
+            accepted.append(report(sequence(reversed(groups))))
         results = []
         for engine, command in [("npm", npm), ("mod", mod)]:
             shutil.copytree(seed, prefix, symlinks=True)
@@ -206,12 +224,13 @@ def main():
         parser.error(f"Expected npm 12.2.3, got {version}")
     for label in args.case or CASES:
         print(f"Comparing {label}", file=sys.stderr, flush=True)
-        owner, case = CASES[label]
-        edges = {"outer": {owner: "1", "util": "2"}, owner: {"util": "1"}}
-        with registry(["outer", owner, "util"], 30, shared_edges=edges) as (server, url):
-            helpers["add_direct_version"](server, url, "util")
+        owner, child, case = CASES[label]
+        edges = {"outer": {owner: "1", child: "2"}, owner: {child: "1"}}
+        with registry(["outer", owner, child], 30, shared_edges=edges) as (server, url):
+            helpers["add_direct_version"](server, url, child)
+            sync_routes(server, child)
             with TemporaryDirectory() as tmp:
-                rows = compare(Path(tmp).resolve(), server, url, npm, mod, owner, case,
+                rows = compare(Path(tmp).resolve(), server, url, npm, mod, owner, child, case,
                                args.mode or ["named", "all"],
                                ["--ignore-scripts"] if args.ignore_scripts else [])
                 for row in rows:

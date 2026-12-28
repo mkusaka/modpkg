@@ -3843,3 +3843,88 @@ fn query_global_root_alias_and_target_are_both_in_inventory() {
         ]
     );
 }
+
+#[test]
+fn global_inspection_resolves_parent_components_before_reading_the_prefix() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    global_query_project(&root);
+    fs::create_dir_all(root.join("empty/lib")).unwrap();
+    let store = "store/missing/..";
+    assert_eq!(
+        global_query_locations(&root, store, "#parent"),
+        ["node_modules/parent"]
+    );
+    let listing = checked(&root, &["ls", "--json", "--global", "--prefix", store], 0);
+    let result: serde_json::Value = serde_json::from_slice(&listing).unwrap();
+    assert_eq!(result["dependencies"]["parent"]["version"], "1.0.0");
+    assert!(result.get("resolved").is_none());
+    compare(
+        &root,
+        &["why", "absent", "--json", "--global", "--prefix", store],
+        Some("No dependencies found matching absent"),
+    );
+    let outdated = checked(
+        &root,
+        &[
+            "outdated",
+            "--json",
+            "--global",
+            "--prefix",
+            "empty/missing/..",
+        ],
+        0,
+    );
+    assert_eq!(outdated, b"{}\n");
+    for path in ["store/missing", "empty/missing"] {
+        assert!(!root.join(path).exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn global_listing_distinguishes_a_link_root_from_its_physical_children() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    global_query_project(&root);
+    std::os::unix::fs::symlink("store", root.join("alias")).unwrap();
+    let listing = |flags: &[&str]| {
+        let mut args = vec!["ls", "--global", "--prefix", "alias"];
+        args.extend_from_slice(flags);
+        String::from_utf8(checked(&root, &args, 0)).unwrap()
+    };
+    let link = root.join("alias/lib");
+    let store = root.join("store/lib");
+    let parent = store.join("node_modules/parent");
+    let child = parent.join("node_modules/child");
+    assert_eq!(
+        listing(&["--no-unicode", "--no-color"]),
+        format!("{} -> ./\n`-- parent@1.0.0\n\n", link.display())
+    );
+    assert_eq!(
+        listing(&["--parseable"]),
+        format!("{}\n{}\n", link.display(), parent.display())
+    );
+    assert_eq!(
+        listing(&["parent", "--long", "--parseable"]),
+        format!("{}:parent@1.0.0\n", parent.display())
+    );
+    assert_eq!(
+        listing(&["--all", "--long", "--parseable"]),
+        format!(
+            "{}:lib@:{}\n{}:parent@1.0.0\n{}:child@1.0.0\n",
+            link.display(),
+            store.display(),
+            parent.display(),
+            child.display()
+        )
+    );
+    let result: serde_json::Value =
+        serde_json::from_str(&listing(&["--all", "--long", "--json"])).unwrap();
+    assert_eq!(result["path"], json!(link));
+    assert_eq!(result["_dependencies"], json!({}));
+    let dep = &result["dependencies"]["parent"];
+    assert_eq!(dep["path"], json!(parent));
+    assert_eq!(dep["_dependencies"]["child"], "^1");
+    assert_eq!(dep["dependencies"]["child"]["path"], json!(child));
+}

@@ -77,6 +77,19 @@ not establish parity for this failure after a prior install.
 A further 53 focused Ohm tests passed for file policies, scoped global
 repairs, global query roots and pacote remote tarball requests.
 
+The Linux stable CLI run on 6d384a80 passed all 3,106 Nextest cases with
+no skips. The [four project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52406444784)
+and [archive and workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52406444808)
+on 4994bdc5 passed. The Rust matrix on that revision was cancelled.
+
+A later Linux Ohm run passed 112 tests across registry fetch, pacote,
+installation policy, global prefix inspection and scoped updates. The
+pinned npm source policy comparison matched nine rejection cases.
+Requests for ordinary and scoped packages in a local view fixture now
+match npm's package identity, request type, pacote version and Accept.
+User-Agent and npm-command still differed in that run. Restricted source
+errors omit private URLs even when npm prints the original request.
+
 The Linux stable rerun at a1b53d1d passed 3,044 of 3,047 CLI cases.
 The three failures concerned forced colors in package and workspace
 listings. All three then passed in a 47-case Linux Ohm run with the

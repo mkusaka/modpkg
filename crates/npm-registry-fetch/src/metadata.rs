@@ -270,6 +270,15 @@ pub fn index_packument(url: &str, c: &Config) -> std::io::Result<()> {
     }
     Ok(())
 }
+// Search also uses the JSON cache. Advertise package identity only for
+// canonical package endpoints on the configured (possibly scoped) registry.
+pub(super) fn package_name(url: &url::Url, c: &Config) -> Option<String> {
+    let segment = url.path_segments()?.next_back()?;
+    let name = segment.replace("%2f", "/").replace("%2F", "/");
+    let endpoint = super::endpoint(c.registry_for(&name), &name.replace('/', "%2f")).ok()?;
+    (npm::valid_name(&name) && endpoint == *url).then_some(name)
+}
+
 /// Request a specific metadata representation for an in-memory fetcher.
 /// Abbreviated responses must never enter the full-document disk index.
 pub fn request_packument(url: &str, c: &Config, full: bool) -> std::io::Result<(Value, bool)> {
@@ -277,7 +286,15 @@ pub fn request_packument(url: &str, c: &Config, full: bool) -> std::io::Result<(
         install_metadata: !full,
         ..Default::default()
     };
-    let (bytes, policy) = super::get_buffered(url, c, false, None, &options)?;
+    let (bytes, policy) = super::request_with_headers(
+        url,
+        c,
+        false,
+        None,
+        &options,
+        super::ExtraHeaders::Json(None),
+        super::buffered,
+    )?;
     let pack = serde_json::from_slice(&bytes).map_err(|e| {
         std::io::Error::new(std::io::ErrorKind::InvalidData, format!("EJSONPARSE: {e}"))
     })?;

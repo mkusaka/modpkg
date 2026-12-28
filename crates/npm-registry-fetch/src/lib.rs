@@ -533,6 +533,10 @@ fn request_with<T>(
     request_with_headers(raw, c, remote, spec, options, extra, consume)
 }
 
+// Both pacote fetchers identify the pinned npm module, independently
+// of the transport crate version.
+const PACOTE_VERSION: &str = "22.0.1";
+
 enum ExtraHeaders<'a> {
     Identity(client_identity::Pair<'a>),
     Forced(ForceAuth<'a>),
@@ -549,6 +553,7 @@ fn request_with_headers<T>(
     extra: ExtraHeaders<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
+    let metadata_request = matches!(extra, ExtraHeaders::Json(_));
     let (headers, validator, full_json, identity, forced) = match extra {
         ExtraHeaders::Remote(headers) => (headers, None, false, None, None),
         ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata, None, None),
@@ -601,9 +606,6 @@ fn request_with_headers<T>(
                         request = request.header(name, value);
                     }
                 }
-                // RemoteFetcher advertises the pinned pacote API version,
-                // independently of the registry transport crate version.
-                const PACOTE_VERSION: &str = "22.0.1";
                 let client = c
                     .launcher_node()
                     .map_or_else(|| "modpkg".to_owned(), |version| format!("node/{version}"));
@@ -616,6 +618,12 @@ fn request_with_headers<T>(
                     .header("pacote-pkg-id", format!("remote:{current}"))
                     .header("accept", "*/*");
             } else if hop == 0 {
+                if metadata_request && let Some(name) = metadata::package_name(&current, c) {
+                    request = request
+                        .header("pacote-req-type", "packument")
+                        .header("pacote-version", PACOTE_VERSION)
+                        .header("pacote-pkg-id", format!("registry:{name}"));
+                }
                 if auth.is_none()
                     && let Some(tag) = validator
                 {

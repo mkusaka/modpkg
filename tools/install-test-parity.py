@@ -126,17 +126,18 @@ def exercise(root, command):
             results.append(tuple((case / path).read_bytes() for path in
                                  ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
 
-    def denied(cwd, source, *args):
+    def denied(cwd, source, *args, detail=""):
         command_line = [*command, *args, f"--allow-{source}=none", "--ignore-scripts",
                         "--json", "--offline", "--no-audit", "--no-fund", "--logs-max=0"]
         out = subprocess.run(command_line, cwd=cwd, env=env, capture_output=True, timeout=30)
         code = "EALLOW" + source.upper()
         summary = f'Fetching packages of type "{source}" have been disabled'
-        expected = dict(error=dict(code=code, summary=summary, detail=""))
+        expected = dict(error=dict(code=code, summary=summary, detail=detail))
+        extra = f"{label} error {detail}\n" if detail else ""
         assert out.returncode == 1, out
         assert out.stdout == (json.dumps(expected, indent=2) + "\n").encode(), out
         assert out.stderr == (f"{label} error code {code}\n{label} error {summary}\n"
-                              f"{label} error Log files were not written due to the config logs-max=0\n").encode(), out
+                              f"{extra}{label} error Log files were not written due to the config logs-max=0\n").encode(), out
 
     for source, request in [("directory", "local"), ("file", "demo.tgz")]:
         case = root / ("deny-" + source)
@@ -156,6 +157,21 @@ def exercise(root, command):
             denied(case, source, "ci")
             assert (case / "package-lock.json").read_bytes() == lock
             assert not (case / "node_modules/alias").exists()
+
+    public = "https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz"
+    for source, request, display in [("git", "npm/npm", "github:npm/npm"), ("remote", public, public)]:
+        for origin in ["argument", "named", "manifest"]:
+            case = root / f"blocked-{source}-{origin}"
+            case.mkdir()
+            pkg = dict(manifest)
+            if origin == "manifest":
+                pkg["dependencies"] = {"alias": request}
+            (case / "package.json").write_text(json.dumps(pkg))
+            prefix = "" if origin == "argument" else "alias@"
+            args = [] if origin == "manifest" else [prefix + request]
+            denied(case, source, "install", *args, detail=f'Refusing to fetch "{prefix}{display}"')
+            assert not (case / "node_modules").exists()
+            assert not (case / "package-lock.json").exists()
 
     reports = root / "reify-output"
     local = reports / "local"

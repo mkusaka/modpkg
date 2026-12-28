@@ -31,15 +31,16 @@ pub(super) fn inspection_prefix(
     config: &modpkg_config::Config,
     explicit: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    if let Some(path) = explicit {
-        return Ok(cwd.join(path));
-    }
-    if crate::utils::cmd_list::invocation_directory().is_some() {
-        return Ok(cwd);
-    }
-    let prefix = config.get("prefix").ok_or("Missing global prefix")?;
-    Ok(cwd.join(prefix))
+    let path = if let Some(path) = explicit {
+        path
+    } else if crate::utils::cmd_list::invocation_directory().is_some() {
+        return std::env::current_dir().map_err(|e| e.to_string());
+    } else {
+        config.get("prefix").ok_or("Missing global prefix")?
+    };
+    // npm resolves --prefix before asking Arborist to realpath the root.
+    // A cancelled component must not trigger lstat or imply a Link root.
+    modpkg_npm_package_arg::node_resolve(std::path::Path::new(path)).map_err(|e| e.to_string())
 }
 
 // Arborist realpath walks from the filesystem root and reports the first

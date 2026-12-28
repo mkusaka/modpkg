@@ -121,6 +121,19 @@ impl Seed {
     }
 }
 
+pub(super) fn valid_name(name: &str) -> bool {
+    let safe_name = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+    };
+    match name.strip_prefix('@').and_then(|s| s.split_once('/')) {
+        Some((scope, pkg)) => safe_name(scope) && safe_name(pkg),
+        None => safe_name(name),
+    }
+}
+
 fn eligible(c: &Config, url: &str, pack: &Value) -> bool {
     let (Some(name), Some(versions)) = (pack["name"].as_str(), pack["versions"].as_object()) else {
         return false;
@@ -132,23 +145,13 @@ fn eligible(c: &Config, url: &str, pack: &Value) -> bool {
         return false;
     }
     let registry = c.registry_for(name);
-    let safe_name = |part: &str| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
-    };
-    let valid_name = match name.strip_prefix('@').and_then(|s| s.split_once('/')) {
-        Some((scope, pkg)) => safe_name(scope) && safe_name(pkg),
-        None => safe_name(name),
-    };
     let public = |doc: &Value| {
         doc.get("private").is_none_or(|v| v == false)
             && ["_auth", "_authToken", "_password", "password", "token"]
                 .iter()
                 .all(|key| doc.get(*key).is_none())
     };
-    valid_name
+    valid_name(name)
         && public(pack)
         && !versions.is_empty()
         && endpoint(registry, &name.replace('/', "%2f")).is_ok_and(|u| u.as_str() == url)
@@ -243,6 +246,26 @@ mod tests {
             options.insert("//reg.example/:_authToken".into(), "synthetic".into());
         }
         Config::load_from(root, &BTreeMap::new(), &options, None).unwrap()
+    }
+
+    #[test]
+    fn package_identity_only_for_registry_packuments() {
+        let root = tempfile::tempdir().unwrap();
+        let c = config(root.path(), "https://reg.example/prefix/", false);
+        let name = |raw: &str| super::super::package_name(&checked_url(raw).unwrap(), &c);
+        assert_eq!(
+            name("https://reg.example/prefix/@foo%2fbar").as_deref(),
+            Some("@foo/bar")
+        );
+        for url in [
+            "https://reg.example/prefix/-/v1/search?text=foo",
+            "https://reg.example/prefix/foo/-/foo-1.0.0.tgz",
+            "https://reg.example/prefix/foo%2fbar",
+            "https://reg.example/other/foo",
+            "https://elsewhere.example/prefix/foo",
+        ] {
+            assert_eq!(name(url), None, "{url}");
+        }
     }
 
     fn packument() -> Value {

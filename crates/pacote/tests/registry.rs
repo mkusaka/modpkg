@@ -374,6 +374,17 @@ fn fallback_to_full_metadata() {
                     req.contains("accept: application/vnd.npm.install-v1+json"),
                     abbreviated
                 );
+                let name = if found {
+                    "no-tarball"
+                } else {
+                    "thing-is-not-here"
+                };
+                assert!(req.contains(&format!("\r\npacote-pkg-id: registry:{name}\r\n")));
+                assert!(req.contains("\r\npacote-req-type: packument\r\n"));
+                assert!(req.contains("\r\npacote-version: 22.0.1\r\n"));
+                if !abbreviated {
+                    assert!(req.contains("\r\naccept: application/json\r\n"));
+                }
                 let (status, body) = if !abbreviated && found {
                     ("200 OK", payload.as_str())
                 } else {

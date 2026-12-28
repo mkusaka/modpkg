@@ -298,19 +298,22 @@ pub fn relative(base: &Path, path: &Path) -> PathBuf {
     relative_path(base, path, false)
 }
 
+/// Node's path.resolve for one operand. Resolve lexically before any
+/// filesystem access so cancelled components may be missing or symlinks.
+pub fn node_resolve(path: &Path) -> std::io::Result<PathBuf> {
+    let path = if path.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        path
+    };
+    std::path::absolute(path).map(|absolute| normalize(&absolute))
+}
+
 /// Node's path.relative resolves both operands against the current directory.
 /// Work lexically so missing workspace targets and symlinks keep their names.
 pub fn node_relative(base: &Path, path: &Path) -> std::io::Result<PathBuf> {
-    let resolve = |p: &Path| {
-        let p = if p.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            p
-        };
-        std::path::absolute(p).map(|absolute| normalize(&absolute))
-    };
-    let base = resolve(base)?;
-    let target = resolve(path)?;
+    let base = node_resolve(base)?;
+    let target = node_resolve(path)?;
     Ok(relative_path(&base, &target, cfg!(windows)))
 }
 

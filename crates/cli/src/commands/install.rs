@@ -1,9 +1,59 @@
 //! Ordinary registry dependency path for install, update and uninstall.
 use super::ci::config_at;
 use modpkg_arborist::{Arborist, Error};
-use modpkg_npm_package_arg::{Kind, npa};
+use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use serde_json::Value;
 use std::{fs, io::Write, path::Path};
+
+// Render only package identifiers, never arbitrary download paths or
+// private credentials, query strings or fragments embedded in URLs.
+fn public_tarball(url: &str) -> bool {
+    let Some((name, file)) = url
+        .strip_prefix("https://registry.npmjs.org/")
+        .and_then(|path| path.split_once("/-/"))
+    else {
+        return false;
+    };
+    let leaf = name.rsplit('/').next().unwrap_or_default();
+    modpkg_validate_npm_package_name::validate(name).valid_for_new_packages
+        && file
+            .strip_prefix(leaf)
+            .and_then(|s| s.strip_prefix('-'))
+            .and_then(|s| s.strip_suffix(".tgz"))
+            .is_some_and(|version| modpkg_node_semver::valid(version).as_deref() == Some(version))
+}
+
+fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
+    let (code, source) = if spec.kind == Kind::Git {
+        ("EALLOWGIT", "git")
+    } else {
+        ("EALLOWREMOTE", "remote")
+    };
+    let qualifier = if non_root { " non-root" } else { "" };
+    let mut message =
+        format!(r#"Fetching{qualifier} packages of type "{source}" have been disabled"#);
+    let prefix = if spec.hosted == Some("github")
+        && spec
+            .raw_spec
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
+    {
+        "github:"
+    } else if spec.kind == Kind::Remote && public_tarball(&spec.raw_spec) {
+        ""
+    } else {
+        return Error::new(code, message);
+    };
+    let name = spec
+        .name
+        .as_ref()
+        .map_or_else(String::new, |name| format!("{name}@"));
+    message.push_str(&format!(
+        "\nRefusing to fetch \"{name}{prefix}{}\"",
+        spec.raw_spec
+    ));
+    Error::new(code, message)
+}
 
 // Arborist rejects versioned remove and update arguments before editing the tree.
 pub(super) fn check_edit_arg(cmd: &str, raw: &str) -> Result<(), String> {
@@ -756,10 +806,10 @@ pub(super) fn install_with_config(
             if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
                 // Arborist #add looks up an unnamed package before buildDeps
                 // places the workspace links. Named requests skip that lookup.
-                let (policy, code, source) = if arg.kind == Kind::Git {
-                    ("allow-git", "EALLOWGIT", "git")
+                let policy = if arg.kind == Kind::Git {
+                    "allow-git"
                 } else {
-                    ("allow-remote", "EALLOWREMOTE", "remote")
+                    "allow-remote"
                 };
                 if !location.is_empty()
                     && arg.name.is_none()
@@ -781,30 +831,14 @@ pub(super) fn install_with_config(
                         },
                     )
                 {
-                    return Err(format!(
-                        r#"{code}: Fetching non-root packages of type "{source}" have been disabled"#
-                    ));
+                    return Err(blocked_source(&arg, true).to_string());
+                }
+                if !matches!(cfg.get(policy), Some("root" | "all")) {
+                    return Err(blocked_source(&arg, false).to_string());
                 }
                 let manifest = if arg.kind == Kind::Remote {
                     modpkg_pacote::remote::manifest(&cfg, &arg)?
                 } else {
-                    if !matches!(cfg.get("allow-git"), Some("root" | "all")) {
-                        // Only display owner/repository shorthand. Full Git
-                        // URLs can contain credentials or private query data.
-                        let package = if arg.hosted == Some("github")
-                            && arg
-                                .raw_spec
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || b"._-/".contains(&c))
-                        {
-                            format!(" (github:{})", arg.raw_spec)
-                        } else {
-                            String::new()
-                        };
-                        return Err(format!(
-                            r#"EALLOWGIT: Fetching packages of type "git" have been disabled{package}"#
-                        ));
-                    }
                     modpkg_pacote::git::manifest(&cfg, &arg)?
                 };
                 let name = arg.name.unwrap_or(
@@ -1106,12 +1140,7 @@ pub(super) fn install_with_config(
                     if !edge.from.is_empty()
                         || !matches!(cfg.get("allow-git"), Some("root" | "all"))
                     {
-                        let message = if edge.from.is_empty() {
-                            r#"Fetching packages of type "git" have been disabled"#
-                        } else {
-                            r#"Fetching non-root packages of type "git" have been disabled"#
-                        };
-                        return Err(Error::new("EALLOWGIT", message));
+                        return Err(blocked_source(&spec, cfg.get("allow-git") == Some("root")));
                     }
                     return modpkg_pacote::git::manifest(&cfg, &spec)
                         .map_err(|e| Error::new("EGITCHECKOUT", e));
@@ -1120,11 +1149,13 @@ pub(super) fn install_with_config(
                     modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))
                     && spec.kind == Kind::Remote
                 {
-                    if !edge.from.is_empty() {
-                        return Err(Error::new("EALLOWREMOTE", &edge.name));
-                    }
-                    if !matches!(cfg.get("allow-remote"), Some("root" | "all")) {
-                        return Err(Error::new("EALLOWREMOTE", &edge.name));
+                    if !edge.from.is_empty()
+                        || !matches!(cfg.get("allow-remote"), Some("root" | "all"))
+                    {
+                        return Err(blocked_source(
+                            &spec,
+                            cfg.get("allow-remote") == Some("root"),
+                        ));
                     }
                     return modpkg_pacote::remote::manifest(&cfg, &spec)
                         .map_err(Error::archive_manifest);
