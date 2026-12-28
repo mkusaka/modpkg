@@ -567,3 +567,35 @@ fn dedupe_is_local() {
         "{out:?}"
     );
 }
+
+#[test]
+fn edit_argument_json_and_update_depth_warning() {
+    let temp = removal(true);
+    let root = temp.path();
+    let before = fs::read(root.join("package-lock.json")).unwrap();
+    for (cmd, code, operation, hint) in [
+        ("rm", "ERMARGS", "Remove", "mod rm a"),
+        ("up", "EUPDATEARGS", "Update", "mod update a"),
+    ] {
+        let out = run(root, &[cmd, "a@1", "--silent", "--json"], false);
+        let summary =
+            format!("{operation} arguments must only contain package names, eg:\n    {hint}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            json!({"error":{"code":code,"summary":summary,"detail":""}})
+        );
+    }
+    let out = run(root, &["rm", "--silent", "--json"], false);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        json!({"error":{"summary":"Must provide a package name to remove","detail":""}})
+    );
+    for (depth, expected) in [("1", true), ("0", false)] {
+        let out = run(root, &["--depth", depth, "up", "a@1"], false);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.contains("See RFC0019."), expected, "{stderr}");
+        assert!(stderr.contains("EUPDATEARGS"));
+    }
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
+    assert!(root.join("node_modules/a/package.json").exists());
+}

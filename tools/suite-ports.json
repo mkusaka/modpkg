@@ -1026,5 +1026,44 @@
         ]
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/windows-shims.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 80,
+    "name": "run shims",
+    "targets": [
+      {
+        "calls": [
+          [291, 5, "match"]
+        ],
+        "rust": [
+          "tests/windows_shims.rs::cmd",
+          "tests/windows_shims.rs::windows_powershell",
+          "tests/windows_shims.rs::pwsh",
+          "tests/windows_shims.rs::git_bash",
+          "tests/windows_shims.rs::user_git_bash"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "pacote",
+    "file": "test/git.js",
+    "revision": "453a0adac3592e5f93c8f782fb1b1b320ac95009",
+    "line": 577,
+    "name": "include auth with hosted https when provided",
+    "targets": [
+      {
+        "calls": [
+          [588, 5, "equal"],
+          [589, 5, "equal"]
+        ],
+        "rust": [
+          "tests/git.rs::hosted_https_template_and_shortcut"
+        ]
+      }
+    ]
   }
 ]

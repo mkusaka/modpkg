@@ -11,12 +11,14 @@ pub(super) fn check_edit_arg(cmd: &str, raw: &str) -> Result<(), String> {
     if spec.name.as_deref() == Some(raw) {
         return Ok(());
     }
-    let name = spec.name.as_deref().unwrap_or("<pkg>");
-    let (code, action) = if cmd == "uninstall" {
-        ("ERMARGS: Remove", "rm")
+    // Arborist uses a placeholder for removals and interpolates spec.name
+    // directly for updates, including undefined on nameless file specs.
+    let (code, action, fallback) = if cmd == "uninstall" {
+        ("ERMARGS: Remove", "rm", "<pkg>")
     } else {
-        ("EUPDATEARGS: Update", "update")
+        ("EUPDATEARGS: Update", "update", "undefined")
     };
+    let name = spec.name.as_deref().unwrap_or(fallback);
     Err(format!(
         "{code} arguments must only contain package names, eg:\n    mod {action} {name}"
     ))
@@ -433,17 +435,17 @@ pub(super) fn install_with_config(
         }
     }
     if cmd == "uninstall" && specs.is_empty() {
-        return Err("EUSAGE: Must provide a package name to remove".into());
-    }
-    if matches!(cmd, "uninstall" | "update") {
-        for spec in &specs {
-            check_edit_arg(cmd, spec)?;
-        }
+        return Err("Must provide a package name to remove".into());
     }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
     warn_update_depth(cmd, &cfg);
+    if matches!(cmd, "uninstall" | "update") {
+        for spec in &specs {
+            check_edit_arg(cmd, spec)?;
+        }
+    }
     let lock_version = cfg
         .get("lockfile-version")
         .map(|v| match v {

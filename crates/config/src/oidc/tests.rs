@@ -203,7 +203,8 @@ fn preserve_explicit_updates() {
     let opts = flat(&cfg);
     run(&mut state, &cfg, &opts, Some("temporary"));
     set(&cfg, Source::User, KEY, "user-update");
-    opts.borrow_mut().insert(KEY.into(), "request-update".into());
+    opts.borrow_mut()
+        .insert(KEY.into(), "request-update".into());
     run(&mut state, &cfg, &opts, None);
     assert_eq!(cfg.borrow().get(KEY), Some("user-update"));
     check(&opts, KEY, Some("request-update"));
@@ -217,7 +218,10 @@ fn preserve_runtime_update() {
     set(&cfg, Source::Cli, KEY, "runtime-update");
     let opts = flat(&cfg);
     run(&mut state, &cfg, &opts, None);
-    assert_eq!(cfg.borrow().get_all_at(Source::Cli, KEY), ["runtime-update"]);
+    assert_eq!(
+        cfg.borrow().get_all_at(Source::Cli, KEY),
+        ["runtime-update"]
+    );
     check(&opts, KEY, Some("runtime-update"));
 }
 

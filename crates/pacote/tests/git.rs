@@ -1425,6 +1425,55 @@ mod custom_host {
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
+    // npm/pacote test/git.js:577. Only the synthetic provider sees the
+    // fixture URL. Its HTTPS template supplies a local checkout to Git.
+    #[test]
+    fn hosted_https_template_and_shortcut() {
+        let mut registry = HostRegistry::default();
+        registry.add_host(Host {
+            provider: "localhosthttps",
+            domain: "127.0.0.1",
+            protocols: &["git+https", "git+ssh", "git"],
+            extract: |url| {
+                if url.username().is_empty() || url.password().is_none() {
+                    return None;
+                }
+                Some(modpkg_hosted_git_info::Coordinates {
+                    user: Some(url.path().strip_prefix('/')?.into()),
+                    project: "x".into(),
+                    committish: None,
+                })
+            },
+        });
+        let input = "git+https://user:pass@127.0.0.1/repo";
+        let host = registry.from_url(input).unwrap();
+        let shortcut = host.render("shortcut", false, false);
+        assert_eq!(shortcut, "localhosthttps:repo/x");
+        assert_eq!(
+            modpkg_pacote::git::repo_url(&host),
+            "git+https://127.0.0.1/repo/x.git"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let url = local(dir.path());
+        let head = commit(dir.path(), r#"{"name":"repo","version":"1.0.0"}"#);
+        let cfg = Config::default();
+        let mut source = GitFetcher::from_hosted_targets(
+            &cfg,
+            &registry,
+            &shortcut,
+            |target| {
+                assert_eq!(target.provider, host.provider);
+                assert_eq!(target.user, host.user);
+                assert_eq!(target.project, host.project);
+                Ok(url.strip_prefix("git+").map(str::to_owned))
+            },
+            |_| panic!("unexpected SSH template"),
+        )
+        .unwrap();
+        assert_eq!(source.resolve().unwrap(), format!("{url}#{head}"));
+    }
+
     #[test]
     fn hosted_shorthand_pin() {
         let dir = tempfile::tempdir().unwrap();

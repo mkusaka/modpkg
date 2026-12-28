@@ -152,7 +152,7 @@ impl Tree {
         if report.placement == Placement::Conflict {
             details["peerConflict"] = json!({"current":current.as_ref(),"peer":proposed});
         }
-        let warning = json!(["ERESOLVE","overriding peer dependency",details]);
+        let warning = json!(["ERESOLVE", "overriding peer dependency", details]);
         self.inventory = staged.inventory;
         let conflict = &self.inventory.nodes[&entry.from].edges_out[&entry.name];
         warn(conflict, warning);

@@ -200,7 +200,13 @@ fn bare_save_prefix_preserves_dry_run_and_conflicting_save_flags_fail_early() {
         let error = String::from_utf8(out.stderr).unwrap();
         assert!(error.contains("--save-optional cannot be provided when using --save-dev"));
         assert!(!root.join("node_modules").exists());
-        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), manifest);
-        assert_eq!(fs::read_to_string(root.join("package-lock.json")).unwrap(), lock);
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            manifest
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("package-lock.json")).unwrap(),
+            lock
+        );
     }
 }

@@ -262,7 +262,11 @@ fn init_operand(arg: &str) -> bool {
 fn install_operand(arg: &str) -> bool {
     matches!(
         arg,
-        "--install-strategy" | "--before" | "--min-release-age" | "--min-release-age-exclude"
+        "--install-strategy"
+            | "--before"
+            | "--depth"
+            | "--min-release-age"
+            | "--min-release-age-exclude"
     )
 }
 

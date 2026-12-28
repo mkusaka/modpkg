@@ -708,6 +708,12 @@ Compare times within each platform. File counts vary across platforms.
 | actions/checkout | Seeded | 2,254.3 | 4,020.0 |
 | actions/checkout | Empty | 3,686.9 | 6,152.6 |
 
+[Real project checks on 6b73127](https://github.com/mkusaka/modpkg/actions/runs/52231815640)
+passed checkout's 128 tests and lowdb's 27 tests. Both package managers
+also passed lint, build and synthetic registration on the Homebridge template.
+[Linux on ae8e65e](https://github.com/mkusaka/modpkg/actions/runs/52230606683/job/161517329582)
+passed 4,093 Nextest tests and 47 reruns with the npm oracle.
+
 ## Upstream inventory
 
 The reviewed
@@ -746,11 +752,11 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 208 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 211 calls to Rust tests.
 The profile setter checks the submitted full name for ordinary, JSON and
 parseable output using an isolated registry. Both the initial and reparented
 tree snapshots check both metadata modes.
-This leaves 6 candidate calls.
+This leaves 3 candidate calls.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures

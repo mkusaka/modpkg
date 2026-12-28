@@ -1,4 +1,4 @@
-//! npm/cli test/bin/windows-shims.js:80,316, adapted to the single mod launcher.
+//! npm/cli test/bin/windows-shims.js:80,291,316, adapted to the single mod launcher.
 //! npm's bundled/global npm and npx chooser has no native equivalent. Exercise
 //! the shipped entry point and the shims produced by Rust BinLinks together.
 #![cfg(windows)]
@@ -163,6 +163,8 @@ fn exercise(shell: Interpreter, program: &Path) {
             .env("PATH", &path)
             .env("HOME", root)
             .env("USERPROFILE", root)
+            .env("COLUMNS", "80")
+            .env("npm_config_long", "false")
             .env("npm_config_cache", cache.path())
             .env("npm_config_update_notifier", "false")
             .env("npm_config_offline", "true")
@@ -172,7 +174,8 @@ fn exercise(shell: Interpreter, program: &Path) {
             .env_remove("BASH_ENV")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{program:?} {args:?} {output:?}");
+        // A normal zero exit excludes a missing exit code as well.
+        assert_eq!(output.status.code(), Some(0), "{args:?} {output:?}");
         // Upstream checks the script output independently of run banners.
         // Keep the strict empty-stderr assertion for silent invocations.
         if args.first() == Some(&"test") && !args.contains(&"--silent") {
@@ -190,8 +193,24 @@ fn exercise(shell: Interpreter, program: &Path) {
             .to_owned()
     };
 
+    // Compare the complete help text to a direct invocation of the same
+    // native build. The npm-specific title and install root differ for mod.
+    let direct = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .arg("help")
+        .current_dir(root)
+        .env("COLUMNS", "80")
+        .env("npm_config_long", "false")
+        .env("npm_config_color", "false")
+        .env_remove("FORCE_COLOR")
+        .output()
+        .unwrap();
+    assert_eq!(direct.status.code(), Some(0), "{direct:?}");
+    assert!(direct.stderr.is_empty(), "{direct:?}");
+    let expected = String::from_utf8(direct.stdout).unwrap();
+    let expected = expected.replace("\r\n", "\n");
     let help = run(&["help"], false);
     assert!(help.starts_with(&format!("mod {version} ")));
+    assert_eq!(help, expected.trim());
     assert_eq!(run(&["--version"], false), version);
     assert_eq!(run(&["test"], false), "");
     assert_eq!(run(&["test", "--silent"], false), "");

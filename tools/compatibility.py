@@ -265,6 +265,17 @@ def exercise(root, command, url):
         result.append(report)
         assert (root / "package.json").read_text() == files["package.json"]
     modules = root / "node_modules"
+    for args in (["rm"], ["rm", "demo@1"], ["up", "demo@1"], ["rm", "./local"], ["up", "./local"]):
+        failed = json.loads(run(*args, "--json", "--silent", "--offline", ok=False))
+        summary = failed["error"]["summary"]
+        failed["error"]["summary"] = summary.replace("\n    mod ", "\n    npm ")
+        result.append(failed)
+        assert all((root / name).read_text() == content for name, content in files.items())
+    for depth in ("1", "0"):
+        failed = subprocess.run(command + ["--depth", depth, "up", "demo@1", "--offline"],
+                                cwd=root, env=env, text=True, capture_output=True, timeout=40)
+        assert failed.returncode == 1 and "EUPDATEARGS" in failed.stderr, failed
+        assert ("See RFC0019." in failed.stderr) == (depth == "1"), failed
     for cmd in ("install", "ci"):
         for opts in (["--save-prefix", "--dry-run"], ["--dry-run", "--save-prefix"]):
             run(cmd, "--offline", *opts)

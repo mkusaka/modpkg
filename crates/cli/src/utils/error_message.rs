@@ -58,7 +58,7 @@ pub fn describe(message: &str) -> (&str, String) {
         "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
         "E404" => not_found(summary),
         "EUSAGE" if summary.contains("\n\nUsage:\n") => (summary, String::new()),
-        "E401" | "ENOAUDIT" => (summary, String::new()),
+        "E401" | "ENOAUDIT" | "ERMARGS" | "EUPDATEARGS" => (summary, String::new()),
         "ENEEDAUTH" => (summary, "You need to authorize this machine using `mod login`".into()),
         "EPUBLISHCONFLICT" => ("Cannot publish over existing version.", "Update the 'version' field in package.json and try again.\n\nTo automatically increment version numbers, see:\n  mod help version".into()),
         "ENOGIT" => (summary, "\nFailed using git.\nPlease check if you have git installed and in your PATH.".into()),
