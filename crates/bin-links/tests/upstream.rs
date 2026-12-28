@@ -159,7 +159,10 @@ fn global_upgrade_replaces_only_its_own_stale_link() {
         symlink(old, &dest).unwrap();
         let linked = install().unwrap();
         assert_eq!(linked.as_slice(), std::slice::from_ref(&dest));
-        assert_eq!(fs::read_link(&dest).unwrap().as_os_str(), target.as_os_str());
+        assert_eq!(
+            fs::read_link(&dest).unwrap().as_os_str(),
+            target.as_os_str()
+        );
         assert!(install().unwrap().is_empty());
         fs::remove_file(&dest).unwrap();
     }

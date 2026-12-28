@@ -787,3 +787,58 @@ fn missing_workspace_root_reports_the_uncreated_manifest() {
     assert!(!err.contains("mod warn init"), "{err}");
     assert!(err.contains("mod error syscall open"), "{err}");
 }
+
+// npm/cli@7acc3775 lib/commands/init.js uses process.cwd() for template()
+// even when --prefix changes the config source and workspace destination.
+#[test]
+fn explicit_init_prefix_selects_project_without_moving_template() {
+    for options in [
+        &["--prefix", "../project", "init"][..],
+        &["create", "-C", "../project"],
+        &["init", "--prefix=../project"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let invocation = tmp.path().join("invocation");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&invocation).unwrap();
+        fs::write(project.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(project.join(".npmrc"), "init-version=2.3.4\n").unwrap();
+        fs::write(invocation.join("start"), "init-license=MIT\n").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&invocation)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(options)
+            .args(["-y", "-w", "packages/a", "--include-workspace-root"])
+            .args(["--offline", "--ignore-scripts", "--userconfig=start"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{options:?}: {output:?}");
+        assert_eq!(read(&invocation)["name"], "invocation");
+        for dir in [&invocation, &project.join("packages/a")] {
+            let pkg = read(dir);
+            assert_eq!(pkg["version"], "2.3.4");
+            assert_eq!(pkg["license"], "MIT");
+        }
+        assert_eq!(
+            read(&project),
+            serde_json::json!({"name":"root","workspaces":["packages/a"]})
+        );
+        assert!(project.join("package-lock.json").is_file());
+        assert!(project.join("node_modules/a").is_symlink());
+        for name in ["packages", "package-lock.json", "node_modules"] {
+            assert!(!invocation.join(name).exists());
+        }
+    }
+}
+
+#[test]
+fn ordinary_init_does_not_create_or_require_prefix_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let invocation = tmp.path().join("invocation");
+    fs::create_dir(&invocation).unwrap();
+    init(&invocation, &["-C", "../absent", "-y", "--offline"], true);
+    assert_eq!(read(&invocation)["name"], "invocation");
+    assert!(!tmp.path().join("absent").exists());
+}

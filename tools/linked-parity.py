@@ -244,8 +244,12 @@ def approved_hooks(base, commands):
 def external_no_bins(base, commands, *, dependencies=False, populated=False):
     # Extend npm/cli isolated-mode.js with an external bin and disabled links.
     samples = []
+    case = "external-deps" if dependencies else "no-bins"
+    if populated:
+        case += "-populated"
+    refresh = dependencies and not populated
     for index, command in enumerate(commands):
-        home = base / ("external-deps" if dependencies else "no-bins") / str(index)
+        home = base / case / str(index)
         root, sibling = home / "app", home / "member"
         root.mkdir(parents=True)
         sibling.mkdir()
@@ -270,7 +274,16 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
         env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
                    npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
         history = []
-        for _ in range(2):
+        for attempt in range(4 if refresh else 2):
+            # Keep the first warm replay. Then change only a dependency in
+            # the external manifest, once with both locks and once with just
+            # the hidden lock. Each invocation must explicitly grant the link.
+            if attempt >= 2:
+                if attempt == 3:
+                    (root / "package-lock.json").rename(home / "previous-lock.json")
+                manifest["dependencies"]["shared"] = f"{attempt}.0.0"
+                (sibling / "package.json").write_text(json.dumps(manifest) + "\n")
+                before = source()
             subprocess.run([*command, "install", "--install-strategy=linked", "--offline", "--no-bin-links",
                             "--ignore-scripts", "--no-fund", "--no-audit", "file:../member"],
                            env=env, cwd=root, check=True, timeout=60)
@@ -297,12 +310,13 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
                         raise AssertionError(("external dependency followed", sorted(packages)))
                     for field in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
                         if packages["../member"].get(field) != manifest[field]:
-                            raise AssertionError((field, "missing external declaration"))
+                            raise AssertionError((command, attempt, path, field, manifest[field],
+                                                  packages["../member"].get(field)))
             history.append(tree["snapshot"](root))
         samples.append(history)
     if samples[0] != samples[1]:
         raise AssertionError(("external --no-bin-links", samples))
-    print(json.dumps({"external_consumer_trees_matched": 2, "dependencies": dependencies,
+    print(json.dumps({"external_consumer_trees_matched": len(samples[0]), "dependencies": dependencies,
                       "preinstalled_sibling": populated}))
 
 

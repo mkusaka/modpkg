@@ -48,8 +48,17 @@ impl Arborist {
     }
 
     pub fn load_virtual_for_install(&self) -> Result<Tree, Error> {
-        let lock = Shrinkwrap::load(&self.path)?;
-        lock.validate_install_format()?;
+        self.validated_install_tree(Shrinkwrap::load(&self.path)?)
+    }
+
+    // Disk and CLI snapshot installs must honor the same per-invocation
+    // directory grants. A lock entry alone never authorizes a sibling.
+    fn validated_install_tree(&self, lock: Shrinkwrap) -> Result<Tree, Error> {
+        lock.validate_install_locations(|location| {
+            self.directories
+                .as_ref()
+                .is_some_and(|dirs| dirs.allows_location(&self.path, location))
+        })?;
         self.virtual_with_manifest(lock)
     }
 
@@ -69,12 +78,7 @@ impl Arborist {
             }
             result => result?,
         };
-        lock.validate_install_locations(|location| {
-            self.directories
-                .as_ref()
-                .is_some_and(|dirs| dirs.allows_location(&self.path, location))
-        })?;
-        let tree = self.virtual_with_manifest(lock)?;
+        let tree = self.validated_install_tree(lock)?;
         let original = tree
             .original
             .clone()

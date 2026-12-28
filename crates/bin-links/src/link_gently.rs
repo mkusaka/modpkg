@@ -155,18 +155,9 @@ fn stale_launcher(file: &Path, index: usize, owner: &Path) -> io::Result<bool> {
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return Ok(false);
     };
-    let marker = match index {
-        0 => r#""$basedir_win/"#,
-        1 => r#""%dp0%\"#,
-        _ => r#""$basedir/"#,
-    };
-    let Some((_, rest)) = text.rsplit_once(marker) else {
+    let Some(old) = node_shim::launcher_target(text, index) else {
         return Ok(false);
     };
-    let Some((old, _)) = rest.split_once('"') else {
-        return Ok(false);
-    };
-    let old = old.replace('\\', "/");
     let owner = owner.replace('\\', "/");
     let Some(script) = old.strip_prefix(&owner).and_then(|s| s.strip_prefix('/')) else {
         return Ok(false);
@@ -180,7 +171,7 @@ fn stale_launcher(file: &Path, index: usize, owner: &Path) -> io::Result<bool> {
     {
         return Ok(false);
     }
-    Ok(node_shim::scripts(&old)[index] == text)
+    Ok(true)
 }
 
 #[cfg(any(windows, test))]
@@ -376,6 +367,47 @@ mod tests {
             for (file, bytes) in paths.iter().zip(scripts(&target)) {
                 assert_eq!(fs::read_to_string(file).unwrap(), bytes);
             }
+        }
+    }
+
+    #[test]
+    fn global_windows_shims_refresh_known_node_switches_without_partial_updates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["app", "app.cmd", "app.ps1"].map(|name| tmp.path().join(name));
+        let owner = std::path::Path::new(r"node_modules\@scope\pkg");
+        let target = r"node_modules\@scope\pkg\bin\new.js";
+        let source = tmp.path().join("node.js");
+        let render = |path, flags: &str| {
+            fs::write(&source, format!("#!/usr/bin/env -S node {flags}\r\n")).unwrap();
+            super::node_shim::for_source(tmp.path(), &source, path)
+        };
+        let old = render(
+            r"node_modules\@scope\pkg\old.js",
+            "--trace-deprecation\t--enable-source-maps",
+        );
+        let current = render(target, "--trace-warnings");
+        let install = || super::install_scripts(&paths, target, false, current.clone(), owner);
+        for (file, text) in paths.iter().zip(&old) {
+            fs::write(file, text).unwrap();
+        }
+        for altered in [
+            old[2].replace("--trace-deprecation", "--unknown"),
+            old[2].replacen("--trace-deprecation", "--trace-warnings", 1),
+        ] {
+            fs::write(&paths[2], &altered).unwrap();
+            assert_eq!(install().unwrap_err().kind(), ErrorKind::AlreadyExists);
+            assert_eq!(fs::read_to_string(&paths[0]).unwrap(), old[0]);
+            assert_eq!(fs::read_to_string(&paths[1]).unwrap(), old[1]);
+            assert_eq!(fs::read_to_string(&paths[2]).unwrap(), altered);
+        }
+        fs::write(&paths[2], &old[2]).unwrap();
+        install().unwrap();
+        for (file, text) in paths.iter().zip(&current) {
+            assert_eq!(&fs::read_to_string(file).unwrap(), text);
+        }
+        super::install_scripts(&paths, target, false, scripts(target), owner).unwrap();
+        for (file, text) in paths.iter().zip(scripts(target)) {
+            assert_eq!(fs::read_to_string(file).unwrap(), text);
         }
     }
 

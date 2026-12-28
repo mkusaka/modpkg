@@ -141,7 +141,10 @@ fn case(site: &str) {
     );
     for field in ["error", "message"] {
         if let Some(s) = test[field].as_str() {
-            assert!(err.contains(s), "{s} missing from {err}");
+            // The upstream fixture stores the message before npm's logger
+            // adds its prefix to each line of a multiline diagnostic.
+            let logged = s.replace('\n', "\nmod error ");
+            assert!(err.contains(&logged), "{s} missing from {err}");
         }
     }
     if args.contains(&"--json") {

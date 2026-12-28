@@ -91,15 +91,17 @@ pub(super) fn normalize_bin(
     Ok(())
 }
 
-// lib/normalize.js mutates the bin object as it enumerates the original
-// keys. A renamed entry may replace a value that has not been visited yet.
-fn bin_index(key: &str) -> u32 {
+// Object.keys enumerates canonical array indices before other keys.
+// Use the maximum u32 as the stable group for non-index names.
+fn object_key_index(key: &str) -> u32 {
     if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
         return u32::MAX;
     }
     key.parse().unwrap_or(u32::MAX)
 }
 
+// lib/normalize.js mutates the bin object as it enumerates the original
+// keys. A renamed entry may replace a value that has not been visited yet.
 fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
     use crate::prepare::relative;
 
@@ -129,7 +131,7 @@ fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) 
         }
     };
     let mut keys: Vec<_> = bins.keys().cloned().collect();
-    keys.sort_by_key(|k| bin_index(k));
+    keys.sort_by_key(|k| object_key_index(k));
     for key in keys {
         let clean = relative(&key);
         let base = clean.rsplit('/').next().unwrap_or("");
@@ -160,9 +162,9 @@ fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) 
         change!(changes, r#"empty "bin" was removed"#);
         data.as_object_mut().unwrap().shift_remove("bin");
     } else {
-        if !bins.keys().is_sorted_by_key(|k| bin_index(k)) {
+        if !bins.keys().is_sorted_by_key(|k| object_key_index(k)) {
             let mut entries: Vec<_> = bins.into_iter().collect();
-            entries.sort_by_key(|(key, _)| bin_index(key));
+            entries.sort_by_key(|(key, _)| object_key_index(key));
             bins = entries.into_iter().collect();
         }
         data["bin"] = Value::Object(bins);
@@ -197,7 +199,7 @@ fn bundles(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>)
             change!(changes, r#""bundleDependencies" was removed"#);
         }
     }
-    let deps = match bundle {
+    let mut deps: Vec<String> = match bundle {
         Value::Bool(false) => vec![],
         Value::Bool(true) => data
             .get("dependencies")
@@ -212,6 +214,7 @@ fn bundles(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<String>>)
             return;
         }
     };
+    deps.sort_by_key(|name| object_key_index(name));
     data.insert("bundleDependencies".into(), json!(deps));
 }
 

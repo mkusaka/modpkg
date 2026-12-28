@@ -202,6 +202,13 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             "-q" | "--quiet" => {
                 values.insert("loglevel".into(), "warn".into());
             }
+            "-C" | "--prefix" => {
+                let path = value
+                    .or_else(|| iter.next().map(String::as_str))
+                    .filter(|path| !path.is_empty() && *path != "--")
+                    .ok_or("Missing prefix")?;
+                values.insert("prefix".into(), path.into());
+            }
             "--userconfig"
             | "--globalconfig"
             | "--loglevel"
@@ -239,9 +246,8 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     }
     // A new subdirectory inherits the nearest project's npmrc. The template
     // still writes to cwd, and explicit config paths are relative to cwd.
-    let cfg = if (initializer.is_empty() || !workspaces.is_empty())
-        && crate::utils::cmd_list::invocation_directory().is_none()
-    {
+    let explicit_prefix = values.contains_key("prefix");
+    let cfg = if initializer.is_empty() || !workspaces.is_empty() || explicit_prefix {
         Config::discover_with_cli(&cwd, &values)
     } else {
         Config::load_with_cli(&cwd, &values)
@@ -255,7 +261,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     // npm resolves explicit workspace selectors against localPrefix even
     // when called from an uninitialized subdirectory or an existing member.
     // The ordinary template (including --include-workspace-root) uses cwd.
-    let project = if workspace_mode {
+    let project = if workspace_mode || explicit_prefix {
         cfg.path(modpkg_config::Source::Project)
             .and_then(Path::parent)
             .unwrap_or(&cwd)

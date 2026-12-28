@@ -42,18 +42,34 @@ fn node_args(package: &Path, source: &Path) -> Option<String> {
         return None;
     }
     let args = rest.trim_matches([' ', '\t']);
-    if args.split([' ', '\t']).all(|arg| {
+    permitted_args(args).then(|| args.to_owned())
+}
+
+fn permitted_args(args: &str) -> bool {
+    args.split([' ', '\t']).all(|arg| {
         matches!(
             arg,
             "" | "--enable-source-maps" | "--trace-warnings" | "--trace-deprecation"
         )
-    }) {
-        Some(args.to_owned())
-    } else {
-        None
-    }
+    })
 }
 
+// Read the first invocation, then regenerate every occurrence to reject
+// partial edits, including inconsistent PowerShell pipeline branches.
+pub(super) fn launcher_target(text: &str, index: usize) -> Option<String> {
+    let template = [SHELL, BATCH, POWERSHELL].get(index).copied()?;
+    let (prefix, rest) = template.split_once("NODE_ARGS")?;
+    let (separator, _) = rest.split_once("NODE_BIN_SCRIPT")?;
+    let (args, command) = text.strip_prefix(prefix)?.split_once(separator)?;
+    if args.len() >= 2048 || args != args.trim_matches([' ', '\t']) || !permitted_args(args) {
+        return None;
+    }
+    let (target, _) = command.split_once('"')?;
+    let normalized = target.replace('\\', "/");
+    (render(&normalized, args)[index] == text).then_some(normalized)
+}
+
+#[cfg(test)]
 pub(super) fn scripts(target: &str) -> [String; 3] {
     render(target, "")
 }

@@ -1041,6 +1041,22 @@ conditions. The empty-cache trials include registry requests.
 | [Windows x64](https://github.com/mkusaka/modpkg/actions/runs/52355831210/job/161934934889) | lowdb | −6,433.92 / −7,840.75 | −166,192 / −123,604 |
 | Windows x64 | checkout | −87,728.14 / −95,090.62 | −336,988 / −300,316 |
 
+A second [release run at 5fa9d4ae](https://github.com/mkusaka/modpkg/actions/runs/52381908621)
+repeated all 36 measured pairs with the same cache order in the table.
+Each host and project again matched the installed tree and both lock
+digests across cache conditions. All 12 paired medians were lower for
+mod on both metrics. Keep the runs separate because hosted machines
+and registry response times vary.
+
+| Runner | Project | Paired elapsed change (ms) | Paired peak memory change (KiB) |
+| --- | --- | ---: | ---: |
+| [Windows x64](https://github.com/mkusaka/modpkg/actions/runs/52381908621/job/162024332777) | lowdb | −12,363.85 / −8,047.62 | −166,520 / −121,188 |
+| Windows x64 | checkout | −103,659.68 / −118,449.96 | −335,928 / −300,384 |
+| [Linux x64](https://github.com/mkusaka/modpkg/actions/runs/52381908621/job/162024333120) | lowdb | −621.77 / −934.92 | −194,792 / −157,916 |
+| Linux x64 | checkout | −3,367.83 / −3,661.26 | −436,788 / −358,796 |
+| [macOS arm64](https://github.com/mkusaka/modpkg/actions/runs/52381908621/job/162024333253) | lowdb | −511.82 / −1,027.87 | −189,536 / −134,112 |
+| macOS arm64 | checkout | −1,839.29 / −3,204.47 | −467,888 / −407,520 |
+
 These whole-process measurements include startup with scripts disabled.
 Three pairs per condition on shared runners provide limited evidence about
 variation. The comparison cannot attribute a difference to one optimization.

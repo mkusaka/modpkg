@@ -342,3 +342,29 @@ fn fix_repository_array_and_missing_url() {
         assert_eq!(pkg.content["repository"], expected);
     }
 }
+
+// Extend @npmcli/package-json ebc5daff test/normalize.js:47,57,86.
+// Numeric package names use Object.keys order only for object expansion.
+#[test]
+fn bundle_dependency_keys_follow_javascript_index_order() {
+    let deps = json!({
+        "z":"1", "10":"1", "01":"1", "4294967295":"1",
+        "2":"1", "4294967294":"1", "0":"1", "a":"1"
+    });
+    let expected = json!(["0", "2", "10", "4294967294", "z", "01", "4294967295", "a"]);
+    for input in [
+        json!({"bundleDependencies":true,"dependencies":deps}),
+        json!({"bundledDependencies":true,"dependencies":deps}),
+        json!({"bundleDependencies":deps}),
+    ] {
+        let mut pkg = fixture(input);
+        pkg.sync_normalize().unwrap();
+        assert_eq!(pkg.content["bundleDependencies"], expected);
+        assert!(pkg.content.get("bundledDependencies").is_none());
+        pkg.normalize().unwrap();
+        assert_eq!(pkg.content["bundleDependencies"], expected);
+    }
+    let explicit = json!(["z", "10", "2", "10"]);
+    let data = normalize(json!({"bundleDependencies":explicit}));
+    assert_eq!(data["bundleDependencies"], explicit);
+}

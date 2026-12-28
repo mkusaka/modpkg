@@ -1772,7 +1772,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         if (run || !global_requested(&args[..end]))
             && !matches!(
                 command.as_str(),
-                "root" | "prefix" | "link" | "config" | "get" | "set"
+                "root" | "prefix" | "link" | "config" | "get" | "set" | "init"
             )
         {
             if let Some((_, path)) = prefixes.last() {
@@ -2380,9 +2380,9 @@ fn leading_boolean_operands_stay_with_their_command_family() {
             parse(&["--no-optional", "false", alias, "dep"]),
             [command, "--no-optional", "false", "dep"]
         );
-        // A non-selector operand cannot be promoted past an unrelated flag.
+        // Read-only inspection consumes dry-run and leaves dev for the selector parser.
         let mixed = ["--dev", "true", "--dry-run", "false", alias];
-        assert!(deref(&parse(&mixed)[0]).is_none());
+        assert_eq!(parse(&mixed), [command, "--dev", "true"]);
     }
     assert_eq!(
         parse(&["--json", "false", "pkg", "get", "name"]),

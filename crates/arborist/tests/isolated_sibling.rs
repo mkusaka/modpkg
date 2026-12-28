@@ -483,3 +483,55 @@ fn external_declarations_are_recorded_without_installing_their_dependencies() {
         }
     }
 }
+
+#[test]
+fn reinstall_external_declarations_requires_a_fresh_grant_and_refreshes_hidden_lock() {
+    for public in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mono");
+        let ext = tmp.path().join("ext-pkg");
+        let request = "file:../ext-pkg";
+        package(
+            &root,
+            &json!({"name":"mono","version":"1.0.0","dependencies":{"ext-pkg":request}}),
+        );
+        let fresh = || Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        let modules = root.join("node_modules");
+        let hidden = modules.join(".package-lock.json");
+        let add = [request.to_owned()];
+        for version in ["1.0.0", "2.0.0"] {
+            package(
+                &ext,
+                &json!({"name":"ext-pkg","version":"1.0.0","dependencies":{"leaf":version}}),
+            );
+            let mut arb = fresh();
+            arb.authorize_directory(request).unwrap();
+            let tree = arb
+                .build_ideal_tree_from_disk(&add, |_| panic!("unexpected fetch"))
+                .unwrap();
+            let lock = tree.lockfile_v3().unwrap();
+            let metadata = &lock["packages"]["../ext-pkg"];
+            assert_eq!(metadata["dependencies"]["leaf"], version);
+            arb.reify_incremental(tree, ReifyOptions::default(), |_, _| {
+                panic!("unexpected extraction")
+            })
+            .unwrap();
+            check_link(&modules.join("ext-pkg"), &ext);
+            let bytes = fs::read(&hidden).unwrap();
+            let cached: Value = serde_json::from_slice(&bytes).unwrap();
+            let entry = &cached["packages"]["../ext-pkg"];
+            assert_eq!(entry["dependencies"]["leaf"], version);
+            if public {
+                let snapshot = serde_json::to_vec(&lock).unwrap();
+                fs::write(root.join("package-lock.json"), &snapshot).unwrap();
+                arb.load_install_snapshot(&snapshot).unwrap();
+                assert!(fresh().load_install_snapshot(&snapshot).is_err());
+            }
+            let err = fresh()
+                .build_ideal_tree_from_disk(&add, |_| panic!("unexpected fetch"))
+                .unwrap_err();
+            assert_eq!(err.code, "EINVALIDLOCATION");
+            assert_eq!(fs::read(&hidden).unwrap(), bytes);
+        }
+    }
+}

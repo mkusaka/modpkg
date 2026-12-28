@@ -219,6 +219,48 @@ def compare_cycles(root, npm, binary, seed, common, env, fixtures):
     return comparisons
 
 
+def compare_nested_init(root, npm, binary, env):
+    """Exercise init's cwd template, project prefix and relative config on reify."""
+    def run(base, command, include):
+        project = base / "project"
+        cwd = project / "nested"
+        cwd.mkdir(parents=True)
+        (project / "package.json").write_text(json.dumps({"name": "root", "version": VERSION}))
+        (project / ".npmrc").write_text("init-version=2.3.4\n")
+        # Both template generation and the subsequent install must see this file.
+        (cwd / "start").write_text("init-license=MIT\nlockfile-version=2\n")
+        options = ["--include-workspace-root"] if include else []
+        args = [*command, "init", "-y", "-w", "packages/a", "--userconfig=start",
+                "--offline", "--ignore-scripts", "--cache", base / "cache", *options]
+        isolated = dict(env, HOME=str(base), USERPROFILE=str(base))
+        proc = subprocess.run(args, cwd=cwd, env=isolated, capture_output=True, timeout=30)
+        if proc.returncode:
+            raise RuntimeError(f"{args}: {proc.stderr[:1000]!r}")
+        assert (cwd / "package.json").exists() == include, args
+        for name in ("packages", "package-lock.json", "node_modules"):
+            assert not (cwd / name).exists(), (args, name)
+        link = project / "node_modules/a"
+        assert link.is_symlink() and link.resolve(strict=True) == (project / "packages/a").resolve(), args
+        paths = ["package.json", "packages/a/package.json", "package-lock.json", TREE["HIDDEN"]]
+        if include:
+            paths.append("nested/package.json")
+        return {path: json.loads((project / path).read_bytes()) for path in paths}
+
+    for include in (False, True):
+        with tempfile.TemporaryDirectory(dir=root) as trial:
+            want = run(Path(trial) / "npm", npm, include)
+            member = want["packages/a/package.json"]
+            assert (member["version"], member["license"]) == ("2.3.4", "MIT")
+            assert want["package.json"]["workspaces"] == ["packages/a"]
+            lock = want["package-lock.json"]
+            assert lock["lockfileVersion"] == 2
+            assert lock["packages"]["node_modules/a"] == {"resolved": "packages/a", "link": True}
+            actual = run(Path(trial) / "mod", [binary], include)
+            for path, expected in want.items():
+                assert actual[path] == expected, (include, path, expected, actual[path])
+    print("Matched nested workspace init manifests, links and both locks", flush=True)
+
+
 def main():
     binary, oracle = (Path(s).resolve(strict=True) for s in sys.argv[1:])
     npm = ["node", oracle]
@@ -236,6 +278,7 @@ def main():
                "npm_config_userconfig": str(root / "user.npmrc"),
                "npm_config_globalconfig": str(root / "global.npmrc")}
         common = ["--no-fund", "--no-audit", "--ignore-scripts"]
+        compare_nested_init(root, npm, binary, env)
         seed = root / "seed"
         with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as server:
             origin = f"http://127.0.0.1:{server.server_port}"
