@@ -232,8 +232,18 @@ impl Package {
             &current.content,
             options.global_ignore_file.as_deref(),
             workspace_prefix,
-            &[],
+            workspaces,
         )?;
+        // PackWalker treats members as default exclusions at the workspace
+        // root. A package's explicit files list can include member files.
+        // An excluded directory is never walked by npm. Nested ignore
+        // negations inside it cannot restore its files to the root archive.
+        let excluded = if options.workspace_prefix.is_none() || !current.content["files"].is_array()
+        {
+            workspaces
+        } else {
+            &[]
+        };
         if let Some(warn) = reporter.warning {
             for (code, message) in &report.warnings {
                 warn(code, message);
@@ -255,7 +265,7 @@ impl Package {
         for path in list {
             let source = self.root.join(&path);
             if (!matches!(output, Output::Pack) && source == dest)
-                || workspaces.iter().any(|ws| {
+                || excluded.iter().any(|ws| {
                     ws != &self.root && ws.starts_with(&self.root) && source.starts_with(ws)
                 })
             {

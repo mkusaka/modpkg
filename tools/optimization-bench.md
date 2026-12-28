@@ -2071,6 +2071,46 @@ and 0.988 and 0.856 ms for v3. A stale reference must still validate the
 current bytes and parse the replacement. These timings include local
 filesystem reads on a warm host.
 
+#### Borrowed lock rendering
+
+```sh
+cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --render
+cargo build --locked -p modpkg-arborist --example lock-render
+node tools/lock-render.cjs target/debug/examples/lock-render "$ORACLE" "$NPM_CHECKOUT"
+```
+
+Set `ORACLE` to the npm 12.2.3 `bin/npm-cli.js` file and `NPM_CHECKOUT`
+to the npm/cli checkout pinned in `tools/projects.txt`. The comparison
+uses npm's bundled `json-stringify-nice` with Arborist's key order.
+At 7acc3775, both parsers rejected the conflict and malformed inputs.
+The other 94 tracked locks and two extra cases for JavaScript property
+indices and Unicode collation matched byte for byte with LF, tab-indented
+CRLF and BOM-prefixed CRLF output, for 288 local comparisons.
+
+The serializer borrows values from the candidate, sorting a temporary
+list of references only for objects that need reordering. Numeric array
+indices precede all other properties, as in JavaScript. Sorting is stable
+for equivalent collation keys. No-op snapshot saves bypass serialization.
+
+Three Linux x86-64 development runs per implementation with Rust 1.101.0
+gave the same allocation counts on a 1,001-record lock. The probe changes
+one version and checks output bytes for both reversed and previously sorted
+inputs. Generic rendering includes decoding the original lock. Snapshot
+measurements exclude preparing the candidate and reference.
+
+| Lock | Changed input | Allocations before → after | Requested bytes before → after |
+| --- | --- | ---: | ---: |
+| v2 | Generic | 24,092 → 12,058 | 4,667,972 → 2,412,143 |
+| v2 | Snapshot | 20 → 8 | 1,241,362 → 391,918 |
+| v2 | Sorted snapshot | 20 → 2 | 1,241,362 → 295,886 |
+| v3 | Generic | 14,073 → 7,044 | 2,869,564 → 1,484,101 |
+| v3 | Snapshot | 16 → 6 | 822,882 → 256,086 |
+| v3 | Sorted snapshot | 16 → 2 | 822,882 → 192,054 |
+
+All snapshot runs had zero reallocations. Both versions still requested
+zero bytes for unchanged snapshots. The counters measure heap requests
+and exclude allocator overhead.
+
 #### Public lock validation allocations
 
 ```sh

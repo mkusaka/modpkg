@@ -74,6 +74,7 @@ pub fn separate_code(code: &str) -> bool {
     matches!(
         code,
         "EUNKNOWNCONFIG"
+            | "ECIGLOBAL"
             | "ENOWORKSPACES"
             | "EPKGGLOBAL"
             | "EINVALIDCIDR"

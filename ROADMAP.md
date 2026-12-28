@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The checks following 8a566704 run npm 12.2.3 and the native binary in
+separate prefixes. Both composite commands keep the original invocation
+directory inside a member. Clean installs reject global mode before
+removing the installed tree, writing either lock or running the test
+hook. Explicit global install-test uses the requested prefix for its
+test manifest. An inherited prefix alone leaves the test in the caller's
+project. The comparison normalizes the executable name in the ECIGLOBAL
+summary.
+
+A root package can list a member file explicitly in its files array.
+When a nested package.json and .npmignore coexist in a workspace tree,
+npm can include files explicitly ignored by that nested package. The
+native packer still excludes those files. The separate regression for
+that case does not count toward npm parity.
+
 Local checks for the changes following d2eb4417 used npm 12.2.3 as the
 oracle. [Composite command comparisons](tools/install-test-parity.py)
 check dry-run hooks and selected workspaces for both it and cit, including
@@ -1534,6 +1549,12 @@ range matching with constructing a Range, separating allocation counters
 from timed runs. Both paths must produce the same match counts.
 
 ### PERF-013 lockfile parsing
+
+[Borrowed rendering](tools/optimization-bench.md#borrowed-lock-rendering)
+reduced changed snapshot allocations from 20 to 8 for v2 and 16 to 6
+for v3 on Linux development builds. Previously sorted inputs took two
+allocations each. The local npm comparison matched 288 renderings,
+including JavaScript index ordering and Unicode collation ties.
 
 [Projection baseline at e8ff36bf](https://github.com/mkusaka/modpkg/actions/runs/52268174305/job/161638239546)
 verified serialized bytes for 2,001 public records and 2,000 hidden records.

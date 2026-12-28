@@ -18,6 +18,14 @@ pub fn invocation_directory() -> Option<&'static std::path::Path> {
     INVOCATION_DIRECTORY.get().map(PathBuf::as_path)
 }
 
+/// Preserve INIT_CWD through both --prefix and a later workspace-root change.
+pub fn change_directory(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    if INVOCATION_DIRECTORY.get().is_none() {
+        let _ = INVOCATION_DIRECTORY.set(std::env::current_dir()?);
+    }
+    std::env::set_current_dir(path)
+}
+
 pub(crate) const NAMES: &[(&str, &str)] = &[
     ("access", "access"),
     ("approve-scripts", "approve-scripts"),
@@ -1439,7 +1447,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
-            let keep_local = local_only || inspect;
+            let keep_local =
+                local_only || inspect || matches!(command.as_str(), "ci" | "install-ci-test");
             end = normalize_global_scope(args, end, pkg, run, keep_local)?;
             prefixes.clear();
             i = 0;
@@ -1505,9 +1514,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 if run && global_requested(&args[..end]) {
                     validate_global_script_prefix(&args[..end])?;
                 }
-                let _ =
-                    INVOCATION_DIRECTORY.set(std::env::current_dir().map_err(|e| e.to_string())?);
-                match std::env::set_current_dir(path) {
+                match change_directory(path) {
                     Err(e) if command == "install" && e.kind() == std::io::ErrorKind::NotFound => {
                         let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
                         let _ = MISSING_INSTALL_PREFIX.set(prefix);

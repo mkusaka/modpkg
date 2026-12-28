@@ -46,42 +46,63 @@ static ENGLISH: std::sync::LazyLock<icu_collator::CollatorBorrowed<'static>> =
             .expect("compiled English collation data")
     });
 
-fn sort(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(sort),
-        Value::Object(map) if map.len() < 2 => map.values_mut().for_each(sort),
-        Value::Object(map) => {
-            let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
-            // Use one comparator throughout the object, including mixed
-            // ASCII and Unicode workspace names.
-            let unicode = entries.iter().any(|(key, _)| !key.is_ascii());
-            entries.sort_by(|(a, x), (b, y)| {
-                let rank = |name: &str| {
-                    PREFERRED
-                        .iter()
-                        .position(|key| *key == name)
-                        .unwrap_or(PREFERRED.len())
-                };
-                x.is_object()
-                    .cmp(&y.is_object())
-                    .then_with(|| rank(a).cmp(&rank(b)))
-                    .then_with(|| {
-                        if unicode {
-                            ENGLISH.compare(a, b)
-                        } else {
-                            compare_keys(a, b)
-                        }
-                    })
-            });
-            // Rebuild the ordered object once, without growing and rehashing
-            // the complete package table through each intermediate capacity.
-            *map = serde_json::Map::with_capacity(entries.len());
-            for (key, mut item) in entries {
-                sort(&mut item);
-                map.insert(key, item);
+// JavaScript enumerates canonical array indices before all other own
+// properties, including preferred keys, even after npm has sorted them.
+// 2^32 - 1 is not an index and can represent the ordinary-key group.
+fn index_rank(key: &str) -> u32 {
+    match key.as_bytes() {
+        b"0" => 0,
+        [b'1'..=b'9', ..] => key.parse().unwrap_or(u32::MAX),
+        _ => u32::MAX,
+    }
+}
+
+// Emit npm's object order without cloning the candidate or rebuilding its
+// hash tables. Most package metadata is already ordered. Sort borrowed
+// entries only where necessary, preserving input order for collation ties.
+struct Ordered<'a>(&'a Value);
+
+impl serde_core::Serialize for Ordered<'_> {
+    fn serialize<S: serde_core::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde_core::ser::SerializeMap;
+        let map = match self.0 {
+            Value::Object(map) => map,
+            Value::Array(items) => return serializer.collect_seq(items.iter().map(Ordered)),
+            scalar => return scalar.serialize(serializer),
+        };
+        let mut output = serializer.serialize_map(Some(map.len()))?;
+        let unicode = map.len() > 1 && map.keys().any(|key| !key.is_ascii());
+        let compare = |(a, x): &(&String, &Value), (b, y): &(&String, &Value)| {
+            let rank = |name: &str| {
+                PREFERRED
+                    .iter()
+                    .position(|key| *key == name)
+                    .unwrap_or(PREFERRED.len())
+            };
+            index_rank(a)
+                .cmp(&index_rank(b))
+                .then_with(|| x.is_object().cmp(&y.is_object()))
+                .then_with(|| rank(a).cmp(&rank(b)))
+                .then_with(|| {
+                    if unicode {
+                        ENGLISH.compare(a, b)
+                    } else {
+                        compare_keys(a, b)
+                    }
+                })
+        };
+        if map.len() < 2 || map.iter().is_sorted_by(|a, b| compare(a, b).is_le()) {
+            for (key, item) in map {
+                output.serialize_entry(key, &Ordered(item))?;
+            }
+        } else {
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_by(compare);
+            for (key, item) in entries {
+                output.serialize_entry(key, &Ordered(item))?;
             }
         }
-        _ => (),
+        output.end()
     }
 }
 
@@ -106,7 +127,7 @@ impl super::InstallReference<'_> {
         }
         let text =
             std::str::from_utf8(self.bytes).map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
-        Shrinkwrap::render_changed(data, text).map(Some)
+        Shrinkwrap::render_changed(&data, text).map(Some)
     }
 }
 
@@ -122,15 +143,15 @@ impl Shrinkwrap {
         {
             return Ok(text.to_owned());
         }
-        Self::render_changed(data.clone(), text)
+        Self::render_changed(data, text)
     }
 
-    fn render_changed(data: Value, text: &str) -> Result<String, Error> {
+    fn render_changed(data: &Value, text: &str) -> Result<String, Error> {
         let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
         let indent = Self::detect_indent(stripped).unwrap_or("  ");
         let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
         let bom = stripped.len() != text.len();
-        Self::stringify_owned(data, indent, newline, bom, text.len())
+        Self::stringify_with_hint(data, indent, newline, bom, text.len())
     }
 
     pub(super) fn detect_indent(text: &str) -> Option<&str> {
@@ -147,17 +168,17 @@ impl Shrinkwrap {
         newline: &str,
         bom: bool,
     ) -> Result<String, Error> {
-        Self::stringify_owned(data.clone(), indent, newline, bom, 0)
+        Self::stringify_with_hint(data, indent, newline, bom, 0)
     }
 
-    fn stringify_owned(
-        mut ordered: Value,
+    fn stringify_with_hint(
+        data: &Value,
         indent: &str,
         newline: &str,
         bom: bool,
         previous_size: usize,
     ) -> Result<String, Error> {
-        sort(&mut ordered);
+        let ordered = Ordered(data);
         if indent.is_empty() {
             return serde_json::to_string(&ordered).map_err(|e| Error::new("EJSON", e.to_string()));
         }

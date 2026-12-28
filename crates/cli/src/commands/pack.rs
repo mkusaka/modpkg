@@ -22,6 +22,10 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut iter = package_args.iter().peekable();
     let mut roots = Vec::new();
     while let Some(arg) = iter.next() {
+        if arg == "--" {
+            roots.extend(iter.map(String::as_str));
+            break;
+        }
         let (flag, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
@@ -184,18 +188,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     // Pack.execWorkspaces bypasses workspace discovery for an explicit
     // package list. A dot still asks for the selected workspace roots.
     if roots.contains(&".") {
-        let selection = if config.get("global") == Some("true")
-            || config.get("location") == Some("global")
-            || config.get("workspaces") == Some("false")
-        {
-            super::workspaces::select(args)?
-        } else {
-            super::workspaces::select_implicit(args)?
-        };
-        let selection = selection
-            .configured_targets(args, &config)?
-            .unwrap_or(selection);
-        if selection.targets.iter().any(|(name, _)| name.is_some()) {
+        if let Some(selection) = super::workspaces::select_for_pack(args, &config)? {
             options.workspace_prefix = selection.workspace_prefix;
             roots.retain(|p| *p != ".");
             for (_, path) in selection.targets {

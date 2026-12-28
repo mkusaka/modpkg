@@ -59,7 +59,25 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
 }
 
 pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::Config, String> {
-    let mut cli = BTreeMap::new();
+    config_from_flags(args, root, BTreeMap::new())
+}
+
+pub(super) fn global_test_config(
+    args: &[String],
+    prefix: Option<&str>,
+) -> Result<modpkg_config::Config, String> {
+    let mut cli = BTreeMap::from([("global".into(), "true".into())]);
+    if let Some(path) = prefix {
+        cli.insert("prefix".into(), path.to_owned());
+    }
+    config_from_flags(args, Path::new("."), cli)
+}
+
+fn config_from_flags(
+    args: &[String],
+    root: &Path,
+    mut cli: BTreeMap<String, String>,
+) -> Result<modpkg_config::Config, String> {
     let mut unknown = vec![];
     let mut save_flag = None;
     let mut iter = args.iter();
@@ -177,7 +195,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
             {
                 return Err(format!("Invalid dependency type: {value}"));
             }
-            let list = cli.entry(key.to_string()).or_insert_with(String::new);
+            let list = cli.entry(key.to_string()).or_default();
             if !list.is_empty() {
                 list.push(',')
             }
@@ -219,7 +237,14 @@ pub fn ci(args: &[String]) -> Result<(), String> {
     ci_with_config(args).map(drop)
 }
 
+pub(super) const GLOBAL_ERROR: &str = "ECIGLOBAL: `mod ci` does not work for global packages";
+
 pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, String> {
+    // Composite clean installs enter here without the top-level global dispatch.
+    if crate::utils::cmd_list::global_requested(args) {
+        super::workspaces::global_args(args)?;
+        return Err(GLOBAL_ERROR.into());
+    }
     for arg in args {
         let key = arg.split('=').next().unwrap_or_default();
         if matches!(
@@ -236,10 +261,15 @@ pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, S
     }
     let selection = super::workspaces::select_implicit(args)?;
     if let Some(root) = &selection.workspace_prefix {
-        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+        crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
     let cfg = config(&selection.args)?;
     let scope = selection.effective_scope(args, &cfg)?;
+    // Environment and npmrc layers can select global mode without any CLI
+    // switch. Never clean a local node_modules tree for a global invocation.
+    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+        return Err(GLOBAL_ERROR.into());
+    }
     reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(|_| cfg)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.

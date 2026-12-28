@@ -1,5 +1,24 @@
 //! npm/cli lib/commands/install-test.js and install-ci-test.js.
 pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
+    if !clean && crate::utils::cmd_list::global_requested(args) {
+        let (cfg, prefix) = super::global::run_with_config("install-test", args)?;
+        let local = match prefix {
+            Some(path) => path,
+            None => super::prefix::local_prefix()?,
+        };
+        let selection = super::workspaces::Selection {
+            args: Vec::new(),
+            workspace_prefix: None,
+            targets: vec![(None, local)],
+        };
+        return super::run_script::run_selected(
+            &[],
+            "install-test",
+            selection,
+            &["test".into()],
+            cfg,
+        );
+    }
     // Both install paths can change cwd to the workspace root. Capture
     // implicit member selection before that change, but only run on success.
     let selection = super::workspaces::select_for_scripts(args)?;

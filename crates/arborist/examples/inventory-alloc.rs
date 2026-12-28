@@ -359,6 +359,10 @@ fn lockfile(version: u64) {
         if changed {
             let keys = parsed["packages"].as_object().unwrap().keys();
             assert!(keys.is_sorted());
+            let sorted = render_cost(version, changed, "snapshot-sorted", || {
+                reference.render_if_changed(parsed).unwrap()
+            });
+            assert_eq!(sorted.as_deref(), Some(generic.as_str()));
         }
     }
 }
@@ -566,6 +570,11 @@ fn extraction_paths() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--render") {
+        lockfile(2);
+        lockfile(3);
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--actual") {
         actual_tree();
         return;

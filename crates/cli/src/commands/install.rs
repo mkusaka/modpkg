@@ -350,7 +350,7 @@ pub(super) fn install_with_config(
     // Workspace edits target the selected manifest, but the lockfile and
     // dependency tree belong to the root project.
     if let Some(root) = &selection.workspace_prefix {
-        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+        crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
     let mut it = selection.args.iter().peekable();
     while let Some(a) = it.next() {
@@ -433,7 +433,7 @@ pub(super) fn install_with_config(
             return Err(format!("ENOENT: no such directory, '{}'", prefix.display()));
         }
         fs::create_dir_all(prefix).map_err(|e| e.to_string())?;
-        std::env::set_current_dir(prefix).map_err(|e| e.to_string())?;
+        crate::utils::cmd_list::change_directory(prefix).map_err(|e| e.to_string())?;
     }
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
     let fresh = (matches!(cmd, "install" | "uninstall") && !specs.is_empty()

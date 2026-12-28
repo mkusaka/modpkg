@@ -163,6 +163,12 @@ jobs:
           archives="$RUNNER_TEMP/modpkg-smoke-archives"
           python3 tools/tree-parity.py target/debug/mod "$oracle" --archives "$archives" --jobs 2 \
             --npm-checkout "$RUNNER_TEMP/npm-reference"
+      - name: Compare npm lock rendering across upstream fixtures
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked -p modpkg-arborist --example lock-render
+          node tools/lock-render.cjs target/debug/examples/lock-render \
+            "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" "$RUNNER_TEMP/npm-reference"
       - name: Compare ci --omit=dev trees and hidden locks
         if: runner.os == 'Linux'
         timeout-minutes: 30

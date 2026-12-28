@@ -374,3 +374,160 @@ fs.writeFileSync('hook-result', JSON.stringify([relative.split(path.sep).join('/
         }
     }
 }
+
+#[test]
+fn explicit_prefix_preserves_relative_filters_without_ascending_to_siblings() {
+    let dir = fixture();
+    let root = dir.path().join("project");
+    assert_eq!(
+        compare(&dir, "packages/b", &["--prefix=../..", "--workspace=../a"]).trim(),
+        "alpha-1.0.0.tgz"
+    );
+    assert_eq!(
+        compare(&dir, "packages/b", &["--workspace=alpha"]).trim(),
+        "alpha-1.0.0.tgz"
+    );
+    fs::write(
+        root.join("packages/b/package.json"),
+        r#"{"name":"beta","version":"1.0.0","scripts":{"prepack":"echo ran > marker"}}"#,
+    )
+    .unwrap();
+    let check = |mut cmd: Command| {
+        isolated(&root, &dir.path().join("home"), &mut cmd);
+        let out = cmd
+            .args([
+                "pack",
+                "--offline",
+                "--prefix",
+                "packages/a",
+                "--workspace=beta",
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("No workspaces found"), "{stderr}");
+        assert!(stderr.contains("--workspace=beta"), "{stderr}");
+        assert!(!root.join("packages/b/marker").exists());
+        assert!(!root.join("beta-1.0.0.tgz").exists());
+        assert!(!root.join("packages/a/beta-1.0.0.tgz").exists());
+    };
+    check(Command::new(env!("CARGO_BIN_EXE_mod")));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(fs::canonicalize(oracle).unwrap());
+        check(npm);
+    }
+}
+
+#[test]
+fn operand_boundary_preserves_explicit_paths_and_workspace_dots() {
+    let dir = fixture();
+    assert_eq!(
+        compare(&dir, "", &["--workspace=beta", "--", ".", "../outside"])
+            .lines()
+            .collect::<Vec<_>>(),
+        ["beta-1.0.0.tgz", "outside-1.0.0.tgz"]
+    );
+    assert_eq!(
+        compare(&dir, "", &["--", "./more"]).trim(),
+        "extra-1.0.0.tgz"
+    );
+    let root = dir.path().join("project");
+    let literal = "--prefix=member/sub/dir";
+    fs::create_dir_all(root.join("--prefix=member/sub")).unwrap();
+    fs::rename(root.join("more"), root.join(literal)).unwrap();
+    assert_eq!(
+        compare(&dir, "", &["---", literal]).trim(),
+        "extra-1.0.0.tgz"
+    );
+}
+
+#[test]
+fn root_files_can_include_one_file_from_a_selected_member() {
+    let dir = fixture();
+    let root = dir.path().join("project");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["packages/*"],"files":["packages/b/src/index.js"]}"#,
+    )
+    .unwrap();
+    let report: Value = serde_json::from_str(&compare(
+        &dir,
+        "",
+        &["--workspace=beta", "--include-workspace-root", "--json"],
+    ))
+    .unwrap();
+    for (name, path) in [
+        ("root", "packages/b/src/index.js"),
+        ("beta", "src/index.js"),
+    ] {
+        let files = report[name]["files"].as_array().unwrap();
+        assert_eq!(files.len(), 2, "{report}");
+        assert_eq!(files[0]["path"], "package.json");
+        assert_eq!(files[1]["path"], path);
+    }
+}
+
+#[test]
+fn nested_ignores_observe_workspace_package_boundaries() {
+    let dir = fixture();
+    let root = dir.path().join("project");
+    fs::rename(root.join("more"), dir.path().join("other")).unwrap();
+    for member in ["packages/a", "packages/b"] {
+        let member = root.join(member);
+        fs::write(member.join(".npmignore"), "!skip.txt\nnested.txt\n").unwrap();
+        fs::write(member.join("src/.npmignore"), "index.js\n!nested.txt\n").unwrap();
+        fs::write(member.join("src/nested.txt"), "nested").unwrap();
+    }
+    let flags = ["--workspace=alpha", "--include-workspace-root", "--json"];
+    let report: Value = serde_json::from_str(&compare(&dir, "", &flags)).unwrap();
+    let paths = |name: &str| {
+        report[name]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths("root"),
+        [
+            "package.json",
+            "packages/b/package.json",
+            "packages/b/src/nested.txt"
+        ]
+    );
+    assert_eq!(
+        paths("alpha"),
+        ["package.json", "skip.txt", "src/nested.txt"]
+    );
+}
+
+#[test]
+fn nested_package_exclusions_still_protect_private_files() {
+    let dir = fixture();
+    let root = dir.path().join("project");
+    for member in ["packages/b", "more"] {
+        fs::write(root.join(member).join(".npmignore"), "private.txt\n").unwrap();
+        fs::write(root.join(member).join("private.txt"), "excluded").unwrap();
+    }
+    // npm 12 includes private.txt here. Retain the stricter local exclusion.
+    let report: Value = serde_json::from_str(&manager(
+        &root,
+        &dir.path().join("home"),
+        &["--workspace=alpha", "--include-workspace-root", "--json"],
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+    ))
+    .unwrap();
+    let paths = report["root"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    for member in ["packages/b", "more"] {
+        assert!(paths.contains(&format!("{member}/package.json").as_str()));
+        assert!(!paths.contains(&format!("{member}/private.txt").as_str()));
+    }
+}

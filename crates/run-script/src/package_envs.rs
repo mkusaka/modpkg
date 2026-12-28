@@ -1,21 +1,6 @@
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-// npm/run-script v11.0.0 lib/package-envs.js uses String(val), including
-// JavaScript's conversion of JSON integers to binary64 before formatting.
-fn number_text(n: f64) -> String {
-    if n == 0.0 {
-        return "0".into();
-    }
-    if n.abs() >= 1e21 {
-        return format!("{n:e}").replace('e', "e+");
-    }
-    if n.abs() < 1e-6 {
-        return format!("{n:e}");
-    }
-    n.to_string()
-}
-
 fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
     match value {
         Value::Array(array) => {
@@ -31,7 +16,11 @@ fn flatten(value: &Value, key: &str, env: &mut BTreeMap<String, String>) {
         _ => {
             let text = match value {
                 Value::Null | Value::Bool(false) => String::new(),
-                Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), number_text),
+                // npm uses String(val) after converting JSON numbers to binary64.
+                Value::Number(n) => n.as_f64().map_or_else(
+                    || n.to_string(),
+                    |number| ryu_js::Buffer::new().format_finite(number).to_owned(),
+                ),
                 Value::String(s) => s.clone(),
                 _ => value.to_string(),
             };
@@ -73,5 +62,18 @@ mod tests {
         for (i, value) in expected.iter().enumerate() {
             assert_eq!(env[&format!("npm_package_config_values_{i}")], *value);
         }
+    }
+
+    #[test]
+    fn parsed_numbers_use_ecmascript_rounding_and_shortest_ties() {
+        let pkg: Value = serde_json::from_str(
+            r#"{"config":[-91179136796924.62,1353719557120253.2,2.6453208367454332e-90,5e-324,18446744073709551615]}"#,
+        ).unwrap();
+        let env = package_envs(&pkg);
+        assert_eq!(env["npm_package_config_0"], "-91179136796924.62");
+        assert_eq!(env["npm_package_config_1"], "1353719557120253.2");
+        assert_eq!(env["npm_package_config_2"], "2.6453208367454332e-90");
+        assert_eq!(env["npm_package_config_3"], "5e-324");
+        assert_eq!(env["npm_package_config_4"], "18446744073709552000");
     }
 }

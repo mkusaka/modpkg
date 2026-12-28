@@ -92,6 +92,8 @@ jobs:
             /usr/bin/time -f "lock_profile_v=$version peak_kib=%M" \
               target/release/examples/lock-profile "$version"
           done
+      - name: Measure changed and unchanged npm lock rendering
+        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --render
       - name: Measure fresh, byte-identical and stale lock allocations
         run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --actual
       - name: Measure flat and nested archive extraction allocations

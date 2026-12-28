@@ -1086,9 +1086,18 @@ fn install_requests(specs: Vec<&String>) -> Result<Vec<&String>, String> {
 }
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
+    run_with_config(cmd, args).map(drop)
+}
+
+pub(super) fn run_with_config(
+    cmd: &str,
+    args: &[String],
+) -> Result<(Config, Option<PathBuf>), String> {
+    let composite = cmd == "install-test";
+    let cmd = if composite { "install" } else { cmd };
     let args = super::workspaces::global_args(args)?;
     if cmd == "ci" {
-        return Err("ECIGLOBAL: `mod ci` does not work for global packages".into());
+        return Err(super::ci::GLOBAL_ERROR.into());
     }
     if !matches!(cmd, "install" | "uninstall" | "update") {
         return Err(format!("ENOTSUP: global {cmd}"));
@@ -1113,7 +1122,11 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             _ => specs.push(arg),
         }
     }
-    let cfg = super::ci::config(&flags)?;
+    let cfg = if composite {
+        super::ci::global_test_config(&flags, prefix)?
+    } else {
+        super::ci::config(&flags)?
+    };
     if lock_only.unwrap_or_else(|| cfg.get("package-lock-only") == Some("true")) {
         return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
     }
@@ -1168,6 +1181,9 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Unsupported project prefix".into());
     }
+    // An explicit CLI prefix also selects the test manifest. An inherited
+    // prefix controls the global store only.
+    let script_prefix = prefix.filter(|_| composite).map(PathBuf::from);
     let prefix = PathBuf::from(
         prefix
             .or_else(|| cfg.get("prefix"))
@@ -1228,7 +1244,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         }
     }
     report.print(&cfg);
-    Ok(())
+    Ok((cfg, script_prefix))
 }
 
 #[cfg(all(test, unix))]

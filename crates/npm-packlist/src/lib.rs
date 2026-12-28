@@ -316,7 +316,7 @@ fn walk(
             }
         }
     }
-    let mut ignores = HashMap::<PathBuf, Gitignore>::new();
+    let mut ignores = HashMap::<PathBuf, (Gitignore, bool)>::new();
     let mut result = Vec::new();
     let entries = WalkDir::new(root)
         .follow_links(false)
@@ -336,7 +336,17 @@ fn walk(
             if (entry.depth() > 0 || whitelist.is_none() && matches!(kind, Kind::Root | Kind::Link))
                 && let Some(rules) = ignore_for(path)?
             {
-                ignores.insert(path.into(), rules);
+                // In a workspace tree npm-packlist gives a nested package.json
+                // precedence over sibling ignore files. A negation there cannot
+                // restore a file excluded by the parent. We still honor explicit
+                // exclusions to avoid packing files marked private by a member.
+                let nested_package = entry.depth() > 0
+                    && pkg.get("workspaces").is_some()
+                    && path
+                        .join("package.json")
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file());
+                ignores.insert(path.into(), (rules, nested_package));
             }
             continue;
         }
@@ -377,8 +387,11 @@ fn walk(
                 included = false
             }
             for dir in path.ancestors().skip(1) {
-                if let Some(ignore) = ignores.get(dir) {
+                if let Some((ignore, nested_package)) = ignores.get(dir) {
                     let rule = ignore.matched_path_or_any_parents(path, false);
+                    if *nested_package && rule.is_whitelist() {
+                        continue;
+                    }
                     if !rule.is_none() {
                         included = rule.is_whitelist();
                         ignore_file_allowed = included;

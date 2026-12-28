@@ -194,7 +194,7 @@ pub(super) fn select_at(
     prefix: PathBuf,
     cwd: &std::path::Path,
 ) -> Result<Selection, String> {
-    select_at_inner(args, implicit, prefix, cwd, false)
+    select_at_inner(args, implicit, prefix, cwd, Lookup::Parents)
 }
 
 // Script commands load npmrc after locating the root. An empty initial
@@ -205,8 +205,60 @@ pub(super) fn select_for_scripts(args: &[String]) -> Result<Selection, String> {
         true,
         super::prefix::local_prefix()?,
         &std::env::current_dir().map_err(|e| e.to_string())?,
-        true,
+        Lookup::Scripts,
     )
+}
+
+enum Lookup {
+    Parents,
+    Scripts,
+    ConfiguredRoot,
+}
+
+/// npm pack uses the project selected by config, even if it is a member
+/// of a larger project. Resolve filters relative to the actual invocation.
+pub(super) fn select_for_pack(
+    args: &[String],
+    cfg: &modpkg_config::Config,
+) -> Result<Option<Selection>, String> {
+    if !requested(args, cfg)? {
+        return Ok(None);
+    }
+    let cli = options(args, false)?;
+    let mut effective = vec!["--workspaces".to_owned()];
+    let filters = if cli.filters.is_empty() {
+        cfg.get_all("workspace")
+            .iter()
+            .map(String::as_str)
+            .collect()
+    } else {
+        cli.filters
+    };
+    effective.extend(
+        filters
+            .into_iter()
+            .map(|name| format!("--workspace={name}")),
+    );
+    if cli
+        .include_root
+        .unwrap_or_else(|| cfg.get("include-workspace-root") == Some("true"))
+    {
+        effective.push("--include-workspace-root".into());
+    }
+    let root = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(Path::parent)
+        .ok_or("Missing project configuration path")?;
+    let current = std::env::current_dir().map_err(|e| e.to_string())?;
+    let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
+    select_at_inner(
+        &effective,
+        false,
+        root.to_owned(),
+        cwd,
+        Lookup::ConfiguredRoot,
+    )
+    .map(Some)
 }
 
 fn no_matches(filters: &[&str]) -> String {
@@ -225,8 +277,9 @@ fn select_at_inner(
     implicit: bool,
     prefix: PathBuf,
     cwd: &Path,
-    scripts: bool,
+    lookup: Lookup,
 ) -> Result<Selection, String> {
+    let scripts = matches!(lookup, Lookup::Scripts);
     let Options {
         all,
         filters,
@@ -258,7 +311,7 @@ fn select_at_inner(
     }
     let mut root = prefix.clone();
     let mut pkg = PackageJson::load(&root)?.content;
-    if pkg.get("workspaces").is_none() {
+    if !matches!(lookup, Lookup::ConfiguredRoot) && pkg.get("workspaces").is_none() {
         for parent in prefix.ancestors().skip(1) {
             if !parent.join("package.json").is_file() {
                 continue;

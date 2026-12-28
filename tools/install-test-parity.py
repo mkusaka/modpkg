@@ -18,7 +18,8 @@ def exercise(root, command):
     probe = """
         const e = process.env
         const row = [e.npm_package_name, e.npm_command, e.npm_lifecycle_event,
-                     e.npm_config_dry_run, process.argv.slice(2)]
+                     e.npm_config_dry_run, process.argv.slice(2),
+                     require('path').relative(e.INIT_CWD, process.cwd())]
         require("fs").appendFileSync("events", JSON.stringify(row) + "\\n")
     """
     manifest = {"name": "project", "version": "1.0.0"}
@@ -43,7 +44,7 @@ def exercise(root, command):
     for alias, name in (("it", "install-test"), ("cit", "install-ci-test")):
         invoke(plain, alias, "--dry-run")
         observed = events(plain)
-        assert observed == [["project", name, event, "true", []] for event in scripts], observed
+        assert observed == [["project", name, event, "true", [], ""] for event in scripts], observed
         assert (plain / "package-lock.json").read_bytes() == lock
         assert not (plain / "node_modules").exists()
         results.append(observed)
@@ -58,12 +59,65 @@ def exercise(root, command):
     for directory in (project, member):
         (directory / "probe.cjs").write_text(probe)
     for alias, name in (("it", "install-test"), ("cit", "install-ci-test")):
-        invoke(project, alias, "-w", "member", "--ignore-scripts")
-        assert not (project / "events").exists()
-        observed = events(member)
-        assert observed == [["member", name, "test", None, []]], observed
-        results.append((observed, (project / "package-lock.json").read_bytes(),
-                        (project / "node_modules/.package-lock.json").read_bytes()))
+        for cwd, selectors, relative in ((project, ["-w", "member"], "member"), (member, [], "")):
+            invoke(cwd, alias, *selectors, "--ignore-scripts")
+            assert not (project / "events").exists()
+            observed = events(member)
+            assert observed == [["member", name, "test", None, [], relative]], observed
+            results.append((observed, (project / "package-lock.json").read_bytes(),
+                            (project / "node_modules/.package-lock.json").read_bytes()))
+    modules = plain / "node_modules"
+    modules.mkdir(exist_ok=True)
+    marker = modules / "marker"
+    marker.write_bytes(b"kept")
+    hidden = modules / ".package-lock.json"
+    hidden.write_bytes(b'{"lockfileVersion":3,"packages":{}}')
+    for alias, override, flags in (
+        ("ci", {"npm_config_global": "true"}, []),
+        ("cit", {"npm_config_location": "global"}, []),
+        ("clean-install-test", {}, ["-g"]),
+    ):
+        out = subprocess.run([*command, alias, "--silent", "--json", "--no-audit", *flags],
+                             cwd=plain, env={**env, **override}, capture_output=True, timeout=20)
+        assert out.returncode == 1 and not out.stderr, out
+        label = "npm" if len(command) == 2 else "mod"
+        assert json.loads(out.stdout) == {"error": {
+            "code": "ECIGLOBAL", "summary": f"`{label} ci` does not work for global packages",
+            "detail": "",
+        }}, out
+        assert marker.read_bytes() == b"kept" and not (plain / "events").exists()
+        assert hidden.read_bytes() == b'{"lockfileVersion":3,"packages":{}}'
+        assert (plain / "package-lock.json").read_bytes() == lock
+    for explicit in (False, True):
+        case = root / ("explicit" if explicit else "inherited")
+        prefix, cwd = case / "prefix", case / "project"
+        for directory, name in ((prefix, "store"), (cwd, "local-project")):
+            directory.mkdir(parents=True)
+            (directory / "package.json").write_text(
+                json.dumps(dict(manifest, name=name, scripts=scripts)))
+            (directory / "probe.cjs").write_text("""
+                const e = process.env
+                const row = [e.npm_command, e.npm_config_global, e.npm_package_name,
+                             require('path').relative(e.npm_config_global_prefix, e.EXPECTED_PREFIX)]
+                require('fs').writeFileSync('global-event', JSON.stringify(row))
+            """)
+        inherited = case / "unused" if explicit else prefix
+        settings = dict(env, npm_config_prefix=str(inherited), PREFIX=str(inherited),
+                        EXPECTED_PREFIX=str(prefix))
+        args = ["it", "-g", "--offline", "--ignore-scripts", "--silent", "--no-audit", "--no-fund"]
+        if explicit:
+            args.extend(["--prefix", str(prefix)])
+        out = subprocess.run([*command, *args], cwd=cwd, env=settings,
+                             timeout=20, capture_output=True)
+        assert out.returncode == 0 and not out.stdout and not out.stderr, out
+        chosen, other = (prefix, cwd) if explicit else (cwd, prefix)
+        row = json.loads((chosen / "global-event").read_text())
+        assert row == ["install-test", "true", "store" if explicit else "local-project", ""], row
+        assert not (other / "global-event").exists() and not (case / "unused").exists()
+        modules = (prefix if os.name == "nt" else prefix / "lib") / "node_modules"
+        assert (modules / "local-project").samefile(cwd)
+        assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
+        results.append(row)
     return results
 
 

@@ -596,3 +596,64 @@ fn legacy_lookup_from_disk_keeps_scoped_metadata() {
         assert!(!lock.packages.contains_key(absent));
     }
 }
+
+// npm leaves canonically equivalent keys in input order. Each object in
+// an array still uses npm's scalar-before-object and preferred-key rules.
+#[test]
+fn render_orders_nested_arrays_without_mutating_the_input() {
+    let raw = json!({
+        "packages": {"": {"items": [
+            {"z": 2, "dependencies": {"z": "2", "a": "1"}, "name": "app"},
+            {"name": "app", "z": 2, "dependencies": {"a": "1", "z": "2"}},
+            {"z": 1, "é": 2, "e\u{301}": 3},
+            {"e\u{301}": 3, "é": 2, "z": 1},
+            [], {}, null, true, -2, "line\n\t\""
+        ]}},
+        "lockfileVersion": 3
+    });
+    let original = serde_json::to_vec(&raw).unwrap();
+    let ordered = json!({
+        "lockfileVersion": 3,
+        "packages": {"": {"items": [
+            {"name": "app", "z": 2, "dependencies": {"a": "1", "z": "2"}},
+            {"name": "app", "z": 2, "dependencies": {"a": "1", "z": "2"}},
+            {"é": 2, "e\u{301}": 3, "z": 1},
+            {"e\u{301}": 3, "é": 2, "z": 1},
+            [], {}, null, true, -2, "line\n\t\""
+        ]}}
+    });
+    let reference = "\u{feff}{\r\n\t\"lockfileVersion\": 3\r\n}\r\n";
+    let rendered = Shrinkwrap::render(&raw, reference.as_bytes()).unwrap();
+    let expected = format!("\u{feff}{ordered:#}\n")
+        .replace("  ", "\t")
+        .replace('\n', "\r\n");
+    assert_eq!(rendered, expected);
+    assert_eq!(serde_json::to_vec(&raw).unwrap(), original);
+    assert_eq!(
+        Shrinkwrap::render(&ordered, reference.as_bytes()).unwrap(),
+        rendered
+    );
+}
+
+#[test]
+fn npm_enumerates_array_indices_before_preferred_and_scalar_keys() {
+    let data = json!({
+        "name": "pkg", "2": {}, "10": false, "0": 1, "01": "leading", "-0": 0,
+        "dependencies": {
+            "10": "ten", "2": "two", "1": "one", "01": "leading",
+            "4294967295": "max", "4294967294": "last", "-1": "neg", "+1": "plus", "0": "zero"
+        }
+    });
+    // npm 12.2.3 json-stringify-nice with Shrinkwrap.keyOrder.
+    let expected = json!({
+        "0": 1, "2": {}, "10": false, "name": "pkg", "-0": 0, "01": "leading",
+        "dependencies": {
+            "0": "zero", "1": "one", "2": "two", "10": "ten", "4294967294": "last",
+            "-1": "neg", "+1": "plus", "01": "leading", "4294967295": "max"
+        }
+    });
+    assert_eq!(
+        Shrinkwrap::render(&data, b"{}").unwrap(),
+        format!("{expected:#}\n")
+    );
+}
