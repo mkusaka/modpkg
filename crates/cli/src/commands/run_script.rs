@@ -649,9 +649,9 @@ fn workspace_error(color: bool, key: &str, message: &str) {
 }
 
 fn write_log(prefix: &str, title: &str, message: &str) {
-    for line in message.split('\n') {
-        let clean: String = line.chars().filter(|c| !c.is_control()).collect();
-        let safe = crate::utils::error_message::redact(&clean);
+    // npm uses the same terminal formatter for script listings, notices
+    // and workspace errors. Escape controls without changing child input.
+    for safe in listing_text(message).split('\n') {
         if safe.is_empty() {
             eprintln!("{prefix}{title}");
         } else {

@@ -534,6 +534,43 @@ impl crate::Tree {
         self.package_table_with_flags(PackageTable::Public, flags.len(), |loc| Some(flags[loc]))
     }
 
+    // npm/cli 7acc3775 build-ideal-tree.js visits the project and then
+    // workspaces in path order. Only requests from the same owner compete
+    // by dependency name. A later alias reuses the existing target.
+    fn first_directory_owner<'a>(&self, link: &'a crate::Node) -> Option<&'a str> {
+        link.edges_in
+            .iter()
+            .map(|(from, _)| from.as_str())
+            .filter(|from| {
+                from.is_empty()
+                    || self
+                        .inventory
+                        .get(from)
+                        .is_some_and(|owner| owner.is_top() && self.is_workspace(owner))
+            })
+            .min_by(|a, b| crate::printable::compare_english(a, b))
+    }
+
+    fn canonical_link_first(&self, alias: &crate::Node, target: &str) -> bool {
+        let location = format!("node_modules/{}", alias.package_name());
+        let Some(canonical) = self
+            .inventory
+            .get(&location)
+            .filter(|link| link.target.as_deref() == Some(target))
+        else {
+            return false;
+        };
+        let Some(owner) = self.first_directory_owner(canonical) else {
+            return false;
+        };
+        let Some(other) = self.first_directory_owner(alias) else {
+            return owner.is_empty();
+        };
+        crate::printable::compare_english(owner, other)
+            .then_with(|| crate::printable::compare_english(&canonical.name, &alias.name))
+            .is_lt()
+    }
+
     fn package_table_with_flags(
         &self,
         table: PackageTable,
@@ -590,29 +627,8 @@ impl crate::Tree {
                     .as_ref()
                     .and_then(|lock| lock.packages.get(loc))
                     .is_some_and(|entry| entry["link"] == true && entry["resolved"] == target);
-                if !replayed {
-                    // The root resolves its directory requests before workspace
-                    // owners. Only requests from that same root compete in
-                    // English name order to establish the target's name.
-                    let from_root = root
-                        .edges_out
-                        .get(&node.name)
-                        .is_some_and(|edge| edge.to.as_deref() == Some(loc));
-                    let canonical = root.edges_out.get(node.package_name());
-                    let canonical_first = canonical.is_some_and(|edge| {
-                        let earlier = !from_root
-                            || crate::printable::compare_english(&edge.name, &node.name).is_lt();
-                        earlier
-                            && edge
-                                .to
-                                .as_deref()
-                                .and_then(|to| self.inventory.get(to))
-                                .and_then(|link| link.target.as_deref())
-                                == Some(target)
-                    });
-                    if !canonical_first {
-                        aliased_targets.push((target, node.package_name()));
-                    }
+                if !replayed && !self.canonical_link_first(node, target) {
+                    aliased_targets.push((target, node.package_name()));
                 }
             }
             // A hidden lock keeps the project header but never packages[""].
@@ -845,6 +861,46 @@ mod projection {
             let packages = &data["packages"];
             assert_eq!(packages["peer"], json!({"version":"1.0.0"}));
             assert_eq!(packages["bar"], json!({"name":"bar","version":"1.0.0"}));
+        }
+    }
+
+    #[test]
+    fn fresh_workspace_aliases_follow_owner_path_before_dependency_name() {
+        use serde_json::json;
+
+        // ws/a (lib) precedes ws/z (app), despite the project declaration
+        // order and the opposite sort order of the two peer aliases.
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"proj","workspaces":["ws/*"],"dependencies":{"app":"*","lib":"*"}},
+                "ws/z":{"name":"app","version":"1.0.0",
+                    "dependencies":{"foo":"file:../../foo","kit":"file:../../kit"},
+                    "peerDependencies":{"aabar":"file:../../bar","zz":"file:../../kit"}},
+                "ws/a":{"name":"lib","version":"1.0.0",
+                    "dependencies":{"bar":"file:../../bar"},
+                    "peerDependencies":{"zzfoo":"file:../../foo"}},
+                "foo":{"name":"foo","version":"1.0.0"},
+                "bar":{"name":"bar","version":"1.0.0"},
+                "kit":{"name":"kit","version":"1.0.0"},
+                "node_modules/app":{"link":true,"resolved":"ws/z"},
+                "node_modules/lib":{"link":true,"resolved":"ws/a"},
+                "node_modules/aabar":{"link":true,"resolved":"bar"},
+                "node_modules/bar":{"link":true,"resolved":"bar"},
+                "node_modules/foo":{"link":true,"resolved":"foo"},
+                "node_modules/zzfoo":{"link":true,"resolved":"foo"},
+                "node_modules/zz":{"link":true,"resolved":"kit"},
+                "node_modules/kit":{"link":true,"resolved":"kit"}
+            }
+        }))
+        .unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.original = None;
+        for data in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+            let packages = &data["packages"];
+            assert_eq!(packages["foo"], json!({"name":"foo","version":"1.0.0"}));
+            assert_eq!(packages["bar"], json!({"version":"1.0.0"}));
+            assert_eq!(packages["kit"], json!({"version":"1.0.0"}));
         }
     }
 

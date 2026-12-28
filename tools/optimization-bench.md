@@ -2455,6 +2455,16 @@ Validation alone went from 11,028 to 9,028 allocations and from 1,011
 to 11 reallocations. Each case retained the same number of bytes as its
 baseline. These measurements cover heap traffic only.
 
+[Linux development replay on 99b06194](https://github.com/mkusaka/modpkg/actions/runs/52409305635/job/162117346917)
+measured the membership check separately on a complete 1,000-package
+inventory. The median per pass was 789,290 ns with three probes per
+package and 266,326 ns with one lookup. The order alternated over eight
+pairs of 32 passes. Both fresh and stale cache checks passed. These
+timings exclude parsing, filesystem operations and metadata validation.
+Run the command above with output redirected to `hidden.jsonl` and use
+`python3 tools/check-perf-probes.py hidden hidden.jsonl` to check the
+samples and compute release medians separately.
+
 Parsed public locks remain invocation-local. A digest of the public
 bytes stored alongside a second writable representation would not
 establish that this representation decodes to the same metadata.

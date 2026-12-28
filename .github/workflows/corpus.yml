@@ -17,6 +17,7 @@ on:
       - 'crates/cli/src/commands/ci.rs'
       - 'crates/cli/src/commands/install.rs'
       - 'tools/tree-parity.py'
+      - 'tools/test-tree-parity.py'
       - 'crates/node-semver/src/**'
       - 'crates/npm-package-arg/src/**'
       - 'crates/package-json/src/**'
@@ -61,7 +62,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
-          awk -v shard="$SHARD" '(NR - 1) % 4 == shard' tools/projects.txt > "$RUNNER_TEMP/projects.txt"
+          python3 tools/test-tree-parity.py ProjectPins
           mkdir -p "$RUNNER_TEMP/archives"
           echo '~~~' >> "$GITHUB_STEP_SUMMARY"
           trap 'echo "~~~" >> "$GITHUB_STEP_SUMMARY"' EXIT
@@ -71,7 +72,7 @@ jobs:
             if [[ $mode != ci ]]; then args+=("--$mode"); fi
             echo "Comparison: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
             python3 tools/tree-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-              --projects "$RUNNER_TEMP/projects.txt" --archives "$RUNNER_TEMP/archives" \
+              --shard "$SHARD" --archives "$RUNNER_TEMP/archives" \
               --npm-checkout "$RUNNER_TEMP/npm-reference" --all --jobs 2 "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           done
           exit "$failed"

@@ -1,7 +1,7 @@
 //! Git attributes and URL handling from lib/npa.js.
 use super::{Error, Kind, PackageSpec, error};
 use percent_encoding::percent_decode_str;
-use url::Url;
+use url::{Position, Url};
 
 fn decode_git_range(value: &str) -> Result<String, Error> {
     // decodeURIComponent rejects incomplete escapes that percent_decode_str
@@ -119,7 +119,7 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
         return set_git_attrs(res, fragment);
     }
     let normalized;
-    let spec = if scheme == "git+file" {
+    let spec = if spec.starts_with("git+file://") {
         normalized = spec.replace('\\', "/");
         &normalized
     } else {
@@ -139,17 +139,19 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
                 .as_str()
                 .strip_prefix("git+")
                 .unwrap_or(parsed.as_str());
-            res.fetch_spec = Some(
-                if scheme == "git+file" && spec.as_bytes().get(12) == Some(&b':') {
-                    format!(
-                        "file://{}:{}",
-                        parsed.host_str().unwrap_or_default().to_ascii_lowercase(),
-                        parsed.path()
-                    )
-                } else {
-                    fetch.into()
-                },
-            );
+            // npm restores the colon only for /^git\+file:\/\/[a-z]:/i.
+            // URL.host includes an explicit port, unlike URL.hostname.
+            let drive = scheme == "git+file"
+                && matches!(
+                    spec.as_bytes().get("git+file:".len()..),
+                    Some([b'/', b'/', letter, b':', ..]) if letter.is_ascii_alphabetic()
+                );
+            res.fetch_spec = Some(if drive {
+                let host = &parsed[Position::BeforeHost..Position::AfterPort];
+                format!("file://{}:{}", host.to_ascii_lowercase(), parsed.path())
+            } else {
+                fetch.into()
+            });
         }
         _ => {
             return Err(error(
@@ -195,6 +197,33 @@ mod tests {
             "git+ssh://code.example:owner/repo#line\nbreak",
         ] {
             assert_eq!(npa(spec, base).unwrap_err().code, "ERR_INVALID_URL");
+        }
+    }
+
+    // Extend npm/npm-package-arg e63b9418 test/basic.js:354-362 with
+    // the drive-letter and backslash handling in fromURL.
+    #[test]
+    fn git_file_drive_handling_preserves_other_url_forms() {
+        for (url, fetch) in [
+            ("git+file://path/to/repo", "file://path/to/repo"),
+            (r"git+file://C:\dir\repo", "file://c:/dir/repo"),
+            (r"git+file:///C:\dir\repo", "file:///C:/dir/repo"),
+            (r"GIT+FILE:///C:\dir\repo", r"file:///C:\dir\repo"),
+            (r"git+file:C:\dir\repo", r"file:C:\dir\repo"),
+            ("git+file://1:/dir/repo", "file://1/dir/repo"),
+            ("git+file://1:1234/path", "file://1:1234/path"),
+            ("git+file://A:1234/dir", "file://a:1234:/dir"),
+            ("git+file:/ab:c", "file:/ab:c"),
+        ] {
+            let spec = format!("{url}#1.2.3");
+            let parsed = npa(&spec, Path::new(".")).unwrap();
+            assert_eq!(parsed.kind, Kind::Git);
+            assert_eq!(parsed.name, None);
+            assert_eq!(parsed.escaped_name, None);
+            assert_eq!(parsed.raw, spec);
+            assert_eq!(parsed.save_spec.as_deref(), Some(spec.as_str()));
+            assert_eq!(parsed.fetch_spec.as_deref(), Some(fetch), "{url}");
+            assert_eq!(parsed.git_committish.as_deref(), Some("1.2.3"));
         }
     }
 

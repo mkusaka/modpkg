@@ -211,6 +211,40 @@ fn lifecycle_notices_are_deduplicated_on_stderr_with_independent_color() {
     }
 }
 
+// npm/run-script v11.0.0 lib/run-script-pkg.js and npm/cli lib/utils/format.js.
+#[test]
+fn run_notices_escape_controls_without_changing_the_lifecycle_event() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let oracle = pinned_oracle(root);
+    let event = "check\tbell\x07\x1b[2J\x7f\u{85}";
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"app","version":"1.0.0","scripts":{(event):"node probe.cjs"}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        "console.log(JSON.stringify(process.env.npm_lifecycle_event))",
+    )
+    .unwrap();
+    let args = ["run", event, "--no-color"];
+    let (stdout, stderr) = streams(root, None, &args);
+    assert_eq!(stdout, format!("{}\n", json!(event)));
+    assert_eq!(
+        stderr,
+        concat!(
+            "mod notice run app@1.0.0 check\tbell^G^[[2J^?^E\n",
+            "mod notice run node probe.cjs\n"
+        )
+    );
+    if let Some(path) = oracle.as_deref() {
+        let (out, err) = streams(root, Some(path), &args);
+        assert_eq!(out, stdout);
+        assert_eq!(err, stderr.replace("mod", "npm"));
+    }
+}
+
 #[test]
 fn verbose_notices_repeat_hooks_and_keep_credentials_out_of_the_log() {
     let temp = tempfile::tempdir().unwrap();

@@ -30,6 +30,24 @@ def pinned_npm(oracle):
     return entry
 
 
+def corpus_shards(projects):
+    # In runs 52397054352, 52403069409 and 52407657324 time to report
+    # the Git pin totalled 217-250 seconds over three modes. Reserve ten slots
+    # on its runner up front, before assigning the other pins in file order.
+    shards = [[] for _ in range(4)]
+    weights = [0] * len(shards)
+    if GIT_PROJECT in projects:
+        owner = projects.index(GIT_PROJECT) % len(shards)
+        shards[owner].append(GIT_PROJECT)
+        weights[owner] = 10
+    for project in projects:
+        if project != GIT_PROJECT:
+            owner = weights.index(min(weights))
+            shards[owner].append(project)
+            weights[owner] += 1
+    return shards
+
+
 def scheduled_projects(projects, jobs):
     # The pinned Git dependency still needs network access on warm runs.
     # Begin it alongside other projects instead of leaving one worker at the end.
@@ -309,7 +327,11 @@ def main():
     parser.add_argument("--install", action="store_true", help="Run install instead of ci")
     parser.add_argument("--production", action="store_true")
     parser.add_argument("--all", action="store_true", help="Include the extended corpus")
+    parser.add_argument("--shard", type=int, choices=range(4),
+                        help="Run one of the four balanced --all comparison groups")
     args = parser.parse_args()
+    if args.shard is not None and not args.all:
+        parser.error("--shard requires --all")
     args.mod, args.cache = args.mod.resolve(), args.cache.resolve()
     projects = args.projects.read_text().splitlines()
     if not args.all:
@@ -318,6 +340,10 @@ def main():
         parser.error("Expected a positive job count")
     try:
         validate_projects(projects)
+        if args.shard is not None:
+            projects = corpus_shards(projects)[args.shard]
+            if not projects:
+                parser.error("Empty comparison shard")
         args.npm = pinned_npm(args.npm)
     except (OSError, ValueError) as error:
         parser.error(str(error))

@@ -50,6 +50,22 @@ class ProjectPins(unittest.TestCase):
             self.assertEqual(schedule(rows, 1), rows)
         self.assertEqual(schedule(projects[:3], 2), projects[:3])
 
+    def test_corpus_shards_keep_every_pin_and_balance_the_git_dependency(self):
+        split = harness["corpus_shards"]
+        projects = Path(__file__).with_name("projects.txt").read_text().splitlines()
+        git = harness["GIT_PROJECT"]
+        for pins in (projects, list(reversed(projects)), [p for p in projects if p != git]):
+            groups = split(pins)
+            self.assertEqual(len(groups), 4)
+            self.assertCountEqual([p for group in groups for p in group], pins)
+            self.assertEqual(split(pins), groups)
+            weights = [len(group) + 9 * (git in group) for group in groups]
+            self.assertLessEqual(max(weights) - min(weights), 1)
+            if git in pins:
+                self.assertEqual(groups[pins.index(git) % 4][0], git)
+            else:
+                self.assertEqual(groups, [pins[i::4] for i in range(4)])
+
     def test_reject_ambiguous_or_unpinned_inputs(self):
         sha = "a" * 40
         for projects in ([], [""], ["org/name main"], ["org/name abcdef1"],
