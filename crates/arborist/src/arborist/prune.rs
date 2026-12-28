@@ -202,7 +202,9 @@ impl Arborist {
             return Ok((removals, tree));
         }
         let mut baseline = None;
-        let lock = if matches!(policy, CachePolicy::Selected(_)) || removals.is_empty() && !root.join("package-lock.json").is_file() {
+        let lock = if matches!(policy, CachePolicy::Selected(_))
+            || removals.is_empty() && !root.join("package-lock.json").is_file()
+        {
             None
         } else {
             self.prune_lock(&root, &tree, &mut baseline)?

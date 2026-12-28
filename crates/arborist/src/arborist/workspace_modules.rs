@@ -812,13 +812,12 @@ pub(super) fn preserve_unselected(
         }
     }
     for (loc, node) in actual.inventory.iter() {
+        // Unselected workspace links retain both the member and its
+        // private node_modules subtree, even after global ideal dedupe.
         let top = loc
-            .strip_prefix("node_modules/")
-            .and_then(|s| {
-                s.find("/node_modules/")
-                    .map(|i| &loc[..i + "node_modules/".len()])
-            })
-            .unwrap_or(loc);
+            .split_once("/node_modules/")
+            .filter(|(base, _)| base.starts_with("node_modules/") || declared.contains(*base))
+            .map_or(loc, |(base, _)| base);
         if !kept.contains(top) || !node.errors.is_empty() || hidden["packages"].get(loc).is_some() {
             continue;
         }

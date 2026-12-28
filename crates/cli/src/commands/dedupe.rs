@@ -16,8 +16,27 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     }) {
         return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
     }
-    super::workspaces::require_unfiltered_tree(args, if find { "find-dupes" } else { "dedupe" })?;
-    let cfg = ci::config(args)?;
+    let mut selection = super::workspaces::select_implicit(args)?;
+    let scope = if let Some(root) = &selection.workspace_prefix {
+        let scope = selection.scope(args);
+        if !scope.filtered() {
+            return Err("No workspaces found!".into());
+        }
+        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
+        if find {
+            selection.args.push("--dry-run".into());
+        }
+        if json {
+            selection.args.push("--json".into());
+        }
+        Some(scope)
+    } else {
+        None
+    };
+    let cfg = ci::config(&selection.args)?;
+    if find && scope.is_some() && cfg.get("dry-run") != Some("true") {
+        return Err("EUSAGE: missing find-dupes option value".into());
+    }
     let json = json || cfg.get("json") == Some("true");
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let dry = find || cfg.get("dry-run") == Some("true");
@@ -48,7 +67,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let long = cfg.get("long") == Some("true");
     // Normal installs only require the counts. Save the minimal old identity
     // needed to report paths after in-place promotion and removal.
-    let before = (!silent && (dry || long || json)).then(|| {
+    let before = (scope.is_none() && !silent && (dry || long || json)).then(|| {
         tree.inventory
             .iter()
             .map(|(loc, n)| (loc.to_owned(), (n.name.clone(), n.version.clone())))
@@ -57,7 +76,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     let removed = tree.dedupe().map_err(|e| e.to_string())?;
     let (added, hoisted, changed) = tree.hoist_with_changes().map_err(|e| e.to_string())?;
     let removed = removed + hoisted;
-    let funding = if !silent && cfg.get("fund") != Some("false") {
+    let scoped = scope.is_some();
+    let scoped_payload = scoped && !lock_only;
+    let funding = if !scoped_payload && !silent && cfg.get("fund") != Some("false") {
         modpkg_libnpmfund::read_tree_with_options(&tree, None, true, None)?["length"]
             .as_u64()
             .unwrap_or(0)
@@ -98,7 +119,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
             }
         }
     }
-    if !dry && removed > 0 {
+    // npm dedupes the full ideal tree and saves its lock, then reconciles
+    // unselected actual packages for the physical tree and hidden lock.
+    let pending = if !dry && removed > 0 {
         if !has_lock && lock_only {
             return Err("ENOLOCK: dedupe requires a package-lock.json to reify changes".into());
         }
@@ -110,16 +133,28 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
         let text = Shrinkwrap::render(&lock, &reference).map_err(|e| e.to_string())?;
-        let tmp = install::stage("package-lock.json", &text)?;
-        if !lock_only {
-            ci::reify_quiet(&cfg, Some(tree), false, true, "dedupe")?;
-        }
+        Some(install::stage("package-lock.json", &text)?)
+    } else {
+        None
+    };
+    if scoped_payload {
+        ci::reify_selected(&cfg, Some(tree), false, false, "dedupe", scope, None).map(drop)?;
+    } else if pending.is_some() && !lock_only {
+        ci::reify_quiet(&cfg, Some(tree), false, true, "dedupe")?;
+    }
+    if let Some(tmp) = pending {
         tmp.persist("package-lock.json")
             .map_err(|e| e.to_string())?;
     }
-    if silent {
+    if silent || scoped_payload {
         return Ok(());
     }
+    // package-lock-only skips the physical diff in npm.
+    let (added, removed, changed) = if scoped {
+        (0, 0, 0)
+    } else {
+        (added, removed, changed)
+    };
     if json {
         println!("{}", details.report(funding));
     } else {

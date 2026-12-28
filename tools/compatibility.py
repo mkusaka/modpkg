@@ -547,7 +547,75 @@ def filtered_update(base, command, registry):
     return results
 
 
-def workspace_prune(home, command, registry):
+def workspace_dedupe(home, command, registry):
+    """Compare the ideal public lock against the filtered on-disk and hidden trees."""
+    root = home / "app"
+    root.mkdir(parents=True)
+    manifests = {}
+    for name, relative in [("app", ""), ("a", "packages/a"), ("b", "packages/b")]:
+        package = {"name": name, "version": "1.0.0", "dependencies": {"demo": "1.0.0"}}
+        if name == "app":
+            package["workspaces"] = ["packages/*"]
+        path = root / relative / "package.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        manifests[path] = (json.dumps(package, indent=2) + "\n").encode()
+        path.write_bytes(manifests[path])
+
+    def run(*args):
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_userconfig=str(home / "user.npmrc"),
+                   npm_config_globalconfig=str(home / "global.npmrc"),
+                   npm_config_update_notifier="false", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        return subprocess.check_output(
+            [*command, *args, "--registry", registry, "--cache", str(home / "cache"),
+             "--no-audit", "--no-fund", "--ignore-scripts"], cwd=root, env=env, timeout=30)
+
+    run("install")
+    public = root / "package-lock.json"
+    hidden = root / "node_modules/.package-lock.json"
+    shared = "node_modules/demo"
+    selected = "packages/a/node_modules/demo"
+    sibling = "packages/b/node_modules/demo"
+    # Duplicate the installed payload and its original source, including the
+    # registry URL and integrity. No package code is executed.
+    for loc in (selected, sibling):
+        shutil.copytree(root / shared, root / loc)
+    for path in (public, hidden):
+        lock = json.loads(path.read_bytes())
+        for loc in (selected, sibling):
+            lock["packages"][loc] = lock["packages"][shared]
+        lock["packages"] = dict(sorted(lock["packages"].items()))
+        path.write_bytes((json.dumps(lock, indent=2) + "\n").encode())
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    before = snapshot(root)
+    results = {}
+    for action in ("find-dupes", "dedupe"):
+        report = json.loads(run(action, "-w", "a", "--json"))
+        assert report["removed"] == len(report["remove"]) == 1, report
+        removal = report["remove"][0]
+        removal["path"] = Path(removal["path"]).relative_to(root.resolve()).as_posix()
+        assert removal == {"name": "demo", "version": "1.0.0", "path": selected}, report
+        after = snapshot(root)
+        if action == "find-dupes":
+            assert after == before, "preview modified the installation or a lock"
+        else:
+            assert not os.path.lexists(root / selected)
+            for loc in (shared, sibling):
+                for key in (loc, f"{loc}/package.json", f"{loc}/lib/index.js"):
+                    assert after[key] == before[key], key
+            # npm saves the full ideal lock, then restores unselected actual
+            # packages before serializing node_modules/.package-lock.json.
+            ideal = json.loads(public.read_bytes())["packages"]
+            actual = json.loads(hidden.read_bytes())["packages"]
+            assert selected not in ideal and sibling not in ideal, ideal
+            assert selected not in actual and actual[sibling] == actual[shared] == ideal[shared], actual
+        for path, raw in manifests.items():
+            assert path.read_bytes() == raw, path
+        results[action] = report, public.read_bytes(), hidden.read_bytes(), after
+    return results
+
+
+def workspace_prune(home, command, registry, state):
     """Prune one workspace offline without removing other extraneous nodes."""
     root = home / "app"
     root.mkdir(parents=True)
@@ -572,6 +640,8 @@ def workspace_prune(home, command, registry):
                        cwd=root, env=env, timeout=30, check=True, stdout=subprocess.PIPE)
 
     run("install")
+    if state == "missing":
+        (root / "node_modules/.package-lock.json").unlink()
     orphans = {}
     for name, owner in [("root", root), ("a", root / "packages/a"), ("b", root / "packages/b")]:
         loc = owner / "node_modules" / f"{name}-orphan"
@@ -817,12 +887,20 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
-    expected = workspace_prune(Path(d) / "npm-prune", oracle, registry)
-    found = workspace_prune(Path(d) / "mod-prune", [binary], registry)
-    for label, actual, reference in zip(("public lock", "hidden lock", "installed paths"),
-                                        found, expected, strict=True):
-        assert actual == reference, (label, actual, reference)
-    print("Matched offline npm prune -w a, preserving root and sibling orphans and both locks")
+    expected = workspace_dedupe(Path(d) / "npm-workspace-dedupe", oracle, registry)
+    found = workspace_dedupe(Path(d) / "mod-workspace-dedupe", [binary], registry)
+    for action, reference in expected.items():
+        fields = ("report", "public lock", "hidden lock", "installed paths")
+        for label, actual, wanted in zip(fields, found[action], reference, strict=True):
+            assert actual == wanted, (action, label, actual, wanted)
+    print("Matched npm find-dupes and dedupe -w a, preserving the shared root and sibling payloads")
+    for state in ("stale", "missing"):
+        expected = workspace_prune(Path(d) / f"npm-prune-{state}", oracle, registry, state)
+        found = workspace_prune(Path(d) / f"mod-prune-{state}", [binary], registry, state)
+        for label, actual, reference in zip(("public lock", "hidden lock", "installed paths"),
+                                            found, expected, strict=True):
+            assert actual == reference, (state, label, actual, reference)
+        print(f"Matched offline npm prune -w a with {state} hidden lock and unselected orphans")
     expected = workspace_conflict(Path(d) / "npm-conflict", oracle, registry)
     found = workspace_conflict(Path(d) / "mod-conflict", [binary], registry)
     for i, (actual, wanted) in enumerate(zip(found, expected, strict=True)):

@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Filtered prune on b8ff3f5
+
+[Linux](https://github.com/mkusaka/modpkg/actions/runs/52219691354/job/161482455558)
+passed 4,018 Nextest tests without skips and reran 46 with npm available.
+The offline prune fixture removes an extraneous child of member a.
+The root and member b keep their own extraneous children, including
+their version and extraneous flag in the hidden lock. Both locks,
+workspace links and all installed entries matched npm. A separate dry-run
+test compared the entire JSON report, including removed names, versions,
+absolute paths and funding. The formatting check reported three files.
+
 ### Placement and request tests
 
 [Linux on 2ec3731](https://github.com/mkusaka/modpkg/actions/runs/52217635475/job/161475864866)

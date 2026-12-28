@@ -90,12 +90,12 @@ pub(super) fn prepare(
     for (name, path) in &missing {
         tree.inventory.nodes[""].edges_out[name].to = Some(path.clone());
     }
-    let result = plan(root, tree, &workspaces, &requested, include_root, omit)
-        .and_then(|removals| {
+    let result =
+        plan(root, tree, &workspaces, &requested, include_root, omit).and_then(|removals| {
             let cache = if dry_run {
                 None
             } else {
-                hidden(&root.join("node_modules/.package-lock.json"), tree, &removals)?
+                hidden(root, tree, &removals)?
             };
             Ok((removals, cache))
         });
@@ -207,10 +207,19 @@ fn plan(
 // It can be stale precisely because extra directories appeared after install.
 // No path from the cache is used for filesystem access.
 
-fn hidden(path: &Path, tree: &Tree, removals: &[String]) -> Result<Option<Value>, Error> {
-    let bytes = match fs::read(path) {
+fn hidden(root: &Path, tree: &Tree, removals: &[String]) -> Result<Option<Value>, Error> {
+    let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
+    let retired = |path: &str| {
+        targets.contains(path)
+            || path
+                .match_indices('/')
+                .any(|(i, _)| targets.contains(&path[..i]))
+    };
+    let bytes = match fs::read(root.join("node_modules/.package-lock.json")) {
         Ok(bytes) => bytes,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok(from_public(root, tree, retired));
+        }
         Err(err) => return Err(io_error(err)),
     };
     let Ok(mut data) = serde_json::from_slice::<Value>(&bytes) else {
@@ -220,11 +229,6 @@ fn hidden(path: &Path, tree: &Tree, removals: &[String]) -> Result<Option<Value>
         return Ok(None);
     };
     let old = packages.len();
-    let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
-    let retired = |path: &str| {
-        targets.contains(path)
-            || path.match_indices('/').any(|(i, _)| targets.contains(&path[..i]))
-    };
     packages.retain(|path, _| !retired(path) && tree.inventory.get(path).is_some());
     let mut changed = packages.len() != old;
 
@@ -244,11 +248,99 @@ fn hidden(path: &Path, tree: &Tree, removals: &[String]) -> Result<Option<Value>
             continue;
         }
         let clean = super::installed_metadata(node);
-        packages.insert(loc.to_owned(), crate::Shrinkwrap::meta_from_node(&clean, flags[loc])?);
+        packages.insert(
+            loc.to_owned(),
+            crate::Shrinkwrap::meta_from_node(&clean, flags[loc])?,
+        );
         changed = true;
     }
     if changed {
         packages.sort_keys();
     }
     Ok(changed.then_some(data))
+}
+
+// A missing cache is recoverable only when the public lock identifies
+// every installed package which survives the filtered operation. Lock
+// locations are lookup keys, never filesystem inputs.
+fn from_public(
+    root: &Path,
+    tree: &Tree,
+    retired: impl Fn(&str) -> bool,
+) -> Option<Value> {
+    let public = root.join("package-lock.json");
+    if !root.join("node_modules").symlink_metadata().ok()?.is_dir()
+        || !public.symlink_metadata().ok()?.is_file()
+    {
+        return None;
+    }
+    let data: Value = serde_json::from_slice(&fs::read(public).ok()?).ok()?;
+    if !matches!(data["lockfileVersion"].as_u64(), Some(2 | 3)) {
+        return None;
+    }
+    let lock = crate::Shrinkwrap::from_json(data).ok()?;
+    lock.validate_install_format().ok()?;
+    let flags = tree.calc_dep_flags(Flags::default());
+    let mut packages = serde_json::Map::new();
+    for (loc, node) in tree.inventory.iter() {
+        if loc.is_empty() || retired(loc) {
+            continue;
+        }
+        if !node.errors.is_empty() || node.is_in_store() {
+            return None;
+        }
+        let meta = if let Some(target) = &node.target {
+            let meta = lock.packages.get(loc)?;
+            if !tree.is_workspace(node) || meta["link"] != true || meta["resolved"] != target.as_str() {
+                return None;
+            }
+            meta.clone()
+        } else if flags[loc].extraneous && node.in_node_modules().is_some() {
+            crate::Shrinkwrap::meta_from_node(&super::installed_metadata(node), flags[loc]).ok()?
+        } else {
+            let meta = lock.packages.get(loc)?;
+            if !matches_installed(root, node, meta) {
+                return None;
+            }
+            meta.clone()
+        };
+        packages.insert(loc.to_owned(), meta);
+    }
+    packages.sort_keys();
+    let mut cache = serde_json::Map::new();
+    for (field, value) in ["name", "version"].into_iter().zip(lock.header) {
+        if let Some(value) = value {
+            cache.insert(field.into(), value.into());
+        }
+    }
+    cache.insert("lockfileVersion".into(), 3.into());
+    cache.insert("requires".into(), true.into());
+    cache.insert("packages".into(), Value::Object(packages));
+    Some(Value::Object(cache))
+}
+
+fn matches_installed(root: &Path, node: &crate::Node, meta: &Value) -> bool {
+    meta["link"] != true
+        && meta.get("name").map_or(Some(node.name.as_str()), Value::as_str) == Some(node.package_name())
+        && node.package["version"] == meta["version"]
+        && node.has_install_script() == (meta["hasInstallScript"] == true)
+        && modpkg_bin_links::bins(&node.package) == modpkg_bin_links::bins(meta)
+        && ["dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta"]
+            .iter()
+            .all(|&field| crate::diff::same_declarations(&node.package[field], &meta[field]))
+        && (!node.is_top() || crate::diff::same_declarations(&node.package["devDependencies"], &meta["devDependencies"]))
+        && ["integrity", "_integrity"].iter().all(|&field| {
+            node.package.get(field).is_none_or(|v| v == &meta["integrity"])
+        })
+        && ["resolved", "_resolved"].iter().all(|&field| {
+            node.package.get(field).is_none_or(|v| {
+                v == &meta["resolved"]
+                    || (meta["resolved"].as_str().is_some_and(|s| s.starts_with("file:"))
+                        && v.as_str().is_some_and(|url| {
+                            crate::consistent_resolve::consistent_resolve(
+                                meta.get("resolved"), root, None, false,
+                            ).as_deref() == Some(url)
+                        }))
+            })
+        })
 }

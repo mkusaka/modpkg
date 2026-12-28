@@ -23,18 +23,13 @@ fn validate_filters_before_touching_the_root_tree() {
     let baseline = json!({"lockfileVersion":3,"packages":{"":manifest}}).to_string();
     fs::write(&lock, &baseline).unwrap();
     for command in ["prune", "dedupe", "find-dupes"] {
-        let mut cases = vec![
+        for (args, error) in [
             (vec!["--workspace=missing"], "No workspaces found"),
             (
                 vec!["--workspace=a", "--no-workspaces"],
                 "Cannot use --no-workspaces",
             ),
-        ];
-        if command != "prune" {
-            cases.push((vec!["--workspace=a"], "ENOTSUP"));
-            cases.push((vec!["-w", "packages/b"], "ENOTSUP"));
-        }
-        for (args, error) in cases {
+        ] {
             let out = Command::new(env!("CARGO_BIN_EXE_mod"))
                 .current_dir(root)
                 .args([command, "--offline", "--ignore-scripts"])

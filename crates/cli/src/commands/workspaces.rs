@@ -93,18 +93,6 @@ fn options(args: &[String], global: bool) -> Result<Options<'_>, String> {
     })
 }
 
-// Dedupe and find-dupes operate on a single tree. Validate explicit workspace
-// names and paths before the generic config parser can discard a selector.
-pub(super) fn require_unfiltered_tree(args: &[String], command: &str) -> Result<(), String> {
-    if !options(args, false)?.filters.is_empty() {
-        select(args)?;
-        return Err(format!(
-            "ENOTSUP: {command} cannot restrict the operation to selected workspaces"
-        ));
-    }
-    Ok(())
-}
-
 // Commands without workspace support must reject explicit selection before
 // opening a registry connection. Being inside a workspace alone is allowed.
 pub(super) fn unscoped_args(args: &[String]) -> Result<Vec<String>, String> {

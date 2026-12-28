@@ -206,17 +206,20 @@ fn stale_hidden_lock_includes_new_unselected_extras_without_trusting_manifest_pi
             .unwrap()
             .0
     };
-    let cache = || -> Value {
-        serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap()
-    };
+    let cache =
+        || -> Value { serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap() };
     let original = cache();
     let public = fs::read(root.join("package-lock.json")).unwrap();
     let first = "packages/b/node_modules/late";
     let second = "node_modules/another";
-    package(root, first, json!({
-        "name":"late","version":"2.0.0","license":"ISC",
-        "resolved":"file:untrusted.tgz","_integrity":"untrusted","inBundle":true
-    }));
+    package(
+        root,
+        first,
+        json!({
+            "name":"late","version":"2.0.0","license":"ISC",
+            "resolved":"file:untrusted.tgz","_integrity":"untrusted","inBundle":true
+        }),
+    );
     assert_eq!(prune(true), [A]);
     assert_eq!(cache(), original);
     assert_eq!(prune(false), [A]);
@@ -243,4 +246,87 @@ fn stale_hidden_lock_includes_new_unselected_extras_without_trusting_manifest_pi
     );
     assert!(root.join(second).is_dir());
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
+}
+
+// npm saves a hidden v3 projection of the surviving installed tree. A
+// version 2 dependencies table and uninstalled packages stay public only.
+#[test]
+fn recreate_missing_cache_from_the_public_lock_and_observed_inventory() {
+    for version in [2, 3] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let arb = project(root);
+        let path = root.join("package-lock.json");
+        let mut lock: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        lock["lockfileVersion"] = version.into();
+        if version == 2 {
+            lock["dependencies"] = json!({"root-dep":{"version":"1.0.0"}});
+        }
+        lock["packages"]["node_modules/missing"] = json!({"version":"1.0.0"});
+        lock["packages"]["node_modules/shared"]["resolved"] =
+            "https://registry.example.test/shared/-/shared-1.0.0.tgz".into();
+        let before = lock.to_string();
+        fs::write(&path, &before).unwrap();
+        fs::remove_file(root.join(CACHE)).unwrap();
+        let select = |dry| arb.prune_selected(Default::default(), dry, &["a".into()], false).unwrap().0;
+        assert_eq!(select(true), [A]);
+        assert!(!root.join(CACHE).exists());
+        assert_eq!(select(false), [A]);
+        let cache: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
+        let packages = &cache["packages"];
+        assert_eq!(cache["lockfileVersion"], 3);
+        assert!(cache.get("dependencies").is_none());
+        for loc in ["", A, "node_modules/missing"] {
+            assert!(packages.get(loc).is_none(), "{loc}");
+        }
+        assert_eq!(packages[B], json!({"version":"1.0.0","extraneous":true}));
+        assert_eq!(packages["node_modules/shared"], lock["packages"]["node_modules/shared"]);
+        assert_eq!(fs::read_to_string(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn mismatched_public_identity_never_seeds_a_missing_cache() {
+    for key in ["name", "version", "integrity", "resolved", "dependencies", "bin", "scripts"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let arb = project(root);
+        fs::remove_file(root.join(CACHE)).unwrap();
+        let mut shared = json!({"name":"shared","version":"1.0.0"});
+        shared[key] = match key {
+            "dependencies" => json!({"extra":"1"}),
+            "version" => "2.0.0".into(),
+            "bin" => json!({"test":"bin.js"}),
+            "scripts" => json!({"install":"unused"}),
+            _ => "other".into(),
+        };
+        package(root, "node_modules/shared", shared);
+        let (removed, _) = arb.prune_selected(Default::default(), false, &["a".into()], false).unwrap();
+        assert_eq!(removed, [A]);
+        assert!(!root.join(CACHE).exists(), "{key}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn recreate_cache_only_for_matching_workspace_link_destinations() {
+    for matches in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let arb = project(root);
+        let public = root.join("package-lock.json");
+        let mut lock: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();
+        let target = if matches { "packages/a" } else { "packages/b" };
+        lock["packages"]["node_modules/a"] = json!({"link":true,"resolved":target});
+        fs::write(public, lock.to_string()).unwrap();
+        std::os::unix::fs::symlink("../packages/a", root.join("node_modules/a")).unwrap();
+        fs::remove_file(root.join(CACHE)).unwrap();
+        let (removed, _) = arb.prune_selected(Default::default(), false, &["a".into()], false).unwrap();
+        assert_eq!(removed, [A]);
+        assert_eq!(root.join(CACHE).is_file(), matches);
+        if matches {
+            let cache: Value = serde_json::from_slice(&fs::read(root.join(CACHE)).unwrap()).unwrap();
+            assert_eq!(cache["packages"]["node_modules/a"], lock["packages"]["node_modules/a"]);
+        }
+    }
 }
