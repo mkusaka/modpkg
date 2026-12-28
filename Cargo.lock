@@ -1371,7 +1371,6 @@ dependencies = [
  "modpkg-package-json",
  "modpkg-validate-npm-package-name",
  "serde_json",
- "spdx",
 ]
 
 [[package]]

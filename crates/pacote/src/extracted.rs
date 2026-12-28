@@ -290,20 +290,12 @@ pub fn matches_verified(mut content: VerifiedContent, dest: &Path) -> io::Result
 }
 
 fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Result<bool> {
-    use io::{BufRead, BufReader};
     if !dest.symlink_metadata()?.is_dir() {
         return Ok(false);
     }
     content.rewind()?;
-    let mut reader = BufReader::new(content);
-    let prefix = reader.fill_buf()?;
-    let mut files = if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar")
-    {
-        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?.files
-    } else {
-        let reader = super::ArchiveDecoder::new(reader)?;
-        super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?.files
-    };
+    let reader = io::BufReader::new(content);
+    let mut files = super::unpack(reader, dest, super::ArchiveMode::Compare(strict))?.files;
     let mut dirs = HashSet::new();
     for file in &files {
         // Each recorded directory already has all its ancestors. This

@@ -1909,6 +1909,11 @@ impl Arborist {
                         || location.contains("/node_modules/")
                 });
             }
+            // Isolated root metadata includes local fsChildren even when
+            // their optional links are omitted. Read it before pruning.
+            if linked_omissions.is_none() {
+                hidden = linked::Layout::hidden_for(&tree, &plan, &hidden)?;
+            }
             Some(plan)
         } else {
             None
@@ -1966,9 +1971,6 @@ impl Arborist {
                 project: &project,
                 declared: &declared,
             };
-            if linked_omissions.is_none() {
-                hidden = layout.hidden(&hidden)?;
-            }
             let unreviewed = layout.publish(
                 &stage.0,
                 staged,

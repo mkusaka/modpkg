@@ -4,10 +4,8 @@ use percent_encoding::percent_decode_str;
 use url::Url;
 
 fn decode_git_range(value: &str) -> Result<String, Error> {
-    // setGitAttrs takes the second colon-delimited field before decoding.
     // decodeURIComponent rejects incomplete escapes that percent_decode_str
     // would otherwise preserve as literal text.
-    let value = value.split_once(':').map_or(value, |(range, _)| range);
     let malformed = || error("EINVALIDGIT", "URI malformed");
     let mut bytes = value.bytes();
     while let Some(byte) = bytes.next() {
@@ -30,9 +28,13 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
         return Ok(());
     }
     for part in fragment.split("::") {
-        match part.split_once(':') {
-            Some(("semver", value)) => {
-                if res.git_committish.is_some() {
+        // npm-package-arg e63b9418 setGitAttrs destructures just the first
+        // two fields. Only semver is URI-decoded, after the split.
+        let mut fields = part.split(':');
+        let has_ref = matches!(res.git_committish.as_deref(), Some(s) if !s.is_empty());
+        match (fields.next(), fields.next()) {
+            (Some("semver"), Some(value)) => {
+                if has_ref {
                     return Err(error(
                         "EINVALIDGIT",
                         "cannot override existing committish with a semver range",
@@ -46,7 +48,7 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
                 }
                 res.git_range = Some(decode_git_range(value)?);
             }
-            Some(("path", value)) => {
+            (Some("path"), Some(value)) => {
                 if res.git_subdir.is_some() {
                     return Err(error(
                         "EINVALIDGIT",
@@ -55,15 +57,15 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
                 }
                 res.git_subdir = Some(format!("/{value}"));
             }
-            Some(_) => (),
-            None => {
+            (_, Some(_)) => (),
+            (_, None) => {
                 if res.git_range.is_some() {
                     return Err(error(
                         "EINVALIDGIT",
                         "cannot override existing semver range with a committish",
                     ));
                 }
-                if res.git_committish.is_some() {
+                if has_ref {
                     return Err(error(
                         "EINVALIDGIT",
                         "cannot override existing committish with a second committish",
@@ -155,6 +157,61 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
 mod tests {
     use crate::{Kind, npa};
     use std::path::Path;
+
+    #[test]
+    fn mixed_case_git_schemes_preserve_the_requested_spelling() {
+        // npm/npm-package-arg e63b9418 lib/npa.js isURL and fromURL.
+        let base = Path::new(".");
+        for (spec, fetch) in [
+            (
+                "GIT+HTTPS://code.example/repo.git#main",
+                "https://code.example/repo.git",
+            ),
+            (
+                "gIt+SSH://code.example:2222/x/y.git#main",
+                "ssh://code.example:2222/x/y.git",
+            ),
+        ] {
+            let parsed = npa(spec, base).unwrap();
+            assert_eq!(parsed.kind, Kind::Git);
+            assert_eq!(parsed.name, None);
+            assert_eq!(parsed.save_spec.as_deref(), Some(spec));
+            assert_eq!(parsed.fetch_spec.as_deref(), Some(fetch));
+            assert_eq!(parsed.git_committish.as_deref(), Some("main"));
+        }
+        let spec = "GiT+https://code.example/repo.git#semver:%5E2";
+        let parsed = npa(&format!("foo@{spec}"), base).unwrap();
+        assert_eq!(parsed.kind, Kind::Git);
+        assert_eq!(parsed.name.as_deref(), Some("foo"));
+        assert_eq!(parsed.raw_spec, spec);
+        assert_eq!(parsed.save_spec.as_deref(), Some(spec));
+        assert_eq!(parsed.git_range.as_deref(), Some("^2"));
+
+        let err = npa("GIT+BOGUS://code.example/repo", base).unwrap_err();
+        assert_eq!(err.code, "EUNSUPPORTEDPROTOCOL");
+    }
+
+    #[test]
+    fn git_attributes_take_two_fields_and_ignore_an_empty_prior_ref() {
+        let base = Path::new(".");
+        let url = "git+https://code.example/repo.git";
+        let parse = |fragment: &str| npa(&format!("{url}#{fragment}"), base);
+        for (fragment, expected) in [
+            ("main::path:src:sub", "/src"),
+            ("main::path:src%3Asub", "/src%3Asub"),
+            ("::main::path:packages/widget:ignored", "/packages/widget"),
+        ] {
+            let parsed = parse(fragment).unwrap();
+            assert_eq!(parsed.git_committish.as_deref(), Some("main"));
+            assert_eq!(parsed.git_subdir.as_deref(), Some(expected));
+        }
+        let parsed = parse("::semver:%5E2::path:foo:bar").unwrap();
+        assert_eq!(parsed.git_range.as_deref(), Some("^2"));
+        assert_eq!(parsed.git_subdir.as_deref(), Some("/foo"));
+        for fragment in ["main::next", "main::semver:2", "path:foo:bar::path:other"] {
+            assert_eq!(parse(fragment).unwrap_err().code, "EINVALIDGIT");
+        }
+    }
 
     #[test]
     fn git_range_decodes_once_after_splitting_attributes() {

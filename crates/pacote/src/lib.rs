@@ -295,8 +295,14 @@ fn unpack(
 ) -> io::Result<ArchiveContents> {
     let prefix = reader.fill_buf()?;
     if !prefix.starts_with(&[0x1f, 0x8b]) {
-        // npm/pacote's weird-pkg.tgz fixture is an uncompressed POSIX tar.
-        if prefix.get(257..262) == Some(b"ustar") {
+        // npm/cli 7acc3775 node-tar header.js validates checksums even
+        // without USTAR extensions. V7 headers end after the link name.
+        // The tar reader still validates each header before any write.
+        let legacy = !mode.is_checkout()
+            && prefix
+                .get(257..512)
+                .is_some_and(|tail| tail.iter().all(|&b| b == 0));
+        if legacy || prefix.get(257..262) == Some(b"ustar") {
             return visit_archive(reader, dest, mode);
         }
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
@@ -582,6 +588,37 @@ mod tests {
             stripped(Path::new("package/docs|api/name?.txt")).unwrap(),
             Path::new("docs\u{f07c}api/name\u{f03f}.txt")
         );
+    }
+
+    #[test]
+    fn v7_tar_checks_headers_and_reuses_the_same_reader_for_comparison() {
+        use extracted::{VerifiedContent, matches_verified};
+
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_old();
+        let body = br#"{"name":"demo","version":"1.0.0"}"#;
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/package.json", &body[..])
+            .unwrap();
+        let mut bytes = tar.into_inner().unwrap();
+        assert_eq!(&bytes[257..512], &[0; 255]);
+        let dir = tempfile::tempdir().unwrap();
+        extract(&bytes, dir.path()).unwrap();
+        let file = dir.path().join("package.json");
+        assert_eq!(fs::read(&file).unwrap(), body);
+        let hash = modpkg_ssri::from_data(&bytes, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        let snapshot = || VerifiedContent::from_reader(&bytes[..], &pin, None).unwrap();
+        assert!(matches_verified(snapshot(), dir.path()).unwrap());
+        fs::write(file, "changed").unwrap();
+        assert!(matches_verified(snapshot(), dir.path()).is_err());
+
+        bytes[0] ^= 1;
+        let clean = tempfile::tempdir().unwrap();
+        let error = extract(&bytes, clean.path()).unwrap_err();
+        assert_eq!(archive_error_code(&error), "ETAR");
+        assert_eq!(fs::read_dir(clean.path()).unwrap().count(), 0);
     }
 
     #[test]

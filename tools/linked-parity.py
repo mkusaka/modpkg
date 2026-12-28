@@ -417,6 +417,52 @@ def optional_workspace_links(base, commands):
         print("optional workspace", action, legacy, omit, tree["summary"](a), flush=True)
 
 
+def optional_workspace_directory(base, commands):
+    # npm/cli 7acc3775 isolated-reifier.js: local is an fsChild in the
+    # isolated tree, but an optional store edge has no physical target.
+    project = {"name": "proj", "version": VERSION, "workspaces": ["ws/*"], "dependencies": {"app": "*"}}
+    app = {"name": "app", "version": VERSION, "optionalDependencies": {"kit": "file:../../local"}}
+    kit = {"name": "kit", "version": VERSION}
+    for omit in (False, True):
+        flags = ["--omit=optional"] if omit else []
+        roots = [base / "optional-directory" / str(omit) / label / "proj" for label in ("npm", "mod")]
+        for root in roots:
+            for folder, manifest in (("", project), ("ws/app", app), ("local", kit)):
+                path = root / folder
+                path.mkdir(parents=True)
+                (path / "package.json").write_text(json.dumps(manifest) + "\n")
+        for action in ("install", "ci"):
+            snapshots = []
+            for root, command in zip(roots, commands):
+                home = root.parent
+                env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                           npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
+                lock = root / "package-lock.json"
+                before = lock.read_bytes() if action == "ci" else None
+                subprocess.run([*command, action, "--install-strategy=linked", "--no-install-links",
+                                "--offline", "--ignore-scripts", "--no-fund", "--no-audit", *flags],
+                               cwd=root, env=env, check=True, timeout=60)
+                if before is not None and lock.read_bytes() != before:
+                    raise AssertionError((command, flags, "ci changed the public lock"))
+                public = json.loads(lock.read_bytes())["packages"]
+                hidden = json.loads((root / tree["HIDDEN"]).read_bytes())["packages"]
+                if (public.get("local") != {**kit, "optional": True}
+                        or public.get("node_modules/kit") != {"resolved": "local", "link": True}
+                        or hidden.get("local") != kit or set(hidden) != {"local", "ws/app", "node_modules/app"}):
+                    raise AssertionError((command, action, flags, "local directory metadata", public, hidden))
+                entries = tree["snapshot"](root)
+                links = {slot for slot in entries if (root / slot).is_symlink()}
+                if links != {"node_modules/app"} or (root / "node_modules/app").resolve(strict=True) != root / "ws/app":
+                    raise AssertionError((command, action, flags, "local directory links", links))
+                snapshots.append(entries)
+            a, b = snapshots
+            changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+            if changes:
+                locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
+                raise AssertionError(("optional directory", action, flags, locks, changes[:12]))
+            print("optional directory", action, flags, tree["summary"](a), flush=True)
+
+
 def workspace_cycle(base, commands, server):
     # npm/cli 7acc3775 isolated-reifier.js getKey walks the complete cycle
     # before omission. Its inputs include this run's loopback registry port.
@@ -508,6 +554,7 @@ def main():
             compare(args, Path(tmp), server.server_port)
             commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
             optional_workspace_links(Path(tmp), commands)
+            optional_workspace_directory(Path(tmp), commands)
             blocked_hooks(Path(tmp), commands)
             approved_hooks(Path(tmp), commands)
             external_no_bins(Path(tmp), commands)

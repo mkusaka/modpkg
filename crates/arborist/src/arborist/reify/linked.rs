@@ -137,10 +137,6 @@ impl Layout<'_> {
         })
     }
 
-    pub(super) fn hidden(&self, logical: &Value) -> Result<Value, Error> {
-        Self::hidden_for(self.tree, &self.plan, logical)
-    }
-
     pub(super) fn hidden_for(
         tree: &Tree,
         plan: &IsolatedTree,
@@ -209,6 +205,41 @@ impl Layout<'_> {
         }
         for location in &plan.workspaces {
             packages[location] = logical["packages"][location].clone();
+        }
+        // npm/cli 7acc3775 isolated-reifier.js builds local fsChildren
+        // before filtering optional edges. Their proxies are not optional.
+        // Record metadata only, without granting access or staging a link.
+        let owners = std::iter::once("").chain(plan.workspaces.iter().map(String::as_str));
+        for owner in owners {
+            let Some(node) = tree.inventory.get(owner) else {
+                continue;
+            };
+            if !owner.is_empty() && !tree.is_workspace(node) {
+                continue;
+            }
+            for edge in node.edges_out.values() {
+                if !edge.optional() || !edge.spec.starts_with("file:") {
+                    continue;
+                }
+                let Some(target) = edge
+                    .to
+                    .as_deref()
+                    .and_then(|to| tree.inventory.get(to))
+                    .and_then(|link| link.target.as_deref())
+                    .and_then(|loc| tree.inventory.get(loc))
+                else {
+                    continue;
+                };
+                let loc = target.location.as_str();
+                if target.is_top()
+                    && !target.inert()
+                    && !tree.is_workspace(target)
+                    && !loc.is_empty()
+                    && crate::arborist::isolated_reifier::check_local(loc).is_ok()
+                {
+                    packages[loc] = crate::Shrinkwrap::meta_from_node(target, Default::default())?;
+                }
+            }
         }
         Ok(hidden)
     }

@@ -16,4 +16,3 @@ modpkg-node-semver = { path = "../node-semver" }
 modpkg-package-json = { path = "../package-json" }
 modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
 serde_json = { version = "1", features = ["preserve_order"] }
-spdx = "0.10"

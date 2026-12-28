@@ -450,3 +450,109 @@ fn legacy_peer_replay_respects_omitted_root_workspace_links() {
         assert!(root.join("ws/app/node_modules").is_dir());
     }
 }
+
+// npm/cli 7acc3775 isolated-reifier.js createIsolatedTree and #processDeps.
+// Optional file: edges do not create private workspace links. A root link
+// comes from the declaration under the package name, not an alias.
+#[test]
+fn optional_file_directory_links_use_the_declared_root_name() {
+    for member in [false, true] {
+        for alias in ["alias", "kit"] {
+            for optional in [false, true] {
+                let mut packages = json!({
+                    "":{"name":"proj","version":"1.0.0","workspaces":["ws/*"]},
+                    "node_modules/app":{"link":true,"resolved":"ws/app"},
+                    "ws/app":{"name":"app","version":"1.0.0"},
+                    "local":{"name":"kit","version":"1.0.0"}
+                });
+                let (owner, request, slot) = if member {
+                    ("ws/app", "file:../../local", "ws/app/node_modules/kit")
+                } else {
+                    ("", "file:local", "node_modules/kit")
+                };
+                let field = if optional {
+                    "optionalDependencies"
+                } else {
+                    "dependencies"
+                };
+                packages[owner][field][alias] = request.into();
+                let link = format!("node_modules/{alias}");
+                packages[link] = json!({"link":true,"resolved":"local"});
+                let tree = load(packages);
+                for omit_optional in [false, true] {
+                    let omit = Flags {
+                        optional: omit_optional,
+                        ..Default::default()
+                    };
+                    let plan = tree.isolated_tree(omit, &Default::default()).unwrap();
+                    assert!(plan.packages.is_empty());
+                    if optional && (member || alias != "kit" || omit_optional) {
+                        assert!(plan.links.is_empty());
+                    } else {
+                        assert_eq!(plan.links.len(), 1);
+                        assert_eq!(plan.links[slot], "local");
+                    }
+                }
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 isolated-reifier.js retains local fsChildren in the
+// hidden lock even when the optional workspace edge creates no link.
+#[test]
+fn optional_local_metadata_survives_linked_replay() {
+    use modpkg_arborist::{InstallStrategy, ReifyOptions};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = json!({
+        "name":"proj","version":"1.0.0","workspaces":["ws/*"],"dependencies":{"app":"*"}
+    });
+    let mut app = json!({"version":"1.0.0","optionalDependencies":{"kit":"file:../../local"}});
+    let kit = json!({"name":"kit","version":"1.0.0"});
+    let lock = json!({
+        "name":"proj","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{
+            "":project,
+            "node_modules/app":{"link":true,"resolved":"ws/app"},
+            "node_modules/kit":{"link":true,"resolved":"local"},
+            "ws/app":app,
+            "local":{"name":"kit","version":"1.0.0","optional":true}
+        }
+    });
+    let public = serde_json::to_vec(&lock).unwrap();
+    let path = root.join("package-lock.json");
+    fs::write(&path, &public).unwrap();
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    app["name"] = "app".into();
+    for (dir, manifest) in [("ws/app", &app), ("local", &kit)] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("package.json"), manifest.to_string()).unwrap();
+    }
+    for optional in [false, true] {
+        let options = ReifyOptions {
+            ignore_scripts: true,
+            omit: Flags {
+                optional,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Arborist::new(root)
+            .with_install_strategy(InstallStrategy::Linked)
+            .reify_with_options(options, |_, _| panic!("unexpected extraction"))
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), public);
+        let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+        let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(hidden["packages"]["local"], kit);
+        assert!(root.join("node_modules/app").is_symlink());
+        for slot in ["node_modules/kit", "ws/app/node_modules/kit"] {
+            let kind = root.join(slot).symlink_metadata().unwrap_err().kind();
+            assert_eq!(kind, std::io::ErrorKind::NotFound);
+            assert!(hidden["packages"].get(slot).is_none());
+        }
+    }
+}

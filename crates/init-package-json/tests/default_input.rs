@@ -213,6 +213,26 @@ fn license() {
     assert_eq!(f.yes(&[("init-license", "MIT")])["license"], "BSD-3-Clause");
 }
 
+// npm/package-json v8.0.0 test/normalize-data.js:342,350 and
+// npm/init-package-json v9.0.0 test/license.js:8, including retry order.
+#[test]
+fn license_prompt_accepts_file_references_and_rejects_custom_spdx_ids() {
+    let f = Fixture::new("test-project");
+    for license in [
+        "SEE LICENSE IN LICENSE.TXT",
+        "SEE LICENCE IN NOTICE",
+        "UNLICENCED",
+        "MIT or ISC",
+    ] {
+        let answers = [
+            ("license", "MIT OR LicenseRef-Private"),
+            ("license", "SEE LICENSE IN "),
+            ("license", license),
+        ];
+        assert_eq!(f.interactive(&[], &answers)["license"], license);
+    }
+}
+
 #[test]
 fn private_defaults() {
     let f = Fixture::new("test-project");

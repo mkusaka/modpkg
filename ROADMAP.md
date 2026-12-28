@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on db1624f2](https://github.com/mkusaka/modpkg/actions/runs/52395082775/job/162069116355)
+passed 5,650 Nextest cases and 220 oracle comparisons. Compared with
+04e54572 (job 162053826243),
+the compatibility step took about 158 s versus 277 s with two config
+workers and the example builds took 0.07 s versus 18.39 s with shared
+workspace features. Runner speeds also differed. These observations
+do not establish a package manager performance improvement. macOS
+and Windows had separate test failures. The subsequent
+[Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52396470064/job/162073805226)
+passed 106 cases including legacy peer omission in linked installs.
+
 [Workspace checks on 9802b809](https://github.com/mkusaka/modpkg/actions/runs/52396470076/job/162073804418)
 passed 210 Rust tests and matched 206 offline trees including public
 and hidden locks. [Command checks](https://github.com/mkusaka/modpkg/actions/runs/52396470050/job/162074894925)

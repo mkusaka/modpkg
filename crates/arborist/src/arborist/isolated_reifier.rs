@@ -54,7 +54,7 @@ use std::{
 struct Dependency<'a> {
     name: &'a str,
     target: &'a str,
-    optional_workspace: bool,
+    optional_local: bool,
 }
 
 struct Proxy<'a> {
@@ -84,7 +84,7 @@ fn folder_name(raw: &str) -> Result<&str, Error> {
     Ok(name)
 }
 
-fn check_local(loc: &str) -> Result<(), Error> {
+pub(super) fn check_local(loc: &str) -> Result<(), Error> {
     if !loc.is_empty()
         && loc.split('/').any(|p| {
             p.starts_with('.')
@@ -138,10 +138,10 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
     let mut stack = vec![(start, 0, false)];
     let mut branch = String::new();
     let mut deps = Vec::new();
-    while let Some((loc, len, optional_workspace)) = stack.pop() {
+    while let Some((loc, len, optional_local)) = stack.pop() {
         // npm caches external and workspace proxies separately. One workspace
         // can occur in both roles on different paths from a registry package.
-        if !seen.insert((loc, optional_workspace)) {
+        if !seen.insert((loc, optional_local)) {
             continue;
         }
         branch.truncate(len);
@@ -153,7 +153,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         branch.push_str(proxy.package_name);
         branch.push('@');
         // Only the ordinary workspace proxy has no version property.
-        branch.push_str(if next.is_top() && !optional_workspace {
+        branch.push_str(if next.is_top() && !optional_local {
             "undefined"
         } else {
             next.version.as_deref().unwrap_or("")
@@ -165,7 +165,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         }
         deps.push(record);
         for child in proxy.dependencies.iter().rev() {
-            stack.push((child.target, branch.len(), child.optional_workspace));
+            stack.push((child.target, branch.len(), child.optional_local));
         }
     }
     deps.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -532,7 +532,10 @@ impl Tree {
                 let edge = Dependency {
                     name,
                     target: dep.location.as_str(),
-                    optional_workspace: is_optional && dep.is_top() && self.is_workspace(dep),
+                    optional_local: is_optional
+                        && dep.is_top()
+                        && !target.is_empty()
+                        && !target.starts_with("../"),
                 };
                 if is_optional {
                     optional.push(edge);
@@ -687,8 +690,11 @@ impl Tree {
             let folder = &paths[loc].0;
             for dep in &proxy.dependencies {
                 // #processDeps looks for optional targets in the store. A
-                // workspace has no such slot, but still contributes to getKey.
-                if dep.optional_workspace {
+                // local directory has no store slot. createIsolatedTree still
+                // publishes a root link for its declared package name.
+                if dep.optional_local
+                    && (!loc.is_empty() || !root.declares_isolated_dependency(dep.name, omit))
+                {
                     continue;
                 }
                 if virtual_only.contains(dep.target) {

@@ -100,7 +100,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     if pkg.get("version").is_none() {
         pkg["version"] = setting(cfg, "version").unwrap_or("1.0.0").into();
     }
-    if pkg["description"].is_null() {
+    if missing_default(&pkg["description"]) {
         pkg["description"] = "".into();
     }
     // default-input.js uses readdir names for both fields, without stat calls.
@@ -155,7 +155,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     {
         pkg["repository"] = url.into();
     }
-    if pkg["keywords"].is_null() {
+    if missing_default(&pkg["keywords"]) {
         pkg["keywords"] = json!([])
     }
     stringify_author(pkg);
@@ -193,7 +193,8 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     if missing_default(&pkg["type"]) {
         pkg["type"] = setting(cfg, "type").unwrap_or("commonjs").into()
     }
-    if pkg["private"].is_null()
+    // npm tests private against undefined, preserving explicit null and false.
+    if pkg.get("private").is_none()
         && let Some(value) = setting(cfg, "private")
     {
         pkg["private"] = value
@@ -228,7 +229,7 @@ pub fn prepare(
             ("type", "type"),
         ] {
             if !matches!(key, "name" | "version" | "type" | "author" | "license")
-                && old.get(key).is_some()
+                && !missing_default(&old[key])
             {
                 continue;
             }
@@ -248,7 +249,7 @@ pub fn prepare(
                         modpkg_validate_npm_package_name::validate(&answer).valid_for_new_packages
                     }
                     "version" => modpkg_node_semver::valid(&answer).is_some(),
-                    "license" => answer == "UNLICENSED" || spdx::Expression::parse(&answer).is_ok(),
+                    "license" => PackageJson::valid_license(&answer),
                     _ => true,
                 };
                 if valid {
@@ -353,7 +354,7 @@ fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
         obj.shift_remove(field);
     }
     for field in ["author", "license", "repository"] {
-        if obj.get(field).is_some_and(|v| v.is_null() || v == "") {
+        if obj.get(field).is_some_and(missing_default) {
             obj.shift_remove(field);
         }
     }

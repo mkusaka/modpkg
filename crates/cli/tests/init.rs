@@ -887,3 +887,66 @@ fn nested_init_uses_implicit_member_unless_workspaces_are_disabled() {
         assert!(!nested.join("package-lock.json").exists());
     }
 }
+
+// npm/cli@7acc3775 node_modules/init-package-json/lib/default-input.js.
+// Empty strings prompt again, but an existing empty scripts object is truthy.
+#[test]
+fn interactive_init_reprompts_empty_template_fields_in_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"edited","version":"1.0.0","description":"","main":"","scripts":{},
+            "repository":"","keywords":"","license":"MIT"}"#,
+    )
+    .unwrap();
+    let cfg = modpkg_config::Config::load(root).unwrap();
+    let mut prompts = Vec::new();
+    let pkg = modpkg_init_package_json::prepare(root, &cfg, true, |label, _| {
+        prompts.push(label.to_owned());
+        Ok(match label {
+            "description" => "New description".into(),
+            "entry point" => "main.cjs".into(),
+            "keywords" => "first,second".into(),
+            _ => String::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        prompts,
+        [
+            "package name",
+            "version",
+            "description",
+            "entry point",
+            "git repository",
+            "keywords",
+            "author",
+            "license",
+            "type",
+        ]
+    );
+    assert_eq!(pkg.content["description"], "New description");
+    assert_eq!(pkg.content["main"], "main.cjs");
+    let keywords = serde_json::json!(["first", "second"]);
+    assert_eq!(pkg.content["keywords"], keywords);
+    assert_eq!(pkg.content["scripts"], serde_json::json!({}));
+}
+
+#[test]
+fn init_preserves_explicit_null_private_while_repairing_falsy_metadata() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","description":false,"keywords":0,"private":null,"license":false}"#,
+    )
+    .unwrap();
+    let flags = ["-y", "--offline", "--init-private", "--init-license=MIT"];
+    init(root, &flags, true);
+    let pkg = read(root);
+    assert_eq!(pkg.get("private"), Some(&serde_json::Value::Null));
+    assert_eq!(pkg["description"], "");
+    assert_eq!(pkg["keywords"], serde_json::json!([]));
+    assert_eq!(pkg["license"], "MIT");
+}

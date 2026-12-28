@@ -141,6 +141,20 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
     return buf.getvalue()
 
 
+def v7_archive(compressed):
+    # V7 reserves the bytes after linkname. Use the same members as
+    # USTAR, stripping the extension and recalculating each checksum.
+    raw = bytearray(archive(tarfile.USTAR_FORMAT, False))
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+        for member in tar:
+            offset = member.offset
+            raw[offset + 257:offset + 512] = bytes(255)
+            raw[offset + 148:offset + 156] = b" " * 8
+            checksum = sum(raw[offset:offset + 512])
+            raw[offset + 148:offset + 156] = b"%06o\0 " % checksum
+    return gzip.compress(raw, mtime=0) if compressed else bytes(raw)
+
+
 def check_conflict_log(root, stderr, option):
     # On Linux compare the entire stream, including order and line endings.
     # Only the CLI prefix and the final project directory vary between runs.
@@ -447,10 +461,11 @@ def replay(mod, npm):
             if codes[0] != codes[1]:
                 raise AssertionError((route, codes))
             print(route, "install rejected corrupt gzip, matching exit", codes[0])
-    for kind, fmt in (("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
+    for kind, fmt in (("v7", None), ("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
                       ("pax", tarfile.PAX_FORMAT)):
         for filename in ("sample.tgz", "sample.tar"):
-            payload = archive(fmt, filename.endswith(".tgz"))
+            compressed = filename.endswith(".tgz")
+            payload = v7_archive(compressed) if fmt is None else archive(fmt, compressed)
             for mask in (-1,) if os.name == "nt" else (0o022, 0o077):
                 with tempfile.TemporaryDirectory() as tmp:
                     ref = install(Path(tmp) / "npm", npm, payload, mask, filename)

@@ -52,18 +52,21 @@ fn person(value: &Value) -> Value {
     parsed
 }
 
-fn valid_license(license: &str) -> bool {
-    if matches!(license, "UNLICENSED" | "UNLICENCED")
-        || ["SEE LICENSE IN ", "SEE LICENCE IN "]
-            .iter()
-            .any(|prefix| license.strip_prefix(prefix).is_some_and(|s| !s.is_empty()))
-    {
-        return true;
+impl crate::PackageJson {
+    /// @npmcli/package-json/lib/license.js, also used by interactive npm init.
+    pub fn valid_license(license: &str) -> bool {
+        if matches!(license, "UNLICENSED" | "UNLICENCED")
+            || ["SEE LICENSE IN ", "SEE LICENCE IN "]
+                .iter()
+                .any(|prefix| license.strip_prefix(prefix).is_some_and(|s| !s.is_empty()))
+        {
+            return true;
+        }
+        !license.contains("LicenseRef-")
+            && !license.contains("DocumentRef-")
+            && spdx::Expression::parse(&license.replace(" or ", " OR ").replace(" and ", " AND "))
+                .is_ok()
     }
-    !license.contains("LicenseRef-")
-        && !license.contains("DocumentRef-")
-        && spdx::Expression::parse(&license.replace(" or ", " OR ").replace(" and ", " AND "))
-            .is_ok()
 }
 
 fn email(s: &str) -> bool {
@@ -290,7 +293,7 @@ pub(super) fn normalize_data(data: &mut Fields, mut changes: Option<&mut Vec<Str
         None => {
             change!(changes, "No license field.");
         }
-        Some(v) if !v.as_str().is_some_and(valid_license) => {
+        Some(v) if !v.as_str().is_some_and(crate::PackageJson::valid_license) => {
             change!(changes, "license should be a valid SPDX license expression");
         }
         _ => (),

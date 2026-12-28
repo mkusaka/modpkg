@@ -98,14 +98,21 @@ fn run(
         .args(args)
         .output()
         .unwrap();
-    let mut requests: Vec<_> = server.join().unwrap().into_iter().map(|r| r.0).collect();
+    // A fixture timeout can be a client-side failure before the first
+    // request. Keep the client and its diagnostics visible in that case.
+    let client = command.get_program();
+    let received = server.join().unwrap_or_else(|_| {
+        panic!("registry failed for {client:?} {args:?}, expected {expected:?}: {output:?}")
+    });
+    let mut requests: Vec<_> = received.into_iter().map(|r| r.0).collect();
     requests.sort();
     assert_eq!(
         requests,
         expected
             .iter()
             .map(|name| format!("GET /{name}"))
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>(),
+        "{client:?} {args:?}: {output:?}"
     );
     assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()

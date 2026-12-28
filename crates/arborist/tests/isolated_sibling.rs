@@ -581,7 +581,10 @@ fn incremental_link_preserves_the_siblings_installed_packages_and_local_edits() 
             fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
             let link = root.join("node_modules/member");
             assert!(link.is_symlink());
-            assert_eq!(link.canonicalize().unwrap(), sibling.canonicalize().unwrap());
+            assert_eq!(
+                link.canonicalize().unwrap(),
+                sibling.canonicalize().unwrap()
+            );
             for (path, contents) in &saved {
                 assert_eq!(&fs::read(path).unwrap(), contents);
             }

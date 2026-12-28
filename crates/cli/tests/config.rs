@@ -1817,6 +1817,10 @@ fn diagnostic_settings_remain_visible_to_get_and_list() {
     );
     let config: Value = serde_json::from_str(&list).unwrap();
     assert_eq!(config["logs-max"], 0);
+    // Unix getcwd resolves the temporary directory's symlinks. The logs
+    // directory itself need not exist when --logs-max=0.
+    #[cfg(unix)]
+    let cwd = cwd.canonicalize().unwrap();
     assert_eq!(
         config["logs-dir"],
         cwd.join("logs").to_string_lossy().as_ref()

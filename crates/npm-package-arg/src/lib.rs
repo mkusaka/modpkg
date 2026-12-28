@@ -107,7 +107,13 @@ fn file_type(s: &str) -> bool {
 
 fn protocol(s: &str) -> Option<&str> {
     let (prefix, _) = s.split_once(':')?;
-    let scheme = prefix.strip_prefix("git+").unwrap_or(prefix);
+    // npm-package-arg e63b9418 lib/npa.js: isURL matches the optional
+    // git+ prefix case-insensitively, preserving the original save spec.
+    let scheme = match prefix.split_once('+') {
+        Some((git, scheme)) if git.eq_ignore_ascii_case("git") => scheme,
+        Some(_) => return None,
+        None => prefix,
+    };
     (!scheme.is_empty() && scheme.bytes().all(|c| c.is_ascii_alphabetic())).then_some(prefix)
 }
 
