@@ -303,6 +303,9 @@ impl Tree {
     }
 
     fn resolve_index(&self, from: &str, name: &str, candidate: &mut String) -> Option<usize> {
+        // Normalize only the requested child name. Parent locations are
+        // already resolved inventory identities and must retain their case.
+        let name = crate::case_insensitive_map::normalize(name);
         let mut parent = from;
         loop {
             candidate.clear();
@@ -312,8 +315,8 @@ impl Tree {
                 candidate.push('/');
             }
             candidate.push_str("node_modules/");
-            candidate.push_str(name);
-            if let Some(index) = self.inventory.nodes.get_index_of(candidate.as_str()) {
+            candidate.push_str(&name);
+            if let Some(index) = self.inventory.child_position(candidate) {
                 return Some(index);
             }
             if parent.is_empty() {

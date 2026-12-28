@@ -497,7 +497,11 @@ fn override_checks_follow_bundle_owners_before_lock_metadata_is_written() {
     }));
     let host = "node_modules/host";
     let child = "node_modules/host/node_modules/child";
-    for (source, name, bundled) in [(host, "child", true), (child, "shared", true), (host, "other", false)] {
+    for (source, name, bundled) in [
+        (host, "child", true),
+        (child, "shared", true),
+        (host, "other", false),
+    ] {
         let edge = &tree.inventory.get(source).unwrap().edges_out[name];
         assert_eq!(edge.raw_spec, "1.x");
         assert_eq!(edge.spec, "2.x");

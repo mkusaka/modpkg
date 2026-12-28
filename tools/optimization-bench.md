@@ -691,8 +691,9 @@ runner variation limits timing comparisons across jobs. The consistent
 change is the elimination of retained-file rewrites.
 
 Partial publication currently covers Linux offline installs with
-`--ignore-scripts` and up to 16 same-direction unscoped dev edits in a
-flat registry graph with SHA-512 pins. The limit bounds open descriptors
+`--ignore-scripts` and up to 16 same-direction unscoped edits in a flat
+registry graph with SHA-512 pins. Direct dependencies can be added and
+development dependencies can be omitted. The limit bounds open descriptors
 during publication. Direct declarations may use exact versions or
 satisfying semver ranges. Every existing package must pass
 registry checks, archive integrity, file comparison and mode checks.
@@ -749,3 +750,50 @@ also passed. A collision on the second move reversed the first move
 without replacing the conflicting directory. A collision during rollback
 still allowed earlier packages to be restored. The unrecovered prior
 contents remained in the recovery directory reported by the command.
+
+[Production addition coverage](https://github.com/mkusaka/modpkg/actions/runs/52265527254/job/161629494282)
+uses a new manifest and public lock from npm to promote a previously
+omitted development dependency. The default and serial clients refused a
+corrupt archive for that addition. After recovery, the new production
+package and both locks matched npm while all retained files kept their
+identities.
+
+### Release rollback and retry accounting (PERF-005 and PERF-008)
+
+[The release pipeline probe](https://github.com/mkusaka/modpkg/actions/runs/52264137920/job/161624950176)
+held one registry response until an extracted sibling file appeared in
+the private stage. It then returned either HTTP 404 or a same-length
+archive with an incorrect digest. Both failure modes had these results.
+
+- With two workers, `mod ci` started only the first 16 of 24 archives.
+  A clean retry fetched the failed archive and the eight that had never
+  started. A subsequent offline install reproduced the entire tree.
+- `mod install` retained all five original project files, including
+  package.json, both lockfiles and the local package contents. No inode,
+  mtime, mode or content changed. Each retry fetched one archive.
+  The failed attempts recorded 264 output blocks each across the process,
+  which also wrote the private stage and the cache.
+
+Reproduce this check with `python3 tools/test-pipeline.py target/release/mod`.
+
+### Declared archive length (PERF-011 and PERF-014)
+
+`cargo test --release --locked -p modpkg-cacache --lib declared_size -- --nocapture`
+alternates two reads of the same 3,145,865-byte input for seven trials
+each. The digest, verified bytes and initial cursor position must agree.
+The test records vector capacity in bytes and median time including
+integrity verification. It exercises known and unknown lengths in the
+same executable.
+
+| Linux release | Unknown capacity | Declared capacity | Unknown ms | Declared ms |
+| --- | ---: | ---: | ---: | ---: |
+| [2838f4c](https://github.com/mkusaka/modpkg/actions/runs/52265106603/job/161628101371) | 4,194,304 | 3,145,865 | 6.757 | 7.277 |
+| [748a7bc](https://github.com/mkusaka/modpkg/actions/runs/52265527254/job/161629494282) | 4,194,304 | 3,145,865 | 3.324 | 3.303 |
+
+The declared-size reader saved 1,048,439 bytes of vector capacity on
+this input. Neither elapsed time nor process RSS showed a consistent
+improvement. The reader reserves at most 4 MiB, consumes the stream to
+EOF, and checks the exact byte count and SRI before exposing the archive.
+Excess bytes go to a sink so the size diagnostic includes the full count.
+Missing lengths retain the spooling path. Larger declarations spool
+directly to disk.

@@ -116,6 +116,25 @@ impl Parser<'_> {
     }
 }
 
+/// Options with custom validation or a union of unrelated literal types.
+pub fn special_option(name: &str) -> bool {
+    matches!(
+        name,
+        "before"
+            | "https-proxy"
+            | "init-author-url"
+            | "init-version"
+            | "init.author.url"
+            | "init.version"
+            | "local-address"
+            | "lockfile-version"
+            | "proxy"
+            | "registry"
+            | "replace-registry-host"
+            | "umask"
+    )
+}
+
 /// Options resolved relative to the current directory or home.
 pub fn npm_path(name: &str) -> bool {
     PATHS.contains(&name)

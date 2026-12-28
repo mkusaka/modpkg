@@ -213,13 +213,21 @@ fn read_flag(
         return Ok(true);
     }
     if modpkg_config::typed_field::npm_path(flag)
-        || matches!(flag, "location" | "registry" | "before")
+        || modpkg_config::typed_field::special_option(flag)
+        || flag == "location"
     {
         let value = inline
             .or_else(|| iter.next().map(String::as_str))
             .filter(|s| !s.is_empty() && !s.starts_with('-'))
             .ok_or("EUSAGE: missing option value")?;
-        cli.insert(flag.into(), value.into());
+        let normalized = match flag {
+            "https-proxy" | "proxy" | "registry" | "init-author-url" | "init.author.url" => {
+                url::Url::parse(value).map_or_else(|_| value.to_owned(), String::from)
+            }
+            "lockfile-version" if value == "false" => "null".into(),
+            _ => value.to_owned(),
+        };
+        cli.insert(flag.into(), normalized);
         return Ok(true);
     }
     // nopt checks the literal, nullable and string alternatives after
@@ -821,6 +829,24 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        for key in Config::definition_names() {
+            let kinds = [
+                modpkg_cli::npx::npm_boolean(key),
+                modpkg_cli::npx::npm_string(key),
+                modpkg_cli::npx::nullable_string(key),
+                modpkg_cli::npx::npm_number(key),
+                modpkg_cli::npx::npm_choices(key).is_some(),
+                modpkg_cli::npx::npm_array(key),
+                modpkg_config::typed_field::npm_path(key),
+                modpkg_config::typed_field::special_option(key),
+            ];
+            assert_eq!(kinds.into_iter().filter(|v| *v).count(), 1, "{key}");
+            assert_eq!(
+                modpkg_config::typed_field::special_option(key),
+                fixture["special"].get(key).is_some(),
+                "{key}"
+            );
+        }
         let mut paths: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_config::typed_field::npm_path(key))
             .collect();

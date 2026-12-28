@@ -7,6 +7,8 @@ on:
       - '.github/workflows/command-parity.yml'
       - 'tools/compatibility.py'
       - 'tools/usage-parity.py'
+      - 'tools/cache-url-parity.py'
+      - 'crates/cli/src/commands/cache.rs'
       - 'crates/cli/src/commands/help/**'
       - 'crates/cli/src/commands/help.rs'
       - 'crates/cli/src/base_cmd.rs'
@@ -126,3 +128,6 @@ jobs:
       - name: Compare every command's usage with pinned npm
         if: ${{ !cancelled() }}
         run: python3 tools/usage-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+      - name: Compare direct tarball caches across both offline clients
+        if: ${{ !cancelled() }}
+        run: python3 tools/cache-url-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

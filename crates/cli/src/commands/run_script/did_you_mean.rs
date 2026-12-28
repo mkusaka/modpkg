@@ -67,7 +67,9 @@ pub fn suggest(pkg: &Value, event: &str) -> String {
                 let index = if name.starts_with('+') || (name.starts_with('0') && name.len() > 1) {
                     None
                 } else {
-                    name.parse::<u32>().ok().filter(|&number| number != u32::MAX)
+                    name.parse::<u32>()
+                        .ok()
+                        .filter(|&number| number != u32::MAX)
                 };
                 if (index.is_none() && names.len() == 3)
                     || name.chars().any(char::is_control)

@@ -260,5 +260,5 @@ fn all_shorthand_does_not_enable_binary_patches() {
     for flag in ["-a", "--a", "--all", "--all=false", "--no-all"] {
         assert_eq!(compare(flag), normal);
     }
-    assert!(compare("--diff-text").contains("+pixel-3.0.0"));
+    assert_eq!(compare("--diff-text"), normal);
 }

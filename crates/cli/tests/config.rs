@@ -624,3 +624,21 @@ fn config_paths_resolve_from_home_and_project_without_filesystem_lookup() {
         }
     }
 }
+
+#[test]
+fn config_special_values_use_npm_coercions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/config-switches.json")).unwrap();
+    for (key, sample) in fixture["special"].as_object().unwrap() {
+        let raw = sample[0].as_str().unwrap();
+        let expected = sample[1].as_str().unwrap();
+        let value = ok(tmp.path(), &["get", key, &format!("--{key}"), raw]);
+        if key == "before" {
+            let timestamp = modpkg_config::typed_field::timestamp;
+            assert_eq!(timestamp(value.trim()), timestamp(expected));
+        } else {
+            assert_eq!(value.trim(), expected, "{key}");
+        }
+    }
+}

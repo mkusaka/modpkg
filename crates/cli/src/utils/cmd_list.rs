@@ -829,6 +829,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                     modpkg_cli::npx::npm_number(key)
                         || modpkg_cli::npx::nullable_string(key)
                         || modpkg_config::typed_field::npm_path(key)
+                        || modpkg_config::typed_field::special_option(key)
                         || modpkg_cli::npx::npm_array(key)
                         || modpkg_cli::npx::npm_choices(key).is_some()
                 }))

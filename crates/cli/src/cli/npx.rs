@@ -85,11 +85,11 @@ pub fn normalize(args: &[String]) -> Invocation {
         let raw = arg.trim_start_matches('-');
         let (key, suffix) = raw.split_at(raw.find('=').unwrap_or(raw.len()));
         let removed = matches!(key, "npm" | "node-arg" | "n");
-        let switch = matches!(
+        let removed_switch = matches!(
             key,
             "always-spawn" | "shell-auto-fallback" | "ignore-existing"
         );
-        if removed || switch {
+        if removed || removed_switch {
             warnings.push(format!("npx: the --{key} argument has been removed."));
             if removed && suffix.is_empty() {
                 pending.pop_front();

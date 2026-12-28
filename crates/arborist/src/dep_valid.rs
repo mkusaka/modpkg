@@ -410,9 +410,12 @@ impl Tree {
         // for its own nodes. A proposed replacement can share a location
         // without sharing the installed package's incoming edges.
         let bundled = target.location.contains("/node_modules/")
-            && self.inventory.get(&target.location)
+            && self
+                .inventory
+                .get(&target.location)
                 .is_some_and(|node| std::ptr::eq(node, target))
-            && self.bundler(&target.location)
+            && self
+                .bundler(&target.location)
                 .is_some_and(|owner| !owner.location.is_empty());
         if self.is_archive_member(target) || bundled {
             return satisfies(&edge.raw_spec);

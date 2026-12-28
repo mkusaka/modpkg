@@ -15,9 +15,9 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         };
         let name = flag.strip_prefix("--");
         let name = name.map(|key| key.strip_prefix("no-").unwrap_or(key));
-        // nopt expands -a to --all. Only --diff-text makes libnpmdiff
-        // display a patch for files with binary extensions.
-        if name == Some("all") || flag == "-a" {
+        // npm 12.2.3 format-diff.js calls shouldPrintPatch(filename)
+        // without forwarding options, even when --diff-text is set.
+        if matches!(name, Some("all" | "diff-text")) || flag == "-a" {
             super::config::boolean_operand(inline, &mut iter)?;
             continue;
         }
@@ -25,7 +25,6 @@ pub fn diff(args: &[String]) -> Result<(), String> {
             Some("diff-name-only") => Some(&mut opts.name_only),
             Some("diff-no-prefix") => Some(&mut no_prefix),
             Some("diff-ignore-all-space") => Some(&mut opts.ignore_space),
-            Some("diff-text") => Some(&mut opts.text),
             _ => None,
         };
         if let Some(target) = switch {

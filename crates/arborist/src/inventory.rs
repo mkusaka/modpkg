@@ -65,6 +65,9 @@ impl Locations {
 pub struct Inventory {
     pub(crate) nodes: IndexMap<String, Node>,
     indexes: HashMap<&'static str, Values>,
+    // The primary map retains exact locations. Only noncanonical child
+    // spellings need a second lookup for Node.resolve.
+    spellings: HashMap<String, Locations>,
     owner: OnceLock<Arc<PathBuf>>,
     /// Physical base for synthetic global link specs, independent of graph identity.
     pub(crate) global_root: Option<Arc<PathBuf>>,
@@ -132,6 +135,32 @@ impl Inventory {
         self.delete(&node.location)
     }
 
+    fn spelling_key(node: &Node) -> Option<String> {
+        let std::borrow::Cow::Owned(name) = crate::case_insensitive_map::normalize(&node.name) else {
+            return None;
+        };
+        node.in_node_modules()?;
+        let prefix = node.location.strip_suffix(&node.name)?;
+        Some(format!("{prefix}{name}"))
+    }
+
+    /// Match CaseInsensitiveMap.set order while preserving the actual
+    /// spelling for incoming edges and all later inventory lookups.
+    pub(crate) fn child_position(&self, candidate: &mut String) -> Option<usize> {
+        let exact = self.nodes.get_index_of(candidate.as_str());
+        if self.spellings.is_empty() {
+            return exact;
+        }
+        let alternate = self.spellings.get(candidate.as_str())
+            .and_then(|locations| locations.iter().last())
+            .and_then(|location| self.nodes.get_index_of(location.as_ref()));
+        if let Some(index) = alternate.filter(|&index| exact.is_none_or(|old| index > old)) {
+            candidate.clone_from(self.nodes.get_index(index).unwrap().0);
+            return Some(index);
+        }
+        exact
+    }
+
     /// Insert a detached node. Use add_owned to preserve the source graph
     /// when passing an existing inventory member between trees.
     pub fn add(&mut self, node: Node) {
@@ -142,6 +171,11 @@ impl Inventory {
         // Intern strings within this node's secondary indexes. No process-wide
         // pool retains paths or names once their last index entry is gone.
         let location = Arc::<str>::from(node.location.as_str());
+        if let Some(key) = Self::spelling_key(&node) {
+            self.spellings.entry(key)
+                .and_modify(|entries| entries.insert(&location))
+                .or_insert_with(|| Locations::One(location.clone()));
+        }
         let mut name: Option<Arc<str>> = None;
         for key in Self::INDEXES {
             let value = Self::key(&node, key);
@@ -171,6 +205,11 @@ impl Inventory {
 
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
+        if let Some(key) = Self::spelling_key(&node) {
+            if self.spellings.get_mut(&key).is_some_and(|entries| entries.remove_last(location)) {
+                self.spellings.remove(&key);
+            }
+        }
         if location.is_empty() {
             // A subsequent root must not accept handles to this one. Fork
             // the identity only when another inventory or handle shares it.

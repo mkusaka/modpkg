@@ -941,6 +941,16 @@ def config_switches(root):
           assert.equal(parsed[key], '', key)
           assert.equal(parsed.version, true, key)
         }
+        const special = JSON.parse(process.argv[2])
+        const inventory = [...arrays, ...booleans, ...Object.keys(choices), ...nullableStrings,
+          ...numbers, ...paths, ...strings, ...Object.keys(special)]
+        assert.deepEqual(inventory.sort(), Object.keys(types).sort())
+        for (const [key, [raw, expected]] of Object.entries(special)) {
+          const parsed = nopt(types, shorthands, ['--' + key, raw, 'get'], 0)
+          const value = parsed[key]
+          assert.equal(value instanceof Date ? value.toISOString() : String(value), expected, key)
+          assert.deepEqual(parsed.argv.remain, ['get'])
+        }
         let combinations = 0
         for (const key of booleans) {
           for (const prefix of ['', 'no-', 'No-', 'no-no-', 'NO-no-NO-']) {
@@ -969,29 +979,40 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({arrays, booleans, choices, nullableStrings, numbers, paths, strings, shorthands,
+        console.log(JSON.stringify({arrays, booleans, choices, nullableStrings, numbers, paths, strings, shorthands, special,
                                     abbreviations, count: prefixes.size, combinations}))
     """
-    actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
-                                                text=True, timeout=20))
+    actual = json.loads(subprocess.check_output(
+        ["node", "-e", script, oracle[1], json.dumps(expected["special"])], text=True, timeout=20))
     expected["abbreviations"] = json.loads(fixture.with_name("config-abbreviations.json").read_text())
     count = actual.pop("count")
     combinations = actual.pop("combinations")
     assert actual == expected, (actual, expected)
-    print(f"Matched {count} option prefixes against npm's nopt abbreviation handler", flush=True)
+    total = sum(len(keys) for group, keys in actual.items()
+                if group not in ("abbreviations", "shorthands"))
+    print(f"Matched {total} option definitions and {count} prefixes against npm's nopt", flush=True)
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_update_notifier="false", npm_config_registry="http://127.0.0.1:1/")
+    pairs = 0
+
+    def compare(*args, expected=None):
+        nonlocal pairs
+        outputs = []
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                  text=True, capture_output=True)
+            assert proc.returncode == 0, proc
+            outputs.append((proc.stdout, proc.stderr))
+        assert outputs[0] == outputs[1], (args, outputs)
+        if expected is not None:
+            assert outputs[0] == (expected + "\n", ""), (args, expected, outputs)
+        pairs += 1
+        return outputs[0][0]
+
     for key in ("engine-strict", "strict-peer-deps", "legacy-peer-deps", "install-links",
                 "save-peer", "ignore-patch-failures", "provenance", "include-attestations"):
         for value in ("true", "false"):
-            args = ["config", "get", key, "--no-" + key, value]
-            outputs = []
-            for command in (oracle, [binary]):
-                proc = subprocess.run([*command, *args], cwd=root, env=env,
-                                      timeout=15, text=True, capture_output=True)
-                assert proc.returncode == 0, proc
-                outputs.append((proc.stdout, proc.stderr))
-            assert outputs[0] == outputs[1], (args, outputs)
+            compare("config", "get", key, "--no-" + key, value)
     for options, key in ((["-m", "run"], "message"), (["-c", "test"], "call"),
                          (["--include-attestations", "false"], "include-attestations"),
                          (["--no-strict-ssl", "false"], "strict-ssl"),
@@ -1003,41 +1024,25 @@ def config_switches(root):
                          (["-n", "null"], "yes"),
                          (["-n", "false"], "yes"), (["--readonly"], "read-only"),
                          (["--color", "always"], "color"), (["--yes", "false"], "yes")):
-        args = [*options, "c", "get", key]
-        results = []
-        for command in (oracle, [binary]):
-            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
-                                  text=True, capture_output=True)
-            assert proc.returncode == 0, proc
-            results.append((proc.stdout, proc.stderr))
-        assert results[0] == results[1], (args, results)
+        compare(*options, "c", "get", key)
     for key, target in (("B", "save-bundle"), ("D", "save-dev"), ("E", "save-exact"),
                         ("O", "save-optional"), ("P", "save-prod"), ("S", "save"),
                         ("p", "parseable"), ("l", "long"), ("a", "all"), ("y", "yes")):
         for dash in ("-", "--"):
-            args = [dash + key, "c", "get", target]
-            for command in (oracle, [binary]):
-                proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
-                                      text=True, capture_output=True)
-                assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+            compare(dash + key, "c", "get", target, expected="true")
+    for key, (raw, value) in actual["special"].items():
+        if key in ("before", "init.version", "init.author.url"):
+            continue  # Host-local Date output and deprecated init aliases have separate diagnostics.
+        compare("config", "get", key, "--" + key, raw, expected=value)
     for key in ("omit", "include", "noproxy", "package", "packages", "scopes", "orgs",
                 "diff", "min-release-age-exclude"):
-        args = ["config", "get", key, "--" + key + "=dev", "--" + key, "optional"]
-        for command in (oracle, [binary]):
-            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
-                                  text=True, capture_output=True)
-            assert (proc.returncode, proc.stdout, proc.stderr) == (0, "dev,optional\n", ""), proc
+        compare("config", "get", key, "--" + key + "=dev", "--" + key, "optional",
+                expected="dev,optional")
     for key, operand in (("depth", []), ("depth", ["false"]), ("depth", ["3"]),
                          ("fetch-retries", []), ("fetch-retries", ["false"]),
                          ("message", []), ("cpu", []), ("cpu", ["x64"]),
                          ("access", []), ("access", ["public"])):
-        outputs = []
-        for command in (oracle, [binary]):
-            proc = subprocess.run([*command, "config", "get", key, "--no-" + key, *operand],
-                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
-            assert proc.returncode == 0, proc
-            outputs.append((proc.stdout, proc.stderr))
-        assert outputs[0] == outputs[1], (key, operand, outputs)
+        compare("config", "get", key, "--no-" + key, *operand)
     for key, value in (("access", "public"), ("auth-type", "legacy"),
                        ("audit-level", "high"), ("install-strategy", "nested"),
                        ("allow-file", "none"), ("allow-directory", "root"),
@@ -1046,43 +1051,23 @@ def config_switches(root):
                        ("sbom-format", "spdx"), ("sbom-type", "application"),
                        ("orgs-permission", "read-only"),
                        ("packages-and-scopes-permission", "read-write-stage-only")):
-        for command in (oracle, [binary]):
-            proc = subprocess.run([*command, "--" + key, value, "c", "get", key],
-                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
-            assert (proc.returncode, proc.stdout, proc.stderr) == (0, value + "\n", ""), proc
+        compare("--" + key, value, "c", "get", key, expected=value)
     for key, value in (("cpu", "x64"), ("libc", "glibc"), ("name", "demo"), ("os", "linux"),
                        ("script-shell", "sh"), ("to", "demo"), ("node-options", "--no-warnings")):
         for text, result in [(value, value), ("false", "null")]:
-            for command in (oracle, [binary]):
-                proc = subprocess.run([*command, "config", "get", key, "--" + key, text],
-                                      cwd=root, env=env, timeout=15, text=True, capture_output=True)
-                assert (proc.returncode, proc.stdout, proc.stderr) == (0, result + "\n", ""), proc
+            compare("config", "get", key, "--" + key, text, expected=result)
     for key in actual["numbers"]:
         if key in ("cache-max", "cache-min"):
             continue  # Deprecated keys also emit a separate configuration warning.
-        for command in (oracle, [binary]):
-            proc = subprocess.run([*command, "--" + key, "17", "c", "get", key],
-                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
-            assert (proc.returncode, proc.stdout, proc.stderr) == (0, "17\n", ""), proc
+        compare("--" + key, "17", "c", "get", key, expected="17")
     for key in ("message", "call", "tag-version-prefix", "heading", "preid"):
         for value in (["run"], []):
-            outputs = []
-            for command in (oracle, [binary]):
-                proc = subprocess.run([*command, "config", "get", key, "--" + key, *value],
-                                      cwd=root, env=env, timeout=15, text=True, capture_output=True)
-                assert proc.returncode == 0, proc
-                outputs.append((proc.stdout, proc.stderr))
-            assert outputs[0] == outputs[1], (key, value, outputs)
+            compare("config", "get", key, "--" + key, *value)
     for key, flag in (("strict-ssl", "--strict-ssl"), ("engine-strict", "--no-engine-strict"),
                       ("save-dev", "-D")):
         for operand in ("0", "unused-key"):
-            outputs = []
-            for command in (oracle, [binary]):
-                proc = subprocess.run([*command, "config", "get", key, flag + "=" + operand],
-                                      cwd=root, env=env, timeout=15, text=True, capture_output=True)
-                assert proc.returncode == 0 and operand + "=undefined" in proc.stdout, proc
-                outputs.append((proc.stdout, proc.stderr))
-            assert outputs[0] == outputs[1], (flag, operand, outputs)
+            output = compare("config", "get", key, flag + "=" + operand)
+            assert operand + "=undefined" in output, (flag, operand, output)
     for key, flag, value, expected_value in (
         ("browser", "--browser", "firefox", "true"),
         ("browser", "--no-browser", "run", "true"),
@@ -1095,13 +1080,9 @@ def config_switches(root):
         ("engine-strict", "--No-engine-strict", "true", "false"),
         ("install-links", "--NO-no-NO-install-links", "false", "true"),
     ):
-        args = ["config", "get", key, flag, value]
-        for command in (oracle, [binary]):
-            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
-                                  text=True, capture_output=True)
-            assert (proc.returncode, proc.stdout, proc.stderr) == (0, expected_value + "\n", ""), proc
+        compare("config", "get", key, flag, value, expected=expected_value)
     print(f"Matched {len(actual['shorthands'])} shorthands and "
-          f"{combinations} nopt boolean combinations", flush=True)
+          f"{combinations} nopt boolean combinations, plus {pairs} config command pairs", flush=True)
 
 
 def command_aliases(root):

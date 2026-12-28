@@ -234,6 +234,11 @@ fn normalized_children() {
     for (first, second) in [("A", "a"), (decomposed, composed)] {
         let winner = *index.get(Key::Text(second)).unwrap();
         assert!(ptr::eq(winner, *index.get(Key::Text(first)).unwrap()));
+        // The fast lookup used by edge resolution must agree with the
+        // public children map for either spelling on every platform.
+        for name in [first, second] {
+            assert_eq!(tree.resolve("", name).as_deref(), Some(winner.location.as_str()));
+        }
         assert_eq!(winner.version(), "2.0.0");
         assert_eq!(winner.name, second);
         assert_eq!(winner.package_name(), second);

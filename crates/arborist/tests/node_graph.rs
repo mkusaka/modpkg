@@ -379,3 +379,83 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
     tree.set_workspaces(Default::default(), base).unwrap();
     assert_eq!(order(&tree), original);
 }
+
+#[test]
+fn child_resolution_tracks_the_latest_spelling_without_changing_package_identity() {
+    // A virtual inventory makes collisions deterministic on both
+    // case-sensitive and case-insensitive filesystems.
+    let mut tree = graph(json!({
+        "":{"name":"project","dependencies":{"tool":"1"}},
+        "node_modules/tool":{"version":"1.0.0"}
+    }));
+    let check = |tree: &Tree, to: Option<&str>, error: Option<&str>| {
+        let edge = &tree.root().unwrap().edges_out["tool"];
+        assert_eq!(edge.to.as_deref(), to);
+        assert_eq!(tree.edge_error(edge), error);
+        for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
+            assert_eq!(node.edges_in.len(), usize::from(Some(loc) == to), "{loc}");
+        }
+    };
+    check(&tree, Some("node_modules/tool"), None);
+    for loc in ["node_modules/Tool", "node_modules/TOOL"] {
+        tree.inventory.add(Node::new(loc, json!({"version":"1.0.0"})).unwrap());
+        tree.reload_edges().unwrap();
+        check(&tree, Some(loc), Some("INVALID"));
+    }
+    for (remove, next, error) in [
+        ("node_modules/TOOL", Some("node_modules/Tool"), Some("INVALID")),
+        ("node_modules/Tool", Some("node_modules/tool"), None),
+        ("node_modules/tool", None, Some("MISSING")),
+    ] {
+        tree.inventory.delete(remove).unwrap();
+        tree.reload_edges().unwrap();
+        check(&tree, next, error);
+    }
+}
+
+#[test]
+fn nearest_case_variant_shadows_exact_ancestor_and_preserves_parent_spelling() {
+    let tree = graph(json!({
+        "":{"name":"project","dependencies":{"Host":"1","@SCOPE/Tool":"1"}},
+        "node_modules/Host":{"version":"1.0.0","dependencies":{"@scope/tool":"1"}},
+        "node_modules/Host/node_modules/@Scope/TOOL":{"version":"1.0.0"},
+        "node_modules/@scope/tool":{"version":"1.0.0"}
+    }));
+    let outer = &tree.root().unwrap().edges_out["@SCOPE/Tool"];
+    assert_eq!(outer.to.as_deref(), Some("node_modules/@scope/tool"));
+    assert_eq!(tree.edge_error(outer), Some("INVALID"));
+    let host = tree.inventory.get("node_modules/Host").unwrap();
+    let inner = &host.edges_out["@scope/tool"];
+    assert_eq!(inner.to.as_deref(), Some("node_modules/Host/node_modules/@Scope/TOOL"));
+    assert_eq!(tree.edge_error(inner), Some("INVALID"));
+
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let output = std::process::Command::new("node")
+            .arg("-e")
+            .arg(r#"
+                const { Node } = require('node:module').createRequire(process.argv[1])('@npmcli/arborist')
+                const root = new Node({ path: process.cwd(), pkg: {
+                  name: 'project', dependencies: { Host: '1', '@SCOPE/Tool': '1' }
+                } })
+                const child = (parent, name, dependencies = {}) =>
+                  new Node({parent, name, pkg: {name, version: '1.0.0', dependencies}})
+                const host = child(root, 'Host', { '@scope/tool': '1' })
+                child(root, '@scope/tool')
+                child(host, '@Scope/TOOL')
+                const read = (owner, name) => {
+                  const edge = owner.edgesOut.get(name)
+                  return [edge.to.location, edge.error]
+                }
+                console.log(JSON.stringify([read(root, '@SCOPE/Tool'), read(host, '@scope/tool')]))
+            "#)
+            .arg(oracle)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(expected, json!([
+            [outer.to, tree.edge_error(outer)],
+            [inner.to, tree.edge_error(inner)]
+        ]));
+    }
+}
