@@ -1,0 +1,288 @@
+//! PlaceDep.replaceOldDep for a competing peer set with one ordinary entry.
+use super::{child_location, Edge, Node, Requests, Tree};
+use crate::EdgeType::{Peer, Prod};
+
+pub(super) struct Retired {
+    owner: String,
+    pair: [Node; 2],
+}
+
+impl Requests {
+    /// Reuse the two locked manifests when re-evaluating their owner. Both
+    /// nested slots were checked before retirement, with no intervening work.
+    pub(crate) fn restore_peers(&mut self, tree: &mut Tree) -> Option<String> {
+        let Retired { owner, pair } = *self.need_evaluation.take()?;
+        for mut node in pair {
+            node.location = child_location(&owner, &node.name);
+            for edge in node.edges_out.values_mut() {
+                edge.from.clone_from(&node.location);
+            }
+            tree.inventory.add(node);
+        }
+        tree.resolve_edges();
+        Some(owner)
+    }
+}
+
+fn ordinary(node: &Node) -> bool {
+    node.target.is_none()
+        && node.name == node.package_name()
+        && node.version.is_some()
+        && !node.inert()
+        && node.errors.is_empty()
+        && node.package["inBundle"] != true
+        && node.package["bundleDependencies"].is_null()
+        && node.package["bundledDependencies"].is_null()
+        && (node.package["resolved"].is_null()
+            || node.package["resolved"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://")))
+}
+
+impl Tree {
+    // A mandatory peer cannot nest its provider. If all the incompatible
+    // requests form one independently nestable set, retire that set and
+    // schedule its entry for re-evaluation. Never move root declarations.
+    pub(super) fn replace_competing_peer(
+        &mut self,
+        edge: &Edge,
+        dep: &Node,
+        requests: &mut Requests,
+    ) -> Option<String> {
+        let root = self.root()?;
+        let old = self.inventory.get(edge.to.as_deref()?)?;
+        let incoming = self.inventory.get(&edge.from)?;
+        if !root.package["overrides"].is_null()
+            || !root.package["workspaces"].is_null()
+            || root.edges_out.contains_key(&old.name)
+            || old.in_node_modules() != Some("")
+            || incoming.in_node_modules() != Some("")
+            || incoming.edges_out.get(&edge.name)? != edge
+            || old.name != dep.name
+            || edge.override_key.is_some()
+            || edge.kind != Peer
+            || self.edge_valid(edge)
+            || !self.satisfied_by(edge, dep)
+            || !old.edges_out.is_empty()
+            || !dep.edges_out.is_empty()
+            || ![old, incoming, dep].into_iter().all(ordinary)
+        {
+            return None;
+        }
+
+        let mut losing = None;
+        for (from, key) in &old.edges_in {
+            let source = self.inventory.get(from)?;
+            let request = source.edges_out.get(key)?;
+            if !matches!(request.kind, Peer | Prod)
+                || request.override_key.is_some()
+                || modpkg_node_semver::Range::parse(&request.spec).is_err()
+            {
+                return None;
+            }
+            if self.satisfied_by(request, dep) {
+                continue;
+            }
+            if !self.edge_valid(request)
+                || modpkg_node_semver::intersects(&request.spec, &edge.spec) != Ok(false)
+            {
+                return None;
+            }
+            if request.kind == Peer && losing.replace(source).is_some() {
+                return None;
+            }
+        }
+        let consumer = losing?;
+        let [(from, name)] = consumer.edges_in.as_slice() else {
+            return None;
+        };
+        let owner = self.inventory.get(from)?;
+        let entry = owner.edges_out.get(name)?;
+        let provider = owner.edges_out.get(&old.name)?;
+        if owner.in_node_modules() != Some("")
+            || consumer.in_node_modules() != Some("")
+            || owner.location == incoming.location
+            || !ordinary(owner)
+            || !ordinary(consumer)
+            || consumer.edges_out.len() != 1
+            || entry.kind != Prod
+            || provider.kind != Prod
+            || provider.to.as_deref() != Some(&old.location)
+            || !self.edge_valid(entry)
+            || !self.edge_valid(provider)
+            || self.satisfied_by(provider, dep)
+            || entry.spec.starts_with("npm:")
+            || !self.is_registry_dependency(consumer)
+            || !self.is_registry_dependency(owner)
+            || !self.is_registry_dependency(incoming)
+            || old.edges_in.iter().any(|(source, key)| {
+                source != from
+                    && source != &consumer.location
+                    && !self.satisfied_by(&self.inventory.nodes[source].edges_out[key], dep)
+            })
+        {
+            return None;
+        }
+        // No other package can depend on these paths or acquire a new
+        // shadowing provider below the owner.
+        let subtree = format!("{}/", owner.location);
+        let retiring = [&old.location, &consumer.location];
+        if self.inventory.iter().any(|(path, node)| {
+            path.starts_with(&subtree)
+                || node.target.as_deref() == Some(owner.location.as_str())
+                || retiring.iter().any(|loc| {
+                    node.target.as_deref() == Some(loc.as_str())
+                        || path
+                            .strip_prefix(loc.as_str())
+                            .is_some_and(|p| p.starts_with('/'))
+                })
+        }) {
+            return None;
+        }
+
+        let owner = owner.location.clone();
+        let location = old.location.clone();
+        let private = consumer.location.clone();
+        let next = Node::new(&location, dep.package.clone()).ok()?;
+        let pair = [
+            self.inventory.delete(&private).unwrap(),
+            self.inventory.delete(&location).unwrap(),
+        ];
+        self.inventory.add(next);
+        self.resolve_edges();
+        requests.index = None;
+        requests.need_evaluation = Some(Box::new(Retired { owner, pair }));
+        Some(location)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Arborist, CanPlaceDep, InstallStrategy, Shrinkwrap};
+    use serde_json::{json, Value};
+
+    fn graph(packages: Value) -> Tree {
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    }
+
+    fn place(tree: &mut Tree, from: &str, name: &str) -> Requests {
+        let edge = tree.inventory.nodes[from].edges_out[name].clone();
+        let location = child_location("", name);
+        let dep = Node::new(&location, json!({"version":"2.0.0"})).unwrap();
+        let mut requests = Requests::default();
+        let result = tree
+            .place_dep_request(
+                &edge,
+                &dep,
+                CanPlaceDep::default(),
+                &mut requests,
+                &[],
+                InstallStrategy::Hoisted,
+            )
+            .unwrap();
+        assert_eq!(result, location);
+        requests
+    }
+
+    // npm/cli workspaces/arborist/test/place-dep.js:1947-1949.
+    #[test]
+    fn replace_peer_set_of_non_root_dep_already_in_root() {
+        let mut tree = graph(json!({
+            "":{"dependencies":{"a":"1","k":"2"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1","y":"1"}},
+            "node_modules/b":{"version":"1.0.0","peerDependencies":{"y":"1"}},
+            "node_modules/y":{"version":"1.0.0"},
+            "node_modules/k":{"version":"2.0.0","dependencies":{"l":"2"}},
+            "node_modules/l":{"version":"2.0.0","dependencies":{"x":"2","y":"2"}},
+            "node_modules/x":{"version":"2.0.0","peerDependencies":{"y":"2"}}
+        }));
+        let mut requests = place(&mut tree, "node_modules/x", "y");
+        let x = tree.resolve("node_modules/k", "x").unwrap();
+        let y = tree.resolve(&x, "y").unwrap();
+        assert_eq!(y, "node_modules/y");
+        assert_eq!(x, "node_modules/x");
+        assert_eq!(tree.inventory.nodes[&y].version.as_deref(), Some("2.0.0"));
+        assert_eq!(
+            requests.restore_peers(&mut tree).as_deref(),
+            Some("node_modules/a")
+        );
+        assert!(tree.inventory.iter().all(|(_, n)| n
+            .edges_out
+            .values()
+            .all(|edge| tree.edge_valid(edge))));
+    }
+
+    fn competing() -> Value {
+        json!({
+            "":{"dependencies":{"a":""}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"j":"1","x":"","y":""}},
+            "node_modules/j":{"version":"1.0.0"},
+            "node_modules/x":{"version":"1.0.0","peerDependencies":{"j":"1"}},
+            "node_modules/y":{"version":"1.0.0","peerDependencies":{"j":"2"}}
+        })
+    }
+
+    // npm/cli workspaces/arborist/test/place-dep.js:2041-2043 (#325).
+    #[test]
+    fn prune_competing_peer_set_that_can_be_nested() {
+        let mut tree = graph(competing());
+        let requests = place(&mut tree, "node_modules/y", "j");
+        assert!(tree.inventory.get("node_modules/x").is_none());
+        assert_eq!(
+            tree.inventory.nodes["node_modules/j"].version.as_deref(),
+            Some("2.0.0")
+        );
+        let pending = requests.need_evaluation.unwrap();
+        assert_eq!(pending.owner, "node_modules/a");
+    }
+
+    #[test]
+    fn re_evaluate_owner_without_refetching_locked_pair() {
+        let mut packages = competing();
+        packages["node_modules/j"]["resolved"] = json!("https://example.org/j-1.tgz");
+        let lock = graph(packages);
+        let mut fetched = Vec::new();
+        let tree = Arborist::build_ideal_tree_with_lock(
+            lock.root().unwrap().package.clone(),
+            Some(&lock),
+            |edge| {
+                fetched.push((edge.name.clone(), edge.spec.clone()));
+                Ok(json!({"version":"2.0.0"}))
+            },
+        )
+        .unwrap();
+        assert_eq!(fetched, [("j".to_owned(), "2".to_owned())]);
+        assert!(tree.inventory.get("node_modules/x").is_none());
+        assert_eq!(
+            tree.inventory.nodes["node_modules/a/node_modules/j"].package["resolved"],
+            "https://example.org/j-1.tgz"
+        );
+        assert_eq!(
+            tree.resolve("node_modules/a/node_modules/x", "j").as_deref(),
+            Some("node_modules/a/node_modules/j")
+        );
+        assert_eq!(
+            tree.resolve("node_modules/y", "j").as_deref(),
+            Some("node_modules/j")
+        );
+    }
+
+    #[test]
+    fn preserve_root_and_shared_consumers_on_conflict() {
+        for name in ["j", "x"] {
+            let mut packages = competing();
+            packages[""]["dependencies"][name] = json!("1");
+            let mut tree = graph(packages);
+            let edge = tree.inventory.nodes["node_modules/y"].edges_out["j"].clone();
+            let dep = Node::new("node_modules/j", json!({"version":"2.0.0"})).unwrap();
+            assert_eq!(tree.place_dep(&edge, &dep).unwrap_err().code, "ERESOLVE");
+            assert_eq!(
+                tree.inventory.nodes["node_modules/j"].version.as_deref(),
+                Some("1.0.0")
+            );
+            assert!(tree.inventory.get("node_modules/x").is_some());
+        }
+    }
+}

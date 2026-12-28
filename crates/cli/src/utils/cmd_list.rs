@@ -438,21 +438,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             continue;
         }
         match a.as_str() {
-            "-g"
-            | "--global"
-            | "-s"
-            | "--silent"
-            | "--long"
-            | "-l"
-            | "-y"
-            | "--yes"
-            | "--timing"
-            | "--no-timing"
-            | "-?"
-            | "-H"
-            | "-h"
-            | "--usage"
-            | "--dry-run" => i += 1,
+            "-g" | "--global" | "-s" | "--silent" | "--long" | "-l" | "-y" | "--yes"
+            | "--timing" | "--no-timing" | "-?" | "-H" | "-h" | "--usage" | "--dry-run" => i += 1,
             "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
             | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
             | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,

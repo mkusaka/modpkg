@@ -293,21 +293,19 @@ fn emit(
     }
     let mut frozen = false;
     let mut omit = Flags::default();
-    let mut iter = parsed.rest.iter();
+    let mut iter = parsed.rest.iter().peekable();
     while let Some(arg) = iter.next() {
-        if arg == "--package-lock-only" {
-            frozen = true;
+        let (key, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(key, value)| (key, Some(value)));
+        if matches!(key, "--package-lock-only" | "--no-package-lock-only") {
+            let enabled = super::config::boolean_operand(inline, &mut iter)?;
+            frozen = enabled == (key == "--package-lock-only");
             continue;
         }
-        let (key, value) = match arg.split_once('=') {
-            Some(pair) => pair,
-            None => (
-                arg.as_str(),
-                iter.next()
-                    .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?
-                    .as_str(),
-            ),
-        };
+        let value = inline
+            .or_else(|| iter.next().map(String::as_str))
+            .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
         match key {
             "--omit" if value == "dev" => omit.dev = true,
             "--omit" if value == "peer" => omit.peer = true,

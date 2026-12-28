@@ -437,10 +437,10 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 178 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 185 calls to Rust tests.
 Each selector includes the pinned revision, registration, call position
 and method. The validator rejects stale and duplicate selectors. Unmatched
-calls include graph snapshots, peer relocation and extraction diagnostics.
+calls include graph snapshots, advisory inputs and extraction logs.
 The CLI command inventory uses registered topics and observable behavior
 in place of JavaScript files and prototype introspection. A partially mapped group stays in the pending
 report when its known expectedCases total exceeds the reviewed cases.

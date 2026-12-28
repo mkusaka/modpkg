@@ -1,4 +1,5 @@
 //! Ancestor search for ordinary dependencies in lib/place-dep.js.
+mod competing;
 use crate::can_place_dep::{child_location, PeerConstraint};
 use crate::{CanPlaceDep, Edge, Error, Node, Placement, Tree};
 
@@ -8,14 +9,17 @@ use std::collections::HashMap;
 /// Index the pending and resolved requests by package name while constructing
 /// an ideal tree. Reusing a complete lock never needs to build this index.
 #[derive(Default)]
-pub(crate) struct Requests(Option<HashMap<String, Vec<String>>>);
+pub(crate) struct Requests {
+    index: Option<HashMap<String, Vec<String>>>,
+    need_evaluation: Option<Box<competing::Retired>>,
+}
 
 impl Requests {
     fn add(&mut self, tree: &mut Tree, next: Node) {
         let location = next.location.clone();
         if tree.inventory.get(&location).is_some() {
             // Replacement can remove outgoing edges and invalidate ordering.
-            self.0 = None;
+            self.index = None;
             // An old bundle belongs to the previous tarball, even when the
             // incoming version declares the same dependency range.
             if tree.inventory.nodes[&location]
@@ -42,7 +46,7 @@ impl Requests {
             tree.resolve_edges();
             return;
         }
-        let index = self.0.get_or_insert_with(|| {
+        let index = self.index.get_or_insert_with(|| {
             let mut index = HashMap::<String, Vec<String>>::new();
             for (key, node) in tree.inventory.iter() {
                 for name in node.edges_out.keys() {
@@ -106,7 +110,10 @@ impl Tree {
         {
             return Ok(to.to_owned());
         }
-        self.place_dep_request(edge, dep, policy, &mut Requests::default(), &[], strategy)
+        let mut requests = Requests::default();
+        let placed = self.place_dep_request(edge, dep, policy, &mut requests, &[], strategy)?;
+        let _ = requests.restore_peers(self);
+        Ok(placed)
     }
 
     pub(crate) fn place_dep_request(
@@ -154,6 +161,15 @@ impl Tree {
                 break;
             }
             parent = self.placement_parent(target);
+        }
+        if best.is_none()
+            && strategy == InstallStrategy::Hoisted
+            && edge.kind == crate::EdgeType::Peer
+            && peer_constraints.is_empty()
+        {
+            if let Some(location) = self.replace_competing_peer(edge, dep, requests) {
+                return Ok(location);
+            }
         }
         let (location, action) = best.ok_or_else(|| {
             Error::new(
@@ -247,7 +263,11 @@ impl Tree {
                 || !self.registry_leaf(node)
                 || (node.version == provider.version
                     && !crate::diff::same_source(&node.package, &provider.package))
-                || !self.can_dedupe(&node.location, policy.prefer_dedupe, policy.explicit_request)
+                || !self.can_dedupe(
+                    &node.location,
+                    policy.prefer_dedupe,
+                    policy.explicit_request,
+                )
             {
                 continue;
             }
@@ -288,9 +308,9 @@ impl Tree {
             && node.edges_out.is_empty()
             && node.package["inBundle"] != true
             && (node.package["resolved"].is_null()
-                || node.package["resolved"].as_str().is_some_and(|url| {
-                    url.starts_with("https://") || url.starts_with("http://")
-                }))
+                || node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://")))
             && node.edges_in.iter().all(|(from, key)| {
                 let edge = &self.inventory.nodes[from].edges_out[key];
                 edge.kind == crate::EdgeType::Prod

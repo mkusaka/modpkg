@@ -278,6 +278,26 @@
         "rust": [
           "src/place_dep/descendants.rs::replace_higher_up_and_dedupe_descendants"
         ]
+      },
+      {
+        "calls": [
+          [1947, 7, "equal"],
+          [1948, 7, "equal"],
+          [1949, 7, "equal"]
+        ],
+        "rust": [
+          "src/place_dep/competing.rs::replace_peer_set_of_non_root_dep_already_in_root"
+        ]
+      },
+      {
+        "calls": [
+          [2041, 7, "equal"],
+          [2042, 7, "equal"],
+          [2043, 7, "equal"]
+        ],
+        "rust": [
+          "src/place_dep/competing.rs::prune_competing_peer_set_that_can_be_nested"
+        ]
       }
     ]
   },
@@ -851,6 +871,14 @@
         ],
         "rust": [
           "tests/fetcher.rs::incorrect_extraction_integrity_never_publishes"
+        ]
+      },
+      {
+        "calls": [
+          [330, 11, "match"]
+        ],
+        "rust": [
+          "tests/fetcher.rs::checksum_failure_details"
         ]
       }
     ]

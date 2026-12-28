@@ -279,3 +279,63 @@ fn incorrect_extraction_integrity_never_publishes() {
         assert!(!root.join("dest").exists());
     }
 }
+
+// npm/pacote test/fetcher.js:330. Keep the diagnostic payload separate
+// from the public string error, including for an incomplete expected pin.
+#[test]
+fn checksum_failure_details() {
+    use modpkg_pacote::file::{FileFetcher, FileOptions};
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bytes = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    let cache = root.join("cache");
+    let name = "abbrev-1.1.1.tgz";
+    std::fs::write(root.join(name), bytes).unwrap();
+    let found = "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==";
+    let options = FileOptions {
+        integrity: Some("sha512-0"),
+        ..Default::default()
+    };
+    let Err(error) = FileFetcher::open_checked(root, name, &cache, &options) else {
+        panic!("incomplete checksum accepted");
+    };
+    assert!(error.to_string().starts_with("EINTEGRITY"));
+    let detail = error.checksum.unwrap();
+    assert_eq!(detail.code, "EINTEGRITY");
+    assert_eq!(detail.algorithm, "sha512");
+    assert_eq!(detail.size, 2301);
+    assert_eq!(
+        detail.message,
+        format!("sha512-0 integrity checksum failed when using sha512: wanted sha512-0 but got {found}. (2301 bytes)")
+    );
+    let expected = json!({
+        "source":"sha512-0", "algorithm":"sha512", "digest":"0", "options":[]
+    });
+    assert_eq!(detail.sri, json!({"sha512": [expected]}));
+    assert_eq!(detail.expected, [expected]);
+    assert_eq!(detail.found["sha512"][0]["source"], found);
+    assert!(!cache.exists());
+
+    // A complete but incorrect pin must report the same bytes rejected
+    // by the cache writer. Use a different algorithm and archive size.
+    let data = b"different archive bytes";
+    std::fs::write(root.join(name), data).unwrap();
+    let wrong = modpkg_ssri::from_data(bytes, "sha256").unwrap().to_string();
+    let options = FileOptions {
+        integrity: Some(&wrong),
+        ..Default::default()
+    };
+    let Err(error) = FileFetcher::open_checked(root, name, &cache, &options) else {
+        panic!("mismatched checksum accepted");
+    };
+    let detail = error.checksum.unwrap();
+    assert_eq!(detail.algorithm, "sha256");
+    assert_eq!(detail.size, data.len());
+    assert_eq!(detail.expected[0]["source"], wrong);
+    assert_eq!(
+        detail.found["sha256"][0]["source"],
+        modpkg_ssri::from_data(data, "sha256").unwrap().to_string()
+    );
+    assert!(!cache.exists());
+}

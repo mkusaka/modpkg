@@ -92,7 +92,10 @@ fn keep_private_pins_and_link_targets() {
         "node_modules/alias":{"link":true,"resolved":"linked/node_modules/y"}
     }));
     update_y(&mut tree);
-    assert!(tree.inventory.get("node_modules/x/node_modules/y").is_none());
+    assert!(tree
+        .inventory
+        .get("node_modules/x/node_modules/y")
+        .is_none());
     for owner in ["exact", "pinned", "linked"] {
         let nested = format!("{owner}/node_modules/y");
         let edge = &tree.inventory.nodes[owner].edges_out["y"];

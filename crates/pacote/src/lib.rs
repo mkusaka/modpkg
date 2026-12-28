@@ -56,7 +56,17 @@ fn cached_tarball(
     fetch: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     let key = Integrity::parse(sri)?;
-    match modpkg_cacache::read(cache, &key) {
+    cached_by_digest(&key, cache, offline, fetch, |_| {})
+}
+
+fn cached_by_digest(
+    key: &Integrity,
+    cache: &Path,
+    offline: bool,
+    fetch: impl FnOnce() -> io::Result<Vec<u8>>,
+    on_mismatch: impl FnOnce(&[u8]),
+) -> io::Result<Vec<u8>> {
+    match modpkg_cacache::read(cache, key) {
         Ok(data) => return Ok(data),
         Err(e) if e.kind() == ErrorKind::NotFound && offline => {
             return Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"));
@@ -64,16 +74,21 @@ fn cached_tarball(
         Err(e) if !offline && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
-    let download = inflight::Download::new(cache, &key);
+    let download = inflight::Download::new(cache, key);
     let _guard = download.lock.lock().unwrap_or_else(|e| e.into_inner());
     // The owner may have completed between the initial miss and lookup.
-    match modpkg_cacache::read(cache, &key) {
+    match modpkg_cacache::read(cache, key) {
         Ok(data) => return Ok(data),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
         Err(e) => return Err(e),
     }
     let data = fetch()?;
-    modpkg_cacache::write(cache, &key, &data)?;
+    if let Err(error) = modpkg_cacache::write(cache, key, &data) {
+        if error.kind() == ErrorKind::InvalidData {
+            on_mismatch(&data);
+        }
+        return Err(error);
+    }
     Ok(data)
 }
 fn stripped(path: &Path) -> io::Result<PathBuf> {

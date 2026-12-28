@@ -659,6 +659,12 @@ impl Arborist {
                         *current = self.conflicting_peer(&tree, &edge, &dep);
                     }
                 })?;
+                if let Some(owner) = requests.restore_peers(&mut tree) {
+                    visited.retain(|(loc, _, peers)| {
+                        (*peers || loc != &owner) && tree.inventory.get(loc).is_some()
+                    });
+                    pending.push(owner);
+                }
                 if tree.inventory.nodes[&placed].target.is_some() {
                     // A cycle link refers to an ancestor already processed.
                     mutated = true;

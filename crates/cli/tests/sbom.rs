@@ -196,3 +196,41 @@ fn workspaces_and_dependencies() {
     let all = report(dir, &["--package-lock-only", "--sbom-format=spdx"]);
     assert_eq!(all["packages"][0]["primaryPackagePurpose"], "LIBRARY");
 }
+
+// npm's package-lock-only is a Boolean, including the negated spelling.
+// A different locked version makes the selected tree observable.
+#[test]
+fn explicit_lock_only_values_select_the_expected_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"app","version":"1.0.0","dependencies":{"leaf":"*"}});
+    write(root, "", pkg.clone());
+    write(
+        root,
+        "node_modules/leaf",
+        json!({"name":"leaf","version":"2.0.0"}),
+    );
+    let format = "--sbom-format=spdx";
+    let error = invoke(root, &[format, "--no-package-lock-only=false"], false);
+    assert!(error.contains("package-lock.json file is required"));
+    let version = |args: &[&str]| report(root, args)["packages"][1]["versionInfo"].clone();
+    assert_eq!(version(&[format, "--package-lock-only=false"]), "2.0.0");
+    let lock = json!({"lockfileVersion":3,"packages":{
+        "":pkg, "node_modules/leaf":{"version":"1.0.0"}
+    }});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let yes = "--package-lock-only";
+    let no = "--no-package-lock-only";
+    assert_eq!(version(&[format, "--package-lock-only=true"]), "1.0.0");
+    assert_eq!(version(&[yes, "true", format]), "1.0.0");
+    assert_eq!(version(&[format, yes, "false"]), "2.0.0");
+    assert_eq!(version(&[format, no, "false"]), "1.0.0");
+    assert_eq!(version(&[format, yes, no]), "2.0.0");
+    assert_eq!(version(&[format, no, yes]), "1.0.0");
+    let bad = invoke(root, &[format, "--package-lock-only=invalid"], false);
+    assert!(bad.contains("expected a boolean config value"), "{bad}");
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock.to_string()
+    );
+}

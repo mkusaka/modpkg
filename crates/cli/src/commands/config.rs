@@ -136,17 +136,24 @@ fn read_flag(
     ) {
         return Ok(false);
     }
-    let value = inline.or_else(|| {
-        iter.next_if(|s| matches!(s.as_str(), "true" | "false"))
-            .map(String::as_str)
-    });
-    let enabled = match value {
-        Some("false") => false,
-        Some("true") | None => true,
-        _ => return Err("EUSAGE: expected a boolean config value".into()),
-    };
+    let enabled = boolean_operand(inline, iter)?;
     cli.insert(key.into(), (enabled == (flag == key)).to_string());
     Ok(true)
+}
+
+// nopt consumes only a literal true or false following a Boolean flag.
+pub(super) fn boolean_operand(
+    inline: Option<&str>,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+) -> Result<bool, String> {
+    match inline {
+        None => Ok(iter
+            .next_if(|s| matches!(s.as_str(), "true" | "false"))
+            .is_none_or(|s| s == "true")),
+        Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        _ => Err("EUSAGE: expected a boolean config value".into()),
+    }
 }
 
 fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), String> {

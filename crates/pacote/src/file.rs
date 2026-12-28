@@ -1,4 +1,6 @@
 //! In-project tarballs, adapted from pacote/lib/file.js.
+mod checksum;
+pub use checksum::{ChecksumError, FileFetchError};
 use modpkg_npm_package_arg::{Kind, resolve};
 use modpkg_ssri::{Integrity, from_data};
 use serde_json::Value;
@@ -218,7 +220,23 @@ impl FileFetcher {
         options: &FileOptions<'_>,
     ) -> Result<Self, String> {
         let cache = crate::fetcher::cache_path(cache);
-        Self::open_with_reader(root, raw, &cache, options, |path| fs::read(path))
+        Self::open_with_reader(root, raw, &cache, options, None, |path| fs::read(path))
+    }
+
+    /// Open with npm-compatible checksum details on failure. For incomplete
+    /// digests this reads only the authorized local archive for diagnostics.
+    pub fn open_checked(
+        root: &Path,
+        raw: &str,
+        cache: &Path,
+        options: &FileOptions<'_>,
+    ) -> Result<Self, FileFetchError> {
+        let cache = crate::fetcher::cache_path(cache);
+        let mut checksum = None;
+        Self::open_with_reader(root, raw, &cache, options, Some(&mut checksum), |path| {
+            fs::read(path)
+        })
+        .map_err(|message| FileFetchError { message, checksum })
     }
 
     fn open_with_reader(
@@ -226,6 +244,7 @@ impl FileFetcher {
         raw: &str,
         cache: &Path,
         options: &FileOptions<'_>,
+        report: Option<&mut Option<Box<ChecksumError>>>,
         read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
     ) -> Result<Self, String> {
         let (path, from) = local_path(root, raw).map_err(|e| {
@@ -241,9 +260,29 @@ impl FileFetcher {
         })?;
         let (data, integrity) = if let Some(sri) = options.integrity {
             // Keep the original path validation even on a verified cache hit.
-            let data = super::cached_tarball(sri, cache, false, || read(&path))
-                .map_err(|e| e.to_string())?;
-            let pin = Integrity::parse(sri).map_err(|e| e.to_string())?;
+            let pin = match Integrity::parse(sri) {
+                Ok(pin) => pin,
+                Err(error) => {
+                    if let Some(output) = report
+                        && let Ok(data) = read(&path)
+                    {
+                        *output = ChecksumError::describe(sri, &data).map(Box::new);
+                    }
+                    return Err(error.to_string());
+                }
+            };
+            let data = super::cached_by_digest(
+                &pin,
+                cache,
+                false,
+                || read(&path),
+                |bytes| {
+                    if let Some(output) = report {
+                        *output = ChecksumError::describe(sri, bytes).map(Box::new);
+                    }
+                },
+            )
+            .map_err(|e| e.to_string())?;
             (data, pin)
         } else {
             let data = read(&path).map_err(|e| e.to_string())?;
@@ -440,6 +479,7 @@ mod tests {
                 "file:abbrev.tgz",
                 &cache,
                 &FileOptions::default(),
+                None,
                 |path| {
                     fs::read(path)?;
                     Err(Error::other("failed at end of archive"))
