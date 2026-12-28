@@ -1313,6 +1313,33 @@ impl Arborist {
 }
 
 impl Tree {
+    // A detached target has no registry identity. Derive its source only
+    // from a matching direct directory request and the selected link.
+    fn direct_link_source(&self, node: &crate::Node) -> Option<String> {
+        let location = &node.location;
+        if location.is_empty()
+            || location.starts_with("../")
+            || location.starts_with("node_modules/")
+        {
+            return None;
+        }
+        let edge = self.root()?.edges_out.get(&node.name)?;
+        let link = self.inventory.get(edge.to.as_deref()?)?;
+        if edge.workspace()
+            || edge.spec != edge.raw_spec
+            || link.target.as_ref() != Some(location)
+            || link.location != format!("node_modules/{}", node.name)
+        {
+            return None;
+        }
+        let request = resolve(Some(&node.name), &edge.spec, Path::new(".")).ok()?;
+        let source = format!("file:{location}");
+        if request.kind != Kind::Directory || request.save_spec? != source {
+            return None;
+        }
+        Some(source)
+    }
+
     // npm/cli lib/utils/strict-allow-scripts-preflight.js. Only the lock
     // and project supply identities. Disk state can provide script text,
     // never an approval or a replacement identity.
@@ -1332,6 +1359,7 @@ impl Tree {
         strict_links::inspect(self, arb, options, lstat)?;
         let mut unreviewed = Vec::new();
         let mut names = Vec::new();
+        let mut keys = Vec::new();
         for (node, scripts) in arb.collect_unreviewed_scripts(Some(self), options, false, true)? {
             let scripts = scripts
                 .into_iter()
@@ -1345,10 +1373,27 @@ impl Tree {
                 || node.package_name().to_owned(),
                 |v| format!("{}@{v}", node.package_name()),
             );
+            if arb.linked {
+                if let Some(resolved) = self.direct_link_source(node) {
+                    let metadata = serde_json::json!({"resolved":resolved});
+                    let source = crate::script_allowed::PolicySource::from_node(&metadata);
+                    let key = format!("file:./{}", node.location);
+                    if source.source_key().is_some()
+                        && source.decision(&serde_json::json!({(key.clone()):true})) == Some(true)
+                    {
+                        keys.push(format!("  {}: {key}", node.name));
+                    }
+                }
+            }
             unreviewed.push(format!("  {label} ({})", scripts.join("; ")));
         }
         if !unreviewed.is_empty() {
-            return Err(strict_error(arb, &unreviewed, &names));
+            let mut error = strict_error(arb, &unreviewed, &names);
+            if !keys.is_empty() {
+                error.message.push_str("\nMatching source policy keys:\n");
+                error.message.push_str(&keys.join("\n"));
+            }
+            return Err(error);
         }
         Ok(())
     }
@@ -1412,6 +1457,14 @@ impl Arborist {
                 .strict_review_policy
                 .as_ref()
                 .filter(|_| options.strict_allow_scripts);
+            if self.linked
+                && linked_target
+                && tree.direct_link_source(node).is_some_and(|source| {
+                    is_script_allowed(review.unwrap_or(policy), &source, false).is_some()
+                })
+            {
+                continue;
+            }
             // External targets have no registry identity. Match the same
             // project-relative source used by the linked publication step.
             // A decision in either direction satisfies strict review.

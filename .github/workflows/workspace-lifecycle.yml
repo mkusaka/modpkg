@@ -14,6 +14,8 @@ on:
       - 'crates/pacote/src/extracted.rs'
       - 'crates/arborist/src/arborist/deps_queue.rs'
       - 'crates/arborist/src/arborist/rebuild.rs'
+      - 'crates/arborist/src/arborist/rebuild/**'
+      - 'crates/arborist/tests/rebuild_strategy_ports.rs'
       - 'crates/cli/tests/foreground_lifecycle.rs'
       - 'crates/cli/tests/workspace_bin_lifecycle.rs'
       - 'crates/cli/tests/fixtures/workspace-bin.cjs'
@@ -39,6 +41,9 @@ jobs:
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test foreground_lifecycle
+      - name: Check local source review for hoisted and linked installs
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-arborist --test rebuild_strategy_ports
       - run: cargo test --locked -p modpkg-pacote --lib gzip_trailer_errors_are_distinct_from_tar_errors
         if: ${{ !cancelled() }}
       - name: Verify streamed and buffered remote archives

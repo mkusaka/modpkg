@@ -25,6 +25,25 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace flags on 5b83b70](https://github.com/mkusaka/modpkg/actions/runs/52376666005)
+matched npm 12.2.3 on 110 offline trees, including public and hidden
+lock bytes. The 22 additional installs used the same cache and project
+within each layout. They combined multiple includes with all three omit
+flags in both argument orders, then restored the full installation.
+
+The Linux comparison jobs build the debug CLI once per workflow and
+share it only within the same run. In the [installation matrix](https://github.com/mkusaka/modpkg/actions/runs/52377298595)
+on 5a5ddb1 all 261 comparisons passed across 2,880,906 entries. The
+256 hidden locks and five matching absences agreed. The build took
+48.67 s and artifact transfer steps took about 9.4 s in aggregate. The
+[four builds on 6b3068e](https://github.com/mkusaka/modpkg/actions/runs/52374412619)
+took about 222 s in aggregate. [Real project checks on 5b83b70](https://github.com/mkusaka/modpkg/actions/runs/52376665955)
+passed all four jobs with about 66 s of build and transfer time, compared
+with [228 s of compilation](https://github.com/mkusaka/modpkg/actions/runs/52374412519)
+before sharing. These are single observations on different revisions,
+excluding queueing, setup and tests. They do not measure wall time or
+installer performance.
+
 [Four project jobs on 5a5ddb1](https://github.com/mkusaka/modpkg/actions/runs/52377298545)
 passed for lowdb, checkout, labeler and the Homebridge plugin template.
 The two checkout runs reported 128 passing assertions in ten suites.
@@ -172,8 +191,10 @@ nodes including roots. They do not cover every link or peer layout.
 matched npm 12.2.3 on the JSON error code, summary and detail for three
 unrecognized archives, two truncated gzip streams and four gzip header
 failures. The checks include exit status, selected stderr lines and
-unchanged public locks. Other corrupt streams, including damaged gzip
-trailers, are still compared only for rejection, status and lock preservation.
+unchanged public locks. [Archive checks on e7de3fe](https://github.com/mkusaka/modpkg/actions/runs/52372195281)
+extended the same assertions to all 16 rejection cases, including CRC,
+size, reserved block type and invalid stored block length errors. Specific
+deflate diagnostics cover the first block of each gzip member.
 
 At [3f543a9d](https://github.com/mkusaka/modpkg/actions/runs/52362651566)
 the live interruption step passed on Linux and macOS (SIGINT, SIGTERM,

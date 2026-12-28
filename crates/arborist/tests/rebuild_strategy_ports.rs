@@ -72,6 +72,30 @@ fn strict_local_approval() {
 }
 
 #[test]
+fn strict_linked_review_requires_the_declared_directory() {
+    for policy in [
+        json!({"other":true}),
+        json!({"file:unrelated":true}),
+        json!({"file:other":false}),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        local(root);
+        let denied = policy["file:other"] == false;
+        let arb = Arborist::new(root)
+            .with_install_strategy(InstallStrategy::Linked)
+            .with_script_policy(policy);
+        let result = install(&arb, true);
+        if denied {
+            result.unwrap();
+        } else {
+            assert_eq!(result.unwrap_err().code, "ESTRICTALLOWSCRIPTS");
+        }
+        assert!(!root.join("other/ran").exists());
+    }
+}
+
+#[test]
 fn linked_distinguishes_owner_from_local() {
     for dependency in [false, true] {
         let temp = tempfile::tempdir().unwrap();
