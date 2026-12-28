@@ -124,7 +124,8 @@ jobs:
           fi
           test -f "$oracle"
           export MODPKG_NPM_ORACLE="$oracle"
-          cargo nextest run --locked -p modpkg-cli --test workspace_inspection --test outdated_scope --test inspection_missing --test outdated_global_tree --test global_workspace_inspection --test inspection_workspace_matches --test inspection_config_errors --test inspection_workspace_warnings
+          # Preserve the complete oracle comparison after an individual mismatch.
+          cargo nextest run --locked --no-fail-fast -p modpkg-cli --test workspace_inspection --test outdated_scope --test inspection_missing --test outdated_global_tree --test global_workspace_inspection --test inspection_workspace_matches --test inspection_config_errors --test inspection_workspace_warnings
       - name: Compare local URL metadata and hosted Git archives with npm
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |

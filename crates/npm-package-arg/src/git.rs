@@ -3,6 +3,28 @@ use super::{Error, Kind, PackageSpec, error};
 use percent_encoding::percent_decode_str;
 use url::Url;
 
+fn decode_git_range(value: &str) -> Result<String, Error> {
+    // setGitAttrs takes the second colon-delimited field before decoding.
+    // decodeURIComponent rejects incomplete escapes that percent_decode_str
+    // would otherwise preserve as literal text.
+    let value = value.split_once(':').map_or(value, |(range, _)| range);
+    let malformed = || error("EINVALIDGIT", "URI malformed");
+    let mut bytes = value.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            for _ in 0..2 {
+                if !bytes.next().is_some_and(|b| b.is_ascii_hexdigit()) {
+                    return Err(malformed());
+                }
+            }
+        }
+    }
+    percent_decode_str(value)
+        .decode_utf8()
+        .map(|range| range.into_owned())
+        .map_err(|_| malformed())
+}
+
 fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
     if fragment.is_empty() {
         return Ok(());
@@ -22,12 +44,7 @@ fn set_git_attrs(res: &mut PackageSpec, fragment: &str) -> Result<(), Error> {
                         "cannot override existing semver range with a second semver range",
                     ));
                 }
-                res.git_range = Some(
-                    percent_decode_str(value)
-                        .decode_utf8()
-                        .map_err(|_| error("EINVALIDGIT", "URI malformed"))?
-                        .into_owned(),
-                );
+                res.git_range = Some(decode_git_range(value)?);
             }
             Some(("path", value)) => {
                 if res.git_subdir.is_some() {
@@ -130,4 +147,43 @@ pub(super) fn from_url(res: &mut PackageSpec, spec: &str, scheme: &str) -> Resul
         }
     }
     Ok(())
+}
+
+// Extend npm/npm-package-arg e63b9418 test/basic.js:262,274 and the
+// setGitAttrs implementation with URI decoding boundaries for Git ranges.
+#[cfg(test)]
+mod tests {
+    use crate::{Kind, npa};
+    use std::path::Path;
+
+    #[test]
+    fn git_range_decodes_once_after_splitting_attributes() {
+        for base in [
+            "git+ssh://git@notgithub.com/user/foo",
+            "git+ssh://git@notgithub.com:user/foo",
+        ] {
+            for (encoded, expected) in [
+                ("%5E1.2.3", "^1.2.3"),
+                ("%3E%3D1%20%3C2", ">=1 <2"),
+                ("%25", "%"),
+                ("%2520", "%20"),
+                ("v1:later", "v1"),
+                ("%3A2", ":2"),
+                ("%C3%A9", "é"),
+            ] {
+                let arg = format!("{base}#semver:{encoded}::path:src");
+                let parsed = npa(&arg, Path::new(".")).unwrap();
+                assert_eq!(parsed.kind, Kind::Git);
+                assert_eq!(parsed.git_range.as_deref(), Some(expected), "{arg}");
+                assert_eq!(parsed.git_subdir.as_deref(), Some("/src"));
+                assert_eq!(parsed.save_spec.as_deref(), Some(arg.as_str()));
+            }
+            for invalid in ["%", "%2", "%GG", "%2Z", "%FF", "%C3%28", "%25%"] {
+                let arg = format!("{base}#semver:{invalid}");
+                let err = npa(&arg, Path::new(".")).unwrap_err();
+                assert_eq!(err.code, "EINVALIDGIT");
+                assert_eq!(err.message, "URI malformed");
+            }
+        }
+    }
 }

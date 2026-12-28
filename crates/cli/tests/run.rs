@@ -1471,3 +1471,44 @@ fn workspace_script_shell_reset_overrides_the_project_and_preserves_child_option
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
     }
 }
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a lib/commands/run.js
+// and lib/utils/output-error.js: jsonError uses the loaded config.
+#[test]
+fn missing_script_uses_npmrc_output_settings_and_honors_cli_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"fixture"}"#).unwrap();
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+    let invoke = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_userconfig", root.join("user.npmrc"))
+            .env_remove("npm_config_json")
+            .env_remove("npm_config_loglevel")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        out
+    };
+    for (args, script) in [
+        (&["run", "xyzzy"][..], "xyzzy"),
+        (&["test", "--", "--no-json", "--loglevel=error"][..], "test"),
+    ] {
+        let out = invoke(args);
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        let summary =
+            format!("Missing script: \"{script}\"\n\nTo see a list of scripts, run:\n  mod run");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!({"error":{"summary":summary,"detail":""}})
+        );
+    }
+    let out = invoke(&["run", "xyzzy", "--no-json", "--loglevel=error"]);
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("mod error Missing script: \"xyzzy\""), "{err}");
+}

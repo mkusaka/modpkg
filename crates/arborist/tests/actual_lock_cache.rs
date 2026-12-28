@@ -142,3 +142,63 @@ fn hidden_freshness_checks_scopes_nested_parents_and_project_roots() {
     }
     Shrinkwrap::load_hidden(&root, &tree).unwrap();
 }
+
+// PERF-015: a fresh timestamp and a matching version cannot validate
+// malformed metadata. Reject the entire hidden record before decoration.
+#[test]
+fn malformed_hidden_provenance_falls_back_to_the_current_public_lock() {
+    use modpkg_arborist::Shrinkwrap;
+    use std::time::{Duration, SystemTime};
+
+    let (tmp, arb) = fixture();
+    let root = tmp.path();
+    let public = root.join("package-lock.json");
+    let hidden = root.join("node_modules/.package-lock.json");
+    let original = lock("sha512-before");
+    let (_, reference) = arb.load_install_snapshot(&original).unwrap();
+    let current = lock("sha512-public");
+    assert_eq!(original.len(), current.len());
+    fs::write(&public, &current).unwrap();
+    let stamp = SystemTime::now() + Duration::from_secs(60);
+    let write_hidden = |bytes: &[u8]| {
+        fs::write(&hidden, bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&hidden)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    for key in ["resolved", "integrity"] {
+        for value in [json!(null), json!(7), json!(false), json!([]), json!({})] {
+            let seed = lock("sha512-hidden");
+            let mut data: serde_json::Value = serde_json::from_slice(&seed).unwrap();
+            let entry = &mut data["packages"]["node_modules/a"];
+            entry["resolved"] = json!("https://registry.example/hidden.tgz");
+            entry[key] = value;
+            let bytes = serde_json::to_vec(&data).unwrap();
+            write_hidden(&bytes);
+            for reuse in [None, Some(&reference)] {
+                let actual = arb.load_actual_with_reference(reuse).unwrap();
+                let err = Shrinkwrap::load_hidden(root, &actual).unwrap_err();
+                assert_eq!(err.code, "ESTALE");
+                let pkg = &actual.inventory.get("node_modules/a").unwrap().package;
+                assert_eq!(pkg["integrity"], "sha512-public");
+                assert_eq!(pkg["resolved"], "https://registry.example/a.tgz");
+            }
+            assert_eq!(fs::read(&hidden).unwrap(), bytes);
+            assert_eq!(fs::read(&public).unwrap(), current);
+        }
+    }
+
+    // Missing fields remain valid. Unlike an explicitly null value, an
+    // absent field must not force a fallback to the public lock.
+    let partial = json!({"lockfileVersion":3,"packages":{
+        "node_modules/a":{"version":"1.0.0","integrity":"sha512-hidden"}
+    }});
+    write_hidden(&serde_json::to_vec(&partial).unwrap());
+    let actual = arb.load_actual_with_reference(Some(&reference)).unwrap();
+    let pkg = &actual.inventory.get("node_modules/a").unwrap().package;
+    assert_eq!(pkg["integrity"], "sha512-hidden");
+    assert!(pkg.get("resolved").is_none());
+}

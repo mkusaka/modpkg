@@ -1424,9 +1424,14 @@ fn path_flags_distinguish_missing_operands_from_literal_names() {
     fs::write(root.join(".npmrc"), "edit-dir=./edits\n").unwrap();
     let out = invoke(root, &["get", "edit-dir", "--edit-dir"]);
     assert!(out.status.success());
+    // The child's cwd resolves the macOS /var symlink. Only the existing
+    // project directory is physical; neither requested leaf needs to exist.
+    let project = root.join("project");
+    #[cfg(unix)]
+    let project = project.canonicalize().unwrap();
     assert_eq!(
         Path::new(String::from_utf8_lossy(&out.stdout).trim()),
-        root.join("project/edits")
+        project.join("edits")
     );
     assert_eq!(out.stderr, b"mod warn invalid config edit-dir=true set in command line options\nmod warn invalid config Must be valid filesystem path\n");
     for arg in ["--no-edit-dir", "--edit-dir=false", "--edit-dir=null"] {
@@ -1435,7 +1440,7 @@ fn path_flags_distinguish_missing_operands_from_literal_names() {
         assert_eq!(out.stdout, b"null\n");
     }
     let named = ok(root, &["get", "init-module", "--init-module=false"]);
-    assert_eq!(Path::new(named.trim()), root.join("project/false"));
+    assert_eq!(Path::new(named.trim()), project.join("false"));
 }
 
 #[test]

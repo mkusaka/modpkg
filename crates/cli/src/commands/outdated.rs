@@ -249,6 +249,15 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
         arborist.load_actual()
     }
     .map_err(|e| e.to_string())?;
+    // Arborist reads global children relative to the real store root.
+    // Resolve only the root, retaining the spelling of linked children.
+    // On Windows canonicalize would introduce verbatim path prefixes.
+    #[cfg(unix)]
+    let cwd = if global {
+        cwd.canonicalize().map_err(|e| e.to_string())?
+    } else {
+        cwd
+    };
     let selected = scope.outdated_dependencies(&tree);
     let flags = tree.calc_dep_flags(Default::default());
     let root_name = cwd

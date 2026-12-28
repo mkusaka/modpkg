@@ -119,25 +119,34 @@ impl Shrinkwrap {
             // Replacing a manifest in place need not change the directory
             // mtime. A fresh cache cannot override a conflicting identity
             // or provenance already established by the installed package.
-            let changed = node.target.is_none()
-                && !node.is_top()
-                && (entry
+            let installed = node.target.is_none() && !node.is_top();
+            let changed = installed
+                && entry
                     .get("name")
                     .map_or(Some(node.name.as_str()), Value::as_str)
-                    != Some(node.package_name())
-                    || [("integrity", "_integrity"), ("resolved", "_resolved")]
-                        .iter()
-                        .any(|&(key, internal)| {
-                            entry[key]
+                    != Some(node.package_name());
+            // read_actual copies these fields as a pair from a valid cache.
+            // A malformed value must invalidate the cache, not look absent
+            // during comparison and then replace the installed provenance.
+            let invalid_source = node.target.is_none()
+                && [("integrity", "_integrity"), ("resolved", "_resolved")]
+                    .iter()
+                    .any(|&(key, internal)| {
+                        let Some(value) = entry.get(key) else {
+                            return false;
+                        };
+                        let Some(locked) = value.as_str() else {
+                            return true;
+                        };
+                        installed
+                            && node.package[key]
                                 .as_str()
-                                .zip(
-                                    node.package[key]
-                                        .as_str()
-                                        .or_else(|| node.package[internal].as_str()),
-                                )
-                                .is_some_and(|(locked, installed)| locked != installed)
-                        }));
+                                .or_else(|| node.package[internal].as_str())
+                                .is_some_and(|source| source != locked)
+                    });
             if changed
+                || invalid_source
+                || !entry.is_object()
                 || !node.errors.is_empty()
                 || node.target.is_some() != (entry["link"] == true)
                 || node

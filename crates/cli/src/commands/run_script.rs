@@ -209,7 +209,11 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
     }
 }
 
-pub fn run(input: &[String], command: &str) -> Result<i32, String> {
+pub fn run(
+    input: &[String],
+    command: &str,
+    exit: &mut crate::utils::exit_handler::ExitHandler,
+) -> Result<i32, String> {
     if let Some(prefix) = crate::utils::cmd_list::missing_script_prefix() {
         return Err(crate::utils::error_message::missing_manifest(
             &prefix.join("package.json"),
@@ -384,6 +388,10 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         }
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    // A missing script reaches the outer exit handler before run_selected
+    // can emit a shellout status. Use the same loaded npmrc and CLI options.
+    exit.json = cfg.get("json") == Some("true");
+    exit.silent = cfg.get("loglevel") == Some("silent");
     selection.warn_ignored_config(&cfg);
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         for (key, value) in invalid_types {

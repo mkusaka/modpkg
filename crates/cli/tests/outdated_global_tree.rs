@@ -122,7 +122,16 @@ fn compare_scope(
     inherited: Option<(&str, &str)>,
 ) -> Value {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+    compare_at(temp.path(), args, requests, status, inherited)
+}
+
+fn compare_at(
+    root: &Path,
+    args: &[&str],
+    requests: &[&str],
+    status: i32,
+    inherited: Option<(&str, &str)>,
+) -> Value {
     let modules = if cfg!(windows) {
         "store/node_modules"
     } else {
@@ -202,4 +211,19 @@ fn global_name_filter_takes_precedence_over_all() {
     assert_eq!(data["child"]["dependent"], "parent");
     let missing = compare(&["--all", "absent"], &[], 0);
     assert_eq!(missing, json!({}));
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/load-actual.js
+// resolves node_modules from node.realpath even for --prefix aliases.
+#[cfg(unix)]
+#[test]
+fn global_locations_use_the_real_store_under_a_symlinked_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = temp.path().join("actual");
+    fs::create_dir(&store).unwrap();
+    std::os::unix::fs::symlink(&store, temp.path().join("store")).unwrap();
+    let data = compare_at(temp.path(), &["--all"], &["child", "parent"], 1, None);
+    let child = store.join("lib/node_modules/parent/node_modules/child");
+    let expected = child.canonicalize().unwrap();
+    assert_eq!(data["child"]["location"], json!(expected));
 }
