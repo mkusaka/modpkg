@@ -21,7 +21,9 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
     let mut args = tail.iter().peekable();
     while let Some(arg) = args.next() {
         if arg.starts_with('-') {
-            if modpkg_cli::npx::completion_takes_value(arg) {
+            if modpkg_cli::npx::string_flag(arg) {
+                args.next_if(|word| !word.starts_with('-') || *word == "-");
+            } else if modpkg_cli::npx::completion_takes_value(arg) {
                 args.next()?;
             } else {
                 args.next_if(|word| modpkg_cli::npx::boolean_operand(arg, word));

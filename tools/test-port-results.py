@@ -89,6 +89,26 @@ class PortResults(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "No Nextest evidence"):
                 verify(groups, {**outputs, "darwin": ""})
 
+    def test_standalone_and_divergent_cases_are_distinct_evidence(self):
+        ledgers = module["ledgers"]()
+        root = Path(__file__).parent
+        files = json.loads((root / "top-level-ports.json").read_text(encoding="utf-8"))
+        differences = json.loads((root / "port-differences.json").read_text(encoding="utf-8"))
+        calls = [call for f in files for target in f["targets"] for call in target["calls"]]
+        self.assertTrue(calls)
+        groups = module["test_groups"](ledgers)
+        observed = [(crate, tests, count) for kind, crate, tests, count in groups
+                    if kind == "Standalone call"]
+        self.assertEqual(sum(count for _, _, count in observed), len(calls))
+        self.assertEqual(
+            [(crate, tests) for kind, crate, tests, _ in groups
+             if kind == "Known difference regression"],
+            [(case["crate"], case["rust"]) for case in differences if case["kind"] == "test"])
+        # A matching literal cannot stand in for an unrelated missing target.
+        sample = [("Literal", "cli", ["src/utils/error_report.rs::local"], 1),
+                  ("Known difference regression", "cli", ["src/main.rs::absent"], 1)]
+        self.assertEqual(module["evidence"](self.tests, sample)["missing"], [1])
+
     def test_compile_fail_source_line(self):
         source = "/// Example\n/// ```compile_fail,E0423\n/// fn hidden() {\n/// }\n/// ```"
         self.assertEqual(module["doctest_line"](source, "hidden"), 2)

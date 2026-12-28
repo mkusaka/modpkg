@@ -88,7 +88,10 @@ fn global_peer_sets_and_replacements_respect_the_prefix() {
     let app = "node_modules/app";
     let other = "node_modules/other";
     for (path, package) in [
-        (app, json!({"name":"app","version":"1.0.0","peerDependencies":{"other":"1","missing":"*"}})),
+        (
+            app,
+            json!({"name":"app","version":"1.0.0","peerDependencies":{"other":"1","missing":"*"}}),
+        ),
         (other, json!({"name":"other","version":"1.0.0"})),
     ] {
         fs::create_dir_all(root.join(path)).unwrap();
@@ -104,7 +107,8 @@ fn global_peer_sets_and_replacements_respect_the_prefix() {
     let lock = Shrinkwrap::from_json(json!({
         "lockfileVersion":3,
         "packages":{"":{"name":"candidate"},"node_modules/missing":{"version":"1.0.0"}}
-    })).unwrap();
+    }))
+    .unwrap();
     let group = Arborist::load_from_shrinkwrap(lock, None).unwrap();
     let dep = group.inventory.get("node_modules/missing").unwrap();
     let policy = CanPlaceDep::default();
@@ -112,12 +116,51 @@ fn global_peer_sets_and_replacements_respect_the_prefix() {
         let target = tree.inventory.get(app).unwrap();
         let edge = &target.edges_out["missing"];
         assert_eq!(policy.check(tree, target, edge, dep), result);
-        let report = policy.check_group(tree, target, edge, &group, |_| false).unwrap();
+        let report = policy
+            .check_group(tree, target, edge, &group, |_| false)
+            .unwrap();
         assert_eq!(report.placement, result);
         let entries = tree.peer_entry_sets(other);
         let direct = entries.iter().any(|(edge, members)| {
             edge.from == app && edge.name == "other" && members.contains(other)
         });
         assert_eq!(direct, result == Placement::Ok);
+    }
+}
+
+#[test]
+fn globally_installed_apps_have_their_own_omission_boundary() {
+    use modpkg_arborist::{Flags, ReifyOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = "node_modules/@tools/app";
+    let plugin = "node_modules/@tools/app/node_modules/plugin";
+    let leaf = "node_modules/@tools/app/node_modules/plugin/node_modules/leaf";
+    for (location, package) in [
+        ("", json!({"name":"project","dependencies":{"@tools/app":"*"}})),
+        (app, json!({"name":"@tools/app","version":"1.0.0","optionalDependencies":{"plugin":"*"}})),
+        (plugin, json!({"name":"plugin","version":"1.0.0","dependencies":{"leaf":"*"}})),
+        (leaf, json!({"name":"leaf","version":"1.0.0"})),
+    ] {
+        let path = root.join(location);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("package.json"), package.to_string()).unwrap();
+    }
+
+    let arb = Arborist::new(root);
+    let project = arb.load_actual().unwrap();
+    let global = arb.load_global_actual(|_| true).unwrap();
+    for (tree, omitted) in [(&project, true), (&global, false)] {
+        let flags = tree.calc_dep_flags(Flags::default());
+        assert!(!flags[app].optional);
+        let inert = tree.inert(ReifyOptions {
+            omit: Flags { optional: true, ..Flags::default() },
+            ..ReifyOptions::default()
+        }).unwrap();
+        for location in [plugin, leaf] {
+            assert!(flags[location].optional, "{location}");
+            assert_eq!(inert.contains(location), omitted, "{location}");
+        }
     }
 }

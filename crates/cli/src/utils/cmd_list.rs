@@ -758,6 +758,9 @@ pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
         }
         let next = args.get(read + 1).filter(|s| *s != "--");
         let pair = next.is_some_and(|v| {
+            if v.starts_with('-') && modpkg_cli::npx::string_flag(arg) {
+                return false;
+            }
             takes_value(arg)
                 || matches!(arg, "--prefix" | "-C" | "-L")
                 || (matches!(arg, "--browser" | "--no-browser")
@@ -820,7 +823,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         if args[i].starts_with('-')
             && let Some(value) = args.get(i + 1)
             && value != "--"
-            && modpkg_cli::npx::boolean_operand(&args[i], value)
+            && (modpkg_cli::npx::boolean_operand(&args[i], value)
+                || (modpkg_cli::npx::string_flag(&args[i]) && !value.starts_with('-')))
             && matches!(
                 args.get(i + 2).and_then(|name| deref(name)),
                 Some("config" | "get")
@@ -1903,7 +1907,13 @@ fn bare_unknown_flags_leave_command_specific_validation_in_control() {
 #[test]
 fn version_lookahead_leaves_opaque_values_and_child_options_intact() {
     let mut versions = false;
-    for flag in ["--registry", "--prefix", "--call", "--browser", "--message"] {
+    for flag in [
+        "--registry",
+        "--prefix",
+        "--package",
+        "--browser",
+        "--workspace",
+    ] {
         let mut args = Vec::from(["run", flag, "--version", "test"].map(String::from));
         assert!(!take_version(&mut args, &mut versions));
         assert_eq!(args, ["run", flag, "--version", "test"]);

@@ -213,6 +213,9 @@ fn cli_version_short_circuits_before_script_execution() {
         &["run", "mark", "-sv"],
         &["--no-no-version", "run", "mark"],
         &["--No-version=false", "run", "mark"],
+        &["run", "mark", "--message", "--version"],
+        &["run", "mark", "-c", "-v"],
+        &["run", "mark", "--save-prefix", "--version"],
     ] {
         assert_eq!(run(args).trim(), env!("CARGO_PKG_VERSION"), "{args:?}");
         assert!(!marker.exists(), "{args:?}");

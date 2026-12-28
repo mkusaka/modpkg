@@ -96,9 +96,19 @@ fn read_flag(
         _ => return Ok(false),
     };
     let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+    if modpkg_cli::npx::npm_string(flag) {
+        let value = inline
+            .or_else(|| {
+                iter.next_if(|s| !s.starts_with('-') || *s == "-")
+                    .map(String::as_str)
+            })
+            .unwrap_or_default();
+        cli.insert(flag.into(), value.into());
+        return Ok(true);
+    }
     if matches!(
         flag,
-        "location" | "prefix" | "registry" | "before" | "call" | "message" | "workspace"
+        "location" | "prefix" | "registry" | "before" | "workspace"
     ) {
         let value = inline
             .or_else(|| iter.next().map(String::as_str))
@@ -706,6 +716,19 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        let mut strings: Vec<_> = Config::definition_names()
+            .filter(|key| modpkg_cli::npx::npm_string(key))
+            .collect();
+        strings.sort_unstable();
+        assert_eq!(serde_json::json!(strings), fixture["strings"]);
+        for key in strings {
+            let mut cli = BTreeMap::new();
+            let args = ["--version".to_owned()];
+            let mut iter = args.iter().peekable();
+            assert!(read_flag(&format!("--{key}"), &mut iter, &mut cli).unwrap());
+            assert_eq!(cli[key], "");
+            assert_eq!(iter.next().unwrap(), "--version");
+        }
         let names = fixture["booleans"].as_array().unwrap();
         let mut actual: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_cli::npx::npm_boolean(key))

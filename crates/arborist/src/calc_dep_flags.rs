@@ -43,6 +43,26 @@ impl Flags {
 }
 
 impl Tree {
+    /// Node.shouldOmit only applies below the project or a declared
+    /// workspace. A named directory reached through an ordinary file link
+    /// has its own physical top and manages its own dependencies.
+    pub(crate) fn should_omit_at(&self, location: &str, flags: Flags, omit: Flags) -> bool {
+        if !flags.should_omit(omit) {
+            return false;
+        }
+        if location.is_empty() {
+            return true;
+        }
+        if location.starts_with("node_modules/") {
+            // Node.top stops at a direct child of the global prefix
+            // (globalTop), even though the prefix itself isProjectRoot.
+            return self.inventory.global_root.is_none();
+        }
+        location.split_once("/node_modules/").is_some_and(|(top, _)| {
+            self.inventory.get(top).is_some_and(|node| !node.unnamed_local && self.is_workspace(node))
+        })
+    }
+
     pub fn calc_dep_flags(&self, root: Flags) -> IndexMap<&str, Flags> {
         self.flags_for_install(root, false)
     }

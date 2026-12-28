@@ -94,6 +94,53 @@ const SWITCHES: &[&str] = &[
     "yes",
 ];
 
+/// Only a plain String definition releases a following option in nopt.
+/// Union types that contain String have different lookahead rules.
+pub fn npm_string(name: &str) -> bool {
+    matches!(
+        name,
+        "call"
+            | "diff-dst-prefix"
+            | "diff-src-prefix"
+            | "editor"
+            | "git"
+            | "heading"
+            | "init-author-email"
+            | "init-author-name"
+            | "init-license"
+            | "init-type"
+            | "init.author.email"
+            | "init.author.name"
+            | "init.license"
+            | "message"
+            | "pack-destination"
+            | "patches-dir"
+            | "preid"
+            | "save-prefix"
+            | "scope"
+            | "searchexclude"
+            | "searchopts"
+            | "shell"
+            | "tag"
+            | "tag-version-prefix"
+            | "user-agent"
+            | "viewer"
+    )
+}
+
+/// Resolve the string-valued aliases without interpreting inline values.
+pub fn string_flag(flag: &str) -> bool {
+    let Some(key) = flag.strip_prefix('-') else {
+        return false;
+    };
+    let key = key.strip_prefix('-').unwrap_or(key);
+    match npm_shorthand(key) {
+        [] => npm_string(key),
+        [only] => npm_string(only.trim_start_matches('-')),
+        _ => false,
+    }
+}
+
 /// npm definitions accepting Boolean, excluding adapter-only switches.
 pub fn npm_boolean(name: &str) -> bool {
     !matches!(name, "h" | "help" | "no-install" | "q" | "quiet" | "v") && SWITCHES.contains(&name)

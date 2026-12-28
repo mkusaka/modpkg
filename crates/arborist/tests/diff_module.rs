@@ -179,3 +179,40 @@ fn addition_uses_the_ideal_bundle_graph_without_a_lock_hint() {
     assert!(diff.changed.is_empty());
     assert!(diff.removed.is_empty());
 }
+
+#[test]
+fn omitted_nodes_are_removed_only_under_the_project_and_workspaces() {
+    use modpkg_arborist::{Flags, ReifyOptions};
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","workspaces":["packages/*"],
+                "dependencies":{"local":"file:local"},
+                "devDependencies":{"tool":"1"}},
+            "node_modules/tool":{"version":"1.0.0"},
+            "node_modules/local":{"link":true,"resolved":"local"},
+            "local":{"name":"local","devDependencies":{"tool":"1"}},
+            "local/node_modules/tool":{"version":"1.0.0"},
+            "node_modules/member":{"link":true,"resolved":"packages/member"},
+            "packages/member":{"name":"member","devDependencies":{"tool":"1"}},
+            "packages/member/node_modules/tool":{"version":"1.0.0"}
+        }
+    })).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let omit = Flags { dev: true, ..Flags::default() };
+    let flags = tree.calc_dep_flags(Flags::default());
+    let local = "local/node_modules/tool";
+    let member = "packages/member/node_modules/tool";
+    assert!(flags[local].dev && flags[member].dev);
+    let inert = tree.inert(ReifyOptions { omit, ..ReifyOptions::default() }).unwrap();
+    assert!(inert.contains("node_modules/tool"));
+    assert!(inert.contains(member));
+    assert!(!inert.contains(local));
+    let dir = tempfile::tempdir().unwrap();
+    let diff = FilteredDiff::calculate_with_omit(&tree, &tree, &[], dir.path(), omit).unwrap();
+    assert_eq!(diff.removed, ["node_modules/tool", member]);
+    assert!(diff.unchanged.iter().any(|path| path == local));
+    let ordinary = FilteredDiff::calculate(&tree, &tree, &[], dir.path()).unwrap();
+    assert!(ordinary.removed.is_empty());
+    assert!(ordinary.unchanged.iter().any(|path| path == member));
+}

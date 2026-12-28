@@ -99,12 +99,12 @@ def run(args, *, nested=False):
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
     if nested:
         names[-1] = "@fixture/" + names[-1]
-    optional = "only-development"
+    development = ["only-development", "other-development"] if nested else ["only-development"]
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
-                    devDependencies={optional: "~1.0.0" if nested else spec})
+                    devDependencies=dict.fromkeys(development, "~1.0.0" if nested else spec))
     binary = str(args.binary.resolve())
     tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [binary], "mod-serial": [binary]}
-    with tempfile.TemporaryDirectory() as tmp, registry([*names, optional], args.bytes, asset) as (server, url):
+    with tempfile.TemporaryDirectory() as tmp, registry([*names, *development], args.bytes, asset) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -163,8 +163,8 @@ def run(args, *, nested=False):
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names, asset)
                     trees[label] = snapshot(root)
-                    present = (root / "node_modules" / optional / asset).is_file()
-                    if present != (phase != "omit-one") or server.connections != connections:
+                    present = [(root / "node_modules" / name / asset).is_file() for name in development]
+                    if any(flagged != (phase != "omit-one") for flagged in present) or server.connections != connections:
                         raise RuntimeError(f"{label} {phase}: unexpected dependency or network activity")
                     changed = [a != b for a, b in zip(before, after)]
                     if phase == "version":

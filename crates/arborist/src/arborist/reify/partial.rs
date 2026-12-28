@@ -1,4 +1,4 @@
-//! Single dev-dependency transitions in a flat registry tree. Every retained
+//! Small dev-dependency transitions in a flat registry tree. Every retained
 //! payload must match a private SRI-verified snapshot before skipping extraction.
 use super::{
     check_supported, io_error, read_manifest, valid_part, Arborist, Error, Flags, IndexSet, Node,
@@ -15,6 +15,9 @@ use std::{
 };
 
 const LOCK: &str = ".package-lock.json";
+// Publication pins one directory descriptor per changed package. Larger
+// installations use ordinary staging with a bounded number of open files.
+const MAX_EDITS: usize = 16;
 
 #[derive(PartialEq, Eq)]
 struct Stamp(u64, u64, i64, i64);
@@ -162,7 +165,7 @@ fn same_entry(parent: &std::os::fd::OwnedFd, name: &str, original: &fs::File) ->
 }
 
 pub(super) struct Plan {
-    name: String,
+    edits: BTreeSet<String>,
     adding: bool,
     stamps: BTreeMap<PathBuf, Stamp>,
 }
@@ -200,7 +203,8 @@ impl Plan {
         let mut entries = installed_packages(&current, &mut stamps)?;
         let mut previous = IndexSet::new();
         let mut retained = Vec::new();
-        let mut change = None;
+        let mut edits = BTreeSet::new();
+        let mut adding = None;
         for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
             let name = &node.name;
             let dev = &root["devDependencies"][name];
@@ -235,16 +239,22 @@ impl Plan {
                 stamps.insert(path.clone(), stamp(&path)?);
                 retained.push((node, path));
             }
-            if present == omitted
-                && (name.starts_with('@')
+            if present == omitted {
+                // Do not mix additions with removals or edit scope parents.
+                if name.starts_with('@')
                     || dev.is_null()
-                    || change.replace((name.clone(), !present)).is_some())
-            {
-                return None;
+                    || adding.is_some_and(|add| add == present)
+                    || edits.len() >= MAX_EDITS
+                {
+                    return None;
+                }
+                adding = Some(!present);
+                edits.insert(name.clone());
             }
         }
-        let (name, adding) = change?;
-        if !entries.is_empty() || retained.len() <= usize::from(!adding) {
+        let adding = adding?;
+        let removed = if adding { 0 } else { edits.len() };
+        if !entries.is_empty() || retained.len() <= removed {
             return None;
         }
         let old: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
@@ -268,14 +278,16 @@ impl Plan {
             }
         }
         Some(Self {
-            name,
+            edits,
             adding,
             stamps,
         })
     }
 
     pub(super) fn retains(&self, location: &str) -> bool {
-        location.strip_prefix("node_modules/") != Some(self.name.as_str())
+        location
+            .strip_prefix("node_modules/")
+            .is_some_and(|name| !self.edits.contains(name))
     }
 
     pub(super) fn publish(
@@ -286,7 +298,7 @@ impl Plan {
     ) -> Result<(), Error> {
         let mut expected = BTreeSet::from([LOCK.to_owned()]);
         if self.adding {
-            expected.insert(self.name.clone());
+            expected.extend(self.edits.iter().cloned());
         }
         let stale = || Error::new("ESTALE", "Incremental installation changed during staging");
         let directory = |path: &Path| {
@@ -301,8 +313,12 @@ impl Plan {
         let source = directory(staged)?;
         let next = pin(&source, LOCK, false)?;
         let prior = pin(&live, LOCK, false)?;
-        let name = self.name.as_str();
-        let package = pin(if self.adding { &source } else { &live }, name, true)?;
+        let origin = if self.adding { &source } else { &live };
+        let packages = self
+            .edits
+            .iter()
+            .map(|name| pin(origin, name, true).map(|file| (name.as_str(), file)))
+            .collect::<Result<Vec<_>, Error>>()?;
         if names(staged).as_ref() != Some(&expected)
             || self
                 .stamps
@@ -325,20 +341,40 @@ impl Plan {
         } else {
             (&live, &backup)
         };
-        renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
         let exchange = || renameat_with(&backup, LOCK, &live, LOCK, RenameFlags::EXCHANGE);
-        let swapped = exchange();
-        let committed = swapped.is_ok();
-        let result = swapped
-            .map_err(|e| io_error(e.into()))
-            .and_then(|()| finish());
+        let mut moved = 0;
+        let mut committed = false;
+        let result = (|| {
+            for (index, (name, package)) in packages.iter().enumerate() {
+                let name = *name;
+                if !same_entry(from, name, package) {
+                    return Err(stale());
+                }
+                renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
+                moved = index + 1;
+            }
+            if !same_entry(&live, LOCK, &prior) || !same_entry(&backup, LOCK, &next) {
+                return Err(stale());
+            }
+            exchange().map_err(|e| io_error(e.into()))?;
+            committed = true;
+            finish()
+        })();
         if let Err(cause) = result {
             let lock_error = committed
                 && (!same_entry(&live, LOCK, &next)
                     || !same_entry(&backup, LOCK, &prior)
                     || exchange().is_err());
-            let package_error = !same_entry(to, name, &package)
-                || renameat_with(to, name, from, name, exclusive).is_err();
+            // Continue restoring earlier moves after a later conflict.
+            let mut package_error = false;
+            for (name, package) in packages[..moved].iter().rev() {
+                let name = *name;
+                if !same_entry(to, name, package)
+                    || renameat_with(to, name, from, name, exclusive).is_err()
+                {
+                    package_error = true;
+                }
+            }
             if lock_error || package_error {
                 return Err(Error::new(
                     "EREIFYROLLBACK",
@@ -371,11 +407,65 @@ mod tests {
         fs::create_dir(&package).unwrap();
         fs::write(package.join("asset"), "payload").unwrap();
         let plan = Plan {
-            name: "development".to_owned(),
+            edits: BTreeSet::from(["development".to_owned()]),
             adding,
             stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
         };
         (root, current, staged, plan)
+    }
+
+    fn pair(adding: bool) -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {
+        let (root, current, staged, mut plan) = fixture(adding);
+        let parent = if adding { &staged } else { &current };
+        fs::create_dir(parent.join("second")).unwrap();
+        fs::write(parent.join("second/asset"), "two").unwrap();
+        plan.edits.insert("second".into());
+        plan.stamps.insert(current.clone(), stamp(&current).unwrap());
+        (root, current, staged, plan)
+    }
+
+    #[test]
+    fn second_move_failure_undoes_the_first_without_replacing_the_collision() {
+        let (_root, current, staged, mut plan) = pair(true);
+        fs::create_dir(current.join("second")).unwrap();
+        fs::write(current.join("second/unowned"), "outside").unwrap();
+        plan.stamps.insert(current.clone(), stamp(&current).unwrap());
+        let previous = current.join(LOCK).metadata().unwrap().ino();
+        let err = plan
+            .publish(&current, &staged, || panic!("unexpected commit"))
+            .unwrap_err();
+        assert_eq!(err.code, "EIO");
+        assert_eq!(current.join(LOCK).metadata().unwrap().ino(), previous);
+        assert_eq!(fs::read_to_string(current.join("second/unowned")).unwrap(), "outside");
+        assert!(!current.join("development").exists());
+        assert_eq!(fs::read_to_string(staged.join("development/asset")).unwrap(), "payload");
+        assert_eq!(fs::read_to_string(staged.join("second/asset")).unwrap(), "two");
+    }
+
+    #[test]
+    fn rollback_attempts_every_retired_package_even_after_a_conflict() {
+        let (root, current, staged, plan) = pair(false);
+        let first = current.join("development/asset").metadata().unwrap().ino();
+        let result = plan.publish(&current, &staged, || {
+            assert!(!current.join("development").exists());
+            assert!(!current.join("second").exists());
+            fs::create_dir(current.join("second")).unwrap();
+            fs::write(current.join("second/unowned"), "outside").unwrap();
+            Err(Error::new("EINTR", "interrupted"))
+        });
+        assert_eq!(result.unwrap_err().code, "EREIFYROLLBACK");
+        assert_eq!(current.join("development/asset").metadata().unwrap().ino(), first);
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+        assert_eq!(fs::read_to_string(current.join("second/unowned")).unwrap(), "outside");
+        let saved = root
+            .path()
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(".modpkg-restore-"))
+            .unwrap()
+            .path();
+        assert_eq!(fs::read_to_string(saved.join("second/asset")).unwrap(), "two");
     }
 
     #[test]

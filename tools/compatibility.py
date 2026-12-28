@@ -894,6 +894,12 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        const strings = Object.keys(types).filter(k => types[k] === String).sort()
+        for (const key of strings) {
+          const parsed = nopt(types, shorthands, ['--' + key, '--version'], 0)
+          assert.equal(parsed[key], '', key)
+          assert.equal(parsed.version, true, key)
+        }
         let combinations = 0
         for (const key of booleans) {
           for (const prefix of ['', 'no-', 'No-', 'no-no-', 'NO-no-NO-']) {
@@ -922,7 +928,7 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({booleans, shorthands, abbreviations, count: prefixes.size, combinations}))
+        console.log(JSON.stringify({booleans, strings, shorthands, abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
                                                 text=True, timeout=20))
@@ -947,6 +953,8 @@ def config_switches(root):
     for options, key in ((["-m", "run"], "message"), (["-c", "test"], "call"),
                          (["--include-attestations", "false"], "include-attestations"),
                          (["--no-strict-ssl", "false"], "strict-ssl"),
+                         (["--tag-version-prefix", "run"], "tag-version-prefix"),
+                         (["--preid", "test"], "preid"),
                          (["--no-browser", "run"], "browser"), (["-l", "false"], "long"),
                          (["--No-engine-strict", "true"], "engine-strict"),
                          (["--expect-results", "null"], "expect-results"),
@@ -970,6 +978,15 @@ def config_switches(root):
                 proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                       text=True, capture_output=True)
                 assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+    for key in ("message", "call", "tag-version-prefix", "heading", "preid"):
+        for value in (["run"], []):
+            outputs = []
+            for command in (oracle, [binary]):
+                proc = subprocess.run([*command, "config", "get", key, "--" + key, *value],
+                                      cwd=root, env=env, timeout=15, text=True, capture_output=True)
+                assert proc.returncode == 0, proc
+                outputs.append((proc.stdout, proc.stderr))
+            assert outputs[0] == outputs[1], (key, value, outputs)
     for key, flag in (("strict-ssl", "--strict-ssl"), ("engine-strict", "--no-engine-strict"),
                       ("save-dev", "-D")):
         for operand in ("0", "unused-key"):
@@ -1119,7 +1136,9 @@ def version_boundaries(root):
                      ["exec", "--call", "node mark.cjs", "--version=true"],
                      ["--versions", "--version"], ["run", "--version", "true", "mark"],
                      ["run", "mark", "-sv"], ["--no-no-version", "run", "mark"],
-                     ["--No-version=false", "run", "mark"]):
+                     ["--No-version=false", "run", "mark"],
+                     ["run", "mark", "--message", "--version"],
+                     ["run", "mark", "-c", "-v"], ["run", "mark", "--save-prefix", "--version"]):
             assert run(*args) == version and not marker.exists(), (command, args)
         tables.append(run("--versions", "--json"))
         for options in (["--versions", "true"], ["--no-versions", "false"],
@@ -1177,6 +1196,8 @@ def script_alias_completion(root):
                            (["--No-no-offline", "false"], "run"),
                            (["--color", "always"], "rum"), (["--no-browser", "run"], "urn"),
                            (["-n", "null"], "run-script"),
+                           (["-m", "--offline", "false"], "run"),
+                           (["--call", "--json", "true"], "rum"),
                            (["--offline"], "run-s"), ([], "run")):
         words = ["npm", *leading, alias, "b"]
         line = " ".join(words)

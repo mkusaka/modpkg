@@ -23,6 +23,28 @@ test oracle. User-authored scripts may invoke tools of their choice.
 | 6 Performance | Partial | Complete all 21 investigations below, publish reproducible baseline and outcome, keep compatibility gates green |
 | 7 Extensions | Deferred | Outside the current scope |
 
+## Verification status
+
+[Inventory at 8445c1a8](https://github.com/mkusaka/modpkg/actions/runs/52262968342)
+checks literal and dynamic registrations, parent suites, module calls and
+standalone assertions against pinned sources. The ten remaining literal
+differences have regression tests and do not count as equivalent. A green
+inventory establishes that targets exist. The separate Rust matrix requires
+all selectors for each group to pass together on at least one operating system.
+
+[Windows at e12b25fa](https://github.com/mkusaka/modpkg/actions/runs/52260730798/job/161613652472)
+passed 4,360 Nextest cases, the 20 repeated lock takeovers and both mapped
+compile-fail doctests. The package smoke test then failed on the launcher
+environment. [The revised Linux smoke check](https://github.com/mkusaka/modpkg/actions/runs/52261335189/job/161615677172)
+verifies the Node version and inherited keys without logging their values.
+Windows must also pass the corrected check.
+
+[The command comparison at 10fe459c](https://github.com/mkusaka/modpkg/actions/runs/52262534237/job/161619684325)
+matched all 68 canonical usage pages before the native guidance, allowing
+the executable name to change. It checked routing for 503 spellings including
+56 aliases and 64 ambiguous inputs. This does not establish runtime parity
+for every command and option.
+
 ## Real projects
 
 [Linux comparison on f5cee718](https://github.com/mkusaka/modpkg/actions/runs/52258371030)
@@ -499,6 +521,10 @@ checks binary bytes, Unicode and long paths, file and directory modes,
 empty directories, ignored links, repeated names, 512-byte boundaries,
 .gitignore and .npmignore ordering, and both lockfiles. Invalid gzip and
 non-tar inputs must fail with matching status and unchanged public locks.
+[Linux at 8445c1a8](https://github.com/mkusaka/modpkg/actions/runs/52262968383/job/161621110954)
+also matched npm on concatenated gzip streams with an empty member, splits
+inside a tar header and file, and optional trailing zero padding. A damaged
+CRC on the last member failed on both sides without changing the public lock.
 The comparison uses offline local archives with installation scripts disabled.
 
 Checked items have a repeatable test for the stated scope. They do not certify
@@ -1103,7 +1129,9 @@ The profile setter checks the submitted full name for ordinary, JSON and
 parseable output using an isolated registry. Both the initial and reparented
 tree snapshots check both metadata modes.
 The profile retry checks use injected prompts and an offline callback.
-Interactive profile modification remains unsupported in the executable.
+The CLI can now change profile passwords and two-factor settings.
+Two-factor changes require a terminal, an explicitly selected trusted
+HTTPS registry and bearer credentials. Tests use synthetic responses.
 All candidate calls have test targets. Execution is tracked separately.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
@@ -1397,7 +1425,7 @@ source metadata calls fell from 136 to 72. The Unix cache captures the
 original permissions once and uses an owner-only directory. Aliases
 remain independent. No wall-clock improvement was demonstrated.
 
-The two outstanding registry-fetch auth cases are tracked in
+One registry-fetch auth case remains in
 [port differences](tools/port-differences.json). The Rust client
 does not expand a path-scoped identity to a whole host or transmit
 credentials over cleartext HTTP.

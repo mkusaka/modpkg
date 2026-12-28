@@ -280,20 +280,7 @@ impl Tree {
                 inert.insert(location.to_owned());
                 continue;
             }
-            // Node.shouldOmit requires the physical top to be the root
-            // or a workspace identified by its manifest's package name.
-            // map-workspaces can still create links for unnamed directories.
-            // A local directory is a separate filesystem root. Omit its
-            // node_modules link without deleting its target or metadata.
-            let omit = flags[location].should_omit(options.omit);
-            if omit
-                && (location.starts_with("node_modules/")
-                    || location
-                        .split_once("/node_modules/")
-                        .is_some_and(|(top, _)| {
-                            self.inventory.get(top).is_some_and(|n| !n.unnamed_local)
-                        }))
-            {
+            if self.should_omit_at(location, flags[location], options.omit) {
                 inert.insert(location.to_owned());
                 continue;
             }
@@ -1022,7 +1009,7 @@ impl Arborist {
         extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
         fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
-        self.reify_parallel_verified(ideal, options, limit, extract, |_| None, fetch)
+        self.reify_parallel_inner(ideal, options, limit, extract, None, fetch)
     }
 
     /// Supply a registry-authorized, already verified snapshot for comparison.
@@ -1034,6 +1021,18 @@ impl Arborist {
         limit: usize,
         extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
         verified: impl Fn(&Node) -> Option<VerifiedContent> + Sync,
+        fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
+    ) -> Result<(Tree, bool), Error> {
+        self.reify_parallel_inner(ideal, options, limit, extract, Some(&verified), fetch)
+    }
+
+    fn reify_parallel_inner(
+        &self,
+        ideal: Option<Tree>,
+        options: ReifyOptions,
+        limit: usize,
+        extract: impl Fn(&Node, &Path, bool) -> Result<(), Error> + Sync,
+        verified: Option<&VerifyContent<'_>>,
         mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
     ) -> Result<(Tree, bool), Error> {
         let mode = if ideal.is_some() {
@@ -1079,7 +1078,7 @@ impl Arborist {
             options,
             mode,
             scheduler.batch_size(),
-            Some(&verified),
+            verified,
             |jobs| scheduler.run(jobs, &extract),
         )
     }

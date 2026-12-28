@@ -133,7 +133,13 @@ fn in_dependency_bundle(tree: &Tree, node: &Node) -> bool {
 
 // npm transfers direct and transitive bundled children to an unchanged
 // ideal parent before walking it. Keep both input trees immutable here.
-fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Result<bool, Error> {
+fn retained_bundle(
+    actual: &Tree,
+    ideal: &Tree,
+    node: &Node,
+    dir: &Path,
+    omitted: &impl Fn(&Node) -> bool,
+) -> Result<bool, Error> {
     if !has_bundle_ancestor(ideal, node) {
         return Ok(false);
     }
@@ -154,6 +160,7 @@ fn retained_bundle(actual: &Tree, ideal: &Tree, node: &Node, dir: &Path) -> Resu
     Ok(!owner.location.is_empty()
         && !owner.inert()
         && !next.inert()
+        && !omitted(next)
         && bundled
         && !changed(actual, ideal, owner, next, dir)?)
 }
@@ -194,6 +201,26 @@ impl FilteredDiff {
         filters: &[&Node],
         dir: &Path,
     ) -> Result<Self, Error> {
+        Self::calculate_with_omit(actual, ideal, filters, dir, Flags::default())
+    }
+
+    /// Apply npm's omit policy to the ideal side of the comparison.
+    /// Omitted nodes already present on disk become removals. The input
+    /// graphs remain reusable for a later comparison with different flags.
+    pub fn calculate_with_omit(
+        actual: &Tree,
+        ideal: &Tree,
+        filters: &[&Node],
+        dir: &Path,
+        omit: Flags,
+    ) -> Result<Self, Error> {
+        let flags = (omit.dev || omit.peer || omit.optional)
+            .then(|| ideal.calc_dep_flags(Flags::default()));
+        let omitted = |node: &Node| {
+            flags.as_ref().is_some_and(|all| {
+                ideal.should_omit_at(&node.location, all[node.location.as_str()], omit)
+            })
+        };
         let scope = if filters.is_empty() {
             None
         } else {
@@ -212,10 +239,11 @@ impl FilteredDiff {
         let mut result = Self::default();
         for loc in paths {
             let old = actual.inventory.get(loc).filter(|n| !n.inert());
-            let new = ideal.inventory.get(loc).filter(|n| !n.inert());
+            let desired = ideal.inventory.get(loc);
+            let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,
-                (Some(node), None) if retained_bundle(actual, ideal, node, dir)? => {
+                (Some(node), None) if desired.is_none() && retained_bundle(actual, ideal, node, dir, &omitted)? => {
                     &mut result.unchanged
                 }
                 (Some(_), None) => &mut result.removed,
