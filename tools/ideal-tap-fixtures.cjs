@@ -15,7 +15,7 @@ const snapshots = fs.readFileSync(path.join(base,
 function expected (label) {
   const source = snapshots.find(block => block.startsWith(
     '\x60test/arborist/build-ideal-tree.js TAP ' + label + ' 1\x60]'))
-  // Decode only the data grammar for the three selected snapshots.
+  // Decode only the data grammar for the selected snapshots.
   return JSON.parse(source.slice(source.indexOf('ArboristNode'), source.lastIndexOf('}') + 1)
     .replace(/(ArboristNode|EdgeIn|EdgeOut|Map) \{/g, '{')
     .replace(/Array \[/g, '[')
@@ -23,6 +23,35 @@ function expected (label) {
     .replace(/^([ ]*)"edgesIn": Set \{\n([\s\S]*?)\n\1\},/gm,
       (_, spaces, body) => spaces + '"edgesIn": [\n' + body + '\n' + spaces + '],')
     .replace(/,\s*([\]}])/g, '$1'))
+}
+
+// The CI replay resolves requests from the whole mock registry. Build the
+// file index without inspecting the expected graph, even for scoped names.
+// Keep only paths here so Rust can read packuments on demand.
+if (process.argv[3] === '--full-collision') {
+  const registry = Object.create(null)
+  const index = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        index(file)
+      } else if (entry.isFile() && entry.name.endsWith('.min.json')) {
+        const { name, versions } = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (typeof name === 'string' && versions) {
+          registry[name] ??= []
+          registry[name].push(file)
+        }
+      }
+    }
+  }
+  index(path.join(base, 'test/fixtures/registry-mocks/content'))
+  const result = {
+    registry,
+    root: json('tap-react15-collision/package.json'),
+    snapshot: expected('tap vs react15 > build ideal tree with tap collision'),
+  }
+  fs.writeFileSync(1, JSON.stringify(result) + '\n')
+  process.exit(0)
 }
 
 const versions = {

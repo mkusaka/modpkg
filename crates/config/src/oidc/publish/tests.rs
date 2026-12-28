@@ -71,7 +71,9 @@ fn check(
     let opts = Options::default();
     let mut state = Exchange::default();
     let set = |key: &str, value: Value| {
-        let raw = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+        let raw = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
         cfg.borrow_mut()
             .layers
             .entry(Source::Cli)
@@ -98,7 +100,10 @@ fn check(
     };
     assert_eq!(cfg.borrow().get(KEY), Some(token));
     assert_eq!(opts.borrow()[KEY], token);
-    assert_eq!(opts.borrow().get("provenance") == Some(&json!(true)), enabled);
+    assert_eq!(
+        opts.borrow().get("provenance") == Some(&json!(true)),
+        enabled
+    );
     assert_eq!(data.checked.get(), queried);
     assert_eq!(
         cfg.borrow().get("provenance"),
@@ -112,8 +117,22 @@ fn check(
 fn public_providers() {
     check(&fixture("public"), GITHUB, false, None, true, true);
     check(&fixture("public"), Provider::Gitlab, true, None, true, true);
-    check(&fixture("public"), Provider::Gitlab, false, None, false, false);
-    check(&fixture("public"), Provider::Circle, true, None, false, false);
+    check(
+        &fixture("public"),
+        Provider::Gitlab,
+        false,
+        None,
+        false,
+        false,
+    );
+    check(
+        &fixture("public"),
+        Provider::Circle,
+        true,
+        None,
+        false,
+        false,
+    );
 }
 
 #[test]
@@ -140,7 +159,13 @@ fn failed_exchange_preserves_fallback() {
 
 #[test]
 fn broken_identity_hints() {
-    for id in ["x.invalid-jwt.x", "x.invalid-jwt.", "x.invalid-jwt", "x.", "x"] {
+    for id in [
+        "x.invalid-jwt.x",
+        "x.invalid-jwt.",
+        "x.invalid-jwt",
+        "x.",
+        "x",
+    ] {
         let data = Fixture {
             id: id.into(),
             ..Default::default()
@@ -152,7 +177,10 @@ fn broken_identity_hints() {
 #[test]
 fn visibility_failure_preserves_exchange() {
     for (error, message) in [
-        (VisibilityError::Message("Valid error".into()), "Valid error"),
+        (
+            VisibilityError::Message("Valid error".into()),
+            "Valid error",
+        ),
         (VisibilityError::Unknown, "Unknown error"),
     ] {
         let data = fixture("public");
