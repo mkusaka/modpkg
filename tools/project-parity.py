@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import stat
 import subprocess
@@ -54,27 +55,41 @@ def project_files(project):
     return files
 
 
+# actions/checkout f548e57 uses crypto.randomUUID() for three runner-temp names.
+UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+CHECKOUT_TEMP = re.compile(
+    rf"(__test__/_temp/git-auth-helper/[^/]+/runner-temp/)"
+    rf"(?:git-credentials-({UUID4})\.config|({UUID4})(_known_hosts)?)"
+)
+
+
 def checkout_scratch(files, before):
-    """Group disposable test files by parent and mode, keeping directories and links."""
-    groups = {}
+    """Compare random filenames as multisets, preserving key/known_hosts pairs."""
+    bundles = {}
     for path, (mode, digest) in list(files.items()):
-        if (path.startswith("__test__/_temp/") and path not in before
-                and stat.S_ISREG(int(mode, 8))):
-            key = (str(Path(path).parent), mode)
-            groups[key] = groups.get(key, 0) + 1
-            del files[path]
+        match = CHECKOUT_TEMP.fullmatch(path)
+        if not match or path in before or not stat.S_ISREG(int(mode, 8)):
+            continue
+        parent, config, key, hosts = match.groups()
+        role = "config" if config else "hosts" if hosts else "key"
+        bundles.setdefault((parent, config or key), []).append((role, mode, digest))
+        del files[path]
+    groups = {}
+    for (parent, _), entries in bundles.items():
+        group = (parent, tuple(sorted(entries)))
+        groups[group] = groups.get(group, 0) + 1
     return groups
 
 
 def compare_projects(reference, native, stage, before=None, *, checkout_test=False):
     expected, actual = project_files(reference), project_files(native)
     if checkout_test:
-        # actions/checkout creates UUID names and embeds local paths in scratch files.
         left = checkout_scratch(expected, before)
         right = checkout_scratch(actual, before)
         if left != right:
-            raise SystemExit("Checkout test scratch counts or modes differ")
-        print(json.dumps({"stage": "checkout-scratch", "temporary_files": sum(left.values())}))
+            raise SystemExit("Checkout test temporary file counts, pairs, modes or bytes differ")
+        print(json.dumps({"stage": "checkout-scratch", "temporary_files": sum(
+            len(entries) * count for (_, entries), count in left.items())}))
     if expected != actual:
         diff = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
         raise SystemExit(f"{stage}: {len(diff)} different project entries, first 20: {diff[:20]}")

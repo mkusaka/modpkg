@@ -8,17 +8,28 @@ parity = runpy.run_path(str(Path(__file__).with_name("project-parity.py")))
 
 
 class LifecycleOutputTests(unittest.TestCase):
-    def test_checkout_isolates_only_new_regular_scratch_files(self):
-        before = {"__test__/_temp/fixture": ("0o100644", "expected")}
-        files = {**before, "__test__/_temp/runner/a": ("0o100600", "one"),
-                 "__test__/_temp/runner/b": ("0o100600", "two"),
-                 "__test__/_temp/link": ("0o120777", "target"),
-                 "__test__/_temp-other/file": ("0o100644", "other"),
-                 "package-lock.json": ("0o100644", "lock")}
-        groups = parity["checkout_scratch"](files, before)
-        self.assertEqual(groups, {(str(Path("__test__/_temp/runner")), "0o100600"): 2})
-        self.assertEqual(set(files), {*before, "__test__/_temp/link",
-                                      "__test__/_temp-other/file", "package-lock.json"})
+    def test_checkout_only_normalizes_new_uuid_names_and_preserves_pairs(self):
+        folder = "__test__/_temp/git-auth-helper/example/runner-temp/"
+        a, b, c = (f"00000000-0000-4000-8000-{n:012}" for n in range(3))
+        before = {folder + c: ("0o100644", "expected")}
+
+        def groups(first, second, *, hosts="one", other="two", mode="0o100600"):
+            exact = {**before, folder + "fixed": ("0o100600", "one"),
+                     folder + c + "_known_hosts": ("0o120777", "link"),
+                     "lib/" + a: ("0o100644", "other")}
+            files = {**exact, folder + first: (mode, "key1"),
+                     folder + first + "_known_hosts": ("0o100644", hosts),
+                     folder + second: ("0o100600", "key2"),
+                     folder + second + "_known_hosts": ("0o100644", other),
+                     folder + "git-credentials-" + first + ".config": (mode, "config")}
+            result = parity["checkout_scratch"](files, before)
+            self.assertEqual(files, exact)
+            return result
+
+        expected = groups(a, b)
+        self.assertEqual(expected, groups(b, a))
+        self.assertNotEqual(expected, groups(b, a, hosts="two", other="one"))
+        self.assertNotEqual(expected, groups(b, a, mode="0o100644"))
 
     def test_checkout_requires_exact_suites_and_total(self):
         suites = parity["CHECKOUT_SUITES"]
