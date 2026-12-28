@@ -14,17 +14,20 @@ pub(super) fn member<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
         return Ok(GzDecoder::new([].as_slice().chain(source)));
     }
     let mut reader = CrcReader::new(source);
-    let invalid = || Error::new(ErrorKind::InvalidData, "invalid gzip header");
+    let invalid = |reason: &'static str| Error::new(ErrorKind::InvalidData, reason);
     let mut magic = [0; 2];
     reader.read_exact(&mut magic)?;
     if magic != [31, 139] {
-        return Err(invalid());
+        return Err(invalid("incorrect header check"));
     }
     let mut options = [0; 2];
     reader.read_exact(&mut options)?;
     let [method, flags] = options;
-    if method != 8 || flags & 0xe0 != 0 {
-        return Err(invalid());
+    if method != 8 {
+        return Err(invalid("unknown compression method"));
+    }
+    if flags & 0xe0 != 0 {
+        return Err(invalid("unknown header flags set"));
     }
     reader.read_exact(&mut [0; 6])?;
     if flags & 4 != 0 {
@@ -57,7 +60,7 @@ pub(super) fn member<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
         let mut bytes = [0; 2];
         reader.read_exact(&mut bytes)?;
         if expected != u16::from_le_bytes(bytes) {
-            return Err(invalid());
+            return Err(invalid("header crc mismatch"));
         }
     }
     // Only the metadata has been consumed. flate2 validates the original
@@ -102,6 +105,7 @@ mod tests {
         header[checksum] ^= 1;
         let err = ArchiveDecoder::new(&header[..]).err().unwrap();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+        assert_eq!(err.to_string(), "header crc mismatch");
     }
 
     #[test]

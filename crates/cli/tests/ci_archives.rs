@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::{fs, process::Command};
 
-fn reject(data: &[u8], expected: &str, code: i32) {
+fn reject(data: &[u8], expected: &str, code: i32) -> Value {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let app = json!({"name":"app","version":"1.0.0","dependencies":{"sample":"file:sample.tgz"}});
@@ -53,6 +53,7 @@ fn reject(data: &[u8], expected: &str, code: i32) {
     assert!(!root.join("node_modules/sample").exists());
     let public = fs::read_to_string(root.join("package-lock.json")).unwrap();
     assert_eq!(public, lock);
+    report
 }
 
 #[test]
@@ -74,4 +75,19 @@ fn incomplete_gzip_name_reports_zlib_buffer_error() {
     let payload = [31, 139, 8, 8, 0, 0, 0, 0, 0, 255, b'a'];
     let code = if cfg!(windows) { -5 } else { 251 };
     reject(&payload, "Z_BUF_ERROR", code);
+}
+
+#[test]
+fn gzip_header_errors_preserve_the_zlib_cause() {
+    let code = if cfg!(windows) { -3 } else { 253 };
+    for (method, flags, cause) in [
+        (9, 0, "unknown compression method"),
+        (8, 32, "unknown header flags set"),
+        (9, 32, "unknown compression method"),
+    ] {
+        let data = [31, 139, method, flags, 0, 0, 0, 0, 0, 255];
+        let report = reject(&data, "Z_DATA_ERROR", code);
+        assert_eq!(report["error"]["detail"], cause);
+        assert_eq!(report["error"]["summary"], format!("zlib: {cause}"));
+    }
 }

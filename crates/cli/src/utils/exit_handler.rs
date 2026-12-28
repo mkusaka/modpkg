@@ -208,24 +208,27 @@ impl ExitHandler {
         }
         // Preserve Arborist's ETAR classification for optional dependencies.
         // node-tar parse.js reports an empty or unrecognized stream this way.
+        const GZIP_HEADER_ERRORS: &[&str] = &[
+            "incorrect header check",
+            "unknown compression method",
+            "unknown header flags set",
+            "header crc mismatch",
+        ];
         let archive = match message.split_once(": ") {
-            Some(("ETAR", "unrecognized archive")) => Some((
-                "TAR_BAD_ARCHIVE",
-                "TAR_BAD_ARCHIVE: Unrecognized archive format",
-                "",
-                None,
-            )),
-            Some(("Z_BUF_ERROR", _)) => Some((
-                "Z_BUF_ERROR",
-                "zlib: unexpected end of file",
-                "unexpected end of file",
-                Some(-5),
-            )),
+            Some(("ETAR", "unrecognized archive")) => Some(("TAR_BAD_ARCHIVE", "", None)),
+            Some(("Z_BUF_ERROR", _)) => Some(("Z_BUF_ERROR", "unexpected end of file", Some(-5))),
+            Some(("Z_DATA_ERROR", detail)) if GZIP_HEADER_ERRORS.contains(&detail) => {
+                Some(("Z_DATA_ERROR", detail, Some(-3)))
+            }
             _ => None,
         };
-        if let Some((code, summary, detail, errno)) = archive {
+        if let Some((code, detail, errno)) = archive {
+            let summary = match errno {
+                Some(_) => format!("zlib: {detail}"),
+                None => "TAR_BAD_ARCHIVE: Unrecognized archive format".to_owned(),
+            };
             if self.json && !self.written {
-                let error = merge_error([], Some(code), summary, detail);
+                let error = merge_error([], Some(code), &summary, detail);
                 println!("{error:#}");
             }
             if !self.silent {

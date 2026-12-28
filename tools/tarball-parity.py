@@ -151,15 +151,14 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
             raise AssertionError("ci modified the lock after a rejected archive")
         if check_report:
             error = json.loads(result.stdout)["error"]
-            expected = {"code": "TAR_BAD_ARCHIVE", "detail": "",
-                        "summary": "TAR_BAD_ARCHIVE: Unrecognized archive format"}
-            if check_report == "Z_BUF_ERROR":
-                expected = {"code": "Z_BUF_ERROR", "summary": "zlib: unexpected end of file",
-                            "detail": "unexpected end of file"}
-                if any(line not in result.stderr for line in (b"error errno -5",
-                                                             b"error cause unexpected end of file")):
-                    raise AssertionError((command, result.stderr))
-            if error != expected or b"error code " + check_report.encode() not in result.stderr:
+            code, detail = check_report
+            expected = {"code": code, "detail": detail,
+                        "summary": "zlib: " + detail if detail else "TAR_BAD_ARCHIVE: Unrecognized archive format"}
+            lines = ["error code " + code, "error " + expected["summary"]]
+            if detail:
+                errno = "-5" if code == "Z_BUF_ERROR" else "-3"
+                lines.extend(["error errno " + errno, "error cause " + detail])
+            if error != expected or any(line.encode() not in result.stderr for line in lines):
                 raise AssertionError((command, error, result.stderr))
         return result.returncode
     for name in ("repeated", "executable-first", "executable-last"):
@@ -349,6 +348,10 @@ def replay(mod, npm):
     corrupt[-8] ^= 1
     size = bytearray(valid)
     size[-4] ^= 1
+    header_errors = {"reserved-gzip-flag": "unknown header flags set",
+                     "bad-gzip-header-crc": "header crc mismatch",
+                     "bad-gzip-method": "unknown compression method",
+                     "bad-member-magic": "incorrect header check"}
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
                           ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
@@ -364,9 +367,11 @@ def replay(mod, npm):
                           ("truncated-gzip", valid[:-4])]:
         report = None
         if kind in ("not-tar", "empty-gzip", "end-blocks-only"):
-            report = "TAR_BAD_ARCHIVE"
+            report = ("TAR_BAD_ARCHIVE", "")
         elif kind in ("truncated-name", "truncated-gzip"):
-            report = "Z_BUF_ERROR"
+            report = ("Z_BUF_ERROR", "unexpected end of file")
+        elif kind in header_errors:
+            report = ("Z_DATA_ERROR", header_errors[kind])
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True,
                              check_report=report)
