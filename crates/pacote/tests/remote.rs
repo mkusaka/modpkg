@@ -732,7 +732,10 @@ fn mirror_session_reuses_remote_packument_across_names() {
         ("pacote-pkg-id", id.as_str()),
         ("user-agent", agent.as_str()),
     ]) {
-        assert!(request.contains(&format!("\r\n{key}: {value}\r\n")), "{key}");
+        assert!(
+            request.contains(&format!("\r\n{key}: {value}\r\n")),
+            "{key}"
+        );
     }
     assert_eq!(session.packument(&named, "latest", &[]).unwrap(), expected);
     // No process-wide or disk index may pin a mutable URL to a stale digest.

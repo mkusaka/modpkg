@@ -9,17 +9,49 @@ impl Arborist {
     /// the lock entry. This is a plan, not authorization to download a source.
     /// Callers must check the source type, origin and integrity before use.
     pub fn extraction_spec(&self, node: &Node) -> Option<String> {
-        if node.location.is_empty() || node.target.is_some() {
+        node.dispatch_extraction(
+            self.registry(),
+            self.replace_registry_host(),
+            |_| {},
+            |name, source| format!("{name}@{source}"),
+        )
+    }
+}
+
+impl Node {
+    /// Dispatch npm's extractOrLink request for a non-link dependency.
+    /// The caller selects the registry from validated dependency edges.
+    /// The transport must independently enforce origin and integrity policy.
+    /// An unrecognized source produces a warning and no transport request.
+    pub fn dispatch_extraction<T>(
+        &self,
+        registry: &str,
+        replace: &str,
+        warn: impl FnOnce(&str),
+        extract: impl FnOnce(&str, &str) -> T,
+    ) -> Option<T> {
+        if self.location.is_empty() || self.target.is_some() {
             return None;
         }
-        if let Some(raw) = node.package.get("resolved") {
-            let mode = self.replace_registry_host();
-            let source = registry_resolved(raw.as_str()?, self.registry(), mode)?;
-            return Some(format!("{}@{source}", node.name));
+        if let Some(raw) = self.package.get("resolved") {
+            if let Some(source) = raw
+                .as_str()
+                .and_then(|url| registry_resolved(url, registry, replace))
+            {
+                return Some(extract(&self.name, &source));
+            }
+        } else if let Some(name) = self.package["name"].as_str().filter(|s| !s.is_empty())
+            && let Some(version) = self.version.as_deref().filter(|s| !s.is_empty())
+        {
+            return Some(extract(name, version));
         }
-        let name = node.package["name"].as_str().filter(|s| !s.is_empty())?;
-        let version = node.version.as_deref().filter(|s| !s.is_empty())?;
-        Some(format!("{name}@{version}"))
+        warn(concat!(
+            "invalid or damaged lockfile detected\n",
+            "please re-try this operation once it completes\n",
+            "so that the damage can be corrected, or perform\n",
+            "a fresh install with no lockfile if the problem persists."
+        ));
+        None
     }
 }
 

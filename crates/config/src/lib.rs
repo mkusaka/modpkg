@@ -193,7 +193,8 @@ impl Config {
                 v.len() <= 64
                     && v.starts_with('v')
                     && v.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
-                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
             })
             .cloned();
         let defaults = Layer::from([

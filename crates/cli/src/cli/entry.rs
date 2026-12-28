@@ -3,6 +3,9 @@
 use crate::update_notifier::Notification;
 use std::sync::mpsc::Receiver;
 
+#[path = "shim.rs"]
+pub mod shim;
+
 #[path = "session_exit.rs"]
 mod session_exit;
 pub use session_exit::{CommandFailure, SessionExit};

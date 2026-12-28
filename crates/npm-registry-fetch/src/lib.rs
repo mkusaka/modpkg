@@ -7,7 +7,7 @@ pub use force_auth::{ForceAuth, get_with_force_auth};
 pub mod oidc;
 mod options;
 mod otp;
-pub use options::{GetOptions, get_with_options};
+pub use options::{GetOptions, RegistryAccount, get_with_options, registry_account};
 pub use otp::{get_with_otp_prompt, post_profile_with_otp_prompt};
 pub mod errors;
 pub mod json_stream;
@@ -601,10 +601,9 @@ fn request_with_headers<T>(
                         request = request.header(name, value);
                     }
                 }
-                let client = c.launcher_node().map_or_else(
-                    || "modpkg".to_owned(),
-                    |version| format!("node/{version}"),
-                );
+                let client = c
+                    .launcher_node()
+                    .map_or_else(|| "modpkg".to_owned(), |version| format!("node/{version}"));
                 request = request
                     .header("accept-encoding", "gzip,deflate")
                     .header("connection", "keep-alive")

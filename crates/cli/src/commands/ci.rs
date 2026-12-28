@@ -318,24 +318,28 @@ fn extract_with_cache(
             hydrated.package["integrity"] = pkg["integrity"].clone();
             let registry = cfg.registry_for(name);
             let replacement = cfg.get("replace-registry-host").unwrap_or("npmjs");
-            let url = pkg["resolved"]
-                .as_str()
-                .and_then(|raw| {
-                    modpkg_arborist::registry_resolved::registry_resolved(
-                        raw,
-                        registry,
-                        replacement,
-                    )
-                })
-                .ok_or_else(|| Error::new("ERESOLVED", name))?;
-            if modpkg_npm_registry_fetch::in_registry(registry, &url) {
-                let sri = pkg["integrity"]
-                    .as_str()
-                    .ok_or_else(|| Error::new("EINTEGRITY", name))?;
-                let content = modpkg_pacote::remote::verified_version(cfg, &url, sri)
-                    .map_err(|e| Error::new("EFETCH", format!("{name}: {e}")))?;
-                return unpack(content, sri);
-            }
+            // Preserve the identity selected by the incoming registry edge,
+            // even when the physical node is an alias.
+            return hydrated
+                .dispatch_extraction(
+                    registry,
+                    replacement,
+                    |message| eprintln!("mod warn reify {message}"),
+                    |_, url| {
+                        if !modpkg_npm_registry_fetch::in_registry(registry, url) {
+                            return extract_with_cache(
+                                cfg, root, &hydrated, dest, cache, directories,
+                            );
+                        }
+                        let sri = pkg["integrity"]
+                            .as_str()
+                            .ok_or_else(|| Error::new("EINTEGRITY", name))?;
+                        let content = modpkg_pacote::remote::verified_version(cfg, url, sri)
+                            .map_err(|e| Error::new("EFETCH", format!("{name}: {e}")))?;
+                        unpack(content, sri)
+                    },
+                )
+                .unwrap_or_else(|| Err(Error::new("ERESOLVED", name)));
         }
         return extract_with_cache(cfg, root, &hydrated, dest, cache, directories);
     }

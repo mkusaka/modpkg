@@ -76,7 +76,7 @@ fn auth_setting(url: &Url, c: &Config) -> Option<(String, &'static str)> {
     None
 }
 
-fn scope_auth_key(spec: &str, url: &Url, c: &Config) -> Option<(String, &'static str)> {
+fn scope_setting(spec: &str) -> Option<String> {
     let target = spec.rsplit_once("@npm:").map_or(spec, |(_, name)| name);
     let scope = target.strip_prefix('@')?.split_once('/')?.0;
     if scope.is_empty()
@@ -86,7 +86,77 @@ fn scope_auth_key(spec: &str, url: &Url, c: &Config) -> Option<(String, &'static
     {
         return None;
     }
-    let setting = format!("@{scope}:registry");
+    Some(format!("@{scope}:registry"))
+}
+
+/// npm's registry-level credential selection for a package. This describes
+/// the registry account, not permission to send a header to a tarball URL.
+/// Transport always selects credentials separately by exact URL scope.
+pub struct RegistryAccount<'a> {
+    reg_key: String,
+    auth_key: &'static str,
+    scope_auth_key: Option<String>,
+    config: &'a Config,
+}
+
+impl<'a> RegistryAccount<'a> {
+    pub fn reg_key(&self) -> &str {
+        &self.reg_key
+    }
+
+    pub fn auth_key(&self) -> &'static str {
+        self.auth_key
+    }
+
+    pub fn scope_auth_key(&self) -> Option<&str> {
+        self.scope_auth_key.as_deref()
+    }
+
+    /// Read only the selected registry's token, never a foreign scope's.
+    pub fn token(&self) -> Option<&'a str> {
+        if self.scope_auth_key.is_some() || self.auth_key != "_authToken" {
+            return None;
+        }
+        self.config
+            .get(&format!("{}:_authToken", self.reg_key))
+            .filter(|value| !value.is_empty() && !value.contains("${"))
+    }
+}
+
+pub fn registry_account<'a>(
+    raw: &str,
+    spec: Option<&str>,
+    config: &'a Config,
+) -> Option<RegistryAccount<'a>> {
+    let url = super::checked_url(raw).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    let (reg_key, auth_key, foreign) = if let Some((key, field)) = auth_setting(&url, config) {
+        (key, field, false)
+    } else {
+        let setting = spec.and_then(scope_setting).filter(|s| config.get(s).is_some());
+        let name = setting.as_deref().unwrap_or("registry");
+        if config.interpolated(name) {
+            return None;
+        }
+        let registry = super::endpoint(config.get(name)?, "").ok()?;
+        if registry.scheme() != "https" {
+            return None;
+        }
+        let (key, field) = auth_setting(&registry, config)?;
+        (key, field, registry.origin() != url.origin())
+    };
+    Some(RegistryAccount {
+        scope_auth_key: foreign.then(|| reg_key.clone()),
+        reg_key,
+        auth_key,
+        config,
+    })
+}
+
+fn scope_auth_key(spec: &str, url: &Url, c: &Config) -> Option<(String, &'static str)> {
+    let setting = scope_setting(spec)?;
     if c.interpolated(&setting) || auth_setting(url, c).is_some() {
         return None;
     }
@@ -238,6 +308,39 @@ mod scoped {
         let error = crate::get_auth(plain, &cfg).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(!error.to_string().contains("fixture"));
+    }
+
+    #[test]
+    fn scoped_registry_account_is_separate_from_transport_authorization() {
+        // npm-registry-fetch/test/auth.js:577
+        let tmp = tempfile::tempdir().unwrap();
+        let here = "//scope-host.com/scope/host/";
+        let other = "//other-scope-registry.com/other/scope/";
+        let mut opts = BTreeMap::from([
+            ("registry".into(), "https://registry.example.com/some/path/".into()),
+            ("@scope:registry".into(), format!("https:{here}")),
+            ("@other-scope:registry".into(), format!("https:{other}")),
+            (format!("{here}:_authToken"), "c0ffee".into()),
+            (format!("{other}:_authToken"), "cafebad".into()),
+        ]);
+        let raw = "https://scope-host.com/blahblah/bloobloo/foo.tgz";
+        for (spec, key, foreign) in [
+            (Some("@scope/foo"), here, false),
+            (Some("@other-scope/foo"), other, true),
+            (None, here, false),
+        ] {
+            if spec.is_none() {
+                opts.insert("registry".into(), format!("https:{here}"));
+            }
+            let cfg = Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap();
+            let account = registry_account(raw, spec, &cfg).unwrap();
+            assert_eq!(account.reg_key, key);
+            assert_eq!(account.auth_key, "_authToken");
+            assert_eq!(account.scope_auth_key.as_deref(), foreign.then_some(other));
+            assert_eq!(account.token(), (!foreign).then_some("c0ffee"));
+            assert!(crate::get_auth(raw, &cfg).unwrap().is_none());
+            assert!(registry_account("http://scope-host.com/", spec, &cfg).is_none());
+        }
     }
 
     #[test]

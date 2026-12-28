@@ -574,7 +574,7 @@ fn build_metadata(
     tag: &str,
     access: &str,
 ) -> Result<Vec<u8>, String> {
-    prepare_metadata(base,archive,opts,tag,access).map(|(payload, _)|payload)
+    prepare_metadata(base, archive, opts, tag, access).map(|(payload, _)| payload)
 }
 
 fn prepare_metadata(
@@ -583,7 +583,7 @@ fn prepare_metadata(
     opts: &Options,
     tag: &str,
     access: &str,
-) -> Result<(Vec<u8>,Option<String>), String> {
+) -> Result<(Vec<u8>, Option<String>), String> {
     let root = metadata_document(base, archive, opts, tag, access)?;
     #[cfg(feature = "sigstore-tuf")]
     let root = match &opts.supplied_provenance {
@@ -596,11 +596,11 @@ fn prepare_metadata(
     #[cfg(feature = "sigstore-tuf")]
     let (root, transparency_log_url) = match &opts.signing {
         Some(signing) if opts.signs() && access == "public" => {
-            let (bundle,url) = signing.sign(archive)?;
-            (provenance::attach(root, &bundle, tag)?,Some(url))
+            let (bundle, url) = signing.sign(archive)?;
+            (provenance::attach(root, &bundle, tag)?, Some(url))
         }
         Some(_) => return Err("EUSAGE: invalid signing policy".into()),
-        None => (root,None),
+        None => (root, None),
     };
     #[cfg(not(feature = "sigstore-tuf"))]
     let transparency_log_url = None;

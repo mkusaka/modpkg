@@ -1,13 +1,15 @@
 //! Invalid tarball inputs accompanying the host replacement scenarios in
-//! npm/cli workspaces/arborist/test/arborist/reify.js:3642,3682,3722 (ISC).
+//! npm/cli workspaces/arborist/test/arborist/reify.js:3612,3642,3682,3722 (ISC).
 //! remote_tarball.rs exercises actual downloads against loopback servers.
 //! npm may discard an unrecognized node and warn. Mod rejects an invalid
 //! required registry dependency before publishing an incomplete tree.
 use modpkg_arborist::{registry_resolved::registry_resolved, Arborist, Error, Node};
 use modpkg_pacote::registry::from_packument;
-use modpkg_ssri::{from_data, Integrity};
+use modpkg_ssri::Integrity;
 use serde_json::{json, Value};
 
+const ARCHIVE: &[u8] = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
+const PIN: &str = "sha512-nne9/IiQ/hzIhY6pdDnbBtz7DjPTKrY00P/zvPSm5pOFkl6xuGrGnXn/VtTNNfNtAfZ9/1RtehkszU9qcTii0Q==";
 const REGISTRY: &str = "https://registry.github.com";
 const GIT: &str = "git+ssh://git@github.com:a/b/c.git#lkjadflkjasdf";
 const BAD: &str = "hey been trying to break this test";
@@ -82,10 +84,10 @@ fn plan(arb: &Arborist, name: &str, url: &str) -> Option<String> {
     arb.extraction_spec(&node)
 }
 
-// Replay the pinned registry mocks as Arborist metadata only, keeping the
-// same three candidates in a single ideal tree. A planned extractor argument
-// never grants permission to materialize unverified registry data.
-fn mock_plan(arb: &Arborist, dependencies: &[(&str, &str, Option<String>)]) {
+// Replay npm's mocked pacote.extract at the reify dispatch boundary. Git
+// succeeds without a checkout. Only the archive with an independent pin
+// (pacote/tests/fixtures/abbrev-manifest-file.json) can reach the filesystem.
+fn replay_extractions(arb: &Arborist, dependencies: &[(&str, &str, Option<String>)]) {
     let mut root = json!({"name":"myproject","version":"1.0.0","dependencies":{}});
     for (name, _, _) in dependencies {
         root["dependencies"][*name] = "1.1.1".into();
@@ -97,19 +99,77 @@ fn mock_plan(arb: &Arborist, dependencies: &[(&str, &str, Option<String>)]) {
                 .find(|(name, _, _)| *name == edge.name.as_str())
                 .unwrap();
             let doc = packument(&edge.name, url);
-            let mut pkg = doc["versions"]["1.1.1"].clone();
+            let (version, mut pkg) = modpkg_npm_pick_manifest::pick_manifest_with_key(
+                &doc,
+                &edge.spec,
+                &Default::default(),
+            )
+            .unwrap();
+            assert_eq!(version, "1.1.1");
+            assert_eq!(pkg["name"], edge.name);
             pkg["resolved"] = pkg["dist"]["tarball"].clone();
             Ok(pkg)
         })
         .unwrap();
     assert_eq!(tree.inventory.iter().len(), dependencies.len() + 1);
+    let staging = tempfile::tempdir().unwrap();
+    let mut warnings = Vec::new();
+    let mut discarded = Vec::new();
     for (name, url, expected) in dependencies {
         let path = format!("node_modules/{name}");
         let node = tree.inventory.get(&path).unwrap();
         assert_eq!(node.package["resolved"], *url);
         assert_eq!(&arb.extraction_spec(node), expected);
+        let outcome = node.dispatch_extraction(
+            arb.registry(),
+            arb.replace_registry_host(),
+            |message| warnings.push(message.to_owned()),
+            |package, source| {
+                let spec = format!("{package}@{source}");
+                assert_eq!(Some(spec.as_str()), expected.as_deref());
+                match package {
+                    "gitssh" => assert_eq!(source, *url),
+                    "abbrev" => {
+                        let dest = staging.path().join(package);
+                        std::fs::create_dir(&dest).unwrap();
+                        Integrity::parse(PIN).unwrap().check_data(ARCHIVE).unwrap();
+                        modpkg_pacote::extract(ARCHIVE, &dest).unwrap();
+                        let bytes = std::fs::read(dest.join("package.json")).unwrap();
+                        let manifest: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(manifest["name"], package);
+                        assert_eq!(manifest["version"], "1.1.1");
+                    }
+                    _ => panic!("unexpected extraction: {spec}"),
+                }
+            },
+        );
+        assert_eq!(outcome.is_some(), expected.is_some());
+        if outcome.is_none() {
+            discarded.push(*name);
+        }
     }
-    let error = arb.validate_ideal(&tree, Default::default()).unwrap_err();
+    assert!(!staging.path().join("gitssh").exists());
+    assert!(!staging.path().join("notaurl").exists());
+    if dependencies.len() == 1 {
+        assert!(warnings.is_empty());
+        assert!(discarded.is_empty());
+    } else {
+        assert_eq!(discarded, ["notaurl"]);
+        assert_eq!(
+            warnings,
+            [concat!(
+                "invalid or damaged lockfile detected\n",
+                "please re-try this operation once it completes\n",
+                "so that the damage can be corrected, or perform\n",
+                "a fresh install with no lockfile if the problem persists."
+            )]
+        );
+    }
+    // Unlike npm's mocked extraction, publishing this invalid graph is still
+    // forbidden. No transport callback can make a required node disappear.
+    let error = arb
+        .reify_tree(tree, Default::default(), |_, _| panic!("invalid install"))
+        .unwrap_err();
     assert!(matches!(error.code, "ENOTSUP" | "EINVALIDGIT"));
     assert!(!arb.path.join("node_modules").exists());
 }
@@ -121,12 +181,11 @@ fn custom_git_host_is_preserved_in_the_extraction_plan() {
     let options = json!({"registry": REGISTRY});
     let arb = Arborist::from_options(dir.path(), &options).unwrap();
     let url = "git+ssh://git@customgit.com:a/b/c.git#lkjadflkjasdf";
-    mock_plan(&arb, &[("gitssh", url, Some(format!("gitssh@{url}")))]);
+    replay_extractions(&arb, &[("gitssh", url, Some(format!("gitssh@{url}")))]);
 }
 
 fn host_replacement(mode: &str, source: &str, expected: &str) {
     use std::fs;
-    const ARCHIVE: &[u8] = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -134,7 +193,7 @@ fn host_replacement(mode: &str, source: &str, expected: &str) {
     let arb = Arborist::from_options(root, &options).unwrap();
     let url = format!("https://{source}/abbrev/-/abbrev-1.1.1.tgz");
     let target = format!("abbrev@https://{expected}/abbrev/-/abbrev-1.1.1.tgz");
-    mock_plan(
+    replay_extractions(
         &arb,
         &[
             ("abbrev", &url, Some(target.clone())),
@@ -146,10 +205,9 @@ fn host_replacement(mode: &str, source: &str, expected: &str) {
     assert_eq!(plan(&arb, "gitssh", GIT), Some(format!("gitssh@{GIT}")));
     assert_eq!(plan(&arb, "notaurl", BAD), None);
 
-    let pin = from_data(ARCHIVE, "sha512").unwrap().to_string();
     let pkg = json!({"name":"myproject","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}});
     let lock = json!({"name":"myproject","version":"1.0.0","lockfileVersion":3,"packages":{
-        "":pkg,"node_modules/abbrev":{"version":"1.1.1","resolved":url,"integrity":pin}
+        "":pkg,"node_modules/abbrev":{"version":"1.1.1","resolved":url,"integrity":PIN}
     }});
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();

@@ -193,6 +193,75 @@ fn alias_uses_the_registry_of_the_target_scope() {
     assert!(d.join("node_modules/alias/package.json").is_file());
 }
 
+// The lock provides a version but no URL or integrity. The selected
+// manifest must come from the alias target's scope, and its digest is still
+// mandatory before any archive reaches the staged tree.
+#[test]
+fn version_only_alias_uses_the_scoped_manifest_and_verifies_the_archive() {
+    for matches in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let bytes = named_archive(d, "@org/demo");
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        fs::write(
+            d.join(".npmrc"),
+            format!(
+                "registry=http://127.0.0.1:1/\n@org:registry=http://{addr}/org/\n\
+                 replace-registry-host=always\nfetch-timeout=3000\nfetch-retries=0\n"
+            ),
+        )
+        .unwrap();
+        let root = json!({
+            "name":"app","version":"1.0.0","dependencies":{"alias":"npm:@org/demo@^1"}
+        });
+        let lock = json!({"name":"app","version":"1.0.0","lockfileVersion":3,"packages":{
+            "":root,"node_modules/alias":{"name":"@org/demo","version":"1.0.0"}
+        }});
+        fs::write(d.join("package.json"), root.to_string()).unwrap();
+        fs::write(d.join("package-lock.json"), lock.to_string()).unwrap();
+        let modules = d.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        fs::write(modules.join("old"), "previous").unwrap();
+        let sri = from_data(if matches { &bytes } else { b"different" }, "sha512")
+            .unwrap()
+            .to_string();
+        let metadata = json!({"name":"@org/demo","versions":{
+            "1.0.0":{"name":"@org/demo","version":"1.0.0","dist":{
+                "tarball":"http://127.0.0.1:1/@org/demo/-/demo-1.0.0.tgz","integrity":sri
+            }}
+        }});
+        let worker = std::thread::spawn(move || {
+            serve(
+                server.try_clone().unwrap(),
+                "/org/@org%2fdemo",
+                metadata.to_string().into_bytes(),
+            )
+            .join()
+            .unwrap();
+            serve(server, "/org/@org/demo/-/demo-1.0.0.tgz", bytes)
+                .join()
+                .unwrap();
+        });
+        let stderr = run(d, &["ci"], matches);
+        worker.join().unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("package-lock.json")).unwrap(),
+            lock.to_string()
+        );
+        let package = modules.join("alias/package.json");
+        if matches {
+            let value: Value = serde_json::from_slice(&fs::read(package).unwrap()).unwrap();
+            assert_eq!(value["name"], "@org/demo");
+            assert_eq!(value["version"], "1.0.0");
+        } else {
+            assert!(stderr.contains("EINTEGRITY"), "{stderr}");
+            assert_eq!(fs::read_to_string(modules.join("old")).unwrap(), "previous");
+            assert!(!package.exists());
+        }
+    }
+}
+
 fn lock_without_registry_url(d: &Path, integrity: &str) -> String {
     let root = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"^1"}});
     fs::write(d.join("package.json"), root.to_string()).unwrap();
