@@ -48,6 +48,9 @@ fn request(cmd: &mut Command, data: &[u8]) -> (Output, usize) {
                     }
                     Err(error) => panic!("{error}"),
                 };
+                // Winsock inherits the listener's nonblocking mode. Poll only
+                // accept; the request line can arrive after the connection.
+                stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
                 let mut lines = BufReader::new(&stream).lines();
                 assert_eq!(lines.next().unwrap().unwrap(), "GET /pkg.tgz HTTP/1.1");
