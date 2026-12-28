@@ -1,13 +1,7 @@
-//! npm/cli test/lib/commands/dist-tag.js. Only loopback traffic and fake tokens.
+//! npm/cli test/lib/commands/dist-tag.js. Mock HTTPS transport and synthetic tokens.
 use super::*;
 use modpkg_config::oidc::Provider;
-use std::{
-    collections::BTreeMap,
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
-    thread,
-    time::Duration,
-};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -44,7 +38,7 @@ impl IdentitySource for Mock<'_> {
     }
 
     fn request(&self, audience: &str) -> Option<String> {
-        assert_eq!(audience, "npm:127.0.0.1");
+        assert_eq!(audience, "npm:registry.example");
         assert!(!matches!(
             self.mode,
             Mode::NoPermission | Mode::Local | Mode::Gitlab | Mode::Circle
@@ -77,9 +71,8 @@ fn verify(
     scoped: bool,
 ) {
     let root = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    let registry = format!("http://{addr}/");
+    let addr = "registry.example";
+    let registry = format!("https://{addr}/");
     let key = format!("//{addr}/:_authToken");
     let mut cli = BTreeMap::from([
         ("registry".into(), registry.clone()),
@@ -89,7 +82,7 @@ fn verify(
     ]);
     if scoped {
         cli.insert("@npmcli:registry".into(), registry);
-        cli.insert("registry".into(), "http://127.0.0.1:1/".into());
+        cli.insert("registry".into(), "https://unused.example/".into());
     }
     let cfg = Config::load_from(root.path(), &BTreeMap::new(), &cli, None).unwrap();
     let package = name.replace('/', "%2f");
@@ -107,7 +100,7 @@ fn verify(
         Some(false) => vec![name.into(), "old".into()],
         None => vec![name.into()],
     };
-    let server = serve(listener, 1 + usize::from(change.is_some()));
+    let log = RefCell::new(Vec::new());
     run_with(
         &cfg,
         &fields,
@@ -115,9 +108,11 @@ fn verify(
         "usage",
         Some((session, &mock)),
         root.path(),
+        &recorder(&log),
     )
     .unwrap();
-    let requests = server.join().unwrap();
+    let requests = log.into_inner();
+    assert_eq!(requests.len(), 1 + usize::from(change.is_some()));
     let path = format!("/-/package/{package}/dist-tags");
     for (index, (request, auth, body)) in requests.iter().enumerate() {
         assert_eq!(auth, &format!("Bearer {expected}"));
@@ -191,44 +186,27 @@ fn fallback_after_exchange_failure() {
 
 type Request = (String, String, Vec<u8>);
 
-fn serve(listener: TcpListener, count: usize) -> thread::JoinHandle<Vec<Request>> {
-    thread::spawn(move || {
-        let mut received = Vec::new();
-        for _ in 0..count {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut request = String::new();
-            reader.read_line(&mut request).unwrap();
-            let mut auth = String::new();
-            let mut len = 0;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
-                    break;
-                }
-                let (header, value) = line.split_once(':').unwrap();
-                if header.eq_ignore_ascii_case("authorization") {
-                    auth = value.trim().to_owned();
-                } else if header.eq_ignore_ascii_case("content-length") {
-                    len = value.trim().parse::<usize>().unwrap();
-                }
-            }
-            let mut body = vec![0; len];
-            reader.read_exact(&mut body).unwrap();
-            received.push((request, auth, body));
-            let tags = r#"{"latest":"1.0.0","old":"0.9.0"}"#;
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{tags}",
-                tags.len()
-            )
+fn recorder(log: &RefCell<Vec<Request>>) -> impl Fn(&str, &Config, Action<'_>) -> Result<Vec<u8>, String> {
+    move |url, cfg, action| {
+        let auth = modpkg_npm_registry_fetch::get_auth(url, cfg)
+            .unwrap()
             .unwrap();
-        }
-        received
-    })
+        assert!(auth.is_sensitive());
+        let url = url::Url::parse(url).unwrap();
+        assert_eq!(url.scheme(), "https");
+        assert_eq!(url.host_str(), Some("registry.example"));
+        let (method, body) = match action {
+            Action::Get => ("GET", Vec::new()),
+            Action::Put(body) => ("PUT", body.to_vec()),
+            Action::Delete => ("DELETE", Vec::new()),
+        };
+        log.borrow_mut().push((
+            format!("{method} {} HTTP/1.1", url.path()),
+            auth.to_str().unwrap().to_owned(),
+            body,
+        ));
+        Ok(br#"{"latest":"1.0.0","old":"0.9.0"}"#.to_vec())
+    }
 }
 
 struct WorkspaceSource;
@@ -258,17 +236,16 @@ impl IdentitySource for WorkspaceSource {
 
 fn check_list(packages: &[(&str, &str)], current: bool) {
     let root = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
+    let addr = "registry.example";
     let key = format!("//{addr}/:_authToken");
     let cli = BTreeMap::from([
-        ("registry".into(), format!("http://{addr}/")),
+        ("registry".into(), format!("https://{addr}/")),
         ("fetch-retries".into(), "0".into()),
         ("fetch-timeout".into(), "4000".into()),
         (key.clone(), "fallback".into()),
     ]);
     let cfg = Config::load_from(root.path(), &BTreeMap::new(), &cli, None).unwrap();
-    let server = serve(listener, packages.len());
+    let log = RefCell::new(Vec::new());
     if current {
         std::fs::write(
             root.path().join("package.json"),
@@ -282,13 +259,14 @@ fn check_list(packages: &[(&str, &str)], current: bool) {
             "usage",
             Some((&mut TagSession::default(), &WorkspaceSource)),
             root.path(),
+            &recorder(&log),
         )
         .unwrap();
     } else {
         let names = packages.iter().map(|(name, _)| Some((*name).to_owned()));
-        list_workspaces(&cfg, names, "usage", Some(&WorkspaceSource)).unwrap();
+        list_workspaces(&cfg, names, "usage", Some(&WorkspaceSource), &recorder(&log)).unwrap();
     }
-    let received = server.join().unwrap();
+    let received = log.into_inner();
     assert_eq!(received.len(), packages.len());
     for ((request, auth, _), (name, token)) in received.into_iter().zip(packages) {
         assert!(request.starts_with(&format!("GET /-/package/{name}/dist-tags ")));

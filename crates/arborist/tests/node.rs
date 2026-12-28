@@ -73,7 +73,9 @@ fn declarations(node: &Node) -> Vec<(&str, EdgeType, &str)> {
 #[test]
 fn interleaved_peers_keep_order_within_each_group() {
     use EdgeType::*;
+    // npm's Node constructor needs a name when no path is supplied.
     let package = json!({
+        "name":"peer-order",
         "peerDependencies":{"z":"1","y":"2","x":"3","w":"4"},
         "peerDependenciesMeta":{
             "x":{"optional":true}, "y":{"optional":false}, "z":{"optional":true}

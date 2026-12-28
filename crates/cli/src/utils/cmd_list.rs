@@ -702,6 +702,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         let mut end = i;
         while end < args.len() && args[end] != "--" {
             expand_group(args, end);
+            // A bare save-prefix releases the next option before the
+            // operand scan, so shorthands like --ws still get expanded.
+            if args[end] == "--save-prefix" {
+                expand_prefix(&mut args[end..]);
+            }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
             if command == "exec" {
                 let Some(width) = exec_option_width(&args[end..]) else {
@@ -1145,7 +1150,16 @@ fn grouped_shorthands_respect_exact_names_operands_and_child_argv() {
         ]
     );
     assert_eq!(
-        parse(&["i", "-DE", "--tag", "-glp"]),
-        ["install", "--save-dev", "--save-exact", "--tag", "-glp"]
+        parse(&["i", "-DE", "-w", "-glp"]),
+        ["install", "--save-dev", "--save-exact", "-w", "-glp"]
+    );
+    assert_eq!(
+        parse(&["i", "--save-prefix", "--ws", "true"]),
+        ["install", "--save-prefix=", "--workspaces=true"]
+    );
+    let mut invalid = Vec::from(["run", "-ws", "check"].map(String::from));
+    assert_eq!(
+        normalize(&mut invalid).unwrap_err(),
+        "EUNKNOWNCONFIG: -ws is not a valid single-hyphen cli flag. Did you mean --ws?"
     );
 }

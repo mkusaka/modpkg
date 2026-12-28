@@ -73,6 +73,7 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
             selection.targets.into_iter().map(|(name, _)| name),
             usage,
             None,
+            &send,
         );
     }
     if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
@@ -85,6 +86,7 @@ fn list_workspaces(
     names: impl IntoIterator<Item = Option<String>>,
     usage: &str,
     source: Option<&dyn IdentitySource>,
+    transmit: &Transport<'_>,
 ) -> Result<(), String> {
     let mut session = TagSession::default();
     let mut result = Ok(());
@@ -92,7 +94,15 @@ fn list_workspaces(
         let name = name.ok_or(usage)?;
         println!("{}:", name.escape_default());
         let identity = source.map(|provider| (&mut session, provider));
-        if let Err(error) = run_with(cfg, &[name], None, usage, identity, Path::new(".")) {
+        if let Err(error) = run_with(
+            cfg,
+            &[name],
+            None,
+            usage,
+            identity,
+            Path::new("."),
+            transmit,
+        ) {
             result = Err(error);
         }
     }
@@ -105,7 +115,27 @@ fn run(
     change: Option<bool>,
     usage: &str,
 ) -> Result<(), String> {
-    run_with(cfg, fields, change, usage, None, Path::new("."))
+    run_with(cfg, fields, change, usage, None, Path::new("."), &send)
+}
+
+enum Action<'a> {
+    Get,
+    Put(&'a [u8]),
+    Delete,
+}
+
+type Transport<'a> = dyn Fn(&str, &Config, Action<'_>) -> Result<Vec<u8>, String> + 'a;
+
+fn send(url: &str, cfg: &Config, action: Action<'_>) -> Result<Vec<u8>, String> {
+    match action {
+        Action::Get => get_with_config(url, cfg).map_err(|e| e.to_string()),
+        Action::Put(body) => put_json(url, cfg, body)
+            .map(|_| Vec::new())
+            .map_err(|e| e.to_string()),
+        Action::Delete => delete(url, cfg)
+            .map(|_| Vec::new())
+            .map_err(|e| e.to_string()),
+    }
 }
 
 fn run_with(
@@ -115,6 +145,7 @@ fn run_with(
     usage: &str,
     identity: Option<(&mut TagSession, &dyn IdentitySource)>,
     root: &Path,
+    transmit: &Transport<'_>,
 ) -> Result<(), String> {
     let dry_run = cfg.get("dry-run") == Some("true");
     let verbose = matches!(cfg.get("loglevel"), Some("verbose" | "silly"));
@@ -187,7 +218,7 @@ fn run_with(
         .transpose()?;
     let active = authorized.as_ref().map(|config| config.borrow());
     let cfg = active.as_deref().unwrap_or(cfg);
-    let tags = fetch_tags(url.as_str(), cfg, name).inspect_err(|_| {
+    let tags = fetch_tags(url.as_str(), cfg, name, transmit).inspect_err(|_| {
         if change.is_none() && cfg.get("loglevel") != Some("silent") {
             list_error(&spec);
         }
@@ -217,7 +248,7 @@ fn run_with(
             }
             let body = serde_json::to_vec(version).unwrap();
             if !dry_run {
-                put_json(url.as_str(), cfg, &body).map_err(|e| e.to_string())?;
+                transmit(url.as_str(), cfg, Action::Put(&body))?;
             }
             println!("+{tag}: {name}@{version}");
         } else {
@@ -229,7 +260,7 @@ fn run_with(
                 message
             })?;
             if !dry_run {
-                delete(url.as_str(), cfg).map_err(|e| e.to_string())?;
+                transmit(url.as_str(), cfg, Action::Delete)?;
             }
             println!("-{tag}: {name}@{version}");
         }
@@ -240,8 +271,13 @@ fn run_with(
     Ok(())
 }
 
-fn fetch_tags(url: &str, cfg: &modpkg_config::Config, name: &str) -> Result<Value, String> {
-    let raw = get_with_config(url, cfg).map_err(|e| e.to_string())?;
+fn fetch_tags(
+    url: &str,
+    cfg: &Config,
+    name: &str,
+    transmit: &Transport<'_>,
+) -> Result<Value, String> {
+    let raw = transmit(url, cfg, Action::Get)?;
     let mut tags: Value =
         serde_json::from_slice(&raw).map_err(|_| "EJSONPARSE: invalid dist-tags")?;
     if let Some(map) = tags.as_object_mut() {

@@ -763,8 +763,8 @@ The unresolved user auth variable case exercises an in-memory repair
 preview. It cannot send or persist a placeholder. Ordinary repair still
 rejects migration when an environment variable is missing.
 The OIDC utility tests use injected identity and registry responses. They
-cover transient config and option restoration. Tag tests exercise loopback
-GET, PUT and DELETE with an injected identity source. Live provider wiring
+cover transient config and option restoration. Tag tests record mock HTTPS
+GET, PUT and DELETE requests through the scoped header resolver. Live provider wiring
 remains open. The publish policy tests use synthetic exchange and visibility
 responses and remain listed as differences until the CLI performs the full
 publish operation. Omit tests replay anonymized flag distributions with synthetic
