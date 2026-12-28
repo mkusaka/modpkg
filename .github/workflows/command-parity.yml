@@ -13,6 +13,8 @@ on:
       - 'crates/arborist/tests/reify_audit.rs'
       - 'crates/arborist/tests/audit_v5.rs'
       - 'crates/arborist/tests/audit_deprecated.rs'
+      - 'crates/arborist/tests/audit_levels.rs'
+      - 'crates/arborist/tests/audit_outdated.rs'
       - 'crates/cli/src/utils/cmd_list.rs'
       - 'crates/cli/src/commands/profile/**'
       - 'crates/cli/src/commands/login/**'
@@ -40,7 +42,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test audit_v5 --test audit_deprecated
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --no-fail-fast --test login_terminal --test audit --test exec --test exit_handler --test base_cmd --test unknown_command

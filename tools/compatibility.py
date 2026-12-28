@@ -615,7 +615,8 @@ if sys.argv[3:] == ["--options-only"]:
             for command in (oracle, [binary]):
                 proc = subprocess.run([*command, "exec", "--offline", *options, "--call", "exit 5"],
                                       env=env, cwd=root, capture_output=True, text=True, timeout=15)
-                outputs.append((proc.returncode, proc.stderr.replace("mod notice run ", "npm notice run ")))
+                stdout = json.loads(proc.stdout) if options else proc.stdout
+                outputs.append((proc.returncode, stdout, proc.stderr.replace("mod notice run ", "npm notice run ")))
             assert outputs[0] == outputs[1] and outputs[0][0] == 5, outputs
         expected = workspace_commands(root / "npm-workspaces", oracle)
         found = workspace_commands(root / "mod-workspaces", [binary])

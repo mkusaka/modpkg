@@ -31,6 +31,28 @@ impl Record {
         Vuln::new(name, json!({"versions":versions,"range":self.range()}))
     }
 
+    fn blocked(&self, pack: &Value, before: i64) -> Option<Value> {
+        for spec in &self.top {
+            let parsed = modpkg_npm_package_arg::npa(spec, std::path::Path::new(".")).ok()?;
+            let wanted = parsed.sub_spec.as_ref().map_or(spec, |sub| &sub.raw_spec);
+            let mut options = PickOptions {
+                avoid: Some(self.range()),
+                ..Default::default()
+            };
+            let candidate = pick_manifest(pack, wanted, &options).ok()?;
+            if candidate["_shouldAvoid"] == true {
+                continue;
+            }
+            options.before = Some(before);
+            if !pick_manifest(pack, wanted, &options).is_ok_and(|m| m["_shouldAvoid"] != true) {
+                let date = chrono::DateTime::from_timestamp_millis(before)?
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                return Some(json!({"version":candidate["version"],"before":date}));
+            }
+        }
+        None
+    }
+
     fn repair(&self, name: &str, pack: &Value) -> Value {
         let vuln = self.vulnerability(name, pack);
         for spec in &self.top {
@@ -91,7 +113,27 @@ impl AuditReport<'_> {
         &self,
         bulk: &Value,
         level: usize,
+        packument: impl FnMut(&str) -> Result<Option<Value>, Error>,
+    ) -> Result<AuditSummary, Error> {
+        self.calculate_with_policy(bulk, level, packument, |_| None)
+    }
+
+    pub fn calculate_before(
+        &self,
+        bulk: &Value,
+        level: usize,
+        packument: impl FnMut(&str) -> Result<Option<Value>, Error>,
+        before: i64,
+    ) -> Result<AuditSummary, Error> {
+        self.calculate_with_policy(bulk, level, packument, |_| Some(before))
+    }
+
+    pub fn calculate_with_policy(
+        &self,
+        bulk: &Value,
+        level: usize,
         mut packument: impl FnMut(&str) -> Result<Option<Value>, Error>,
+        before: impl Fn(&str) -> Option<i64>,
     ) -> Result<AuditSummary, Error> {
         let initial = self.report_with_details(bulk, level, &[])?;
         let Some(tree) = self.tree else {
@@ -183,18 +225,24 @@ impl AuditReport<'_> {
 
         // Simplify the union only after all contributing paths are known.
         for (name, record) in &mut records {
-            if packs[name]["versions"].as_object().is_some_and(|v| !v.is_empty()) {
+            if packs[name]["versions"]
+                .as_object()
+                .is_some_and(|v| !v.is_empty())
+            {
                 let mut vuln = record.vulnerability(name, &packs[name]);
                 record.ranges = BTreeSet::from([vuln.simple_range().to_owned()]);
             }
         }
         let mut graph = crate::vuln::VulnGraph::default();
         let mut top = BTreeSet::new();
+        let mut blocked = BTreeMap::new();
         for (name, record) in &records {
             graph.insert(record.vulnerability(name, &packs[name]));
             let fix = record.repair(name, &packs[name]);
             if !record.top.is_empty() && fix != true {
                 top.insert(name.clone());
+            } else if let Some(reason) = before(name).and_then(|t| record.blocked(&packs[name], t)) {
+                blocked.insert(name.clone(), reason);
             }
             graph.set_fix(name, fix);
         }
@@ -241,6 +289,9 @@ impl AuditReport<'_> {
         for (name, record) in records {
             if let Some(entry) = summary.json["vulnerabilities"].get_mut(&name) {
                 entry["range"] = json!(record.range());
+                if let Some(reason) = blocked.remove(&name) {
+                    entry["fixBlockedByReleaseAge"] = reason;
+                }
             }
         }
         Ok(summary)

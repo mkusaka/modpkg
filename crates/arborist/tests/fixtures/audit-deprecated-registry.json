@@ -7,103 +7,134 @@
     "versions": {
       "0.0.0": {
         "name": "minimist",
-        "version": "0.0.0"
+        "version": "0.0.0",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.0.tgz"
       },
       "0.0.1": {
         "name": "minimist",
-        "version": "0.0.1"
+        "version": "0.0.1",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.1.tgz"
       },
       "0.0.2": {
         "name": "minimist",
-        "version": "0.0.2"
+        "version": "0.0.2",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.2.tgz"
       },
       "0.0.3": {
         "name": "minimist",
-        "version": "0.0.3"
+        "version": "0.0.3",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.3.tgz"
       },
       "0.0.4": {
         "name": "minimist",
-        "version": "0.0.4"
+        "version": "0.0.4",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.4.tgz"
       },
       "0.0.5": {
         "name": "minimist",
-        "version": "0.0.5"
+        "version": "0.0.5",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.5.tgz"
       },
       "0.0.6": {
         "name": "minimist",
-        "version": "0.0.6"
+        "version": "0.0.6",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.6.tgz"
       },
       "0.0.7": {
         "name": "minimist",
-        "version": "0.0.7"
+        "version": "0.0.7",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.7.tgz"
       },
       "0.0.8": {
         "name": "minimist",
-        "version": "0.0.8"
+        "version": "0.0.8",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.8.tgz"
       },
       "0.0.9": {
         "name": "minimist",
-        "version": "0.0.9"
+        "version": "0.0.9",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.9.tgz"
       },
       "0.0.10": {
         "name": "minimist",
-        "version": "0.0.10"
+        "version": "0.0.10",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.10.tgz"
       },
       "0.1.0": {
         "name": "minimist",
-        "version": "0.1.0"
+        "version": "0.1.0",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.1.0.tgz"
       },
       "0.2.0": {
         "name": "minimist",
-        "version": "0.2.0"
+        "version": "0.2.0",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.2.0.tgz"
       },
       "1.0.0": {
         "name": "minimist",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.0.0.tgz"
       },
       "1.1.0": {
         "name": "minimist",
-        "version": "1.1.0"
+        "version": "1.1.0",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.1.0.tgz"
       },
       "1.1.1": {
         "name": "minimist",
-        "version": "1.1.1"
+        "version": "1.1.1",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.1.1.tgz"
       },
       "1.1.2": {
         "name": "minimist",
-        "version": "1.1.2"
+        "version": "1.1.2",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.1.2.tgz"
       },
       "1.1.3": {
         "name": "minimist",
-        "version": "1.1.3"
+        "version": "1.1.3",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.1.3.tgz"
       },
       "1.2.0": {
         "name": "minimist",
-        "version": "1.2.0"
+        "version": "1.2.0",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.0.tgz"
       },
       "1.2.1": {
         "name": "minimist",
-        "version": "1.2.1"
+        "version": "1.2.1",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.1.tgz",
+        "integrity": "sha512-MxgrjJPBtptee4aL2EExBK3tS4KUc1RtuRluaHZCmxKII8SBkvUP6z7XDmxEaUxdvpp++waKrqvSzuFXTRntVg=="
       },
       "1.2.2": {
         "name": "minimist",
-        "version": "1.2.2"
+        "version": "1.2.2",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.2.tgz",
+        "integrity": "sha512-rIqbOrKb8GJmx/5bc2M0QchhUouMXSpd1RTclXsB41JdL+VtnojfaJR+h7F9k18/4kHUsBFgk80Uk+q569vjPA=="
       },
       "1.2.3": {
         "name": "minimist",
-        "version": "1.2.3"
+        "version": "1.2.3",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.3.tgz",
+        "integrity": "sha512-+bMdgqjMN/Z77a6NlY/I3U5LlRDbnmaAk6lDveAPKwSpcPM4tKAuYsvYF8xjhOPXhOYGe/73vVLVez5PW+jqhw=="
       },
       "1.2.4": {
         "name": "minimist",
-        "version": "1.2.4"
+        "version": "1.2.4",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.4.tgz",
+        "integrity": "sha512-wTiNDqe4D2rbTJGZk1qcdZgFtY0/r+iuE6GDT7V0/+Gu5MLpIDm4+CssDECR79OJs/OxLPXMzdxy153b5Qy3hg=="
       },
       "0.2.1": {
         "name": "minimist",
-        "version": "0.2.1"
+        "version": "0.2.1",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.2.1.tgz",
+        "integrity": "sha512-GY8fANSrTMfBVfInqJAY41QkOM+upUTytK1jZ0c8+3HdHrJxBJ3rF5i9moClXTE8uUSnUo8cAsCoxDXvSY4DHg=="
       },
       "1.2.5": {
         "name": "minimist",
-        "version": "1.2.5"
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz",
+        "integrity": "sha512-FM9nNUYrRBAELZQT3xeZQ7fmMOBg6nWNmJKTcgsJeaLstP/UODVpGsr5OhXhhXg6f+qtJ8uiZ+PUxkDWcgIXLw=="
       }
     }
   },
@@ -117,92 +148,110 @@
       "0.0.1": {
         "name": "mkdirp",
         "version": "0.0.1",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.1.tgz"
       },
       "0.0.2": {
         "name": "mkdirp",
         "version": "0.0.2",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.2.tgz"
       },
       "0.0.3": {
         "name": "mkdirp",
         "version": "0.0.3",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.3.tgz"
       },
       "0.0.4": {
         "name": "mkdirp",
         "version": "0.0.4",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.4.tgz"
       },
       "0.0.5": {
         "name": "mkdirp",
         "version": "0.0.5",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.5.tgz"
       },
       "0.0.6": {
         "name": "mkdirp",
         "version": "0.0.6",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.6.tgz"
       },
       "0.0.7": {
         "name": "mkdirp",
         "version": "0.0.7",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.0.7.tgz"
       },
       "0.1.0": {
         "name": "mkdirp",
         "version": "0.1.0",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.1.0.tgz"
       },
       "0.2.0": {
         "name": "mkdirp",
         "version": "0.2.0",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.2.0.tgz"
       },
       "0.2.1": {
         "name": "mkdirp",
         "version": "0.2.1",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.2.1.tgz"
       },
       "0.2.2": {
         "name": "mkdirp",
         "version": "0.2.2",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.2.2.tgz"
       },
       "0.3.0": {
         "name": "mkdirp",
         "version": "0.3.0",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.3.0.tgz"
       },
       "0.3.1": {
         "name": "mkdirp",
         "version": "0.3.1",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.3.1.tgz"
       },
       "0.3.2": {
         "name": "mkdirp",
         "version": "0.3.2",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.3.2.tgz"
       },
       "0.3.3": {
         "name": "mkdirp",
         "version": "0.3.3",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.3.3.tgz"
       },
       "0.3.4": {
         "name": "mkdirp",
         "version": "0.3.4",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.3.4.tgz"
       },
       "0.3.5": {
         "name": "mkdirp",
         "version": "0.3.5",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.3.5.tgz"
       },
       "0.4.0": {
         "name": "mkdirp",
         "version": "0.4.0",
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.4.0.tgz"
       },
       "0.4.1": {
         "name": "mkdirp",
@@ -210,7 +259,8 @@
         "dependencies": {
           "minimist": "0.0.8"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.4.1.tgz"
       },
       "0.4.2": {
         "name": "mkdirp",
@@ -218,7 +268,8 @@
         "dependencies": {
           "minimist": "0.0.8"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.4.2.tgz"
       },
       "0.5.0": {
         "name": "mkdirp",
@@ -226,7 +277,8 @@
         "dependencies": {
           "minimist": "0.0.8"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.0.tgz"
       },
       "0.5.1": {
         "name": "mkdirp",
@@ -234,23 +286,32 @@
         "dependencies": {
           "minimist": "0.0.8"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.1.tgz"
       },
       "1.0.0": {
         "name": "mkdirp",
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.0.tgz",
+        "integrity": "sha512-4Pb+8NJ5DdvaWD797hKOM28wMXsObb4HppQdIwKUHFiB69ICZ4wktOE+qsGGBy7GtwgYNizp0R9KEy4zKYBLMg=="
       },
       "1.0.1": {
         "name": "mkdirp",
-        "version": "1.0.1"
+        "version": "1.0.1",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.1.tgz",
+        "integrity": "sha512-epSaAwmT1sXxKNHFtzxrNEepE0qneey1uVReE15tN3Zvba3ifzx01eStvvvyb8dQeI50CVuGZ5qnSk2wMtsysg=="
       },
       "1.0.2": {
         "name": "mkdirp",
-        "version": "1.0.2"
+        "version": "1.0.2",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.2.tgz",
+        "integrity": "sha512-N2REVrJ/X/jGPfit2d7zea2J1pf7EAR5chIUcfHffAZ7gmlam5U65sAm76+o4ntQbSRdTjYf7qZz3chuHlwXEA=="
       },
       "1.0.3": {
         "name": "mkdirp",
-        "version": "1.0.3"
+        "version": "1.0.3",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.3.tgz",
+        "integrity": "sha512-6uCP4Qc0sWsgMLy1EOqqS/3rjDHOEnsStVr/4vtAIK2Y5i2kA7lFFejYrpIyiN9w0pYf4ckeCYT9f1r1P9KX5g=="
       },
       "0.5.2": {
         "name": "mkdirp",
@@ -258,7 +319,9 @@
         "dependencies": {
           "minimist": "^1.2.5"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.2.tgz",
+        "integrity": "sha512-jczt4BrifxW743wRHJ05AnqIF52sDrHCAjTO66cFQStG1/jHMLFSGdAa3Rec21jdEObaPugcXfbh6Ammt2VQsw=="
       },
       "0.5.3": {
         "name": "mkdirp",
@@ -266,7 +329,9 @@
         "dependencies": {
           "minimist": "^1.2.5"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.3.tgz",
+        "integrity": "sha512-P+2gwrFqx8lhew375MQHHeTlY8AuOJSrGf0R5ddkEndUkmwpgUob/vQuBD1V22/Cw1/lJr4x+EjllSezBThzBg=="
       },
       "0.5.4": {
         "name": "mkdirp",
@@ -274,18 +339,24 @@
         "dependencies": {
           "minimist": "^1.2.5"
         },
-        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)"
+        "deprecated": "Legacy versions of mkdirp are no longer supported. Please update to mkdirp 1.x. (Note that the API surface has changed to use Promises in 1.x.)",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.4.tgz",
+        "integrity": "sha512-iG9AK/dJLtJ0XNgTuDbSyNS3zECqDlAhnQW4CsNxBG3LQJBbHmRX1egw39DmtOdCAqY+dKXV+sgPgilNWUKMVw=="
       },
       "1.0.4": {
         "name": "mkdirp",
-        "version": "1.0.4"
+        "version": "1.0.4",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.4.tgz",
+        "integrity": "sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw=="
       },
       "0.5.5": {
         "name": "mkdirp",
         "version": "0.5.5",
         "dependencies": {
           "minimist": "^1.2.5"
-        }
+        },
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.5.tgz",
+        "integrity": "sha512-NKmAlESf6jMGym1++R0Ra7wvhV+wFW63FaSOFPwRahvea0gMUcGUhVeAg/0BC0wiv9ih5NYPB1Wn1UEI1/L+xQ=="
       }
     }
   }

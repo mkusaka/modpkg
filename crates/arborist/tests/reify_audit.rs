@@ -116,7 +116,11 @@ fn linked_install_reports_the_logical_dependency() {
         base.join("node_modules/fixture-a")
     );
     assert!(link.join("package.json").is_file());
-    check_request(&AuditReport::for_install(&arb, &installed, Default::default()));
+    check_request(&AuditReport::for_install(
+        &arb,
+        &installed,
+        Default::default(),
+    ));
 }
 
 // reify.js:2584. The ideal tree still has both workspace closures.
@@ -148,7 +152,11 @@ fn workspace_install_reports_only_the_selected_dependencies() {
     check_request(&AuditReport::for_install(&arb, &tree, Default::default()));
 
     let installed = install(&arb, tree);
-    check_request(&AuditReport::for_install(&arb, &installed, Default::default()));
+    check_request(&AuditReport::for_install(
+        &arb,
+        &installed,
+        Default::default(),
+    ));
     assert_eq!(
         root.join("node_modules/a").canonicalize().unwrap(),
         root.join("packages/a").canonicalize().unwrap()

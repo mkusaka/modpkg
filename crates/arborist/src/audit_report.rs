@@ -63,6 +63,14 @@ impl<E> AuditRun<E> {
     }
 }
 
+/// As in npm's AuditReport.set test, callers cannot insert arbitrary records.
+/// Rust rejects this operation before the program runs.
+///
+/// ```compile_fail,E0599
+/// use modpkg_arborist::audit_report::AuditReport;
+/// let mut report = AuditReport::default();
+/// report.set("foo", "bar");
+/// ```
 pub struct AuditReport<'a> {
     tree: Option<&'a Tree>,
     options: AuditOptions<'a>,

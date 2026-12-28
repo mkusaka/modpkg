@@ -95,7 +95,9 @@ impl AuditReport<'_> {
                     continue;
                 }
                 if self.packages.get(detail.name).is_some_and(|nodes| {
-                    nodes.iter().any(|n| detail.locations.contains(&n.location.as_str()))
+                    nodes
+                        .iter()
+                        .any(|n| detail.locations.contains(&n.location.as_str()))
                 }) {
                     entries.insert(
                         detail.name.to_owned(),
