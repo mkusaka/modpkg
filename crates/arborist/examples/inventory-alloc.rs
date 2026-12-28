@@ -115,6 +115,51 @@ fn virtual_tree() {
     assert!(tree.inventory.get("node_modules/pkg-1999").is_some());
 }
 
+fn workspace_flags() {
+    const MEMBERS: usize = 64;
+    const LEAVES: usize = 2_000;
+    let manifest = json!({"name":"project","version":"1.0.0","workspaces":["packages/*"]});
+    let mut packages = json!({"":manifest});
+    for i in 0..MEMBERS {
+        let name = format!("unit-{i}");
+        let location = format!("packages/{name}");
+        packages[&location] = json!({"name":name,"version":"1.0.0","dependencies":{}});
+        packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":location});
+    }
+    for i in 0..LEAVES {
+        let name = format!("pkg-{i}");
+        let parent = format!("packages/unit-{}", i % MEMBERS);
+        packages[&parent]["dependencies"][&name] = json!("1.0.0");
+        packages[format!("node_modules/{name}")] = json!({
+            "version":"1.0.0","license":"MIT","engines":{"node":">=18"}
+        });
+    }
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages})).unwrap();
+    let nodes = 1 + LEAVES + MEMBERS * 2;
+    let names = 1 + LEAVES + MEMBERS;
+    let check = |label, flag_label, lock, manifest, members| {
+        let tree = measure(label, nodes, names, || {
+            Arborist::load_from_shrinkwrap(lock, Some(manifest)).unwrap()
+        });
+        assert_eq!(tree.inventory.iter().len(), nodes);
+        assert_eq!(tree.root().unwrap().edges_out.len(), members);
+        let suspect = measure(flag_label, nodes, names, || {
+            tree.flags_suspect(true).unwrap()
+        });
+        assert_eq!(suspect, members != MEMBERS);
+    };
+    check(
+        "workspace_match",
+        "flags_match",
+        lock.clone(),
+        manifest.clone(),
+        MEMBERS,
+    );
+    let mut edited = manifest;
+    edited["workspaces"] = json!(["packages/unit-0"]);
+    check("workspace_edit", "flags_edit", lock, edited, 1);
+}
+
 fn project_tables() {
     const COUNT: usize = 2_000;
     let integrity = modpkg_ssri::from_data(b"synthetic archive", "sha512")
@@ -330,6 +375,7 @@ fn main() {
     secondary_indexes(1_000);
     virtual_tree();
     project_tables();
+    workspace_flags();
     lockfile(2);
     lockfile(3);
     actual_tree();

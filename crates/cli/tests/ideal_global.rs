@@ -323,3 +323,26 @@ fn current_global_parent_refreshes_only_changed_nested_leaves() {
         assert_eq!(fs::read_to_string(path.join("local")).unwrap(), "retained");
     }
 }
+
+#[test]
+fn current_global_parent_repairs_missing_leaf_without_overwriting_unknown_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("once");
+    let nested = parent.join("node_modules");
+    let leaf = nested.join("wrappy");
+    let current = json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}});
+    write_package(&parent, &current);
+    let registry = json!([current, {"name":"wrappy","version":"1.0.2"}]);
+    let preview = run(root, &registry, &["update", "--dry-run"], true);
+    assert!(preview.status.success(), "{preview:?}");
+    assert!(!nested.exists());
+    let update = run(root, &registry, &["update"], true);
+    assert!(update.status.success(), "{update:?}");
+    assert_eq!(version(&leaf), "1.0.2");
+    fs::remove_dir_all(&leaf).unwrap();
+    fs::write(&leaf, "local").unwrap();
+    let blocked = run(root, &registry, &["update"], true);
+    assert!(!blocked.status.success());
+    assert_eq!(fs::read_to_string(&leaf).unwrap(), "local");
+}

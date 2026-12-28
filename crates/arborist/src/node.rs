@@ -112,7 +112,10 @@ impl Node {
             if kind == PeerOptional && peer_meta.is_none_or(serde_json::Map::is_empty) {
                 continue;
             }
-            if kind == Dev && !self.is_top() {
+            // npm tests whether the node has a package parent. A linked
+            // directory can live inside another package without occupying
+            // a child slot. Linked-store payloads remain transitive.
+            if kind == Dev && (self.in_node_modules().is_some() || self.is_in_store()) {
                 continue;
             }
             let Some(deps) = self.package[field].as_object() else {

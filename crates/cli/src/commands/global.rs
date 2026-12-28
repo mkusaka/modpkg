@@ -251,24 +251,31 @@ fn install_tree(
             let Some(child) = location.strip_prefix(&prefix) else {
                 continue;
             };
-            let Some(old) = actual.inventory.get(location) else {
-                return Ok((name, false));
-            };
-            if old.version == node.version {
+            let installed = actual.inventory.get(location);
+            if installed.is_some_and(|old| old.version == node.version) {
                 continue;
             }
             if child.contains("/node_modules/")
-                || old.target.is_some()
-                || !old.errors.is_empty()
-                || old.package["name"] != child
                 || node.package["name"] != child
-                || !old.package["bin"].is_null()
                 || !node.package["bin"].is_null()
+                || installed.is_some_and(|old| {
+                    old.target.is_some()
+                        || !old.errors.is_empty()
+                        || old.package["name"] != child
+                        || !old.package["bin"].is_null()
+                })
             {
                 return Ok((name, false));
             }
             super::link::check(child)?;
-            replacements.push(child.to_owned());
+            replacements.push(LeafUpdate {
+                name: child.to_owned(),
+                previous: installed.and_then(|old| old.version.clone()),
+                wanted: node
+                    .version
+                    .clone()
+                    .ok_or("Missing global dependency version")?,
+            });
         }
         if replacements.is_empty() {
             return Ok((name, false));
@@ -413,49 +420,96 @@ fn replace(
     retired.close().map_err(io_error)
 }
 
-// Only swap changed unlinked leaves. Validate both sides before retirement.
-// The existing transaction restores all retired paths if publication fails.
+struct LeafUpdate {
+    name: String,
+    previous: Option<String>,
+    wanted: String,
+}
+
+// Reject symlinks and verify the manifest at publication time. Do not
+// overwrite an unrecognized entry that appeared after the graph scan.
+fn verify_leaf(path: &Path, name: &str, version: &str) -> Result<bool, String> {
+    if !path.symlink_metadata().map_err(io_error)?.is_dir()
+        || !path
+            .join("package.json")
+            .symlink_metadata()
+            .map_err(io_error)?
+            .is_file()
+    {
+        return Err("EINVALIDLOCATION: unexpected global subtree".into());
+    }
+    let pkg = PackageJson::load(path)?.content;
+    if pkg["name"] != name || pkg["version"] != version || !pkg["bin"].is_null() {
+        return Err("EMANIFESTMISMATCH".into());
+    }
+    match path.join("node_modules").symlink_metadata() {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
 fn refresh_children(
     base: &Path,
     source: &Path,
     target: &Path,
-    children: &[String],
+    children: &[LeafUpdate],
 ) -> Result<bool, String> {
     let mut retired = Vec::new();
-    let mut staged = Vec::new();
+    let mut paths = Vec::new();
     for child in children {
-        for (root, paths) in [(target, &mut retired), (source, &mut staged)] {
-            let modules = root.join("node_modules");
-            let leaf = modules.join(child);
-            for path in [modules.as_path(), leaf.parent().unwrap(), leaf.as_path()] {
-                if !path.symlink_metadata().map_err(io_error)?.is_dir() {
-                    return Err("EINVALIDLOCATION: unexpected global subtree".into());
-                }
+        let staged = source.join("node_modules").join(&child.name);
+        let modules = target.join("node_modules");
+        let destination = modules.join(&child.name);
+        for dir in [modules.as_path(), destination.parent().unwrap()] {
+            if dir.is_symlink() {
+                return Err("EINVALIDLOCATION: unexpected global subtree".into());
             }
-            let pkg = PackageJson::load(&leaf)?.content;
-            if pkg["name"] != child || !pkg["bin"].is_null() {
-                return Err("EMANIFESTMISMATCH".into());
+        }
+        if !verify_leaf(&staged, &child.name, &child.wanted)? {
+            return Ok(false);
+        }
+        if let Some(previous) = &child.previous {
+            if !verify_leaf(&destination, &child.name, previous)? {
+                return Ok(false);
             }
-            match leaf.join("node_modules").symlink_metadata() {
-                Ok(_) => return Ok(false),
+            retired.push(destination.clone());
+        } else {
+            match destination.symlink_metadata() {
+                Ok(_) => return Err(format!("EEXIST: {}", destination.display())),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(io_error(e)),
             }
-            paths.push(leaf);
         }
+        paths.push((staged, destination));
     }
-    replace(base, &retired, || {
-        for (i, (from, to)) in staged.iter().zip(&retired).enumerate() {
-            if let Err(err) = fs::rename(from, to) {
-                for j in (0..i).rev() {
-                    fs::rename(&retired[j], &staged[j]).map_err(io_error)?;
+    let mut created = Vec::new();
+    let result = replace(base, &retired, || {
+        for (i, (from, to)) in paths.iter().enumerate() {
+            let mut place = || {
+                for dir in [target.join("node_modules"), to.parent().unwrap().to_owned()] {
+                    if !dir.try_exists()? {
+                        fs::create_dir(&dir)?;
+                        created.push(dir);
+                    }
+                }
+                fs::rename(from, to)
+            };
+            if let Err(err) = place() {
+                for (src, dest) in paths[..i].iter().rev() {
+                    fs::rename(dest, src).map_err(io_error)?;
                 }
                 return Err(io_error(err));
             }
         }
         Ok(())
-    })?;
-    Ok(true)
+    });
+    if result.is_err() {
+        for dir in created.iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+    result.map(|()| true)
 }
 
 fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, String> {
@@ -485,7 +539,9 @@ fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, 
     if all
         && wanted == installed
         && cfg.get("ignore-scripts") == Some("true")
-        && next["dependencies"].as_object().is_some_and(|d| !d.is_empty())
+        && next["dependencies"]
+            .as_object()
+            .is_some_and(|d| !d.is_empty())
     {
         return install_tree(
             cfg,

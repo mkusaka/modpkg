@@ -139,6 +139,11 @@ impl Edge {
     /// Like npm's Edge.accept, an explicitly empty alternate range means
     /// any version, while an absent range permits no fallback.
     pub fn accept<'a>(&self, source: &'a crate::Node) -> Option<&'a str> {
+        // Node.#loadWorkspaces creates a link edge with no accept option.
+        // Only regular declarations inherit a package's fallback ranges.
+        if self.workspace() {
+            return None;
+        }
         let raw = source.package["acceptDependencies"][&self.name].as_str()?;
         Some(if raw.is_empty() { "*" } else { raw })
     }

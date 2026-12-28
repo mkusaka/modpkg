@@ -432,11 +432,16 @@ fn unselected_consumer_does_not_protect_a_selected_members_own_dev_tools() {
         std::os::unix::fs::symlink(
             format!("../packages/{name}"),
             root.join("node_modules").join(name),
-        ).unwrap();
+        )
+        .unwrap();
     }
     let mut options = ReifyOptions::default();
     options.omit.dev = true;
-    let select = |dry| arb.prune_selected(options, dry, &["a".into()], false).unwrap().0;
+    let select = |dry| {
+        arb.prune_selected(options, dry, &["a".into()], false)
+            .unwrap()
+            .0
+    };
     let preview = select(true);
     assert_eq!(preview, ["node_modules/only-a", A]);
     assert_eq!(select(false), preview);

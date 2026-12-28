@@ -228,3 +228,24 @@ fn linked_subdirectory_uses_its_filesystem_parent_for_peer_placement() {
     assert_eq!(tree.edge_error(peer), None);
     assert_eq!(tree.deepest_nesting_target(local, "provider").unwrap().location, host);
 }
+
+#[test]
+fn linked_filesystem_tops_load_dev_edges_but_store_payloads_do_not() {
+    use modpkg_arborist::Node;
+
+    let manifest = json!({
+        "name":"fixture","version":"1.0.0",
+        "dependencies":{"prod":"1"},"devDependencies":{"tool":"2"}
+    });
+    for (location, dev) in [
+        ("packages/fixture", true),
+        ("node_modules/host/vendor/fixture", true),
+        ("node_modules/host/node_modules/fixture", false),
+        ("node_modules/.store/fixture@1.0.0/node_modules/fixture", false),
+        ("node_modules/.store/fixture@1.0.0/node_modules/fixture/vendor", false),
+    ] {
+        let node = Node::new(location, manifest.clone()).unwrap();
+        assert!(node.edges_out["prod"].prod(), "{location}");
+        assert_eq!(node.edges_out.contains_key("tool"), dev, "{location}");
+    }
+}

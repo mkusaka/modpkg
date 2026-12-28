@@ -47,6 +47,7 @@ on:
       - 'crates/arborist/src/vuln.rs'
       - 'crates/cli/src/commands/diff.rs'
       - 'crates/cli/src/commands/global.rs'
+      - 'crates/cli/tests/remote_tarball.rs'
       - 'crates/cli/tests/ideal_global.rs'
       - 'crates/cli/src/cli/npx.rs'
       - 'crates/cli/src/commands/config/**'
@@ -56,6 +57,9 @@ on:
       - 'crates/arborist/tests/audit_snapshots.rs'
 permissions:
   contents: read
+concurrency:
+  group: command-parity-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   authenticated-keys:
     runs-on: ubuntu-latest
@@ -90,7 +94,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Check rollback and retained package identity on partial installs
-        run: cargo test --locked -p modpkg-arborist --lib -- 'spec_from_lock::' 'reify::partial' 'reify::scheduler' 'load_actual::leaf_directories' 'tree_check::tests'
+        run: cargo test --locked -p modpkg-arborist --lib -- 'spec_from_lock::' 'reify::partial' 'reify::scheduler' 'load_actual::leaf_directories' 'tree_check::tests' 'shrinkwrap::projection'
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots

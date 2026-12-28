@@ -353,7 +353,7 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
     let mut tree = graph(json!({
         "":{"name":"project","peerDependencies":{"peer":"1"},
             "dependencies":{"first":"1","TOOL":"2","other":"3"},
-            "devDependencies":{"last":"4"}}
+            "devDependencies":{"last":"4"},"acceptDependencies":{"other":"5"}}
     }));
     let base = Path::new("project");
     let order = |tree: &Tree| {
@@ -365,7 +365,10 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
             .collect::<Vec<_>>()
     };
     let snapshot = |tree: &Tree| tree.root().unwrap().edges_out.values()
-        .map(|edge| json!([edge.name, edge.kind.as_str()])).collect::<Vec<_>>();
+        .map(|edge| json!([edge.name, edge.kind.as_str(), edge.accept(tree.root().unwrap())])).collect::<Vec<_>>();
+    let alternate = Node::new("node_modules/other", json!({"version":"5.0.0"})).unwrap();
+    let accepts = |tree: &Tree| tree.satisfied_by(&tree.root().unwrap().edges_out["other"], &alternate);
+    assert!(accepts(&tree));
     let original = order(&tree);
     let mut states = vec![snapshot(&tree)];
     tree.set_workspaces(member_map(base, &["tool", "member"]), base)
@@ -381,8 +384,10 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
     assert_eq!(order(&tree), ["other", "peer", "first", "TOOL", "last"]);
     states.push(snapshot(&tree));
     assert_eq!(tree.root().unwrap().edges_out["TOOL"].spec, "2");
+    assert!(!accepts(&tree));
     tree.set_workspaces(Default::default(), base).unwrap();
     assert_eq!(order(&tree), original);
+    assert!(accepts(&tree));
     states.push(snapshot(&tree));
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let output = std::process::Command::new("node")
@@ -391,7 +396,7 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
                 const { Node } = require('node:module').createRequire(process.argv[1])('@npmcli/arborist')
                 const { resolve } = require('node:path')
                 const root = new Node({path: process.cwd(), pkg: JSON.parse(process.argv[2])})
-                const snapshot = () => [...root.edgesOut.values()].map(e => [e.name, e.type])
+                const snapshot = () => [...root.edgesOut.values()].map(e => [e.name, e.type, e.accept])
                 const states = [snapshot()]
                 for (const members of [['tool', 'member'], ['other'], []]) {
                   root.workspaces = new Map(members.map(name => [name, resolve(name)]))
