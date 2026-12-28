@@ -19,11 +19,13 @@ def lines(trace=False, comparisons=()):
     result = []
     for cli in ("mod", "mod-serial", *comparisons):
         for warm in (True, False):
-            row = dict(cli=cli, warm=warm, requests=[0 if warm else 3] * 3)
+            row = dict(cli=cli, warm=warm, packages=12, unique=3, extra_files=4,
+                       file_bytes=4096, requests=[0 if warm else 3] * 3)
             if trace:
                 row.update(trace="%file", samples=[{"calls": 20}] * 3)
             else:
-                row.update(resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6])
+                row.update(resources=[{"max_rss_bytes": 1024}] * 3, samples_ms=[7, 8, 6],
+                           median_ms=7, archive_corpus_sha256="a" * 64)
             result.append(json.dumps(row))
     return result
 
@@ -49,6 +51,25 @@ class ReleaseEvidence(unittest.TestCase):
             data[0] = json.dumps(row)
             with self.assertRaises(ValueError):
                 validate("\n".join(data), 3, trace)
+
+    def test_fixture_drift_and_nonrepresentative_samples(self):
+        for trace in (False, True):
+            data = lines(trace)
+            data[-1] = json.dumps(dict(json.loads(data[-1]), unique=4))
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                validate("\n".join(data), 3, trace)
+        for key, invalid in [
+            ("archive_corpus_sha256", ["b" * 64, None, "", "g" * 64]),
+            ("median_ms", [None, 8, float("nan")]),
+            ("samples_ms", [[6, 7, v] for v in (False, 0, -1, "8", float("inf"), float("nan"))]),
+            ("resources", [[v] * 3 for v in (None, {}, {"max_rss_bytes": True},
+                                              {"max_rss_bytes": 0}, {"max_rss_bytes": -1})]),
+        ]:
+            for value in invalid:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    data = lines(comparisons=["npm"])
+                    data[-1] = json.dumps({**json.loads(data[-1]), key: value})
+                    validate("\n".join(data), 3, False, ["npm"])
 
     def test_comparison_alias_requests(self):
         for label in ("baseline", "npm"):

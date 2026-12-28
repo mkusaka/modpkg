@@ -1,4 +1,5 @@
 //! RFC 0042 placement plan from npm/cli lib/arborist/isolated-reifier.js.
+use crate::node::optional_peer;
 use crate::{Error, Flags, ReifyOptions, Tree};
 use indexmap::{IndexMap, IndexSet};
 
@@ -588,7 +589,7 @@ impl Tree {
                 if let Some(entries) = node.package[field].as_object() {
                     let meta = field == "peerDependenciesMeta";
                     for (name, entry) in entries {
-                        if meta && entry["optional"] != true || !names.insert(name.as_str()) {
+                        if meta && !optional_peer(entry) || !names.insert(name.as_str()) {
                             continue;
                         }
                         if let Some(to) = self.resolve(loc, name).filter(|to| to != loc) {

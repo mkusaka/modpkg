@@ -197,6 +197,40 @@ fn meta_only_peer_resolves_existing_provider() {
     assert!(!plan.links.contains_key(&format!("{folder}/absent")));
 }
 
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/isolated-reifier.js
+// #assignCommonProperties resolves truthy optional peers without an edge.
+#[test]
+fn metadata_only_peer_uses_the_same_truthiness_as_an_explicit_peer() {
+    for (flag, linked) in [
+        (json!(true), true),
+        (json!("false"), true),
+        (json!(1), true),
+        (json!([]), true),
+        (json!({}), true),
+        (json!(null), false),
+        (json!(false), false),
+        (json!(0), false),
+        (json!(""), false),
+    ] {
+        let tree = load(json!({
+            "": {"dependencies":{"dep":"1","provider":"1"}},
+            "node_modules/dep": {
+                "version":"1.0.0",
+                "peerDependenciesMeta":{"provider":{"optional":flag},"absent":{"optional":true}}
+            },
+            "node_modules/provider": reg("provider",json!({}))
+        }));
+        let plan = tree
+            .isolated_tree(Default::default(), &Default::default())
+            .unwrap();
+        let folder = plan.links["node_modules/dep"].strip_suffix("/dep").unwrap();
+        let provider = &plan.links["node_modules/provider"];
+        let actual = plan.links.get(&format!("{folder}/provider"));
+        assert_eq!(actual, linked.then_some(provider), "{flag}");
+        assert!(!plan.links.contains_key(&format!("{folder}/absent")));
+    }
+}
+
 #[test]
 fn archive_children_follow_the_store_parent_without_own_store_key() {
     let tree = load(json!({

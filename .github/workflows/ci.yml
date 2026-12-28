@@ -91,10 +91,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          for sample in {1..20}; do
-            echo "Stale lease takeover $sample/20"
-            cargo nextest run --locked -p modpkg-libnpmexec -E 'test(=with_lock::tests::takeover_race)'
-          done
+          cargo nextest run --locked -p modpkg-libnpmexec --stress-count 20 \
+            -E 'test(=with_lock::tests::takeover_race)'
       # Report independent compatibility failures together. Each check is required.
       - name: Run doctests and verify mapped compile-fail examples
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -133,8 +131,10 @@ jobs:
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           cargo test --locked -p modpkg-cli --test pkg_projections --test view_projections --test registry_json_options --test ping_options --test inspection_missing --test outdated_global_tree --test global_workspace_inspection --test inspection_workspace_matches --test inspection_config_errors --test inspection_workspace_warnings
           cargo test --locked -p modpkg-cli --test package_urls --test search_operands --test package_operands --test list_operands --test registry_list_workspaces --test piped_color --test fund_project --test outdated_project --test outdated_omit --test outdated_order --test query_display --test ls_project_display --test explain_paths --test inspection_overrides --test inspection_leading --test view_workspace_options --test package_url_workspaces --test docs --test pack_git --test pack_destination --test pack_notices --test pack_hooks --test pack_existing --test pack_workspaces --test pack_remote --test link_batch
-          cargo test --locked -p modpkg-pacote --test git hosted_duplicate_modes
-          cargo test --locked -p modpkg-libnpmpack --test index git_spec
+          # Keep the full workspace feature set used by Nextest above. Resolving
+          # each library alone rebuilds dependencies for each oracle check.
+          cargo nextest run --locked --workspace --test git -E 'package(=modpkg-pacote)' hosted_duplicate_modes
+          cargo nextest run --locked --workspace --test index -E 'package(=modpkg-libnpmpack)' git_spec
       - name: Compare USTAR, GNU and PAX installations under two umasks
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
@@ -142,8 +142,8 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
-          cargo test --locked -p modpkg-package-json --test prepare declaration_inference
-          cargo nextest run --locked -p modpkg-arborist --test reify_links case_variant_edges
+          cargo nextest run --locked --workspace --test prepare -E 'package(=modpkg-package-json)' declaration_inference
+          cargo nextest run --locked --workspace --test reify_links -E 'package(=modpkg-arborist)' case_variant_edges
           cargo nextest run --locked -p modpkg-cli --test init --test inspection_options --test run_color --test cache_upstream --test prune_output --test version_options --test help_search
       - name: Compare shared dependency flags and lifecycle order under omission
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}

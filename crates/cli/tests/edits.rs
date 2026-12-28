@@ -654,3 +654,46 @@ fn repeated_global_install_repairs_a_missing_bin() {
     assert_eq!(fs::read_link(&bin).unwrap(), link);
     assert_eq!(install(&[])["changed"], 0);
 }
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a test/lib/commands/dedupe.js:8,
+// workspaces/arborist/lib/arborist/build-ideal-tree.js and lib/utils/error-message.js.
+// getError logs the code separately and keeps the entire message in JSON.
+#[test]
+fn edit_errors_separate_codes_and_prefix_each_terminal_line() {
+    let temp = removal(true);
+    let root = temp.path();
+    let lock = root.join("package-lock.json");
+    let before = fs::read(&lock).unwrap();
+    let global = "`mod dedupe` does not work in global mode.";
+    for (cmd, arg, code, summary) in [
+        ("dedupe", "-g", "EDEDUPEGLOBAL", global),
+        ("find-dupes", "-g", "EDEDUPEGLOBAL", global),
+        (
+            "rm",
+            "a@1",
+            "ERMARGS",
+            "Remove arguments must only contain package names, eg:\n    mod rm a",
+        ),
+        (
+            "up",
+            "a@1",
+            "EUPDATEARGS",
+            "Update arguments must only contain package names, eg:\n    mod update a",
+        ),
+    ] {
+        let out = run(root, &[cmd, arg, "--json"], false);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            report,
+            json!({"error":{"code":code,"summary":summary,"detail":""}})
+        );
+        let err = String::from_utf8(out.stderr).unwrap();
+        let mut lines = err.lines().filter(|line| line.starts_with("mod error "));
+        assert_eq!(lines.next().unwrap(), format!("mod error code {code}"));
+        for line in summary.lines() {
+            assert_eq!(lines.next().unwrap(), format!("mod error {line}"));
+        }
+        assert_eq!(fs::read(&lock).unwrap(), before);
+    }
+}

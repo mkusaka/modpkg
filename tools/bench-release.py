@@ -2,10 +2,12 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
 import shutil
+import statistics
 import subprocess
 import sys
 
@@ -14,12 +16,16 @@ def validate(raw, runs, trace, comparisons=()):
     labels = ("mod", "mod-serial", *comparisons)
     remaining = {(cli, warm) for cli in labels for warm in (False, True)}
     rows = []
+    corpus = None
     for line in raw.splitlines():
         row = json.loads(line)
         key = row["cli"], row["warm"]
         if key not in remaining or not isinstance(row["warm"], bool):
             raise ValueError("unexpected or duplicate measurement")
         remaining.remove(key)
+        fixture = tuple(row.get(k) for k in ("packages", "unique", "extra_files", "file_bytes"))
+        if fixture != (12, 3, 4, 4096):
+            raise ValueError("unexpected release fixture")
         # A previous binary or npm may request an archive per alias. Preserve
         # that difference, but require zero requests in every offline trial.
         low = 0 if row["warm"] else 3
@@ -30,8 +36,26 @@ def validate(raw, runs, trace, comparisons=()):
         if trace:
             if row["trace"] != "%file" or len(row["samples"]) != runs:
                 raise ValueError("missing syscall samples")
-        elif len(row["resources"]) != runs or len(row["samples_ms"]) != runs:
-            raise ValueError("missing time or resource samples")
+        else:
+            # bench.py rotates all binaries through one generated archive corpus.
+            # Compare digests within this invocation, not across zlib versions.
+            digest = row.get("archive_corpus_sha256")
+            if not isinstance(digest, str) or len(digest) != 64 or any(
+                    c not in "0123456789abcdef" for c in digest):
+                raise ValueError("missing or invalid archive digest")
+            if corpus is not None and corpus != digest:
+                raise ValueError("archive corpus changed across release measurements")
+            corpus = digest
+            times, resources = row.get("samples_ms"), row.get("resources")
+            if not isinstance(times, list) or len(times) != runs or any(
+                    type(n) not in (int, float) or not math.isfinite(n) or n <= 0 for n in times):
+                raise ValueError("invalid elapsed time samples")
+            if type(row.get("median_ms")) not in (int, float) or row["median_ms"] != statistics.median(times):
+                raise ValueError("inconsistent median time")
+            if not isinstance(resources, list) or len(resources) != runs or any(
+                    not isinstance(sample, dict) or type(sample.get("max_rss_bytes")) is not int
+                    or sample["max_rss_bytes"] <= 0 for sample in resources):
+                raise ValueError("invalid peak memory samples")
         rows.append(row)
     if remaining:
         raise ValueError("missing benchmark group")
