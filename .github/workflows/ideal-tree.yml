@@ -45,3 +45,8 @@ jobs:
       - name: Compare all 472 nodes after updating only ink
         if: ${{ !cancelled() }}
         run: cargo run --locked -p modpkg-arborist --example ideal_tap_full -- "$RUNNER_TEMP/ideal-flow-full.json" ink
+      - name: Exercise the projected and full flow fixtures through Rust test selectors
+        if: ${{ !cancelled() }}
+        run: |
+          MODPKG_TAP_FLOW="$RUNNER_TEMP/ideal-flow-full.json" \
+            cargo test --locked -p modpkg-arborist --test ideal_tap

@@ -542,6 +542,12 @@ measured 0 of 7 clones on ext4 (693,793 ns median) and 7 of 7 on XFS
 These measurements compare operations on different filesystems. Persistent
 reuse across separate processes remains open.
 
+[Four-alias release probe on a26e329](https://github.com/mkusaka/modpkg/actions/runs/52234528163/job/161529711551)
+alternated seven trials with verified archive reads, extraction and teardown.
+On ext4 median time fell from 4.33 ms to 3.33 ms with reuse. On XFS it
+fell from 4.31 ms to 3.06 ms. These results apply to the compressible
+5,102-byte fixture only. Missing and corrupt archives still fail after warming.
+
 [Linux release installs on de7ca5c](https://github.com/mkusaka/modpkg/actions/runs/52234185426/job/161528607094)
 used 12 aliases of three archives, five trials per condition, with scripts
 disabled. Cold installs made 12 loopback requests with npm and three with
@@ -749,7 +755,9 @@ and 59 CLI tests rerun with the npm oracle.
 resolved the tap and React 15 collision from the pinned local registry
 and matched the complete 371-node printable tree. The mapped test always
 checks a 100-node projection and uses the full fixture in the dedicated
-Linux workflow. Named and full updates of the v1 flow lock remain open.
+Linux workflow. [Full update on 8f211f4](https://github.com/mkusaka/modpkg/actions/runs/52234768993/job/161530456470)
+matched all 349 nodes. The 472-node named update still differed on bundle
+membership and supplemental peers.
 
 ## Upstream inventory
 

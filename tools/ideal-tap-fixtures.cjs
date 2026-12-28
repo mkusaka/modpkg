@@ -140,7 +140,7 @@ function project (name, titles, keep) {
   function trim (object, field, parent) {
     if (!object[field]) return
     for (const key of Object.keys(object[field])) {
-      if (!keep(parent, key)) delete object[field][key]
+      if (!keep(parent, key, object.version)) delete object[field][key]
     }
     if (!Object.keys(object[field]).length) delete object[field]
   }
@@ -227,7 +227,12 @@ for (const node of queue) {
 const flow = project('tap-and-flow', [
   'update tap and flow > update everything',
   'update tap and flow > update ink',
-], (parent, name) => {
+], (parent, name, version) => {
+  // The flow lock projection omits embedded packages. Remove those same
+  // packages and the direct requests they satisfy from the pinned tap
+  // projection only. Newer tap resolves signal-exit outside the archive.
+  if (parent === 'tap' && version === flowLock.dependencies.tap.version &&
+      flowLock.dependencies.tap.dependencies[name]?.bundled) return false
   if (parent === 'tap' && ['ink', 'react-reconciler'].includes(name)) return false
   return name !== 'treport' && !Object.hasOwn(react15, name) && Object.hasOwn(versions, name)
 })
@@ -237,10 +242,11 @@ for (const [name, pkg] of Object.entries(flow.lock.dependencies)) {
     delete flow.lock.dependencies[name]
     continue
   }
-  delete pkg.dependencies
   for (const dep of Object.keys(pkg.requires || {})) {
-    if (!flow.metadata[dep] || (name === 'tap' && dep === 'ink')) delete pkg.requires[dep]
+    if (!flow.metadata[dep] || pkg.dependencies?.[dep]?.bundled ||
+        (name === 'tap' && dep === 'ink')) delete pkg.requires[dep]
   }
+  delete pkg.dependencies
   if (pkg.requires && !Object.keys(pkg.requires).length) delete pkg.requires
 }
 console.log(JSON.stringify({ collision, flow }, null, 2))

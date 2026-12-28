@@ -112,6 +112,9 @@ impl Arborist {
         };
         let mut tree =
             self.plan_ideal_tree(root, lock, update_names, gather, None::<Extract>, &mut None)?;
+        if legacy {
+            peers.record_bundled(&tree, &mut fetch);
+        }
         peers.apply(&mut tree)?;
         let mut preview = IdealPreview::with_metadata_links(tree)?;
         self.attach_preview_links(&mut preview, links, lock)?;

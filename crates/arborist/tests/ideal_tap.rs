@@ -79,7 +79,7 @@ fn updating_all_selects_new_flow_parser_and_tap() {
 #[test]
 fn updating_only_ink_respects_the_locked_flow_parser_and_tap() {
     let updates = ["ink".to_owned()];
-    compare("tap-and-flow", &fixture()["flow"], &updates, 1, 101);
+    compare("tap-and-flow", &fixture()["flow"], &updates, 1, 84);
     if let Some(input) = std::env::var_os("MODPKG_TAP_FLOW") {
         ideal_tap_full::replay(Path::new(&input), Some("ink"));
     }

@@ -186,7 +186,9 @@ fn fallback_after_exchange_failure() {
 
 type Request = (String, String, Vec<u8>);
 
-fn recorder(log: &RefCell<Vec<Request>>) -> impl Fn(&str, &Config, Action<'_>) -> Result<Vec<u8>, String> {
+fn recorder(
+    log: &RefCell<Vec<Request>>,
+) -> impl Fn(&str, &Config, Action<'_>) -> Result<Vec<u8>, String> {
     move |url, cfg, action| {
         let auth = modpkg_npm_registry_fetch::get_auth(url, cfg)
             .unwrap()
@@ -264,7 +266,14 @@ fn check_list(packages: &[(&str, &str)], current: bool) {
         .unwrap();
     } else {
         let names = packages.iter().map(|(name, _)| Some((*name).to_owned()));
-        list_workspaces(&cfg, names, "usage", Some(&WorkspaceSource), &recorder(&log)).unwrap();
+        list_workspaces(
+            &cfg,
+            names,
+            "usage",
+            Some(&WorkspaceSource),
+            &recorder(&log),
+        )
+        .unwrap();
     }
     let received = log.into_inner();
     assert_eq!(received.len(), packages.len());

@@ -55,7 +55,7 @@ impl crate::Arborist {
 }
 
 impl Tree {
-    fn legacy_request(&self, node: &Node, bundled: bool) -> Option<Edge> {
+    pub(super) fn legacy_request(&self, node: &Node, bundled: bool) -> Option<Edge> {
         if node.is_top() || node.target.is_some() || !bundled && node.package["inBundle"] == true {
             return None;
         }
