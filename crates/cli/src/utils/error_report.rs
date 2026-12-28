@@ -107,6 +107,14 @@ impl Permissions<'_> {
     }
 }
 
+pub(crate) const WEBAUTH_SUMMARY: &str = "This operation requires a one-time password.";
+
+pub(crate) fn webauth_detail(auth: &str, done: &str) -> String {
+    format!(
+        "Open this URL in your browser to authenticate:\n  {auth}\n\nAfter authenticating, your token can be retrieved from:\n  {done}"
+    )
+}
+
 fn challenge(error: &Value, message: &str) -> Value {
     let schemes = error["headers"]["www-authenticate"][0]
         .as_str()
@@ -185,15 +193,13 @@ impl Context<'_> {
                     let (summary, advice) = describe("EOTP: ");
                     return pair("", summary, &advice);
                 }
+                let detail: Vec<_> = webauth_detail(&auth, &done)
+                    .lines()
+                    .map(|line| json!(["", line]))
+                    .collect();
                 json!({
-                    "summary":[["","This operation requires a one-time password."]],
-                    "detail":[
-                        ["","Open this URL in your browser to authenticate:"],
-                        ["",format!("  {auth}")],
-                        ["",""],
-                        ["","After authenticating, your token can be retrieved from:"],
-                        ["",format!("  {done}")]
-                    ],
+                    "summary":[["",WEBAUTH_SUMMARY]],
+                    "detail":detail,
                     "json":{"authUrl":auth,"doneUrl":done}
                 })
             }

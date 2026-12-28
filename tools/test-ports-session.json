@@ -1,0 +1,3 @@
+[
+  ["cli", "test/lib/cli/exit-handler.js", 301, "json output includes authUrl and doneUrl for webauth EOTP errors", "tests/session_exit.rs::webauth_json_error"]
+]

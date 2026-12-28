@@ -309,3 +309,58 @@ fn verbose_properties() {
     assert!(!log.contains("pass"));
     assert!(!log.contains("private"));
 }
+
+// npm/cli test/lib/cli/exit-handler.js:301
+#[test]
+fn webauth_json_error() {
+    let auth = "https://registry.npmjs.org/-/auth/login/abc123";
+    let done = "https://registry.npmjs.org/-/auth/done/abc123";
+    let mut npm = session(None);
+    let options = BTreeMap::from([("json".into(), "true".into())]);
+    npm.load(&options, |_, _| {}).unwrap();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let exit = SessionExit::new(Some(npm), &mut stdout, &mut stderr).unwrap();
+    let failure = CommandFailure::webauth(auth, done).unwrap();
+    assert!(!format!("{failure:?}").contains("abc123"));
+    assert_eq!(exit.finish(Err(failure)).unwrap(), 1);
+    let output: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(
+        output["error"],
+        serde_json::json!({
+            "code": "EOTP",
+            "summary": "This operation requires a one-time password.",
+            "detail": concat!(
+                "Open this URL in your browser to authenticate:\n",
+                "  https://registry.npmjs.org/-/auth/login/abc123\n\n",
+                "After authenticating, your token can be retrieved from:\n",
+                "  https://registry.npmjs.org/-/auth/done/abc123"
+            ),
+            "authUrl": auth,
+            "doneUrl": done,
+        })
+    );
+    assert!(!String::from_utf8(stderr).unwrap().contains("abc123"));
+}
+
+#[test]
+fn webauth_fields_stay_out_of_plain_output() {
+    let auth = "https://registry.example/login/abc123";
+    let done = "https://registry.example/done/abc123";
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let npm = session(Some("notice"));
+    let exit = SessionExit::new(Some(npm), &mut stdout, &mut stderr).unwrap();
+    let failure = CommandFailure::webauth(auth, done).unwrap();
+    assert_eq!(exit.finish(Err(failure)).unwrap(), 1);
+    assert!(stdout.is_empty());
+    assert!(!String::from_utf8(stderr).unwrap().contains("abc123"));
+    for invalid in [
+        "https://user:pass@registry.example/",
+        "https://registry.example/?secret=abc123",
+        "file:///tmp/private",
+    ] {
+        assert!(CommandFailure::webauth(invalid, done).is_err());
+        assert!(CommandFailure::webauth(auth, invalid).is_err());
+    }
+}

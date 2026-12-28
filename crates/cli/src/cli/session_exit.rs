@@ -16,7 +16,19 @@ pub struct CommandFailure {
     pub errno: Option<i32>,
     properties: Vec<(&'static str, String)>,
     report: Option<Box<Report>>,
+    challenge: Option<Box<WebAuth>>,
     rejection: bool,
+}
+
+struct WebAuth {
+    auth: String,
+    done: String,
+}
+
+impl std::fmt::Debug for WebAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WebAuth(<redacted>)")
+    }
 }
 
 #[derive(Debug)]
@@ -53,8 +65,37 @@ impl CommandFailure {
             errno: None,
             properties: Vec::new(),
             report: None,
+            challenge: None,
             rejection: false,
         }
+    }
+
+    /// A host may opt into npm's structured EOTP output with two public
+    /// challenge URLs. Never copy a registry response into a diagnostic.
+    pub fn webauth(auth: &str, done: &str) -> io::Result<Self> {
+        for value in [auth, done] {
+            if value.chars().any(|c| c.is_control() || c.is_whitespace())
+                || !url::Url::parse(value).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.query().is_none()
+                        && url.fragment().is_none()
+                })
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Expected public web authentication URLs",
+                ));
+            }
+        }
+        let summary = crate::error_report::WEBAUTH_SUMMARY;
+        let mut error = Self::new(summary).property("code", "EOTP");
+        error.challenge = Some(Box::new(WebAuth {
+            auth: auth.into(),
+            done: done.into(),
+        }));
+        Ok(error)
     }
 
     /// A host rejecting with a plain object supplies only its public fields.
@@ -227,6 +268,21 @@ impl<O: Write, E: Write> SessionExit<O, E> {
                 self.display.log(level, key, value)?;
             }
             self.display.log("error", "", &err.message)?;
+            if let Some(challenge) = &err.challenge
+                && let Some(npm) = &self.npm
+                && npm.config.get("json")? == Some("true")
+            {
+                let detail = crate::error_report::webauth_detail(&challenge.auth, &challenge.done);
+                self.display.buffer_json(&serde_json::json!({
+                    "error": {
+                        "code": "EOTP",
+                        "summary": crate::error_report::WEBAUTH_SUMMARY,
+                        "detail": detail,
+                        "authUrl": challenge.auth,
+                        "doneUrl": challenge.done,
+                    }
+                }))?;
+            }
             if let Some(report) = &err.report {
                 match report.write() {
                     Ok(path) => self.display.log(

@@ -215,7 +215,10 @@ fn replace_hoisted_non_root_peer() {
         &[(Y, Placement::Replace)],
         &[A],
     );
-    assert!(tree.inventory.get("node_modules/k/node_modules/x").is_none());
+    assert!(tree
+        .inventory
+        .get("node_modules/k/node_modules/x")
+        .is_none());
     let consumer = tree.inventory.get(L).unwrap();
     assert_eq!(consumer.edges_out["x"].to.as_deref(), Some(X));
     let x = tree.inventory.get(X).unwrap();

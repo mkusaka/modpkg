@@ -721,7 +721,7 @@ updated test checks both root and nested ordering against npm's Arborist.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,574 of 4,730, leaving 156 unmapped.
+literal count is 4,575 of 4,730, leaving 155 unmapped.
 294 dynamic sites have 3,220 reviewed cases tracked separately.
 Of 310 dynamic sites, 16 are unreviewed and 2 are partial with 2 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 35 test
