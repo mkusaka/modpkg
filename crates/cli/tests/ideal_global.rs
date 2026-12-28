@@ -4745,6 +4745,293 @@ fn update_all_upgrades_an_older_transitive_leaf_when_restoring_a_missing_member(
     );
 }
 
+#[test]
+fn named_update_refreshes_a_sole_invalid_leaf_with_scripts_enabled() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Single);
+}
+
+#[test]
+fn update_all_refreshes_a_sole_invalid_leaf_with_scripts_enabled() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::Single);
+}
+
+#[test]
+fn named_update_refreshes_a_sole_invalid_scoped_leaf_with_scripts_enabled() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Single);
+}
+
+#[test]
+fn update_all_refreshes_a_sole_invalid_scoped_leaf_with_scripts_enabled() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Single);
+}
+
+#[test]
+fn named_update_rejects_an_unexpected_hook_in_a_sole_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Hook);
+}
+
+#[test]
+fn update_all_rejects_an_unexpected_hook_in_a_sole_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Hook);
+}
+
+#[test]
+fn named_update_refreshes_a_sole_invalid_scoped_leaf_with_scripts_disabled() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Disabled);
+}
+
+#[test]
+fn update_all_refreshes_a_sole_invalid_scoped_leaf_with_scripts_disabled() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Disabled);
+}
+
+#[test]
+fn named_update_preserves_a_valid_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Sibling);
+}
+
+#[test]
+fn named_update_preserves_a_valid_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Sibling);
+}
+
+#[test]
+fn update_all_refreshes_a_valid_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::Sibling);
+}
+
+#[test]
+fn update_all_refreshes_a_valid_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Sibling);
+}
+
+#[test]
+fn named_update_does_not_retire_a_valid_sibling_of_an_invalid_scoped_leaf_with_a_hidden_hook() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::SiblingHook);
+}
+
+#[test]
+fn named_update_restores_a_missing_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Missing);
+}
+
+#[test]
+fn update_all_restores_a_missing_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::Missing);
+}
+
+#[test]
+fn named_update_restores_a_missing_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Missing);
+}
+
+#[test]
+fn update_all_restores_a_missing_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Missing);
+}
+
+#[test]
+fn named_update_rejects_a_hidden_hook_on_a_missing_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::MissingHook);
+}
+
+#[test]
+fn update_all_rejects_a_hidden_hook_on_a_missing_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::MissingHook);
+}
+
+#[test]
+fn named_update_preserves_an_older_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Older);
+}
+
+#[test]
+fn update_all_upgrades_an_older_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::Older);
+}
+
+#[test]
+fn named_update_preserves_an_older_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Older);
+}
+
+#[test]
+fn update_all_upgrades_an_older_sibling_of_an_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Older);
+}
+
+#[test]
+fn update_all_rejects_a_hidden_hook_on_an_older_sibling_of_an_invalid_leaf() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::OlderHook);
+}
+
+#[test]
+fn named_update_replaces_a_shared_invalid_leaf_once_with_scripts_enabled() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Shared);
+}
+
+#[test]
+fn update_all_replaces_a_shared_invalid_leaf_once_with_scripts_enabled() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::Shared);
+}
+
+#[test]
+fn named_update_replaces_a_shared_invalid_scoped_leaf_once_with_scripts_enabled() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Shared);
+}
+
+#[test]
+fn update_all_replaces_a_shared_invalid_scoped_leaf_once_with_scripts_enabled() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Shared);
+}
+
+enum InvalidFixture {
+    Single,
+    Shared,
+    Disabled,
+    Hook,
+    Sibling,
+    SiblingHook,
+    Older,
+    OlderHook,
+    Missing,
+    MissingHook,
+}
+
+fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
+    let older = matches!(fixture, InvalidFixture::Older | InvalidFixture::OlderHook);
+    let shared = matches!(fixture, InvalidFixture::Shared);
+    let sibling = older
+        || shared
+        || matches!(
+            fixture,
+            InvalidFixture::Sibling | InvalidFixture::SiblingHook
+        );
+    let missing = matches!(
+        fixture,
+        InvalidFixture::Missing | InvalidFixture::MissingHook
+    );
+    let scripts = !matches!(fixture, InvalidFixture::Disabled);
+    let hook = matches!(
+        fixture,
+        InvalidFixture::Hook
+            | InvalidFixture::SiblingHook
+            | InvalidFixture::MissingHook
+            | InvalidFixture::OlderHook
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut outer = json!({"name":"outer","version":"1.0.0","dependencies":{(name):"1"}});
+    if sibling || missing {
+        outer["dependencies"]["keep"] = json!("1");
+    }
+    let mut keep = json!({"name":"keep","version":"1.0.0"});
+    if shared {
+        keep["dependencies"] = json!({(name):"1"});
+    }
+    let offered = if older { "1.1.0" } else { "1.0.0" };
+    let mut next = keep.clone();
+    next["version"] = json!(offered);
+    let registry = json!([outer, {"name":name,"version":"1.0.0"}, next]);
+    let seed = |base: &Path| {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &outer);
+        fs::write(parent.join("local"), "outer").unwrap();
+        let child = parent.join("node_modules").join(name);
+        write_package(&child, &json!({"name":name,"version":"0.9.0"}));
+        fs::write(child.join("local"), "child").unwrap();
+        if sibling {
+            let dir = parent.join("node_modules/keep");
+            write_package(&dir, &keep);
+            fs::write(dir.join("local"), "keep").unwrap();
+        }
+    };
+    let untouched = root.join("untouched");
+    seed(&untouched);
+    if hook {
+        seed(root);
+        return reject_unexpected_hook(
+            root,
+            registry,
+            if missing || older { "keep" } else { name },
+            named,
+        );
+    }
+    let parent = modules(root).join("outer");
+    let child = parent.join("node_modules").join(name);
+    let current = json!({"name":"outer","version":"1.0.0","path":parent});
+    let mut expected = json!({
+        "added":0,"add":[],"removed":0,"remove":[],"funding":0,"audited":0,
+        "changed":2,"change":[{"from":current,"to":current},{
+            "from":{"name":name,"version":"0.9.0","path":child},
+            "to":{"name":name,"version":"1.0.0","path":child}
+        }]
+    });
+    let kept = parent.join("node_modules/keep");
+    if missing {
+        expected["added"] = json!(1);
+        expected["add"] = json!([{"name":"keep","version":"1.0.0","path":kept}]);
+    }
+    if sibling && !named {
+        let entry = json!({"name":"keep","version":"1.0.0","path":kept});
+        let changes = expected["change"].as_array_mut().unwrap();
+        changes.push(json!({"from":entry,"to":{"name":"keep","version":offered,"path":kept}}));
+        if name.starts_with('@') {
+            changes.swap(1, 2);
+        }
+        expected["changed"] = json!(3);
+    }
+    let prefix = root.join("prefix");
+    let exercise = |oracle: Option<&Path>| {
+        seed(root);
+        for dry in [true, false] {
+            let mut args = vec!["update", "--long", "--json"];
+            if scripts {
+                args.push("--ignore-scripts=false");
+            }
+            if named {
+                args.push("outer");
+            }
+            if dry {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            // npm 12.2.3 returned both sibling orders for each of these
+            // update-all graphs. The native report is deterministic.
+            if oracle.is_some() && sibling && !named && report != expected {
+                let mut alternate = expected.clone();
+                alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                assert_eq!(report, alternate, "oracle={oracle:?}, dry={dry}");
+            } else {
+                assert_eq!(report, expected, "oracle={oracle:?}, dry={dry}");
+            }
+            if dry {
+                compare_prefix(&prefix, &untouched.join("prefix"));
+            }
+        }
+        if sibling || missing {
+            assert_eq!(version(&kept), if named { "1.0.0" } else { offered });
+            if named && sibling {
+                assert_eq!(fs::read_to_string(kept.join("local")).unwrap(), "keep");
+            } else {
+                assert!(!kept.join("local").exists());
+            }
+        }
+        assert_eq!(version(&child), "1.0.0");
+        assert!(!child.join("local").exists());
+        assert!(!parent.join("local").exists());
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
 fn run_grouped_update(
     installed: &[&str],
     edges: &[(&str, &[&str])],

@@ -168,7 +168,23 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
     .unwrap();
     for args in [
         vec!["-w", "demo", "--", "tool", "-w", "another", "--workspaces"],
-        vec!["--workspace=demo", "tool", "-w", "another", "--workspaces"],
+        vec![
+            "--workspace=demo",
+            "tool",
+            "--",
+            "-w",
+            "another",
+            "--workspaces",
+        ],
+        vec![
+            "tool",
+            "--workspace=demo",
+            "--",
+            "-w",
+            "another",
+            "--workspaces",
+        ],
+        vec!["tool", "-w", "demo", "--", "-w", "another", "--workspaces"],
     ] {
         let out = run(root, &args);
         assert!(out.status.success(), "{out:?}");
@@ -183,6 +199,22 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
                 "--workspaces"
             ])
         );
+    }
+    for args in [
+        vec!["tool", "-w", "missing"],
+        vec!["tool", "--workspace"],
+        vec!["tool", "--workspace=demo", "--no-workspaces"],
+    ] {
+        let out = run(root, &args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty());
+        let message = String::from_utf8_lossy(&out.stderr);
+        let expected = if args.contains(&"--no-workspaces") {
+            "Cannot use --no-workspaces and --workspace"
+        } else {
+            "No workspaces found"
+        };
+        assert!(message.contains(expected), "{args:?}: {message}");
     }
 }
 

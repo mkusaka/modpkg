@@ -11,36 +11,23 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink() {
         return Err("EINVALIDLOCATION: symlinked project metadata".into());
     }
-    let mut lock = Shrinkwrap::load_for_inspection(root).map_err(|_| {
+    let invalid_lock = || {
         super::help::usage_error(
             "query",
             "A package-lock.json file is required in package-lock-only mode",
         )
-    })?;
+    };
+    let lock = Shrinkwrap::load_for_inspection(root).map_err(|_| invalid_lock())?;
     let manifest = PackageJson::load(root).ok().map(|pkg| pkg.content);
-    if let Some(pkg) = &manifest
-        && pkg.get("workspaces").is_some()
-    {
-        let members =
-            modpkg_map_workspaces::map_workspaces(pkg, root, &[]).map_err(|e| e.to_string())?;
-        for path in members.values() {
-            let loc = path
-                .strip_prefix(root)
-                .map_err(|_| "EINVALIDLOCATION: workspace outside project")?
-                .to_string_lossy()
-                .replace('\\', "/");
-            if loc.is_empty()
-                || !lock.packages.contains_key(&loc)
-                || path.join("package.json").is_symlink()
-            {
-                continue;
+    Arborist::new(root)
+        .load_inspection_tree(lock, manifest)
+        .map_err(|e| {
+            if e.code == "EMISSINGTARGET" {
+                invalid_lock()
+            } else {
+                e.to_string()
             }
-            let mut local = PackageJson::load(path)?;
-            local.normalize()?;
-            lock.packages.insert(loc, local.content);
-        }
-    }
-    Arborist::load_from_shrinkwrap(lock, manifest).map_err(|e| e.to_string())
+        })
 }
 
 pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
@@ -191,6 +178,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let workspace_root = tree
         .root()
         .is_some_and(|n| n.package.get("workspaces").is_some());
+    let view = tree.query_view(frozen).map_err(|e| e.to_string())?;
     let mut seen = HashMap::<String, (usize, u8)>::new();
     let mut values = vec![];
     for (workspace, path) in &selection.targets {
@@ -215,7 +203,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         {
             continue;
         }
-        for result in tree
+        for result in view
             .query_with_providers_at(
                 selector,
                 &scope,

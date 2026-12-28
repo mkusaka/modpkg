@@ -81,7 +81,11 @@ fn report_listing(command: &str, color: bool, text: &str) -> bool {
         "EJSONPARSE" if body == "Failed to parse root package.json" => {
             ("JSON.parse", body, error_message::describe(text).1)
         }
-        "ELSPROBLEMS" | "EINVALIDTAGNAME" | "EINVALIDPACKAGENAME" => ("", body, String::new()),
+        "EMISSINGTARGET"
+        | "ELOCKFILEVERSION"
+        | "ELSPROBLEMS"
+        | "EINVALIDTAGNAME"
+        | "EINVALIDPACKAGENAME" => ("", body, String::new()),
         _ => return false,
     };
     eprintln!("{} {code}", prefix("code"));

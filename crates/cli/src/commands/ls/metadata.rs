@@ -29,7 +29,8 @@ pub(super) fn virtual_tree(arb: &Arborist) -> Result<(Tree, bool), String> {
             }
         }
     }
-    let tree = Arborist::load_from_shrinkwrap(lock, regular_json(&root.join("package.json")))
+    let tree = arb
+        .load_inspection_tree(lock, regular_json(&root.join("package.json")))
         .map_err(|e| e.to_string())?;
     Ok((tree, legacy))
 }

@@ -68,7 +68,7 @@ impl Leaf {
 
     fn staged_version(&self) -> &str {
         match &self.action {
-            Action::CheckedOffer(version) => version,
+            Action::CheckedOffer(version) | Action::Replace { version, .. } => version,
             _ => &self.version,
         }
     }
@@ -333,6 +333,172 @@ pub(super) fn script_free_archive(pkg: &Value, dir: &Path, planned: &Node) -> bo
         }
 }
 
+/// A flat set of direct production leaves can contain invalid requests.
+/// Keep the valid siblings for named updates. Validate all remaining
+/// requests and both physical trees before retiring any package.
+pub(super) fn invalid_script_free_leaves(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+) -> Option<(Leaves, Leaves, Placement)> {
+    let root = actual.inventory.get(top)?;
+    let next = ideal.inventory.get(top)?;
+    if root.edges_out.len() != next.edges_out.len()
+        || root.package["dependencies"] != next.package["dependencies"]
+        || root.package["dependencies"].as_object()?.len() != root.edges_out.len()
+    {
+        return None;
+    }
+    let prefix = format!("{top}/node_modules/");
+    let mut leaves = Leaves::new();
+    let mut added = Leaves::new();
+    let mut invalid = false;
+    let mut names = BTreeSet::new();
+    for (name, before) in &root.edges_out {
+        let after = next.edges_out.get(name)?;
+        let path = format!("{prefix}{name}");
+        let new = ideal.inventory.get(&path)?;
+        if !direct_slot(name, true)
+            || super::super::link::check(name).is_err()
+            || !before.prod()
+            || before.raw_spec != before.spec
+            || before.override_key.is_some()
+            || before.spec != after.spec
+            || !names.insert(name.to_ascii_lowercase())
+            || !registry_request(ideal, new, top, name)
+            || !staged_package(ideal, new)
+            || !script_free(&new.package, None)
+        {
+            return None;
+        }
+        let Some(old) = actual.inventory.get(&path) else {
+            if before.to.is_some()
+                || actual.edge_error(before) != Some("MISSING")
+                || new.edges_in.len() != 1
+                || !new.edges_out.is_empty()
+                || !no_runtime_entries(&new.package)
+            {
+                return None;
+            }
+            added.insert(
+                name.clone(),
+                Leaf {
+                    version: new.version.clone()?,
+                    dependencies: new.package["dependencies"].clone(),
+                    hoisted: true,
+                    nested: None,
+                    action: Action::Keep,
+                },
+            );
+            continue;
+        };
+        if before.to != after.to
+            || old.package_name() != name
+            || old.target.is_some()
+            || !old.errors.is_empty()
+            || !same_incoming(old, new)
+            || modpkg_node_semver::SemVer::parse(old.version.as_deref()?).is_err()
+            || !checked_invalid_requests(&prefix, root, actual, old, new)
+        {
+            return None;
+        }
+        let action = match actual.edge_error(before) {
+            Some("INVALID") if old.version != new.version => {
+                invalid = true;
+                Action::Replace {
+                    version: new.version.clone()?,
+                    require_unpinned: true,
+                }
+            }
+            None if registry_request(actual, old, top, name) => {
+                if old.version == new.version {
+                    Action::Keep
+                } else {
+                    // Both versions satisfy the same direct request. Only
+                    // update-all publishes the separately checked offer.
+                    Action::CheckedOffer(new.version.clone()?)
+                }
+            }
+            _ => return None,
+        };
+        leaves.insert(
+            name.clone(),
+            Leaf {
+                version: old.version.clone()?,
+                dependencies: old.package["dependencies"].clone(),
+                hoisted: true,
+                nested: None,
+                action,
+            },
+        );
+    }
+    if !invalid || !script_free_files(parent, &leaves).ok()? {
+        return None;
+    }
+    let order = if added.is_empty() {
+        Placement::new()
+    } else {
+        let order = hoisted_order(&prefix, actual, ideal, &leaves)?;
+        if added.len() != order.len() || !added.keys().all(|name| order.contains_key(name)) {
+            return None;
+        }
+        check_missing(&parent.join("node_modules"), &leaves, &order)?;
+        order
+    };
+    Some((leaves, added, order))
+}
+
+// An invalid direct leaf may be shared by other installed direct
+// packages. Each requester must retain its version, declaration and
+// physical destination. staged_package verifies every ideal request.
+fn checked_invalid_requests(
+    prefix: &str,
+    root: &Node,
+    actual: &Tree,
+    old: &Node,
+    new: &Node,
+) -> bool {
+    if old.edges_out.is_empty() {
+        return new.edges_out.is_empty()
+            && no_runtime_entries(&old.package)
+            && no_runtime_entries(&new.package)
+            && old.edges_in.iter().all(|(from, _)| {
+                from == root.location.as_str()
+                    || from
+                        .strip_prefix(prefix)
+                        .is_some_and(|name| root.edges_out.contains_key(name))
+            });
+    }
+    let Some(deps) = old.package["dependencies"].as_object() else {
+        return false;
+    };
+    old.version == new.version
+        && old.edges_in.len() == 1
+        && deps.len() == old.edges_out.len()
+        && deps.len() == new.edges_out.len()
+        && same_runtime_entries(&old.package, &old.package["dependencies"])
+        && same_runtime_entries(&new.package, &old.package["dependencies"])
+        && deps.iter().all(|(name, spec)| {
+            let (Some(direct), Some(before), Some(after)) = (
+                root.edges_out.get(name),
+                old.edges_out.get(name),
+                new.edges_out.get(name),
+            ) else {
+                return false;
+            };
+            before.prod()
+                && before.override_key.is_none()
+                && before.raw_spec == before.spec
+                && spec.as_str() == Some(before.spec.as_str())
+                && before.spec == after.spec
+                && before.to == direct.to
+                && before.to == after.to
+                && actual.edge_error(direct) == Some("INVALID")
+                && actual.edge_error(before) == Some("INVALID")
+        })
+}
+
 /// Update-all can replace a whole graph without running hooks when
 /// every member is a plain, script-free registry package. A version
 /// change requires a verified offer and stable requests.
@@ -464,16 +630,21 @@ fn check_update_offers(
 
 /// Load the actual manifests, since registry packuments can omit hooks.
 pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, String> {
-    script_free_files_using(parent, leaves, |leaf| &leaf.version)
+    script_free_files_using(parent, leaves, &Leaves::new(), |leaf| &leaf.version)
 }
 
-pub(super) fn script_free_staged_files(parent: &Path, leaves: &Leaves) -> Result<bool, String> {
-    script_free_files_using(parent, leaves, Leaf::staged_version)
+pub(super) fn script_free_staged_files(
+    parent: &Path,
+    leaves: &Leaves,
+    added: &Leaves,
+) -> Result<bool, String> {
+    script_free_files_using(parent, leaves, added, Leaf::staged_version)
 }
 
 fn script_free_files_using(
     parent: &Path,
     leaves: &Leaves,
+    added: &Leaves,
     version: fn(&Leaf) -> &str,
 ) -> Result<bool, String> {
     let modules = parent.join("node_modules");
@@ -489,7 +660,7 @@ fn script_free_files_using(
             .map_err(|_| "EINVALIDLOCATION")?;
         let scoped;
         let members = if name.starts_with('@') {
-            if !known_scope(leaves, &name) {
+            if !known_scope(leaves, &name) && !known_scope(added, &name) {
                 return Ok(false);
             }
             scoped = scope_members(&modules, &name).ok_or("EINVALIDLOCATION: changed scope")?;
@@ -498,7 +669,7 @@ fn script_free_files_using(
             std::slice::from_ref(&name)
         };
         for key in members {
-            let Some(leaf) = leaves.get(key) else {
+            let Some(leaf) = leaves.get(key).or_else(|| added.get(key)) else {
                 return Ok(false);
             };
             let path = modules.join(key);
@@ -510,7 +681,7 @@ fn script_free_files_using(
             count += 1;
         }
     }
-    Ok(count == leaves.len())
+    Ok(count == leaves.len() + added.len())
 }
 
 pub(super) fn no_runtime_entries(pkg: &Value) -> bool {
@@ -1814,14 +1985,22 @@ pub(super) fn validate_publication(
                 let disposable = staged.join(&name);
                 let verified = match &leaf.action {
                     Action::Keep => leaf.matches(&disposable, &name)?,
-                    Action::CheckedOffer(version) => leaf_manifest(&disposable, &name, version)?
-                        .is_some_and(|pkg| {
-                            same_runtime_entries(&pkg, &leaf.dependencies)
-                                && script_free_parent(&pkg, &disposable)
-                        }),
+                    Action::CheckedOffer(version)
+                    | Action::Replace {
+                        version,
+                        require_unpinned: true,
+                    } => leaf_manifest(&disposable, &name, version)?.is_some_and(|pkg| {
+                        same_runtime_entries(&pkg, &leaf.dependencies)
+                            && script_free_parent(&pkg, &disposable)
+                    }),
                     _ => false,
                 };
-                if !verified && matches!(leaf.action, Action::CheckedOffer(_)) {
+                if !verified
+                    && matches!(
+                        leaf.action,
+                        Action::CheckedOffer(_) | Action::Replace { .. }
+                    )
+                {
                     return Err("EMANIFESTMISMATCH: unexpected scoped offer".into());
                 }
                 if !verified || !leaf.matches(&installed.join(&name), &name)? {
@@ -2278,12 +2457,12 @@ mod tests {
         write(&installed, "1.0.0");
         write(&staged, "1.0.0");
         assert_eq!(
-            script_free_staged_files(&staged, &leaves).unwrap_err(),
+            script_free_staged_files(&staged, &leaves, &Leaves::new()).unwrap_err(),
             "EMANIFESTMISMATCH"
         );
         assert!(validate_publication(&installed, &staged, &leaves).is_err());
         write(&staged, "1.1.0");
-        assert!(script_free_staged_files(&staged, &leaves).unwrap());
+        assert!(script_free_staged_files(&staged, &leaves, &Leaves::new()).unwrap());
         assert_eq!(
             script_free_files(&staged, &leaves).unwrap_err(),
             "EMANIFESTMISMATCH"

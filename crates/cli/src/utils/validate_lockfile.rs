@@ -71,13 +71,69 @@ fn diagnostics(arb: &Arborist, patch: bool) -> Result<Vec<String>, Error> {
     Ok(validate_lockfile(&locked.inventory, &ideal))
 }
 
-pub fn explain(arb: &Arborist, error: Error) -> String {
+// CI compares full inventories, including both a link and its target.
+// Rebuild on a frozen validation failure without network or lifecycle
+// access. In offline mode pacote may resolve requests from the local cache.
+fn cached_diagnostics(arb: &Arborist, cfg: &modpkg_config::Config) -> Result<Vec<String>, Error> {
+    let locked = arb.load_virtual_for_install()?;
+    let Some(root) = locked.root() else {
+        return Ok(Vec::new());
+    };
+    if !cfg.offline()
+        && !root
+            .edges_out
+            .values()
+            .any(|e| e.spec.starts_with("file:") || e.spec.starts_with("./"))
+    {
+        return Ok(Vec::new());
+    }
+    let local =
+        Arborist::new(&arb.path).with_install_links(cfg.get("install-links") == Some("true"));
+    let local = if cfg.get("allow-directory") == Some("none") {
+        local.with_locked_directories(Some(&locked))
+    } else {
+        local.with_root_directories(Some(&locked))
+    };
+    let ideal = local.build_ideal_tree_at(root.package.clone(), Some(&locked), &[], |edge| {
+        if !cfg.offline() {
+            return Err(Error::new("EFETCH", "No network access during lockfile validation"));
+        }
+        modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec).map_err(|err| {
+            // endpoint rejects credentials, query strings and unsafe paths.
+            // Never format a registry URL directly from configuration.
+            if err.starts_with("ENOTCACHED")
+                && let Ok(url) = modpkg_npm_registry_fetch::endpoint(
+                    cfg.registry_for(&edge.name),
+                    &edge.name.replace('/', "%2f"),
+                )
+            {
+                return Error::new("ENOTCACHED", format!("request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."));
+            }
+            Error::new("EFETCH", "Cannot resolve the cached package")
+        })
+    })?;
+    Ok(validate_lockfile(&locked.inventory, &ideal.inventory))
+}
+
+pub fn explain(arb: &Arborist, error: Error, cfg: &modpkg_config::Config) -> String {
     match error.code {
-        "ENOLOCK" => {
-            "EUSAGE: `mod ci` requires an existing package-lock.json with lockfileVersion >= 1"
-                .into()
+        "ENOLOCK" => crate::commands::ci::missing_lock_error(),
+        "EJSONPARSE"
+            if modpkg_arborist::Shrinkwrap::load(&arb.path)
+                .is_err_and(|e| e.code == "EJSONPARSE") =>
+        {
+            crate::commands::ci::missing_lock_error()
         }
         "EUSAGE" | "EPATCHINTEGRITY" => {
+            if error.code == "EUSAGE" {
+                match cached_diagnostics(arb, cfg) {
+                    Ok(errors) if !errors.is_empty() => {
+                        return crate::commands::ci::stale_lock_error(&errors);
+                    }
+                    Err(miss) if miss.code == "ENOTCACHED" => return miss.to_string(),
+                    _ => {}
+                }
+            }
             let mut message = format!(
                 "{}: `mod ci` requires package.json and package-lock.json to be in sync. {}",
                 error.code, error.message

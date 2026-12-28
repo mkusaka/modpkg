@@ -93,6 +93,7 @@ pub fn separate_code(code: &str) -> bool {
     matches!(
         code,
         "EUNKNOWNCONFIG"
+            | "ENOTCACHED"
             | "ESTRICTALLOWSCRIPTS"
             | "ECIGLOBAL"
             | "EDEDUPEGLOBAL"
@@ -150,6 +151,8 @@ pub fn describe(message: &str) -> (&str, String) {
         ),
         "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
         "E404" => not_found(summary),
+        "EMISSINGTARGET" if summary.starts_with("Missing target in lock file: ") => (summary, String::new()),
+        "ELOCKFILEVERSION" if summary.starts_with("Unsupported lockfileVersion ") => (summary, String::new()),
         _ if separate_code(code) => (summary, String::new()),
         "EUSAGE" if summary.contains("\n\nUsage:\n") => (summary, String::new()),
         "E401" | "ENOAUDIT" => (summary, String::new()),

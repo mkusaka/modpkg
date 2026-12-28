@@ -301,6 +301,25 @@ fn strategy_aliases_flatten_in_layer_order_without_exporting_an_explicit_strateg
     }
 }
 
+// npm/cli lib/commands/ci.js reports a failed virtual tree load as a
+// command usage error before removing anything from node_modules.
+pub(crate) fn missing_lock_error() -> String {
+    super::help::usage_error(
+        "ci",
+        "The `mod ci` command can only install with an existing\npackage-lock.json with lockfileVersion >= 1. Run an install with npm@5\nor later to generate a package-lock.json file, then try again.",
+    )
+}
+
+pub(crate) fn stale_lock_error(errors: &[String]) -> String {
+    let detail = errors.join("\n");
+    super::help::usage_error(
+        "ci",
+        &format!(
+            "`mod ci` can only install packages when your package.json and package-lock.json are in sync. Please update your lock file with `mod install` before continuing.\n\n{detail}"
+        ),
+    )
+}
+
 pub fn ci(args: &[String]) -> Result<(), String> {
     ci_with_config(clean_options(args), "ci", None).map(drop)
 }
@@ -322,6 +341,9 @@ pub(super) fn ci_with_config(
     if crate::utils::cmd_list::global_requested(args) {
         super::workspaces::global_args(args)?;
         return Err(GLOBAL_ERROR.into());
+    }
+    if crate::utils::cmd_list::missing_project_prefix().is_some() {
+        return Err(missing_lock_error());
     }
     let mut selection = super::workspaces::select_implicit(args)?;
     // Keep separate operands of typed options, but never resolve bare
@@ -701,7 +723,18 @@ pub(super) fn reify_selected(
     let root = if let Some(tree) = &ideal {
         tree.root().ok_or("Missing project root")?.package.clone()
     } else {
-        modpkg_package_json::PackageJson::load(Path::new("."))?.content
+        match modpkg_package_json::PackageJson::load(Path::new(".")) {
+            Ok(package) => package.content,
+            Err(error)
+                if command == "ci"
+                    && error.starts_with("ENOENT:")
+                    && !Path::new("package-lock.json").exists()
+                    && !Path::new("npm-shrinkwrap.json").exists() =>
+            {
+                return Err(missing_lock_error());
+            }
+            Err(error) => return Err(error),
+        }
     };
     if command == "ci" {
         super::run_script::engines::check(&root, cfg, true, false)?;
@@ -771,7 +804,13 @@ pub(super) fn reify_selected(
         let tree = if let Some(tree) = &ideal {
             tree
         } else {
-            frozen = arb.load_virtual_for_install().map_err(|e| e.to_string())?;
+            frozen = arb.load_virtual_for_install().map_err(|e| {
+                if command == "ci" && e.code == "ENOLOCK" {
+                    missing_lock_error()
+                } else {
+                    e.to_string()
+                }
+            })?;
             &frozen
         };
         let linked = install_strategy == modpkg_arborist::InstallStrategy::Linked;
@@ -921,7 +960,7 @@ pub(super) fn reify_selected(
             {
                 return detail;
             }
-            crate::utils::validate_lockfile::explain(&arb, e)
+            crate::utils::validate_lockfile::explain(&arb, e, cfg)
         } else {
             e.to_string()
         }

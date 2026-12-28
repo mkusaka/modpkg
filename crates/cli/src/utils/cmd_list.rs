@@ -324,21 +324,11 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
 
 // npm x parses display and offline settings up to --, even after the
 // executable. The npx adapter already inserts -- before that executable.
-// Never infer install consent or redirect a workspace from a child flag.
+// Workspace options before the delimiter select npm's execution targets.
 fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     if !args[start + 1..].iter().any(|arg| arg.starts_with('-')) {
         return start;
     }
-    // npm rejects global workspace selection even when the options
-    // follow the executable. A literal separator keeps child flags opaque.
-    let global = global_requested(args)
-        && args.iter().take_while(|a| *a != "--").any(|a| {
-            matches!(
-                a.as_str(),
-                "--workspace" | "-w" | "--workspaces" | "-ws" | "--workspaces=true"
-            ) || a.starts_with("--workspace=")
-                || a.starts_with("-w=")
-        });
     let mut tail = args.split_off(start).into_iter();
     let mut child = Vec::with_capacity(tail.len());
     while let Some(arg) = tail.as_slice().first() {
@@ -358,21 +348,41 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             continue;
         }
         let width = exec_option_width(tail.as_slice()).unwrap_or(1);
-        let scope = global
-            && (matches!(
-                arg.as_str(),
-                "--global"
-                    | "-g"
-                    | "--location=global"
-                    | "--workspace"
-                    | "-w"
-                    | "--workspaces"
-                    | "-ws"
-                    | "--no-workspaces"
-                    | "--workspaces=true"
-                    | "--workspaces=false"
-            ) || arg.starts_with("--workspace=")
-                || arg.starts_with("-w="));
+        if matches!(arg.as_str(), "--workspace" | "-w")
+            && tail.as_slice().get(1).is_none_or(|v| v == "--")
+        {
+            args.push("--workspace=true".into());
+            tail.next();
+            continue;
+        }
+        if matches!(arg.as_str(), "--workspaces" | "--no-workspaces")
+            && tail
+                .as_slice()
+                .get(1)
+                .is_some_and(|v| matches!(v.as_str(), "true" | "false" | "null"))
+        {
+            let index = args.len();
+            args.extend(tail.by_ref().take(2));
+            bind_workspace_switch(args, index);
+            continue;
+        }
+        if matches!(arg.as_str(), "--global=false" | "--no-global") {
+            tail.next();
+            continue;
+        }
+        let scope = matches!(
+            arg.as_str(),
+            "--workspace"
+                | "-w"
+                | "--workspaces"
+                | "-ws"
+                | "--no-workspaces"
+                | "--workspaces=true"
+                | "--workspaces=false"
+                | "--workspaces=null"
+        ) || arg.starts_with("--workspace=")
+            || arg.starts_with("-w=")
+            || matches!(arg.as_str(), "--global" | "-g" | "--location=global");
         if scope
             || (arg == "--loglevel" && width == 2 && !tail.as_slice()[1].starts_with('-'))
             || arg.starts_with("--loglevel=")
@@ -1833,7 +1843,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 }
                 match change_directory(path) {
                     Err(e)
-                        if (run || matches!(command.as_str(), "install" | "exec" | "pkg"))
+                        if (run
+                            || matches!(
+                                command.as_str(),
+                                "install" | "exec" | "pkg" | "ci" | "install-ci-test"
+                            ))
                             && e.kind() == std::io::ErrorKind::NotFound =>
                     {
                         let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
@@ -2638,9 +2652,9 @@ fn install_scope_obeys_last_switch_and_literal_boundaries() {
 
 #[cfg(test)]
 #[test]
-fn missing_workspace_operand_binding_is_limited_to_inspections() {
+fn missing_workspace_operand_binding_respects_delimiters_and_values() {
     for args in [
-        ["exec", "tool", "--workspace"],
+        ["exec", "--", "--workspace"],
         ["run", "--", "-w"],
         ["ls", "--package", "--workspace"],
         ["ls", "--", "--workspace"],
@@ -2672,9 +2686,17 @@ fn nullable_workspace_switches_consume_their_operand() {
 #[cfg(test)]
 #[test]
 fn workspace_switches_do_not_bind_child_arguments_or_option_values() {
+    for (value, expected) in [
+        ("false", "--workspaces=false"),
+        ("null", "--workspaces=null"),
+    ] {
+        let mut actual = Vec::from(["exec", "tool", "--workspaces", value].map(String::from));
+        normalize(&mut actual).unwrap();
+        assert_eq!(actual, ["exec", expected, "tool"]);
+    }
     for args in [
-        ["exec", "tool", "--workspaces", "false"],
-        ["exec", "tool", "--workspaces", "null"],
+        ["exec", "--", "--workspaces", "false"],
+        ["exec", "--", "--workspaces", "null"],
         ["run", "--", "--workspaces", "null"],
         ["run", "--", "--workspaces", "false"],
         ["docs", "--registry", "--workspaces", "false"],

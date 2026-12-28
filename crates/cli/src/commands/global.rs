@@ -327,7 +327,7 @@ fn install_tree(
     let mut refresh_parent = false;
     let mut preserve = None;
     let mut checked_leaves = None;
-    let mut script_free_all = false;
+    let mut script_free_replacement = false;
     let mut staged_additions = retained::Leaves::new();
     let mut plain_addition = false;
     let refresh_nested = matches!(
@@ -345,7 +345,14 @@ fn install_tree(
         // The legacy update-all comparison accepts independent leaves.
         // Shared or scoped siblings and missing requests require graph
         // checks even when scripts have been disabled explicitly.
+        let ignored_invalid_scope = options.ignore_scripts
+            && matches!(&refresh, Refresh::Named(repairs) if repairs.iter().any(|(from, key)| {
+                from == &top && key.starts_with('@') && actual.inventory.get(from)
+                    .and_then(|node| node.edges_out.get(key))
+                    .is_some_and(|edge| actual.edge_error(edge) == Some("INVALID"))
+            }));
         let plain_parent = (!options.ignore_scripts
+            || ignored_invalid_scope
             || (matches!(refresh, Refresh::All)
                 && actual.inventory.iter().any(|(location, node)| {
                     location
@@ -448,7 +455,25 @@ fn install_tree(
                 staged_additions = added;
                 placement = order;
             }
-            script_free_all = checked_leaves.is_some();
+            script_free_replacement = checked_leaves.is_some();
+        }
+        if (!options.ignore_scripts || ignored_invalid_scope)
+            && plain_parent
+            && !script_free_replacement
+            && !plain_addition
+            && preserve.is_none()
+            && matches!(refresh, Refresh::Named(_) | Refresh::All)
+            && let Some((leaves, added, order)) =
+                retained::invalid_script_free_leaves(&target, &top, &actual, &ideal)
+        {
+            script_free_replacement = true;
+            staged_additions = added;
+            placement = order;
+            if matches!(refresh, Refresh::All) {
+                checked_leaves = Some(leaves);
+            } else {
+                preserve = Some(leaves);
+            }
         }
         let fresh_branch = (preserve.is_some()
             || !staged_additions.is_empty()
@@ -462,8 +487,8 @@ fn install_tree(
                         && old["dependencies"] == next.package["dependencies"]
                 })
             });
-        refresh_parent = (matches!(refresh, Refresh::All) || named_complete || fresh_branch)
-            && (options.ignore_scripts || parent_only || script_free_all || plain_addition)
+        refresh_parent = (matches!(refresh, Refresh::All) || named_complete || fresh_branch || script_free_replacement)
+            && (options.ignore_scripts || parent_only || script_free_replacement || plain_addition)
             && previous
                 .as_ref()
                 .is_some_and(|pkg| pkg["_integrity"].is_null() && pkg["bin"].is_null())
@@ -491,7 +516,7 @@ fn install_tree(
         // Determine which executables are fully owned before comparing
         // versions. An incomplete command cannot authorize a different
         // replacement version for a satisfying package.
-        if (script_free_all || named_complete) && !refresh_parent {
+        if (script_free_replacement || named_complete) && !refresh_parent {
             return Ok((name, false));
         }
         if named_complete {
@@ -504,7 +529,7 @@ fn install_tree(
         // executables. Accept a populated .bin only after establishing
         // ownership of all entries. Recheck them before publication.
         if refresh_parent
-            && !script_free_all
+            && !script_free_replacement
             && matches!(refresh, Refresh::All)
             && target
                 .join("node_modules")
@@ -520,7 +545,7 @@ fn install_tree(
         }
         // --no-bin-links controls link creation, not source comparison.
         // A fresh global update can replace leaves at the same version.
-        let compare_sources = script_free_all
+        let compare_sources = script_free_replacement
             || (refresh_parent
                 && (named_complete || matches!(refresh, Refresh::All))
                 && retained::complete_leaves(
@@ -833,7 +858,7 @@ fn install_tree(
             if manifest["name"] != name || manifest["version"] != old["version"] {
                 return Err("EMANIFESTMISMATCH".into());
             }
-            if refresh_parent && (!options.ignore_scripts || script_free_all) {
+            if refresh_parent && (!options.ignore_scripts || script_free_replacement) {
                 let installed = plain_manifest(
                     &target,
                     &name,
@@ -869,18 +894,31 @@ fn install_tree(
             }
             if refresh_parent && manifest["bin"].is_null() {
                 if let Some(leaves) = &preserve {
+                    if script_free_replacement
+                        && (!retained::script_free_files(&target, leaves)?
+                            || !retained::script_free_staged_files(
+                                &source,
+                                leaves,
+                                &staged_additions,
+                            )?)
+                    {
+                        return Err("EMANIFESTMISMATCH: unexpected global leaf".into());
+                    }
                     retained::publish(base, &target, &source, leaves)?;
                 } else {
-                    if let Some(mut leaves) = checked_leaves {
+                    if let Some(leaves) = checked_leaves {
                         retained::validate_publication(&target, &source, &leaves)?;
-                        if script_free_all {
+                        if script_free_replacement {
                             if !retained::script_free_files(&target, &leaves)? {
                                 return Err(
                                     "EMANIFESTMISMATCH: unexpected installed global leaf".into()
                                 );
                             }
-                            leaves.append(&mut staged_additions);
-                            if !retained::script_free_staged_files(&source, &leaves)? {
+                            if !retained::script_free_staged_files(
+                                &source,
+                                &leaves,
+                                &staged_additions,
+                            )? {
                                 return Err("EMANIFESTMISMATCH: unexpected global leaf".into());
                             }
                         }

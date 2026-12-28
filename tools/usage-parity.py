@@ -300,6 +300,47 @@ def check(binary, oracle, root):
                 raise AssertionError((args, expected, actual))
     print("Matched 12 absent exec and pkg prefix errors without changing the caller")
 
+    clean = root / "missing-lock"
+    kept = clean / "node_modules/untouched"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("kept")
+    (clean / "package.json").write_text('{"name":"missing-lock"}')
+
+    def clean_usage(text):
+        return (text.replace("npm error", "mod error").replace("`npm ", "`mod ")
+                .replace("npm ci", "mod ci").replace("npm help ci", "mod help ci"))
+
+    for action in (["ci"], ["cit"], ["--prefix", str(absent), "ic"],
+                   ["--prefix", str(empty), "ci"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = [*action, *flags]
+            code, out, err = missing(["node", oracle], args, cwd=clean)
+            expected = (code, clean_usage(out), clean_usage(err))
+            actual = missing([binary], args, cwd=clean)
+            if code != 1 or actual != expected or absent.exists() or kept.read_text() != "kept":
+                raise AssertionError((args, expected, actual))
+    print("Matched 12 missing lockfile usage errors and preserved node_modules")
+
+    local = clean / "local"
+    local.mkdir()
+    (local / "package.json").write_text('{"name":"local","version":"1.0.0"}')
+    (clean / "package.json").write_text(json.dumps({
+        "name": "app", "version": "1.0.0", "dependencies": {"local": "file:local"},
+    }))
+    stale = json.dumps({"name": "app", "lockfileVersion": 3,
+                        "packages": {"": {"name": "app", "version": "1.0.0"}}})
+    lock = clean / "package-lock.json"
+    for content, flag in ((stale, "--no-install-links"), (stale, "--install-links"), ("{", "--dry-run")):
+        lock.write_text(content)
+        for mode in ([], ["--silent", "--json"]):
+            args = ["ci", "--ignore-scripts", "--no-fund", "--no-audit", flag, *mode]
+            code, out, err = missing(["node", oracle], args, cwd=clean)
+            expected = (code, clean_usage(out), clean_usage(err))
+            actual = missing([binary], args, cwd=clean)
+            if code != 1 or actual != expected or lock.read_text() != content or kept.read_text() != "kept":
+                raise AssertionError((args, expected, actual))
+    print("Matched 6 malformed and stale local lock errors before cleanup")
+
     shell_root = root / "absent-shell"
     shell_root.mkdir()
     (shell_root / "package.json").write_text(json.dumps({

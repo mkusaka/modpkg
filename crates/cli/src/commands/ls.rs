@@ -501,7 +501,11 @@ pub fn ls(
         .filter(|e| e.kind == EdgeType::Workspace)
         .filter_map(|e| e.spec.strip_prefix("file:"))
         .collect();
-    let flags = tree.calc_dep_flags(Flags::default());
+    let flags = if lock_only {
+        tree.virtual_flags().map_err(|e| e.to_string())?
+    } else {
+        tree.calc_dep_flags(Flags::default())
+    };
     // Preserve Array.some short-circuiting. An invalid operand is an error
     // only when an installed node actually evaluates it.
     let mut parsed_filters = Vec::with_capacity(filters.len());

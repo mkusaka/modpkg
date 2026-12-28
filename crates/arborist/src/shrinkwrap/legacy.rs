@@ -1,4 +1,5 @@
 //! v1 loadAll/fixDependencies and v2 buildLegacyLockfile from lib/shrinkwrap.js.
+use super::MAX_LOCKFILE_VERSION;
 use crate::arborist::local::{archive_request, is_tarball};
 use crate::{can_place_dep::child_location, Error, Tree};
 use modpkg_npm_package_arg::{resolve, Kind};
@@ -46,7 +47,14 @@ impl super::Shrinkwrap {
         // Shrinkwrap.#loadAll detects legacy data from the tables, even
         // under newer headers. Decide before take_packages moves the map.
         let legacy = document["packages"].is_null() && document["dependencies"].is_object();
-        if legacy && matches!(document["lockfileVersion"].as_u64(), Some(2..=4)) {
+        let header = document["lockfileVersion"].as_u64();
+        if let Some(version) = header.filter(|&v| v > MAX_LOCKFILE_VERSION) {
+            return Err(Error::new(
+                "ELOCKFILEVERSION",
+                format!("Unsupported lockfileVersion {version}. This npm only supports up to {MAX_LOCKFILE_VERSION}. Please upgrade npm."),
+            ));
+        }
+        if legacy && matches!(header, Some(2..=MAX_LOCKFILE_VERSION)) {
             if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink()
             {
                 return Err(Error::new("EINVALIDLOCATION", "symlinked project metadata"));

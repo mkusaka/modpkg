@@ -271,6 +271,42 @@ def offline_cache_interop(base, registry):
         _, _, contents = install(label, cmd, clone, lock, stale=stale)
         assert contents == expected, (label, expected, contents)
 
+    # ci builds an ideal inventory before comparing a stale lock.
+    # An absent index entry fails before the missing-version diagnostics.
+    for state in ("uncached", "missing", "invalid"):
+        app = base / ("stale-" + state)
+        kept = app / "node_modules/kept"
+        kept.parent.mkdir(parents=True)
+        kept.write_text("kept")
+        pkg = {"name":"app", "version":"1.0.0", "dependencies":{"demo":"^1.0.0"}}
+        (app / "package.json").write_text(json.dumps(pkg))
+        packages = {"": {"name":"app", "version":"1.0.0"}}
+        if state == "invalid":
+            packages[""]["dependencies"] = {"demo":"0.1.0"}
+            packages["node_modules/demo"] = {"version":"0.1.0"}
+        lock = app / "package-lock.json"
+        content = json.dumps({"name":"app", "lockfileVersion":3, "packages":packages})
+        lock.write_text(content)
+        reports = []
+        for tool, cmd in (("npm", oracle), ("mod", [binary])):
+            cache = app / tool
+            if state != "uncached":
+                shutil.copytree(npm_cache, cache)
+            env = dict(PATH=os.environ["PATH"], HOME=str(app), USERPROFILE=str(app),
+                       npm_config_update_notifier="false")
+            args = ["ci", "--offline", "--ignore-scripts", "--no-audit", "--no-fund",
+                    "--registry", registry, "--cache", str(cache), "--logs-max=0", "--json"]
+            result = subprocess.run([*cmd, *args], cwd=app, env=env, capture_output=True, timeout=30, text=True)
+            assert result.returncode == 1, (state, result)
+            assert json.loads(result.stdout)["error"]["code"] == ("ENOTCACHED" if state == "uncached" else "EUSAGE")
+            assert lock.read_text() == content and kept.read_text() == "kept"
+            def normalize(text):
+                return (text.replace("npm error", "mod error").replace("`npm ", "`mod ")
+                        .replace("npm ci", "mod ci").replace("npm help ci", "mod help ci"))
+            reports.append((normalize(result.stdout), normalize(result.stderr)) if tool == "npm"
+                           else (result.stdout, result.stderr))
+        assert reports[0] == reports[1], (state, reports)
+
     # A content digest alone is enough for ci. Resolving ranges without a
     # lock requires metadata. Do not require npm to understand private indexes.
     _, _, contents = install("npm-digests", oracle, mod_cache, mod_lock, content_only=True)

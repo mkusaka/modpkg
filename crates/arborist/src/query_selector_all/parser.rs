@@ -1,6 +1,7 @@
 //! Token boundaries for npm dependency selectors. Quoted values, bracket
 //! expressions and nested pseudos keep their own spaces and commas.
 use crate::Error;
+use modpkg_npm_package_arg::Kind;
 
 pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, Error> {
     let mut result = Vec::new();
@@ -140,11 +141,44 @@ pub(super) enum Predicate<'a> {
     EdgeType,
     Semver(super::attribute::SemverFilter<'a>),
     Attr,
-    Type,
+    Type(Kind),
+    Registry,
+    Never,
     Id(String),
 }
 
 impl<'a> Predicate<'a> {
+    // @npmcli/query fixupTypes reads the first AST node's value from
+    // the first argument. It does not lowercase names or unquote strings.
+    fn request_type(args: &str) -> Result<Self, Error> {
+        let first = split(args)?[0];
+        if first.is_empty() {
+            return Ok(Self::Any);
+        }
+        let token = compound(steps(first)?[0].1)?[0];
+        let value = if let Some(attr) = token.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            attr.split_once('=')
+                .map_or_else(String::new, |(_, v)| unquote(v))
+        } else if token.starts_with(['"', '\'']) {
+            return Ok(Self::Never);
+        } else {
+            unquote(token.strip_prefix(['#', '.']).unwrap_or(token))
+        };
+        Ok(match value.as_str() {
+            "" => Self::Any,
+            "registry" => Self::Registry,
+            "version" => Self::Type(Kind::Version),
+            "range" => Self::Type(Kind::Range),
+            "tag" => Self::Type(Kind::Tag),
+            "alias" => Self::Type(Kind::Alias),
+            "remote" => Self::Type(Kind::Remote),
+            "directory" => Self::Type(Kind::Directory),
+            "file" => Self::Type(Kind::File),
+            "git" => Self::Type(Kind::Git),
+            _ => Self::Never,
+        })
+    }
+
     pub(super) fn parse(key: &str, args: &'a str) -> Result<Self, Error> {
         Ok(match key {
             "*" => Self::Any,
@@ -166,7 +200,7 @@ impl<'a> Predicate<'a> {
             ":semver" if args.is_empty() => Self::Any,
             ":semver" => Self::Semver(super::attribute::SemverFilter::parse(args)?),
             ":attr" => Self::Attr,
-            ":type" => Self::Type,
+            ":type" => Self::request_type(args)?,
             k if k.starts_with('[') => Self::Attr,
             k if k.starts_with('#') => Self::Id(unquote(&k[1..])),
             k if k.starts_with(':') => {

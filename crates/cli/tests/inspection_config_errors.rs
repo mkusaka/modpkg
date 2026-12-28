@@ -2124,6 +2124,29 @@ fn virtual_file_resolution_separates_absolute_node_urls_from_long_manifest_field
     }
 }
 
+fn assert_query_requires_lock(root: &Path) {
+    let query = ["query", "*", "--package-lock-only"];
+    let actual = run(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        root,
+        &query,
+        1,
+        true,
+    );
+    let report: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+    assert_eq!(report["error"]["code"], "EUSAGE");
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let expected = String::from_utf8(run(npm, root, &query, 1, true)).unwrap();
+        let expected = expected
+            .replace("npm query <", "mod query <")
+            .replace("npm install`", "mod install`")
+            .replace("npm help query", "mod help query");
+        assert_eq!(actual, expected.as_bytes());
+    }
+}
+
 #[test]
 fn virtual_tree_distinguishes_unparseable_locks_and_empty_package_tables() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2141,25 +2164,7 @@ fn virtual_tree_distinguishes_unparseable_locks_and_empty_package_tables() {
         let (stdout, _) = listing_error(root, &list);
         let report: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
         assert_eq!(report["error"]["code"], "ENOLOCK");
-        let actual = run(
-            Command::new(env!("CARGO_BIN_EXE_mod")),
-            root,
-            &query,
-            1,
-            true,
-        );
-        let report: serde_json::Value = serde_json::from_slice(&actual).unwrap();
-        assert_eq!(report["error"]["code"], "EUSAGE");
-        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
-            let mut npm = Command::new("node");
-            npm.arg(std::path::absolute(oracle).unwrap());
-            let expected = String::from_utf8(run(npm, root, &query, 1, true)).unwrap();
-            let expected = expected
-                .replace("npm query <", "mod query <")
-                .replace("npm install`", "mod install`")
-                .replace("npm help query", "mod help query");
-            assert_eq!(actual, expected.as_bytes());
-        }
+        assert_query_requires_lock(root);
         assert_eq!(fs::read_to_string(&lock).unwrap(), raw);
     }
     for raw in ["{}", r#"{"lockfileVersion":3}"#] {
@@ -2203,4 +2208,183 @@ fn legacy_lock_inspection_distinguishes_git_provenance_from_query_parents() {
     assert_eq!(items[1]["from"], json!([""]));
     assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
     assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn virtual_tree_trusts_stored_flags_only_until_root_requests_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut manifest = json!({"name":"demo","version":"1.0.0","devDependencies":{"a":"1"},"dependencies":{"b":"1"}});
+    let lock = json!({"name":"demo","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{
+        "":manifest,
+        "node_modules/a":{"version":"1.0.0"},
+        "node_modules/b":{"version":"1.0.0","dev":true},
+        "node_modules/c":{"version":"1.2.3"}
+    }});
+    let path = root.join("package-lock.json");
+    fs::write(&path, lock.to_string()).unwrap();
+    let read = |args: &[&str]| {
+        serde_json::from_slice::<serde_json::Value>(&checked(root, args, 0)).unwrap()
+    };
+    for edited in [false, true] {
+        if edited {
+            manifest["dependencies"]["b"] = json!("^1.0.0");
+        }
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        let listing = read(&["ls", "--json", "--package-lock-only"]);
+        assert_eq!(listing["dependencies"].get("c").is_some(), edited);
+        let extra = read(&["query", ":extraneous", "--package-lock-only"]);
+        assert_eq!(extra.as_array().unwrap().len(), usize::from(edited));
+        let dev = read(&["query", ".dev", "--package-lock-only"]);
+        assert_eq!(dev[0]["name"], "a");
+        assert_eq!(dev[0]["dev"], edited);
+        assert_eq!(dev[1]["name"], if edited { "c" } else { "b" });
+        assert_eq!(dev[1]["dev"], true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+#[test]
+fn virtual_tree_rejects_unsupported_lock_versions_before_legacy_inference() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    let path = root.join("package-lock.json");
+    let lock = r#"{"lockfileVersion":5,"dependencies":{}}"#;
+    fs::write(&path, lock).unwrap();
+    let (stdout, stderr) = listing_error(
+        root,
+        &["ls", "--package-lock-only", "--json", "--color=always"],
+    );
+    let report: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let summary =
+        "Unsupported lockfileVersion 5. This npm only supports up to 4. Please upgrade npm.";
+    assert_eq!(
+        report["error"],
+        json!({"code":"ELOCKFILEVERSION","summary":summary,"detail":""})
+    );
+    assert!(stderr.contains(summary));
+    let (stdout, stderr) = listing_error(root, &["ll", "--package-lock-only"]);
+    assert!(stdout.is_empty());
+    assert_eq!(
+        stderr,
+        format!("mod error code ELOCKFILEVERSION\nmod error {summary}\n")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock);
+}
+
+#[test]
+fn virtual_tree_refreshes_only_workspace_targets_with_lock_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"demo","version":"1.0.0","workspaces":["packages/*"],
+        "devDependencies":{"a":"1"}});
+    let member = json!({"name":"lib","version":"1.0.0","dependencies":{"b":"1"}});
+    let mut lock = json!({"name":"demo","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{
+        "":manifest,
+        "node_modules/a":{"version":"1.0.0","dev":true},
+        "node_modules/b":{"version":"1.0.0"},
+        "node_modules/lib":{"resolved":"packages/lib","link":true},
+        "packages/lib":member
+    }});
+    let mut edited = member;
+    edited["version"] = json!("1.1.0");
+    edited["description"] = json!("updated");
+    let member_dir = root.join("packages/lib");
+    fs::create_dir_all(&member_dir).unwrap();
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    fs::write(member_dir.join("package.json"), edited.to_string()).unwrap();
+    let path = root.join("package-lock.json");
+    fs::write(&path, lock.to_string()).unwrap();
+    let read = |args: &[&str]| {
+        serde_json::from_slice::<serde_json::Value>(&checked(root, args, 0)).unwrap()
+    };
+    let list = read(&["ls", "--json", "--package-lock-only", "--workspace=lib"]);
+    assert_eq!(list["dependencies"]["lib"]["version"], "1.1.0");
+    let long = read(&["ls", "--json", "--package-lock-only", "--long", "--all"]);
+    assert_eq!(long["dependencies"]["lib"]["version"], "1.0.0");
+    assert!(long["dependencies"]["lib"].get("description").is_none());
+    let query = ["query", "#lib", "--package-lock-only"];
+    let linked = read(&query);
+    assert_eq!(linked[0]["pkgid"], "lib@1.1.0");
+    assert_eq!(linked[0]["description"], "updated");
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+
+    lock["packages"]
+        .as_object_mut()
+        .unwrap()
+        .shift_remove("node_modules/lib");
+    fs::write(&path, lock.to_string()).unwrap();
+    let unlinked = read(&query);
+    assert_eq!(unlinked[0]["pkgid"], "lib@1.0.0");
+    assert!(unlinked[0].get("description").is_none());
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+    assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn virtual_tree_reports_a_missing_link_target_as_a_listing_problem_or_query_usage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"demo","version":"1.0.0"});
+    let lock = json!({"name":"demo","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":manifest,"node_modules/lib":{"resolved":"packages/lib","link":true}}});
+    let path = root.join("package-lock.json");
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    fs::write(&path, lock.to_string()).unwrap();
+    let (stdout, stderr) = listing_error(
+        root,
+        &["ls", "--json", "--color=always", "--package-lock-only"],
+    );
+    let report: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EMISSINGTARGET");
+    assert!(
+        report["error"]["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("Missing target in lock file: \"packages/lib\"")
+    );
+    assert_eq!(stderr.lines().count(), 5);
+    assert_query_requires_lock(root);
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+    assert!(!root.join("packages").exists());
+}
+
+#[test]
+fn query_type_preserves_case_and_uses_only_the_first_selector_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"app","version":"1.0.0","dependencies":{
+        "a":"1.0.0","b":"^1.0.0","c":"latest","d":"npm:f@1.0.0","e":"file:local.tgz"
+    }});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    for name in ["a", "b", "c", "d", "e"] {
+        let path = root.join("node_modules").join(name);
+        fs::create_dir_all(&path).unwrap();
+        let package = if name == "d" { "f" } else { name };
+        fs::write(
+            path.join("package.json"),
+            json!({"name":package,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    for (selector, expected) in [
+        (":type(version)", vec!["a"]),
+        (":type(Version)", vec![]),
+        (":type('version')", vec![]),
+        (":type(range,version)", vec!["b"]),
+        (":type(registry,foo)", vec!["a", "b", "c", "f"]),
+        (":type(#alias)", vec!["f"]),
+        (":type([version=tag])", vec!["c"]),
+        (":type(file)", vec!["e"]),
+        (":type()", vec!["app", "a", "b", "c", "f", "e"]),
+    ] {
+        let items: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(root, &["query", selector], 0)).unwrap();
+        let names = items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected, "{selector}");
+    }
 }

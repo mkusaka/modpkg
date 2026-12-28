@@ -3,7 +3,7 @@ mod advisories;
 mod attribute;
 mod parser;
 use crate::{EdgeType, Error, Flags, Node, Tree};
-use modpkg_npm_package_arg::{resolve, Kind};
+use modpkg_npm_package_arg::resolve;
 use parser::{compound, split, steps, Predicate};
 use serde_json::{json, Value};
 use std::{
@@ -120,17 +120,57 @@ impl Tree {
         scope: &str,
         project: Option<&Path>,
         manifest: impl Fn(&Node) -> Result<Cow<'_, Value>, Error>,
-        mut outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
-        mut fetch: impl FnMut(&Value) -> Result<Value, Error>,
+        outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
+        fetch: impl FnMut(&Value) -> Result<Value, Error>,
     ) -> Result<Vec<QueryItem<'_>>, Error> {
         if selector.trim().is_empty() {
             return Ok(vec![]);
         }
-        let bundled = self.bundled_locations();
-        let flags = self.calc_dep_flags(Flags::default());
+        self.query_view(false)?
+            .query_with_providers_at(selector, scope, project, manifest, outdated, fetch)
+    }
+
+    /// Share immutable flags and bundle membership across workspace queries.
+    /// Only virtual inspection can rely on flags recorded in the lockfile.
+    pub fn query_view(&self, virtual_tree: bool) -> Result<QueryView<'_>, Error> {
+        let flags = if virtual_tree {
+            self.virtual_flags()?
+        } else {
+            self.calc_dep_flags(Flags::default())
+        };
+        Ok(QueryView {
+            tree: self,
+            flags,
+            bundled: self.bundled_locations(),
+        })
+    }
+}
+
+pub struct QueryView<'a> {
+    tree: &'a Tree,
+    flags: indexmap::IndexMap<&'a str, Flags>,
+    bundled: std::collections::HashSet<&'a str>,
+}
+
+impl<'a> QueryView<'a> {
+    pub fn query_with_providers_at(
+        &self,
+        selector: &str,
+        scope: &str,
+        project: Option<&Path>,
+        manifest: impl Fn(&Node) -> Result<Cow<'_, Value>, Error>,
+        mut outdated: impl FnMut(&Node, &str) -> Result<bool, Error>,
+        mut fetch: impl FnMut(&Value) -> Result<Value, Error>,
+    ) -> Result<Vec<QueryItem<'a>>, Error> {
+        if selector.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let tree = self.tree;
+        let flags = &self.flags;
+        let bundled = &self.bundled;
         let mut index = HashMap::new();
         let mut items = Vec::new();
-        for (loc, node) in self.inventory.iter() {
+        for (loc, node) in tree.inventory.iter() {
             index.insert(loc, items.len());
             items.push(QueryItem {
                 node: Cow::Borrowed(node),
@@ -139,13 +179,13 @@ impl Tree {
                 bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
                 advisories: None,
                 logical_bundle: bundled.contains(loc),
-                overridden: self.overridden(node),
+                overridden: tree.overridden(node),
             });
         }
         let mut children = vec![Set::new(); items.len()];
         let mut parents = children.clone();
         let mut workspace = Set::new();
-        for (loc, node) in self.inventory.iter() {
+        for (loc, node) in tree.inventory.iter() {
             let from = index[loc];
             for edge in node.edges_out.values() {
                 let to = if let Some(target) = &edge.to {
@@ -196,7 +236,7 @@ impl Tree {
                 parents[to].insert(from);
             }
         }
-        for (loc, node) in self.inventory.iter() {
+        for (loc, node) in tree.inventory.iter() {
             if let Some(target) = &node.target {
                 let link = index[loc];
                 let target = index[target.as_str()];
@@ -232,7 +272,7 @@ impl Tree {
             targetless: Set::new(),
         };
         let q = Query {
-            tree: self,
+            tree,
             items,
             children,
             parents,
@@ -537,19 +577,20 @@ impl Query<'_> {
                             Predicate::Attr => {
                                 !attribute::attributes(package()?.as_ref(), token)?.is_empty()
                             }
-                            Predicate::Type => {
-                                args.is_empty()
-                                    || n.edges_in.iter().any(|(from, name)| {
-                                        let edge = &self.tree.inventory.nodes[from].edges_out[name];
-                                        resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(
-                                            |spec| match args {
-                                                "registry" => spec.registry == Some(true),
-                                                "file" => spec.kind == Kind::File,
-                                                _ => format!("{:?}", spec.kind)
-                                                    .eq_ignore_ascii_case(args),
-                                            },
-                                        )
-                                    })
+                            Predicate::Never => false,
+                            Predicate::Type(_) | Predicate::Registry => {
+                                n.edges_in.iter().any(|(from, name)| {
+                                    let edge = &self.tree.inventory.nodes[from].edges_out[name];
+                                    resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(
+                                        |spec| {
+                                            if let Predicate::Type(kind) = &predicate {
+                                                spec.kind == *kind
+                                            } else {
+                                                spec.registry == Some(true)
+                                            }
+                                        },
+                                    )
+                                })
                             }
                             Predicate::Id(id) => {
                                 n.name == *id

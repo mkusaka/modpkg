@@ -5,6 +5,7 @@ use std::fs;
 
 mod conflict;
 mod damaged;
+mod inspection;
 
 impl Arborist {
     pub fn load_virtual(&self) -> Result<Tree, Error> {

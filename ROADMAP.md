@@ -25,6 +25,28 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+A Linux Ohm check and build of 986f886 passed the linked installation
+comparison with npm 12.2.3. All nine strategy transitions, four optional
+workspace combinations and eight external consumer snapshots matched.
+The populated sibling cases still differ outside the consumer. npm
+removed a preinstalled sibling dependency on two runs and mod preserved it.
+
+The next integration build passed 1,003 Linux stable Nextest cases with
+no skips, including all tests in the selected ci, run, global update,
+workspace, listing and query suites. Later changes to offline diagnostics,
+workspace links and selector parsing passed 37 focused Linux Ohm tests
+and 29 query tests, then another 35 CLI tests for exec selection, shared
+invalid packages and type selectors. Stable workspace Clippy passed with
+warnings denied after integration with 04e5457.
+
+The offline comparison checks both cold ENOTCACHED and warm Missing or
+Invalid diagnostics without making registry requests during offline use.
+An exec probe compared the working directory, local prefix and argument
+vector. Workspace options after the executable select targets up to the
+first separator, which keeps subsequent options in the child arguments.
+The native diagnostic for an unknown workspace still needs a repeated
+log prefix on the selector line.
+
 [Linux on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628466)
 matched 87 projects in each of three modes against npm 12.2.3. All
 2,880,906 entries, 261 public locks and 256 hidden locks matched. Five
@@ -2748,9 +2770,27 @@ trees (8). Both reports and the complete prefix matched for all 32.
 The CLI checks membership and reachability before moving packages,
 rejects linked scopes and rolls back prior transfers on failure.
 
-Two update-all comparisons with newer scoped offers also matched npm
-for a complete tree and a missing sibling. The CLI validates installed
-and staged versions separately before publishing either upgrade.
+Twelve more upgrade comparisons matched both reports and the complete
+prefix. Two were scoped offers, eight covered an unscoped direct owner
+with scripts enabled and disabled, and two upgraded an unscoped
+transitive dependency. npm sometimes reverses sibling order on the
+last two graphs. Tests accept only the two observed npm reports and
+require a fixed order for native preview and write. Each upgrade checks
+the installed and staged manifests against their own versions.
+
+When a single direct production dependency was outside its declared
+range, npm replaced both the parent and the invalid child. Eight local
+comparisons matched for named and update-all requests, scoped and
+unscoped names, and both script settings. Hidden install hooks in the
+archive aborted the script-free path without changing the prefix.
+
+In eight additional comparisons, the invalid leaf had a valid sibling
+or a missing request beside it. The complete prefix matched in all
+eight. Both reports matched exactly in seven. For a scoped invalid
+child beside an installed sibling, npm changed the order of those
+two records between preview and write. Tests compare both observed
+orders for npm and enforce one fixed native order. An unexpected
+install hook on a missing sibling left the prefix unchanged.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons

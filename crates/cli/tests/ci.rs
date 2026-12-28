@@ -47,7 +47,23 @@ fn missing_lock_or_changed_dependency_keeps_modules() {
         r#"{"dependencies":{"notabbrev":"1.0.0"}}"#,
     )
     .unwrap();
-    let error = failure(root, &[], "Missing: notabbrev@1.0.0 from lock file");
+    // A missing manifest must be resolvable before npm can compare versions.
+    for (name, version) in [("notabbrev", "1.0.0"), ("abbrev", "2.0.0")] {
+        write_packument(
+            root,
+            name,
+            &json!({
+                "name":name, "dist-tags":{"latest":version},
+                "versions":{(version):{"name":name,"version":version,
+                    "dist":{"tarball":format!("https://registry.npmjs.org/{name}/-/{name}-{version}.tgz"),"integrity":modpkg_ssri::from_data(b"fixture","sha512").unwrap().to_string()}}}
+            }),
+        );
+    }
+    let error = failure(
+        root,
+        &["--cache", "cache", "--registry=https://registry.npmjs.org/"],
+        "Missing: notabbrev@1.0.0 from lock file",
+    );
     assert!(
         error.contains("EUSAGE") && error.contains("in sync"),
         "{error}"
@@ -59,14 +75,14 @@ fn missing_lock_or_changed_dependency_keeps_modules() {
     .unwrap();
     failure(
         root,
-        &[],
+        &["--cache", "cache", "--registry=https://registry.npmjs.org/"],
         "Invalid: lock file's abbrev@1.0.0 does not satisfy abbrev@2.0.0",
     );
     fs::remove_file(root.join("package-lock.json")).unwrap();
     failure(
         root,
         &[],
-        "EUSAGE: `mod ci` requires an existing package-lock.json",
+        "The `mod ci` command can only install with an existing",
     );
 }
 
@@ -2849,4 +2865,93 @@ fn reify_replaces_root_modules_symlink_without_touching_target() {
         fs::read_to_string(target.join("keep")).unwrap(),
         "unchanged"
     );
+}
+
+#[test]
+fn missing_lock_usage_precedes_cleaning_or_running_owner_scripts() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","scripts":{"preinstall":"echo pre > ran","test":"echo test > ran"}}"#,
+    )
+    .unwrap();
+    for action in ["ci", "ic", "cit", "clean-install-test"] {
+        for args in [&[][..], &["--prefix", "absent"][..]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args([action, "--offline", "--json", "--silent"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{action} {args:?} {out:?}");
+            assert!(out.stderr.is_empty());
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], "EUSAGE");
+            let summary = report["error"]["summary"].as_str().unwrap();
+            assert!(summary.contains("package-lock.json with lockfileVersion >= 1."));
+            assert!(summary.contains("\n\nUsage:\nmod ci\n"));
+            assert!(summary.ends_with("Run \"mod help ci\" for more info"));
+            assert!(!root.join("ran").exists());
+            assert!(!root.join("absent").exists());
+            assert_eq!(
+                fs::read_to_string(root.join("node_modules/test-file")).unwrap(),
+                "should not be removed"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_lock_diagnostics_count_the_link_and_its_target_before_cleaning() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::create_dir(root.join("local")).unwrap();
+    fs::write(
+        root.join("local/package.json"),
+        r#"{"name":"local","version":"1.0.0","scripts":{"prepare":"echo unexpected > ran"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","dependencies":{"local":"file:local"}}"#,
+    )
+    .unwrap();
+    let lock = root.join("package-lock.json");
+    let stale =
+        r#"{"name":"app","lockfileVersion":3,"packages":{"":{"name":"app","version":"1.0.0"}}}"#;
+    fs::write(&lock, stale).unwrap();
+    for (option, count) in [("--no-install-links", 2), ("--install-links", 1)] {
+        let error = failure(root, &[option], "Missing: local@1.0.0 from lock file");
+        assert_eq!(
+            error.matches("Missing: local@1.0.0 from lock file").count(),
+            count
+        );
+        assert!(error.contains("Please update your lock file"));
+        assert_eq!(fs::read_to_string(&lock).unwrap(), stale);
+        assert!(!root.join("local/ran").exists());
+    }
+    fs::write(&lock, "{").unwrap();
+    failure(root, &[], "package-lock.json with lockfileVersion >= 1");
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "{");
+}
+
+#[test]
+fn stale_lock_without_offline_metadata_reports_the_missing_request() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"dependencies":{"@demo/new":"^1.0.0"}}"#,
+    )
+    .unwrap();
+    let before = fs::read(root.join("package-lock.json")).unwrap();
+    let error = failure(
+        root,
+        &["--cache", "empty", "--registry=https://registry.invalid/"],
+        "ENOTCACHED",
+    );
+    assert!(error.contains("request to https://registry.invalid/@demo%2fnew failed: cache mode is 'only-if-cached' but no cached response is available."), "{error}");
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
 }

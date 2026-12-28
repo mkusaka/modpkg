@@ -8,6 +8,8 @@ use crate::Error;
 use serde_json::{Map, Value};
 use std::{fs, io::ErrorKind, path::Path};
 
+const MAX_LOCKFILE_VERSION: u64 = 4;
+
 #[derive(Debug, Clone)]
 pub struct Shrinkwrap {
     pub version: u64,
@@ -226,7 +228,7 @@ impl Shrinkwrap {
                 .ok_or_else(|| Error::new("ELOCKFILEVERSION", "Invalid lockfileVersion"))?,
             _ => return Err(Error::new("EINVALIDLOCK", "Missing lockfileVersion")),
         };
-        if !(1..=4).contains(&version) {
+        if !(1..=MAX_LOCKFILE_VERSION).contains(&version) {
             return Err(Error::new(
                 "ELOCKFILEVERSION",
                 format!("Unsupported lockfileVersion {version}"),
