@@ -116,6 +116,28 @@ def semver_map_cases(inventory, key, target):
     return [{"name": test.removeprefix("test/"), "rust": target} for test in tests]
 
 
+def check_clone_inputs(group):
+    # Use the native Windows and POSIX test binaries instead of mocking
+    # process.platform. A selector shared by both would pass on just one OS.
+    regular = group["line"] == 180
+    pin = "repoSha" if regular else "submodsRepoSha"
+    target = "local_clone_references" if regular else "local_clone_with_authorized_gitlink"
+    source = next(sources({**group, "upstream_tests": [group["file"]]}))["source"]
+    refs = source.split("const refs = [", 1)[1].split("]", 1)[0]
+    names = [line.strip().rstrip(",").strip("'") for line in refs.splitlines() if line.strip()]
+    if ("const platforms = [windowsPlatform, posixPlatform]" not in source
+            or "const shallows = [true, null]" not in source
+            or f"refs.concat({pin})" not in source):
+        raise ValueError("Review pinned git clone axes")
+    expected = {}
+    for platform, shallow, ref in itertools.product(("posix", "win32"), (True, None), names + [pin]):
+        suffix = "_windows" if platform == "win32" else ""
+        expected[(platform, shallow, ref)] = f"tests/clone.rs::{target}{suffix}"
+    actual = {tuple(case["inputs"]): case["rust"] for case in group["cases"]}
+    if actual != expected or len(group["cases"]) != len(expected):
+        raise ValueError(f"Git clone input mismatch at line {group['line']}")
+
+
 def dynamic_mappings(inventory):
     groups = {}
     matrices = json.loads((tools / "dynamic-matrices.json").read_text())
@@ -201,6 +223,8 @@ def dynamic_mappings(inventory):
                      for *inputs, title in matrices[group["matrix"]]]
         else:
             cases = group["cases"]
+        if group["crate"] == "git" and group["file"] == "test/clone.js":
+            check_clone_inputs(group)
         identities = {(c["name"], tuple(c.get("inputs", []))) for c in cases}
         if key in groups or not cases or len(identities) != len(cases):
             raise ValueError(f"Duplicate or empty dynamic group: {key}")
@@ -281,6 +305,18 @@ def check_placement_inputs(file, cases, pending):
         parts = [lines[n - 1].split("'")[1] for n in anchors]
         if "".join(parts) != title:
             raise ValueError(f"Stale placement source lines: {anchors}")
+
+
+def check_lock_inputs(file, cases, pending):
+    path = "tap-snapshots/test/shrinkwrap.js.test.cjs"
+    snapshot = next(sources({"crate": "arborist", "revision": file["revision"],
+                             "upstream_tests": [path]}))["source"]
+    exports = re.findall(
+        r"^exports\[`test/shrinkwrap\.js TAP loadActual tests (.+) > shrinkwrap data \d+`\]",
+        snapshot, re.M)
+    recorded = [case["name"] for case in cases] + pending
+    if not exports or Counter(exports) != Counter(recorded):
+        raise ValueError("Lock inventory differs from pinned TAP snapshots")
 
 
 def pending_dynamic():
@@ -370,8 +406,6 @@ for file in files:
                 if not row:
                     raise ValueError(f"Inventory pending inputs for {site}")
                 titles = row["titles"]
-                if key == ("arborist", "test/place-dep.js", 87, "desc"):
-                    check_placement_inputs(file, cases, row)
                 if cases and (len(titles) != record["remaining"]
                               or set(titles).intersection(c["name"] for c in cases)):
                     raise ValueError(f"Pending inputs disagree with partial mapping: {site}")
@@ -380,6 +414,13 @@ for file in files:
                 record["pending_titles"] = titles
                 if "condition" in row:
                     record["skip_condition"] = row["condition"]
+            if key == ("arborist", "test/place-dep.js", 87, "desc"):
+                check_placement_inputs(file, cases or [], {
+                    "titles": record.get("pending_titles", []),
+                    "sources": record.get("pending_sources", []),
+                })
+            if key == ("arborist", "test/shrinkwrap.js", 1367, "root"):
+                check_lock_inputs(file, cases or [], record.get("pending_titles", []))
         elif key in ports:
             record["rust"] = ports.pop(key)
             status = "mapped"

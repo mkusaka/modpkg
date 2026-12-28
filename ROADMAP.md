@@ -34,7 +34,7 @@ The combined job found a passing selector on at least one platform for
 Two more literal cases use compile-fail doctests. A selector can cover
 multiple inputs. It does not report individual loop iterations.
 
-[Linux corpus on 87e2022](https://github.com/mkusaka/modpkg/actions/runs/52222637096)
+[Linux corpus on 16ef953](https://github.com/mkusaka/modpkg/actions/runs/52227612192)
 matched 2,880,906 entries across 87 projects and three scripts-disabled
 commands per project. All 261 public locks and 256 present hidden locks
 matched byte for byte. Both tools omitted the hidden lock on the other
@@ -706,13 +706,13 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,555 of 4,730, leaving 175 unmapped.
-292 dynamic sites have 3,149 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 4 are partial with 61 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 106 test
-inputs across 17 active sites, including 61 in partial groups.
+292 dynamic sites have 3,156 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 4 are partial with 54 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 99 test
+inputs across 17 active sites, including 54 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-23 have mapped cases. The 52 pending entries include source lines for the
+28 have mapped cases. The 47 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
 The Git clone ledger distinguishes Windows and POSIX for both repositories,

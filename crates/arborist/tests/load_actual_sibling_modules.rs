@@ -1,6 +1,6 @@
 //! npm/cli workspaces/arborist/test/arborist/load-actual.js:52.
 //! Construct the sibling layout from fixtures/index.js under one tempdir.
-use modpkg_arborist::{Arborist, Flags, Tree};
+use modpkg_arborist::{shrinkwrap::LockfileEditor, Arborist, Flags, Tree};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
@@ -56,6 +56,14 @@ fn symlinked_node_modules_example() {
     let tree = arb
         .load_actual_with_external_packages(base, &[modules, foo, bar])
         .unwrap();
+    // Full public lock snapshot from shrinkwrap.js:1367.
+    let locks: Value =
+        serde_json::from_str(include_str!("fixtures/shrinkwrap-links.json")).unwrap();
+    let editor = LockfileEditor::load(&root).unwrap();
+    assert_eq!(
+        editor.commit_actual(&tree).unwrap(),
+        locks["symlinked-node-modules/example"]
+    );
     assert_eq!(tree.inventory.iter().len(), 5);
     assert_eq!(tree.root().unwrap().name, "example");
     for (name, target) in [("foo", foo), ("bar", bar)] {

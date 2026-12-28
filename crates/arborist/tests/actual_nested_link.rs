@@ -4,7 +4,7 @@
 //! snapshot; preserve the unresolved dev dependency of the linked package.
 #![cfg(unix)]
 
-use modpkg_arborist::{Arborist, Flags};
+use modpkg_arborist::{shrinkwrap::LockfileEditor, Arborist, Flags};
 use serde_json::{json, Value};
 use std::{fs, os::unix::fs::symlink};
 
@@ -40,6 +40,14 @@ fn nested_parent_link_reuses_the_physical_target() {
     let tree = arb
         .load_actual_with_external_packages(&base, &locations)
         .unwrap();
+    // Full public lock snapshot from shrinkwrap.js:1367.
+    let locks: Value =
+        serde_json::from_str(include_str!("fixtures/shrinkwrap-links.json")).unwrap();
+    let editor = LockfileEditor::load(&base.join("root")).unwrap();
+    assert_eq!(
+        editor.commit_actual(&tree).unwrap(),
+        locks["link-dep-nested/root"]
+    );
     let expected = fixture["expected"].as_object().unwrap();
     let flags = tree.calc_dep_flags(Flags::default());
     assert_eq!(tree.inventory.iter().len(), expected.len());

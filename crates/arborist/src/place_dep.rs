@@ -1,6 +1,7 @@
 //! Ancestor search for ordinary dependencies in lib/place-dep.js.
 mod competing;
 mod retire;
+mod virtual_peers;
 use crate::can_place_dep::{child_location, PeerConstraint, PlacementReport};
 use crate::{CanPlaceDep, Edge, Error, Node, Placement, Tree};
 

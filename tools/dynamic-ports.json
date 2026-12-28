@@ -164,6 +164,41 @@
           516
         ],
         "rust": "tests/place_snapshot.rs::filesystem_child_replacement_snapshot"
+      },
+      {
+        "name": "pathologically nested dependency cycle",
+        "inputs": [
+          638
+        ],
+        "rust": "tests/place_virtual_snapshots.rs::pathologically_nested_cycle"
+      },
+      {
+        "name": "peers with peerConflicted edges in peerSet",
+        "inputs": [
+          746
+        ],
+        "rust": "tests/place_virtual_snapshots.rs::conflicted_virtual_peers"
+      },
+      {
+        "name": "peers with peerConflicted edges in peerSet from dependent",
+        "inputs": [
+          761
+        ],
+        "rust": "tests/place_virtual_snapshots.rs::conflict_from_dependent_first"
+      },
+      {
+        "name": "peers with peerConflicted edges in peerSet from dependent",
+        "inputs": [
+          786
+        ],
+        "rust": "tests/place_virtual_snapshots.rs::conflict_from_dependent_second"
+      },
+      {
+        "name": "bounce off an existing dep that is newer, preferDedupe",
+        "inputs": [
+          680
+        ],
+        "rust": "tests/place_virtual_snapshots.rs::bounce_off_newer_provider"
       }
     ],
     "expectedCases": 75
@@ -5153,6 +5188,14 @@
       {
         "name": "deeproot/root",
         "rust": "tests/shrinkwrap_actual.rs::actual_shrinkwrap_snapshots"
+      },
+      {
+        "name": "link-dep-nested/root",
+        "rust": "tests/actual_nested_link.rs::nested_parent_link_reuses_the_physical_target"
+      },
+      {
+        "name": "symlinked-node-modules/example",
+        "rust": "tests/load_actual_sibling_modules.rs::symlinked_node_modules_example"
       }
     ],
     "expectedCases": 29

@@ -278,11 +278,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "pathologically nested dependency cycle",
-      "bounce off an existing dep that is newer, preferDedupe",
-      "peers with peerConflicted edges in peerSet",
-      "peers with peerConflicted edges in peerSet from dependent",
-      "peers with peerConflicted edges in peerSet from dependent",
       "replacing existing peer set",
       "existing peer set which can be pushed deeper, no current",
       "existing peer set which can be pushed deeper, with invalid current",
@@ -332,21 +327,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        638
-      ],
-      [
-        680
-      ],
-      [
-        746
-      ],
-      [
-        761
-      ],
-      [
-        786
-      ],
       [
         811
       ],
@@ -512,8 +492,6 @@
       "pnpm",
       "external-link/root",
       "external-link-cached-dummy-dep/root",
-      "link-dep-nested/root",
-      "symlinked-node-modules/example",
       "other",
       "tap-with-yarn-lock"
     ]

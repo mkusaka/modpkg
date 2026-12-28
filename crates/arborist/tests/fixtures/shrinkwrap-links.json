@@ -1,0 +1,71 @@
+{
+  "link-dep-nested/root": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "bork": "file:.."
+        },
+        "name": "root",
+        "version": "1.2.3"
+      },
+      "..": {
+        "dependencies": {
+          "foo": "file:once",
+          "once": "file:once"
+        },
+        "name": "nested-thingies",
+        "version": "1.2.3"
+      },
+      "../node_modules/foo": {
+        "link": true,
+        "resolved": "../once"
+      },
+      "../node_modules/once": {
+        "link": true,
+        "resolved": "../once"
+      },
+      "../once": {
+        "dependencies": {
+          "wrappy": "1"
+        },
+        "devDependencies": {
+          "tap": "^7.0.1"
+        },
+        "license": "ISC",
+        "version": "1.4.0"
+      },
+      "../once/node_modules/wrappy": {
+        "license": "ISC",
+        "version": "1.0.2"
+      },
+      "node_modules/bork": {
+        "link": true,
+        "resolved": ".."
+      }
+    },
+    "requires": true,
+    "version": "1.2.3"
+  },
+  "symlinked-node-modules/example": {
+    "lockfileVersion": 3,
+    "name": "example",
+    "packages": {
+      "": {
+        "name": "example",
+        "version": "1.0.0"
+      },
+      "node_modules/bar": {
+        "link": true,
+        "resolved": "../bar"
+      },
+      "node_modules/foo": {
+        "link": true,
+        "resolved": "../linked-node-modules/foo"
+      }
+    },
+    "requires": true,
+    "version": "1.0.0"
+  }
+}

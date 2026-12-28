@@ -23,7 +23,8 @@
       },
       "devDependencies": {
         "tap": "^7.0.1"
-      }
+      },
+      "license": "ISC"
     },
     "once/node_modules/wrappy": {
       "name": "wrappy",
@@ -31,7 +32,8 @@
       "dependencies": {},
       "devDependencies": {
         "tap": "^2.3.1"
-      }
+      },
+      "license": "ISC"
     }
   },
   "expected": {
