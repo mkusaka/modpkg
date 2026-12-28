@@ -44,3 +44,34 @@ fn numeric_prerelease_prefix_matches_by_value() {
     let strict = Options::default();
     assert!(inc_with("1.0.0-rc.1.2", "prerelease", strict, "rc.01", Some(false)).is_none());
 }
+
+// Extend npm/node-semver 10745038 test/fixtures/increments.js:34-36.
+#[test]
+fn dotted_prerelease_base_uses_javascript_number_coercion() {
+    let bump = |part: &str| {
+        inc_with(
+            &format!("3.0.0-alpha.beta.{part}"),
+            "prerelease",
+            Options::default(),
+            "alpha.beta",
+            Some(false),
+        )
+        .unwrap()
+    };
+    assert_eq!(bump("5.4"), "3.0.0-alpha.beta.5.5");
+    for part in [
+        "40404040404040404040404",
+        "-1",
+        "1E-20",
+        "0x1f",
+        "0b11",
+        "0o17",
+        "Infinity",
+        "-Infinity",
+    ] {
+        assert_eq!(bump(part), format!("3.0.0-alpha.beta.{part}.0"));
+    }
+    for part in ["gamma", "1e", "0x", "0b2", "-0x1", "inf", "-infinity"] {
+        assert_eq!(bump(part), "3.0.0-alpha.beta.0", "{part}");
+    }
+}

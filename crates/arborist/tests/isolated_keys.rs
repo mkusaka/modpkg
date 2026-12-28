@@ -728,12 +728,14 @@ fn check_omitted_local_owner(prefix: &str) {
     let packages = json!({
         "":{"name":"proj","version":"1.0.0","workspaces":["ws/*"],"dependencies":{"app":"*"}},
         "node_modules/app":{"resolved":"ws/app","link":true},
-        "ws/app":{"version":"1.0.0","devDependencies":{"kit":format!("{prefix}../../kit")}},
+        "ws/app":{"version":"1.0.0","bundleDependencies":["unused"],
+                  "devDependencies":{"kit":format!("{prefix}../../kit")}},
         "node_modules/kit":{"resolved":"kit","link":true},
         "kit":{"version":"1.0.0","dev":true,
                "optionalDependencies":{"alias-addon":format!("{prefix}../addon")}},
         "node_modules/alias-addon":{"resolved":"addon","link":true},
-        "addon":{"name":"addon","version":"1.0.0","dev":true,"optional":true}
+        "addon":{"name":"addon","version":"1.0.0","dev":true,"optional":true,
+                 "bundleDependencies":["foo"]}
     });
     for (loc, name) in [
         ("", "proj"),
@@ -774,6 +776,7 @@ fn check_omitted_local_owner(prefix: &str) {
         let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
         let hidden: Value = serde_json::from_slice(&bytes).unwrap();
         let entries = &hidden["packages"];
+        assert!(entries["ws/app"].get("bundleDependencies").is_none());
         assert_eq!(entries["addon"], json!({"version":"1.0.0"}));
         assert_eq!(entries["kit"]["version"], "1.0.0");
         assert!(entries["kit"].get("dev").is_none());

@@ -395,7 +395,9 @@ fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
                     .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid old PAX size"))?;
                 pending.size = Some(size);
             }
-            "type" | "linkpath" | "mode" => {
+            // node-tar pax.js parses type and mode but its constructor
+            // does not copy them. Keep the physical header for both.
+            "linkpath" => {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     "unsupported old PAX member override",
@@ -478,7 +480,10 @@ fn visit_entries(
         // tar-rs has already delimited the physical body. Accept a repeated
         // size only when it agrees, before any bytes reach the destination.
         if pending.size.take().is_some_and(|size| size != entry.size()) {
-            return Err(Error::new(ErrorKind::InvalidData, "conflicting old PAX size"));
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "conflicting old PAX size",
+            ));
         }
         let long_path = pending.path.take();
         if kind.is_hard_link() || kind.is_symlink() {
@@ -958,6 +963,7 @@ mod tests {
         let mut archive = tar::Builder::new(Vec::new());
         for (name, flag, payload) in [
             ("package/pax", b'X', "10 size=9\n"),
+            ("package/attrs", b'X', "18 type=Directory\n12 mode=493\n"),
             ("package/path", b'X', "35 path=package/old=pax/.gitignore\n"),
             ("package/pax-fallback", b'0', "old rules"),
             ("package/meta", b'N', "package/docs/.gitignore\0"),
@@ -977,6 +983,11 @@ mod tests {
         let files = extract_files(&bytes, dir.path()).unwrap();
         assert_eq!(files.len(), 3);
         let old = dir.path().join("old=pax/.npmignore");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(old.metadata().unwrap().permissions().mode() & 0o111, 0);
+        }
         assert_eq!(fs::read(old).unwrap(), b"old rules");
         let ignore = dir.path().join("docs/.npmignore");
         assert_eq!(fs::read(ignore).unwrap(), b"rules");

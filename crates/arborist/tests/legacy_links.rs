@@ -17,14 +17,15 @@ fn fixture(root: Value, demo: Value, deps: Value) -> (tempfile::TempDir, Arboris
 
 #[test]
 fn aliases_and_direct_links_recover_the_target_manifest() {
-    for (field, name, spec) in [
-        ("dependencies", "demo", "file:./packages/demo"),
-        ("devDependencies", "alias", "file:packages/demo"),
+    for (field, name, spec, manifest_name) in [
+        ("dependencies", "demo", "file:./packages/demo", "demo"),
+        ("devDependencies", "alias", "file:packages/demo", "demo"),
+        ("devDependencies", "alias", "file:packages/demo", "other"),
     ] {
         let deps = json!({(name):{"version":"file:packages/demo"}});
         let (dir, arb) = fixture(
             json!({"name":"app","version":"2.0.0",(field):{(name):spec}}),
-            json!({"name":"demo","version":"1.2.3"}),
+            json!({"name":manifest_name,"version":"1.2.3"}),
             deps.clone(),
         );
         let lock = Shrinkwrap::load(dir.path()).unwrap();
@@ -35,15 +36,41 @@ fn aliases_and_direct_links_recover_the_target_manifest() {
         );
         let tree = arb.frozen_tree().unwrap();
         let target = tree.inventory.get("packages/demo").unwrap();
-        assert_eq!(target.package_name(), "demo");
+        assert_eq!(target.package_name(), manifest_name);
         assert_eq!(target.version.as_deref(), Some("1.2.3"));
         for version in [1, 2] {
             let data = tree.lockfile_with_version(Some(version)).unwrap();
             assert_eq!(data["dependencies"], deps);
             if version == 2 {
                 assert_eq!(data["packages"]["packages/demo"]["version"], "1.2.3");
-                if name == "alias" {
-                    assert_eq!(data["packages"]["packages/demo"]["name"], "demo");
+                // A replayed link uses its target directory for name inference.
+                // Only a manifest name different from that directory survives.
+                let entry = &data["packages"]["packages/demo"];
+                let expected = (manifest_name != "demo").then(|| json!(manifest_name));
+                assert_eq!(entry.get("name"), expected.as_ref());
+                if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+                    let result = std::process::Command::new("node")
+                        .arg(std::path::absolute(oracle).unwrap())
+                        .args([
+                            "install",
+                            "--offline",
+                            "--ignore-scripts",
+                            "--no-audit",
+                            "--no-fund",
+                            "--package-lock-only",
+                            "--lockfile-version=2",
+                        ])
+                        .env("HOME", dir.path())
+                        .env("npm_config_cache", dir.path().join("cache"))
+                        .current_dir(dir.path())
+                        .output()
+                        .unwrap();
+                    assert!(result.status.success(), "{result:?}");
+                    let bytes = fs::read(dir.path().join("package-lock.json")).unwrap();
+                    let reference: Value = serde_json::from_slice(&bytes).unwrap();
+                    let npm = &reference["packages"]["packages/demo"];
+                    assert_eq!(entry.get("name"), npm.get("name"));
+                    assert_eq!(entry["version"], npm["version"]);
                 }
             }
         }

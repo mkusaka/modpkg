@@ -13,6 +13,7 @@ The native reports must both use the declared order.
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import io
@@ -209,6 +210,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mod", type=Path)
     parser.add_argument("npm_cli", type=Path)
+    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1,
+                        help="Independent prefixes to compare at once (default 1)")
     parser.add_argument("--case", choices=CASES, action="append")
     parser.add_argument("--mode", choices=["named", "all"], action="append")
     parser.add_argument("--ignore-scripts", action="store_true")
@@ -222,7 +225,8 @@ def main():
         ).strip()
     if version != "12.2.3":
         parser.error(f"Expected npm 12.2.3, got {version}")
-    for label in args.case or CASES:
+
+    def replay(label):
         print(f"Comparing {label}", file=sys.stderr, flush=True)
         owner, child, case = CASES[label]
         edges = {"outer": {owner: "1", child: "2"}, owner: {child: "1"}}
@@ -233,8 +237,15 @@ def main():
                 rows = compare(Path(tmp).resolve(), server, url, npm, mod, owner, child, case,
                                args.mode or ["named", "all"],
                                ["--ignore-scripts"] if args.ignore_scripts else [])
-                for row in rows:
-                    print(json.dumps({"case": label, "ignoreScripts": args.ignore_scripts, **row}), flush=True)
+                return list(rows)
+
+    # Each case owns its registry, prefix and cache. Preserve sequential
+    # preview/write pairs and emit JSON in the requested order.
+    labels = args.case or CASES
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for label, rows in zip(labels, pool.map(replay, labels), strict=True):
+            for row in rows:
+                print(json.dumps({"case": label, "ignoreScripts": args.ignore_scripts, **row}), flush=True)
 
 
 if __name__ == "__main__":

@@ -94,7 +94,10 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
         if special:
             # node-tar's OldGnuLongPath overrides just the following header.
             long_path = b"package/" + b"docs/" * 20 + b".gitignore\0"
-            old_pax = b"35 path=package/old=pax/.gitignore\n10 size=9\n"
+            # The Pax constructor drops mode and type. The next physical
+            # member stays a nonexecutable file even with both records.
+            old_pax = (b"18 type=Directory\n12 mode=493\n"
+                       b"35 path=package/old=pax/.gitignore\n10 size=9\n")
             for name, kind, data in (("pax-meta", b"X", old_pax),
                                      ("pax-fallback", b"0", b"old rules"),
                                      ("after-pax", b"0", b"ordinary"),
@@ -413,7 +416,10 @@ def replay_valid(mod, npm, mask, valid, members, checked, optional):
                 assert (base / "file-first/.npmignore").read_bytes() == b"first"
                 assert (base / "dir-first/.npmignore/child").read_bytes() == b"child"
                 assert not os.path.lexists(base / "legacy-unused")
-                assert (base / "old=pax/.npmignore").read_bytes() == b"old rules"
+                old_file = base / "old=pax/.npmignore"
+                assert old_file.read_bytes() == b"old rules"
+                if os.name != "nt":
+                    assert old_file.stat().st_mode & 0o111 == 0
                 assert (base / "after-pax").read_bytes() == b"ordinary"
                 assert not os.path.lexists(base / "pax-fallback")
                 assert (base / "legacy/probe").read_bytes() == b"legacy member"

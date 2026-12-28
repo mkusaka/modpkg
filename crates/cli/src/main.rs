@@ -258,7 +258,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
         if cmd == "init" {
-            return commands::init::init(tail, false);
+            return commands::init::init(tail, exit);
         }
         if matches!(cmd.as_str(), "exec" | "x") {
             let code = commands::exec::exec(tail)?;

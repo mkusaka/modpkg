@@ -152,7 +152,10 @@ fn workspace_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub fn init(args: &[String], _json: bool) -> Result<(), String> {
+pub fn init(
+    args: &[String],
+    exit: &mut crate::utils::exit_handler::ExitHandler,
+) -> Result<(), String> {
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
@@ -262,6 +265,10 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
         Config::load_with_cli(&cwd, &values)
     }
     .map_err(|e| e.to_string())?;
+    // Errors after config resolution use the same effective display
+    // settings as the template and initializer, including npmrc defaults.
+    exit.json = cfg.get("json") == Some("true");
+    exit.silent = cfg.get("loglevel") == Some("silent");
     crate::base_cmd::warn_force(&cfg);
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());

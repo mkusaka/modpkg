@@ -29,9 +29,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 matched all 28,800 subset and 44,544 validRange cases at node-semver
 10745038. [Archive replay](https://github.com/mkusaka/modpkg/actions/runs/52405832631)
 also matched the legacy PAX path override, including a literal equals
-sign, ignore-file renaming and the following ordinary file. For old PAX sizes the reader now accepts a repeated physical size and
-rejects a contradictory value before writing the file. The size change
-still needs pinned replay. Type, link and mode overrides remain unsupported.
+sign, ignore-file renaming and the following ordinary file.
+[Replay on 47d793a2](https://github.com/mkusaka/modpkg/actions/runs/52406605763)
+matched old PAX sizes equal to the physical size. Rust tests rejected
+contradictory sizes before writing. Link overrides remain unsupported.
+
+[Linux on 37a7d993](https://github.com/mkusaka/modpkg/actions/runs/52405832678/job/162105420094)
+passed 5,841 of 5,842 tests. The sole failure expected a redundant target
+name for an alias migrated from a v1 lock. npm 11.21.3 omitted the name
+when the folder matched the manifest, and retained a different name.
+The legacy_links test now compares both cases with npm 12.2.3 in CI.
+The same Linux job passed the separate 246 and 88 test CLI comparison
+groups, including script color and workspace listing checks.
 
 [Windows and macOS replay on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069412)
 matched lowdb, actions/checkout and jquery across three installation

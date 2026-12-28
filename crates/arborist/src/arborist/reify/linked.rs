@@ -203,8 +203,16 @@ impl Layout<'_> {
                 packages[target] = entry.clone();
             }
         }
+        // npm/cli 7acc3775 #assignCommonProperties clears bundleDependencies
+        // on local proxies as well as on store nodes. Keep the public lock intact.
+        let local_proxy = |mut entry: Value| {
+            if let Some(obj) = entry.as_object_mut() {
+                obj.shift_remove("bundleDependencies");
+            }
+            entry
+        };
         for location in &plan.workspaces {
-            packages[location] = logical["packages"][location].clone();
+            packages[location] = local_proxy(logical["packages"][location].clone());
         }
         // npm/cli 7acc3775 isolated-reifier.js builds local fsChildren before
         // filtering edges. A local proxy has neither dev/optional flags nor
@@ -248,7 +256,8 @@ impl Layout<'_> {
                     && requested == loc
                     && crate::arborist::isolated_reifier::check_local(loc).is_ok()
                 {
-                    packages[loc] = crate::Shrinkwrap::meta_from_node(target, Default::default())?;
+                    let entry = crate::Shrinkwrap::meta_from_node(target, Default::default())?;
+                    packages[loc] = local_proxy(entry);
                     owners.push(loc);
                 }
             }

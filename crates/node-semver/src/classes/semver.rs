@@ -153,6 +153,23 @@ impl Ord for SemVer {
     }
 }
 
+// SemVer.inc uses global isNaN on the part following a matching identifier.
+// This is Number coercion of a validated prerelease part, distinct from
+// deciding which safe integer to increment.
+fn numeric_base(s: &str) -> bool {
+    let radix = match s.as_bytes() {
+        [b'0', b'x' | b'X', ..] => 16,
+        [b'0', b'o' | b'O', ..] => 8,
+        [b'0', b'b' | b'B', ..] => 2,
+        _ => {
+            let decimal = |b: u8| b.is_ascii_digit() || matches!(b, b'-' | b'e' | b'E');
+            return matches!(s, "Infinity" | "-Infinity")
+                || (s.bytes().all(decimal) && s.parse::<f64>().is_ok());
+        }
+    };
+    s.len() > 2 && s[2..].chars().all(|c| c.is_digit(radix))
+}
+
 impl SemVer {
     pub fn inc(
         &mut self,
@@ -223,11 +240,8 @@ impl SemVer {
                     let matches = pre
                         .get(..parts.len())
                         .is_some_and(|prefix| cmp_ids(prefix, &parts).is_eq());
-                    if !matches
-                        || pre
-                            .get(parts.len())
-                            .is_none_or(|s| s.parse::<u64>().is_err())
-                    {
+                    let numeric = pre.get(parts.len()).is_some_and(|s| numeric_base(s));
+                    if !matches || !numeric {
                         *pre = parts;
                         if base.is_some() {
                             pre.push(start.into());

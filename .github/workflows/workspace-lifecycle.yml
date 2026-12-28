@@ -20,6 +20,9 @@ on:
       - 'crates/arborist/src/arborist/deps_queue.rs'
       - 'crates/arborist/src/arborist/rebuild.rs'
       - 'crates/arborist/src/arborist/rebuild/**'
+      - 'crates/arborist/tests/legacy_links.rs'
+      - 'crates/arborist/src/shrinkwrap.rs'
+      - 'crates/arborist/src/shrinkwrap/legacy.rs'
       - 'crates/arborist/tests/rebuild_strategy_ports.rs'
       - 'crates/cli/tests/foreground_lifecycle.rs'
       - 'crates/cli/tests/workspace_bin_lifecycle.rs'
@@ -55,6 +58,11 @@ jobs:
       - name: Check local source review for hoisted and linked installs
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-arborist --test rebuild_strategy_ports
+      - name: Compare v1 directory aliases migrated to v2 with pinned npm
+        if: ${{ !cancelled() }}
+        run: |
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-cli -p modpkg-arborist --test legacy_links
       - name: Check bounded archive decoding and extraction
         if: ${{ !cancelled() }}
         run: |

@@ -185,6 +185,30 @@ fn unsupported_archive() {
     );
 }
 #[test]
+fn initializer_errors_use_configured_output_and_cli_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+
+    let out = invoke(root, &["something.tgz"], false);
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EUNSUPPORTED");
+
+    let out = invoke(
+        root,
+        &["something.tgz", "--no-json", "--loglevel=notice"],
+        false,
+    );
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("mod error code EUNSUPPORTED"));
+
+    let out = invoke(root, &["something.tgz", "--no-json", "--", "--json"], false);
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    assert!(!root.join("package.json").exists());
+}
+
+#[test]
 fn installed_workspace_initializer() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

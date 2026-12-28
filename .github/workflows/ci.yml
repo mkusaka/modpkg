@@ -187,7 +187,7 @@ jobs:
       - name: Compare edited npm-installed global prefixes and update reports
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         timeout-minutes: 10
-        run: python3 tools/global-prefix-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+        run: python3 tools/global-prefix-parity.py --jobs 2 target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Compare shared dependency flags and lifecycle order under omission
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: python3 tools/omit-lifecycle.py "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" target/debug/mod
