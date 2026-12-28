@@ -2,6 +2,7 @@
 //! Report the intermediate PlaceDep graph before the ideal queue revisits owners.
 mod blocked;
 mod cycle;
+mod overlap;
 mod transitive;
 use super::child_location;
 use crate::can_place_dep::PlacementReport;
@@ -9,6 +10,7 @@ use crate::node::explain::Explainer;
 use crate::{CanPlaceDep, Edge, Error, Inventory, Node, Placement, Tree};
 use indexmap::IndexSet;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::Path;
 
 fn conflict() -> Error {
@@ -32,6 +34,20 @@ impl Tree {
         entry: &Edge,
         group: &Tree,
         base: &Path,
+        revisit: impl FnMut(&str),
+        warn: impl FnMut(Value),
+    ) -> Result<Vec<(String, PlacementReport)>, Error> {
+        self.place_project_group(entry, group, base, true, revisit, warn)
+    }
+
+    /// Place an ordinary root dependency and its virtual peers. A valid
+    /// existing entry can be kept unless the request was explicit.
+    pub fn place_project_group(
+        &mut self,
+        entry: &Edge,
+        group: &Tree,
+        base: &Path,
+        explicit: bool,
         mut revisit: impl FnMut(&str),
         mut warn: impl FnMut(Value),
     ) -> Result<Vec<(String, PlacementReport)>, Error> {
@@ -51,12 +67,12 @@ impl Tree {
         }
         let mut staged = Self::from_inventory(inventory, false);
         let mut changes = Changes::default();
-        let mut pending = vec![(entry.from.clone(), entry.name.clone())];
+        let mut pending = VecDeque::from([(entry.from.clone(), entry.name.clone())]);
         let mut seen = IndexSet::new();
-        while let Some((from, name)) = pending.pop() {
+        while let Some((from, name)) = pending.pop_front() {
             let source = staged.inventory.get(&from).ok_or_else(conflict)?;
             let request = source.edges_out.get(&name).ok_or_else(conflict)?;
-            if !from.is_empty() && staged.edge_valid(request) {
+            if (!explicit || !from.is_empty()) && staged.edge_valid(request) {
                 continue;
             }
             let slot = child_location("", &name);
@@ -69,7 +85,7 @@ impl Tree {
             }
             let target = staged.root().ok_or_else(conflict)?;
             let policy = CanPlaceDep {
-                explicit_request: true,
+                explicit_request: explicit,
                 ..Default::default()
             };
             let clean = |_: &Node| false;
@@ -79,13 +95,19 @@ impl Tree {
                 Placement::Replace => staged.retire_peers(dep, group, base, &mut changes)?,
                 _ => return Err(conflict()),
             }
+            let old = staged.previous_peer_targets(&slot);
             let next = Node::new(&slot, dep.package.clone())?;
             staged.inventory.add(next);
             staged.resolve_edges();
+            staged.prune_stale_peers(old, &mut changes);
             let placed = &staged.inventory.nodes[&slot];
             let mut obsolete = Vec::new();
-            for peer in placed.edges_out.values().rev() {
+            for peer in placed.edges_out.values() {
                 if staged.edge_valid(peer) {
+                    continue;
+                }
+                let candidate = child_location("", &peer.name);
+                if peer.to.is_some() && group.inventory.get(&candidate).is_none() {
                     continue;
                 }
                 if let Some(old) = peer.to.as_deref().and_then(|p| staged.inventory.get(p)) {
@@ -93,7 +115,7 @@ impl Tree {
                         obsolete.push(old.location.clone());
                     }
                 }
-                pending.push((slot.clone(), peer.name.clone()));
+                pending.push_back((slot.clone(), peer.name.clone()));
             }
             for location in obsolete {
                 staged.inventory.delete(&location);
@@ -203,6 +225,12 @@ impl Tree {
     ) -> Result<Value, Error> {
         let explain = Explainer::new(self, base);
         let describe = |error| Error::new("ERESOLVE", error);
+        if self
+            .peer_closure(&dep.location, false)
+            .contains(edge.from.as_str())
+        {
+            return self.cyclic_warning(&explain, edge, dep, base);
+        }
         let current = explain.explain(&dep.location).map_err(describe)?;
         let mut candidate = Explainer::new(group, base)
             .with_source(&explain, "")

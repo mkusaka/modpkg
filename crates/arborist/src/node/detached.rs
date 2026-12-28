@@ -54,9 +54,16 @@ fn standalone(name: String, package: Value, options: &DetachedOptions) -> Result
 }
 
 #[derive(Debug)]
+struct LinkState {
+    realpath: PathBuf,
+    is_store_link: bool,
+}
+
+#[derive(Debug)]
 pub struct DetachedNode {
     node: Node,
     path: Option<PathBuf>,
+    link: Option<LinkState>,
     dummy: bool,
     options: DetachedOptions,
     source_reference: Option<String>,
@@ -100,11 +107,34 @@ impl DetachedNode {
         Ok(Self {
             node: standalone(name, pkg, &options)?,
             path: path.map(Path::to_owned),
+            link: None,
             dummy: false,
             options,
             source_reference: None,
             query_context: Default::default(),
         })
+    }
+
+    /// Preserve the Link constructor's own metadata separately from the
+    /// live target's manifest. Moving a link keeps its realpath unchanged.
+    pub fn from_link(
+        base: &Path,
+        link: crate::Link<'_>,
+        package: Value,
+        is_store_link: bool,
+    ) -> Result<Self, Error> {
+        let path = base.join(&link.node().location);
+        let mut source = Self::new(Some(&path), None, package)?;
+        source.node.edges_out.clear();
+        source.link = Some(LinkState {
+            realpath: base.join(&link.target().location),
+            is_store_link,
+        });
+        Ok(source)
+    }
+
+    pub fn is_store_link(&self) -> Option<bool> {
+        self.link.as_ref().map(|state| state.is_store_link)
     }
 
     /// Create a virtual root using the original node's loaded declarations.
@@ -149,7 +179,10 @@ impl DetachedNode {
 
     /// Non-link nodes always have the same path and realpath.
     pub fn realpath(&self) -> Option<&Path> {
-        self.path()
+        self.link
+            .as_ref()
+            .map(|state| state.realpath.as_path())
+            .or_else(|| self.path())
     }
 
     pub fn options(&self) -> &DetachedOptions {
@@ -173,6 +206,9 @@ impl DetachedNode {
             ));
         }
         let mut next = standalone(self.node.name.clone(), package, &self.options)?;
+        if self.link.is_some() {
+            next.edges_out.clear();
+        }
         next.errors = std::mem::take(&mut self.node.errors);
         self.node = next;
         Ok(())
@@ -210,6 +246,7 @@ impl DetachedNode {
         let name = &self.node.name;
         let invalid = name.split('/').any(|s| matches!(s, "." | ".." | ""));
         if self.dummy
+            || self.link.is_some()
             || invalid
             || name.contains(['\\', ':', '\0'])
             || node.target.is_some()

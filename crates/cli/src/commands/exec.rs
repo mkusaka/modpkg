@@ -23,8 +23,24 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         match arg.as_str() {
             "--" => break,
             "--json" | "--json=true" | "--json=false" | "--no-json" => (),
-            "--no" | "--no-install" | "--yes=false" => yes = Some(false),
-            "--yes" | "-y" | "--yes=true" => yes = Some(true),
+            "--no" | "-n" | "--no-yes" | "--no-install" | "--yes=false" => yes = Some(false),
+            "--yes=true" => yes = Some(true),
+            "--yes" | "-y" => {
+                if let Some((value, tail)) = rest.split_first()
+                    && matches!(value.as_str(), "true" | "false")
+                {
+                    rest = tail;
+                    yes = Some(value == "true");
+                } else {
+                    yes = Some(true);
+                }
+            }
+            "--silent" | "-s" => {
+                cli.insert("loglevel".into(), "silent".into());
+            }
+            "--quiet" | "-q" => {
+                cli.insert("loglevel".into(), "warn".into());
+            }
             // Execution needs a materialized tree and a saved cache manifest.
             // These options affect the project, never the isolated npx cache.
             "--no-save"
@@ -42,7 +58,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             "--ignore-scripts" | "--prefer-offline" | "--strict-allow-scripts" => {
                 cli.insert(arg[2..].into(), "true".into());
             }
-            "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
+            "--loglevel" | "--registry" | "--cache" | "--fetch-retries" | "--fetch-timeout"
             | "--min-release-age" | "--allow-scripts" | "--allow-git" | "--allow-directory" => {
                 let (value, tail) = rest
                     .split_first()
@@ -54,7 +70,8 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             s if s.split_once('=').is_some_and(|(key, _)| {
                 matches!(
                     key,
-                    "--registry"
+                    "--loglevel"
+                        | "--registry"
                         | "--cache"
                         | "--fetch-retries"
                         | "--fetch-timeout"

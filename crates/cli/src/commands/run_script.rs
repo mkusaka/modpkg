@@ -130,6 +130,9 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
     let mut it = args.iter().peekable();
     while let Some(s) = it.next() {
         match s.as_str() {
+            "--quiet" | "-q" => {
+                cli.insert("loglevel".into(), "warn".into());
+            }
             "--silent" | "-s" => {
                 cli.insert("loglevel".into(), "silent".into());
             }

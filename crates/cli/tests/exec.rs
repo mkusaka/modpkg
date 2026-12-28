@@ -40,6 +40,9 @@ fn local_bins_and_packages() {
     fs::create_dir(&sub).unwrap();
     for args in [
         vec!["--", "tool", "--json", "one two"],
+        vec!["--loglevel", "silent", "tool", "--json", "one two"],
+        vec!["--silent", "--", "tool", "--json", "one two"],
+        vec!["-q", "--yes", "false", "--", "tool", "--json", "one two"],
         vec!["@npmcli/foo@^1", "--json", "one two"],
         vec!["--package=@npmcli/foo", "--", "tool", "--json", "one two"],
         vec![

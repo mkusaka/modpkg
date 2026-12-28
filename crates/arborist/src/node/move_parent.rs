@@ -17,7 +17,7 @@ impl Tree {
     // Node._changePath refreshes incoming links first, then fsChildren
     // and package children, and finally re-adds the node itself. Retain
     // the relative order of all inventory entries outside the move.
-    fn refresh_order<'a>(&'a self, moved: &'a Node) -> Result<Vec<&'a Node>, Error> {
+    pub(super) fn refresh_order<'a>(&'a self, moved: &'a Node) -> Result<Vec<&'a Node>, Error> {
         let mut order = Vec::with_capacity(self.inventory.iter().len());
         let mut branches = HashMap::<&str, Branch<'_>>::new();
         let base = moved.location.as_str();

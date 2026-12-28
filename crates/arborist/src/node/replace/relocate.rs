@@ -92,7 +92,9 @@ impl Move {
         }
         let mut before = Vec::new();
         let mut after = Vec::new();
-        for (loc, node) in source.inventory.iter() {
+        let branch = node_at(source, from)?;
+        for node in source.refresh_order(branch)? {
+            let loc = node.location.as_str();
             let moving = inside(loc, from);
             let linked = node.target.as_deref().is_some_and(|p| inside(p, from));
             if !moving && !linked {

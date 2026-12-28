@@ -278,11 +278,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "have replacement for conflicted entry node",
-      "replacing overlapping peer sets",
-      "replacing partially overlapping peer sets, subset",
-      "replacing partially overlapping peer sets, superset",
-      "replacing partially overlapping divergent peer sets",
       "fail with ERESOLVE on deep peer dep",
       "fail with ERESOLVE on deep peer dep, force",
       "fail with ERESOLVE on deep peer dep, legacyPeerDeps",
@@ -302,21 +297,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        1411
-      ],
-      [
-        1455
-      ],
-      [
-        1509
-      ],
-      [
-        1559
-      ],
-      [
-        1606
-      ],
       [
         1648
       ],

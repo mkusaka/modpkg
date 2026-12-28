@@ -383,6 +383,41 @@
           1289
         ],
         "rust": "tests/place_peer_cycle.rs::newer_peer_cycle"
+      },
+      {
+        "name": "replacing partially overlapping divergent peer sets",
+        "inputs": [
+          1606
+        ],
+        "rust": "tests/place_overlapping_peers.rs::replace_divergent_sets"
+      },
+      {
+        "name": "replacing partially overlapping peer sets, superset",
+        "inputs": [
+          1559
+        ],
+        "rust": "tests/place_overlapping_peers.rs::replace_with_superset"
+      },
+      {
+        "name": "replacing partially overlapping peer sets, subset",
+        "inputs": [
+          1509
+        ],
+        "rust": "tests/place_overlapping_peers.rs::replace_with_subset"
+      },
+      {
+        "name": "replacing overlapping peer sets",
+        "inputs": [
+          1455
+        ],
+        "rust": "tests/place_overlapping_peers.rs::replace_overlapping_sets"
+      },
+      {
+        "name": "have replacement for conflicted entry node",
+        "inputs": [
+          1411
+        ],
+        "rust": "tests/place_overlapping_peers.rs::replacement_for_conflicted_entry"
       }
     ],
     "expectedCases": 75

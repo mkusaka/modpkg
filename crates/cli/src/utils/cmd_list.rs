@@ -188,6 +188,7 @@ fn exec_takes_value(arg: &str) -> bool {
             | "--cache"
             | "--logs-dir"
             | "--logs-max"
+            | "--loglevel"
             | "--fetch-retries"
             | "--fetch-timeout"
             | "--min-release-age"
@@ -211,6 +212,15 @@ pub fn exec_options_end(args: &[String]) -> usize {
         match arg.as_str() {
             "--" => break,
             a if matches!(a, "--prefix" | "-C") || exec_takes_value(a) => index += 2,
+            "--yes" | "-y" => {
+                index += 1;
+                if args
+                    .get(index)
+                    .is_some_and(|s| matches!(s.as_str(), "true" | "false"))
+                {
+                    index += 1;
+                }
+            }
             a if a.starts_with('-') => index += 1,
             _ => break,
         }
@@ -252,8 +262,7 @@ fn takes_value(arg: &str) -> bool {
         || install_operand(arg)
         || matches!(
             arg,
-            "--loglevel"
-                | "--message"
+            "--message"
                 | "-m"
                 | "--node-gyp"
                 | "--tag"
@@ -488,6 +497,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             continue;
         }
         match a.as_str() {
+            "-q" | "--quiet" => i += 1,
             "-g" | "--global" | "-s" | "--silent" | "--long" | "-l" | "-y" | "--yes"
             | "--timing" | "--no-timing" | "--dry-run" => i += 1,
             "-?" | "-H" | "-h" | "--usage" => {

@@ -369,7 +369,10 @@ def offline_argv(root, command, registry):
     child = ["--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
     outputs = []
     for args in (["--workspace", "exec", "run", "--silent", "check", "--"],
-                 ["--package", "run", "x", "--", "argv-probe"]):
+                 ["-q", "run", "-w", "exec", "--loglevel", "silent", "check", "--"],
+                 ["--package", "run", "x", "--", "argv-probe"],
+                 ["--loglevel", "silent", "x", "--package", "run", "--", "argv-probe"],
+                 ["exec", "--yes", "false", "--quiet", "--package", "run", "--", "argv-probe"]):
         result = subprocess.run(command + args + child, cwd=root, env=env,
                                 timeout=30, text=True, capture_output=True)
         assert result.returncode == 0, result

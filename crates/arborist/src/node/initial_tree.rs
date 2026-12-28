@@ -131,12 +131,12 @@ fn snapshot(tree: &Tree, constructors: &Constructors) -> Value {
             .map(|link| &link.node().location)
             .collect();
         let errors: Vec<_> = node.errors.iter().map(|error| error.code).collect();
-        nodes.push(json!({
-            "children":children, "dev":flags.dev, "devOptional":flags.dev_optional,
+        let mut entry = json!({
+            "dev":flags.dev, "devOptional":flags.dev_optional,
             "dummy":constructor.is_dummy(), "edgesIn":incoming, "edgesOut":outgoing,
             "errors":errors, "extraneous":flags.extraneous, "fsChildren":fs_children,
             "inert":node.inert(), "installLinks":options.install_links,
-            "integrity":node.package_integrity(), "inventory":inventory,
+            "integrity":constructor.node().package_integrity(), "inventory":inventory,
             "isInStore":options.is_in_store, "legacyPeerDeps":tree.legacy_peer_deps,
             "linksIn":links, "location":node.location, "name":node.name,
             "npmExtensionApplied":options.npm_extension_applied, "optional":flags.optional,
@@ -145,9 +145,18 @@ fn snapshot(tree: &Tree, constructors: &Constructors) -> Value {
             "path":observed.path.to_string_lossy().replace('\\', "/"), "peer":flags.peer,
             "queryContext":constructor.query_context,
             "realpath":observed.realpath.to_string_lossy().replace('\\', "/"),
-            "resolved":node.resolved_from(&observed.path),
             "sourceReference":constructor.source_reference(), "tops":tops
-        }));
+        });
+        if node.target.is_some() {
+            assert!(children.is_empty());
+            entry["isStoreLink"] = json!(constructor.is_store_link().unwrap());
+        } else {
+            entry["children"] = json!(children);
+            entry["resolved"] = json!(node.resolved_from(&observed.path));
+            let integrity = constructor.node().package_integrity();
+            assert_eq!(integrity, node.package_integrity());
+        }
+        nodes.push(entry);
     }
     Value::Array(nodes)
 }
@@ -205,4 +214,97 @@ fn refresh_links_and_children_before_moved_parent() {
             "node_modules/dev/node_modules/prod",
         ]
     );
+}
+
+fn add_new_meta(tree: &mut Tree, constructors: &mut Constructors) {
+    let location = "node_modules/prod/node_modules/meta";
+    let path = Path::new(BASE).join(location);
+    let package = json!({
+        "name":"meta", "version":"2.3.4", "resolved":"newMeta", "integrity":"newMeta",
+        "peerDependencies":{"asdf":""}, "peerDependenciesMeta":{"asdf":{"optional":true}}
+    });
+    let source = DetachedNode::new(Some(&path), None, package.clone()).unwrap();
+    constructors.insert(location.to_owned(), source);
+    tree.inventory.add(Node::new(location, package).unwrap());
+
+    let link_path = "node_modules/prod/node_modules/meta/node_modules/metameta";
+    let target = tree.inventory.get("node_modules/meta").unwrap();
+    let (link, _) = tree.link_from_target(link_path, target).unwrap();
+    tree.inventory.add(link);
+    tree.reload_edges().unwrap();
+    let link = tree.link(link_path).unwrap();
+    let original = json!({
+        "name":"metameta", "version":"1.2.3",
+        "_resolved":"metameta", "_integrity":"metameta"
+    });
+    let source = DetachedNode::from_link(Path::new(BASE), link, original, false).unwrap();
+    assert_eq!(link.target().package_integrity(), Some("meta"));
+    assert_eq!(source.node().package_integrity(), Some("metameta"));
+    constructors.insert(link_path.to_owned(), source);
+}
+
+// npm/cli workspaces/arborist/test/node.js:244
+#[test]
+fn add_new_meta_under_prod() {
+    let expected: Value = serde_json::from_str(include_str!("linked_tree.json")).unwrap();
+    for with_meta in [false, true] {
+        let (mut tree, mut constructors) = initial_tree(with_meta);
+        move_meta(&mut tree, &mut constructors);
+        add_new_meta(&mut tree, &mut constructors);
+        let actual = snapshot(&tree, &constructors);
+        assert_eq!(actual, expected, "with_meta={with_meta}");
+    }
+}
+
+#[test]
+fn moving_link_preserves_store_metadata_and_target_path() {
+    let (mut tree, mut constructors) = initial_tree(false);
+    move_meta(&mut tree, &mut constructors);
+    add_new_meta(&mut tree, &mut constructors);
+    let path = "node_modules/prod/node_modules/meta/node_modules/metameta";
+    let link = tree.link(path).unwrap();
+    let package = json!({"dependencies":{"ignored":"*"}});
+    let base = Path::new(BASE);
+    let mut source = DetachedNode::from_link(base, link, package.clone(), true).unwrap();
+    let target = base.join("node_modules/meta");
+    let dest = base.join("node_modules/metameta");
+    source.change_path(&dest);
+    source.set_package(package).unwrap();
+    assert!(source.node().edges_out.is_empty());
+    assert_eq!(source.path(), Some(dest.as_path()));
+    assert_eq!(source.realpath(), Some(target.as_path()));
+    assert_eq!(source.is_store_link(), Some(true));
+    assert!(source.attach(&mut tree, "").is_err());
+    assert!(tree.inventory.get("node_modules/metameta").is_none());
+}
+
+// npm/cli workspaces/arborist/test/node.js:252,255. The second assignment
+// leaves exactly the same graph, including the iteration order.
+#[test]
+fn promote_meta_and_repeat_parent_assignment() {
+    let expected: Value = serde_json::from_str(include_str!("promoted_tree.json")).unwrap();
+    for with_meta in [false, true] {
+        let (mut tree, mut constructors) = initial_tree(with_meta);
+        move_meta(&mut tree, &mut constructors);
+        add_new_meta(&mut tree, &mut constructors);
+        let old = "node_modules/meta";
+        let new = "node_modules/prod/node_modules/meta";
+        assert_eq!(tree.parent_of(old), tree.root());
+        let detached = tree.replace_with_child(old, new).unwrap();
+        assert!(detached.location.is_empty());
+        assert_eq!(detached.version(), "1.2.3");
+        assert_eq!(tree.inventory.get(old).unwrap().version(), "2.3.4");
+        for suffix in ["", "/node_modules/metameta"] {
+            let mut source = constructors.remove(&format!("{new}{suffix}")).unwrap();
+            let location = format!("{old}{suffix}");
+            source.change_path(&Path::new(BASE).join(&location));
+            constructors.insert(location, source);
+        }
+        let actual = snapshot(&tree, &constructors);
+        assert_eq!(actual, expected, "promotion with_meta={with_meta}");
+
+        assert_eq!(tree.reparent(old, "").unwrap(), old);
+        let repeated = snapshot(&tree, &constructors);
+        assert_eq!(repeated, expected, "repeat with_meta={with_meta}");
+    }
 }

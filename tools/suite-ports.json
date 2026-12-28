@@ -194,6 +194,23 @@
         "rust": [
           "src/node/initial_tree.rs::move_meta_to_top_level"
         ]
+      },
+      {
+        "calls": [
+          [244, 5, "matchSnapshot"]
+        ],
+        "rust": [
+          "src/node/initial_tree.rs::add_new_meta_under_prod"
+        ]
+      },
+      {
+        "calls": [
+          [252, 5, "matchSnapshot"],
+          [255, 5, "matchSnapshot"]
+        ],
+        "rust": [
+          "src/node/initial_tree.rs::promote_meta_and_repeat_parent_assignment"
+        ]
       }
     ]
   },
