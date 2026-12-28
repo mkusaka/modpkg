@@ -506,10 +506,20 @@ fn bin_directory_glob_includes_subdirectories_and_preserves_prefix() {
         });
         let mut pkg = PackageJson::create(root);
         pkg.content = input.clone();
-        pkg.normalize_steps(&["binDir"], None).unwrap();
-        assert_eq!(pkg.content, expected, "{raw}");
+        let result = pkg.normalize_steps(&["binDir"], None);
+        if matches!(raw, "../bin" | "/bin") {
+            assert_eq!(result.unwrap_err(), "Invalid directories.bin");
+        } else {
+            result.unwrap();
+            assert_eq!(pkg.content, expected, "{raw}");
+        }
+        fs::write(root.join("package.json"), input.to_string()).unwrap();
+        let steps = Some(&["binDir"][..]);
+        let prepared = PackageJson::prepare_with_steps(root, root, steps, |_, _| {}).unwrap();
+        assert_eq!(prepared.content, expected, "{raw}");
         cases.push((input, expected));
     }
+    fs::write(root.join("package.json"), "{}").unwrap();
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let script = r#"
 const Pkg = require('node:module').createRequire(process.argv[1])('@npmcli/package-json')

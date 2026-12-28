@@ -37,7 +37,7 @@ macro_rules! change {
 #[path = "normalize_data.rs"]
 mod normalize_data;
 pub(crate) use normalize_data::{description, normalize_keywords, normalize_people, present};
-fn normalize_bin(
+pub(super) fn normalize_bin(
     data: &mut Value,
     root: Option<&Path>,
     changes: Option<&mut Vec<String>>,
@@ -549,6 +549,25 @@ impl PackageJson {
         }
         if has("bin") || has("binDir") || has("binRefs") {
             let root = self.filename.parent().filter(|_| has("binDir"));
+            // Rebuild must reject a directory outside the package before
+            // normalize.js can rebase it onto an unrelated local directory.
+            if root.is_some()
+                && !present(&self.content["bin"])
+                && let Some(dir) = self.content["directories"]["bin"].as_str()
+            {
+                let mut depth = 0;
+                for part in dir.split(['/', '\\', ':']) {
+                    match part {
+                        "" | "." => {}
+                        ".." if depth == 0 => return Err("Invalid directories.bin".into()),
+                        ".." => depth -= 1,
+                        _ => depth += 1,
+                    }
+                }
+                if Path::new(dir).has_root() {
+                    return Err("Invalid directories.bin".into());
+                }
+            }
             normalize_bin(&mut self.content, root, changes)?;
         }
         Ok(())

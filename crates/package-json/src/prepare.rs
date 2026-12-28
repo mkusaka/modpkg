@@ -365,7 +365,8 @@ impl PackageJson {
             manual_pages(&root, data);
         }
         if enabled("binDir") {
-            pkg.normalize_steps(&["binDir"], None)?;
+            // PackageJson::prepare accepts paths rebased to the package directory.
+            crate::normalize::normalize_bin(data, Some(&root), None)?;
         }
         let data = &mut pkg.content;
         if enabled("gitHead")
