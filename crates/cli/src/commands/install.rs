@@ -388,6 +388,7 @@ pub(super) fn install_with_config(
         other => other,
     };
     let mut flags = Vec::new();
+    let mut missing_choice = None;
     let mut specs = Vec::new();
     let mut requested = None;
     let mut save_flag = None;
@@ -449,6 +450,13 @@ pub(super) fn install_with_config(
             continue;
         }
         match a.as_str() {
+            flag if crate::utils::cmd_list::dependency_choice(flag)
+                && it.peek().is_none_or(|v| *v == "--") =>
+            {
+                // Keep a bare choice after any normalized save switches.
+                // Otherwise it could consume one of those as its operand.
+                missing_choice = Some(a.clone());
+            }
             flag if super::ci::takes_value(flag) => {
                 flags.push(a.clone());
                 flags.push(it.next().ok_or("EUSAGE: expected value")?.clone())
@@ -471,6 +479,7 @@ pub(super) fn install_with_config(
             flags.push(format!("--{key}={enabled}"));
         }
     }
+    flags.extend(missing_choice);
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &flags);

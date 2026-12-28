@@ -2000,224 +2000,367 @@ fn hoisted_sibling_update(repair: HoistedRepair) {
 
 #[test]
 fn current_global_parent_refreshes_missing_conflict_and_keeps_nested_version() {
-    nested_conflict_update(Conflict::MissingDirect);
+    nested_conflict_update(Layout::MissingDirect, Offer::Current, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_refreshes_missing_conflict_and_keeps_older_nested_version() {
-    nested_conflict_update(Conflict::OlderNested);
+    nested_conflict_update(Layout::MissingDirect, Offer::Private, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_restores_a_direct_conflict_beside_an_older_nested_owner() {
-    nested_conflict_update(Conflict::OlderOwner);
+    nested_conflict_update(Layout::MissingDirect, Offer::Both, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_refreshes_only_the_missing_conflicting_child() {
-    nested_conflict_update(Conflict::MissingNested);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Current, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_restores_a_missing_child_below_an_older_owner() {
-    nested_conflict_update(Conflict::MissingBelowOlder);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Owner, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_repairs_a_direct_leaf_and_fills_a_separate_nested_conflict() {
-    nested_conflict_update(Conflict::MissingAndInvalid);
+    nested_conflict_update(Layout::InvalidTool, Offer::Current, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_preserves_two_older_nested_leaves_on_direct_repair() {
-    nested_conflict_update(Conflict::TwoNested);
+    nested_conflict_update(Layout::TwoPrivate, Offer::Private, Update::NamedIgnored);
 }
 
 #[test]
 fn current_global_parent_preserves_a_nested_leaf_alongside_a_shared_request() {
-    nested_conflict_update(Conflict::SharedAndNested);
+    nested_conflict_update(Layout::SharedOther, Offer::Private, Update::NamedIgnored);
 }
 
 #[test]
 fn named_update_attaches_a_private_leaf_with_scripts_enabled() {
-    nested_conflict_update(Conflict::Private);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Current, Update::Named);
 }
 
 #[test]
 fn named_update_checks_a_private_leaf_for_an_unexpected_install_hook() {
-    nested_conflict_update(Conflict::PrivateHook);
+    nested_conflict_update(
+        Layout::MissingPrivate,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
 }
 
 #[test]
 fn named_update_attaches_a_leaf_in_an_empty_private_directory_with_scripts_enabled() {
-    nested_conflict_update(Conflict::PrivateEmpty);
+    nested_conflict_update(Layout::Empty, Offer::Current, Update::Named);
 }
 
 #[test]
 fn named_update_attaches_a_leaf_in_an_empty_private_directory_with_scripts_disabled() {
-    nested_conflict_update(Conflict::PrivateEmptyDisabled);
+    nested_conflict_update(Layout::Empty, Offer::Current, Update::NamedIgnored);
 }
 
 #[test]
 fn named_update_attaches_a_private_leaf_below_an_older_owner_with_scripts_enabled() {
-    nested_conflict_update(Conflict::PrivateOlder);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Owner, Update::Named);
 }
 
 #[test]
 fn update_all_replaces_a_tree_missing_a_private_leaf_with_scripts_enabled() {
-    nested_conflict_update(Conflict::All);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Current, Update::All);
 }
 
 #[test]
 fn update_all_replaces_a_tree_missing_a_private_leaf_with_scripts_disabled() {
-    nested_conflict_update(Conflict::AllDisabled);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Current, Update::AllIgnored);
 }
 
 #[test]
 fn update_all_rejects_a_hidden_install_hook_in_a_private_leaf() {
-    nested_conflict_update(Conflict::AllHook);
+    nested_conflict_update(
+        Layout::MissingPrivate,
+        Offer::Current,
+        Update::RejectAll(Hook::Private),
+    );
 }
 
 #[test]
 fn named_update_keeps_a_private_sibling_when_adding_a_leaf_with_scripts_enabled() {
-    nested_conflict_update(Conflict::PrivateSibling);
+    nested_conflict_update(Layout::Sibling, Offer::Current, Update::Named);
 }
 
 #[test]
 fn named_update_keeps_a_private_sibling_when_a_hidden_hook_aborts_the_repair() {
-    nested_conflict_update(Conflict::PrivateSiblingHook);
+    nested_conflict_update(
+        Layout::Sibling,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
 }
 
 #[test]
 fn named_update_adds_two_private_leaves_with_scripts_enabled() {
-    nested_conflict_update(Conflict::PrivatePair);
+    nested_conflict_update(Layout::MissingPair, Offer::Current, Update::Named);
 }
 
 #[test]
 fn named_update_checks_both_of_two_private_leaves_before_publication() {
-    nested_conflict_update(Conflict::PrivatePairHook);
+    nested_conflict_update(
+        Layout::MissingPair,
+        Offer::Current,
+        Update::RejectNamed(Hook::Other),
+    );
 }
 
 #[test]
 fn update_all_upgrades_the_owner_of_a_missing_private_leaf() {
-    nested_conflict_update(Conflict::AllOlder);
+    nested_conflict_update(Layout::MissingPrivate, Offer::Owner, Update::All);
 }
 
 #[test]
 fn update_all_checks_the_new_owner_of_a_missing_private_leaf_for_hidden_hooks() {
-    nested_conflict_update(Conflict::AllOlderHook);
+    nested_conflict_update(
+        Layout::MissingPrivate,
+        Offer::Owner,
+        Update::RejectAll(Hook::Owner),
+    );
 }
 
 #[test]
 fn update_all_restores_two_private_requests_below_the_same_owner() {
-    nested_conflict_update(Conflict::AllPair);
+    nested_conflict_update(Layout::MissingPair, Offer::Current, Update::All);
 }
 
 #[test]
 fn update_all_refreshes_an_installed_sibling_of_two_private_requests() {
-    nested_conflict_update(Conflict::AllPartial);
+    nested_conflict_update(Layout::Sibling, Offer::Current, Update::All);
 }
 
 #[test]
 fn update_all_checks_the_installed_sibling_offer_of_two_private_requests_for_hooks() {
-    nested_conflict_update(Conflict::AllPartialHook);
+    nested_conflict_update(
+        Layout::Sibling,
+        Offer::Current,
+        Update::RejectAll(Hook::Other),
+    );
 }
 
 #[test]
 fn named_update_preserves_a_complete_private_subtree_with_scripts_enabled() {
-    nested_conflict_update(Conflict::Complete);
+    nested_conflict_update(Layout::Complete, Offer::Current, Update::Named);
 }
 
 #[test]
 fn update_all_refreshes_a_complete_private_subtree_with_scripts_enabled() {
-    nested_conflict_update(Conflict::CompleteAll);
+    nested_conflict_update(Layout::Complete, Offer::Current, Update::All);
 }
 
 #[test]
 fn update_all_checks_a_complete_private_subtree_for_hidden_hooks() {
-    nested_conflict_update(Conflict::CompleteAllHook);
+    nested_conflict_update(
+        Layout::Complete,
+        Offer::Current,
+        Update::RejectAll(Hook::Private),
+    );
 }
 
-enum Conflict {
+#[test]
+fn named_update_preserves_a_complete_private_subtree_with_scripts_disabled() {
+    nested_conflict_update(Layout::Complete, Offer::Current, Update::NamedIgnored);
+}
+
+#[test]
+fn update_all_refreshes_a_complete_private_subtree_with_scripts_disabled() {
+    nested_conflict_update(Layout::Complete, Offer::Current, Update::AllIgnored);
+}
+
+#[test]
+fn named_update_keeps_the_older_owner_of_a_complete_private_subtree() {
+    nested_conflict_update(Layout::Complete, Offer::Owner, Update::Named);
+}
+
+#[test]
+fn update_all_upgrades_the_older_owner_of_a_complete_private_subtree() {
+    nested_conflict_update(Layout::Complete, Offer::Owner, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_older_owner_of_a_complete_private_subtree_for_hidden_hooks() {
+    nested_conflict_update(
+        Layout::Complete,
+        Offer::Owner,
+        Update::RejectAll(Hook::Owner),
+    );
+}
+
+#[test]
+fn named_update_restores_a_direct_version_beside_a_private_copy_with_scripts_enabled() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_restores_a_direct_version_beside_a_private_copy_below_an_older_owner() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Owner, Update::Named);
+}
+
+#[test]
+fn named_update_checks_a_direct_version_beside_a_private_copy_for_hidden_hooks() {
+    nested_conflict_update(
+        Layout::MissingDirect,
+        Offer::Current,
+        Update::RejectNamed(Hook::Direct),
+    );
+}
+
+#[test]
+fn update_all_restores_a_direct_version_beside_a_private_copy_and_refreshes_both_owners() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_restores_a_direct_version_beside_an_older_private_copy() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Private, Update::Named);
+}
+
+#[test]
+fn update_all_restores_a_direct_version_beside_an_older_private_copy() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Private, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_offer_for_an_older_private_copy_before_restoring_a_direct_version() {
+    nested_conflict_update(
+        Layout::MissingDirect,
+        Offer::Private,
+        Update::RejectAll(Hook::Private),
+    );
+}
+
+#[test]
+fn update_all_restores_a_missing_direct_version_and_upgrades_the_private_owner() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Owner, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_private_owner_offer_before_restoring_a_missing_direct_version() {
+    nested_conflict_update(
+        Layout::MissingDirect,
+        Offer::Owner,
+        Update::RejectAll(Hook::Owner),
+    );
+}
+
+#[test]
+fn update_all_restores_a_missing_direct_version_and_upgrades_both_private_packages() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Both, Update::All);
+}
+
+#[test]
+fn named_update_restores_a_missing_direct_version_and_keeps_both_private_packages() {
+    nested_conflict_update(Layout::MissingDirect, Offer::Both, Update::Named);
+}
+
+#[test]
+fn named_update_replaces_an_invalid_direct_version_beside_a_private_copy() {
+    nested_conflict_update(Layout::InvalidDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_checks_an_invalid_direct_version_beside_a_private_copy_for_hooks() {
+    nested_conflict_update(
+        Layout::InvalidDirect,
+        Offer::Current,
+        Update::RejectNamed(Hook::Direct),
+    );
+}
+
+#[test]
+fn update_all_replaces_an_invalid_direct_version_beside_a_private_copy() {
+    nested_conflict_update(Layout::InvalidDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_preserves_an_older_private_version_with_scripts_enabled() {
+    nested_conflict_update(Layout::Complete, Offer::Private, Update::Named);
+}
+
+#[test]
+fn update_all_replaces_an_older_private_version_with_scripts_enabled() {
+    nested_conflict_update(Layout::Complete, Offer::Private, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_offer_for_an_older_private_version_for_hooks() {
+    nested_conflict_update(
+        Layout::Complete,
+        Offer::Private,
+        Update::RejectAll(Hook::Private),
+    );
+}
+
+// The direct slot is util@2. A private copy satisfies keep's util@1
+// request. Each case selects its installed layout independently from
+// available registry versions, command arguments and archive-only hooks.
+enum Layout {
     MissingDirect,
-    OlderNested,
-    OlderOwner,
-    MissingNested,
-    Private,
+    MissingPrivate,
+    Empty,
     Complete,
-    CompleteAll,
-    CompleteAllHook,
-    PrivatePair,
-    PrivatePairHook,
-    PrivateSibling,
-    PrivateSiblingHook,
-    All,
-    AllHook,
-    AllPair,
-    AllPartial,
-    AllPartialHook,
-    AllOlder,
-    AllOlderHook,
-    AllDisabled,
-    PrivateOlder,
-    PrivateEmpty,
-    PrivateEmptyDisabled,
-    PrivateHook,
-    MissingBelowOlder,
-    MissingAndInvalid,
-    TwoNested,
-    SharedAndNested,
+    InvalidDirect,
+    InvalidTool,
+    MissingPair,
+    Sibling,
+    TwoPrivate,
+    SharedOther,
 }
 
-fn nested_conflict_update(case: Conflict) {
-    let sibling = matches!(
-        case,
-        Conflict::PrivateSibling
-            | Conflict::PrivateSiblingHook
-            | Conflict::AllPartial
-            | Conflict::AllPartialHook
+enum Offer {
+    Current,
+    Owner,
+    Private,
+    Both,
+}
+
+enum Update {
+    Named,
+    NamedIgnored,
+    All,
+    AllIgnored,
+    RejectNamed(Hook),
+    RejectAll(Hook),
+}
+
+enum Hook {
+    Direct,
+    Private,
+    Owner,
+    Other,
+}
+
+fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
+    let all = matches!(
+        update,
+        Update::All | Update::AllIgnored | Update::RejectAll(_)
     );
-    let both = matches!(
-        case,
-        Conflict::PrivatePair | Conflict::PrivatePairHook | Conflict::AllPair
+    let scripts = !matches!(update, Update::NamedIgnored | Update::AllIgnored);
+    let owner_offer = matches!(offer, Offer::Owner | Offer::Both);
+    let private_offer = matches!(offer, Offer::Private | Offer::Both);
+    let upgrade = all && owner_offer;
+    let child_upgrade = all && private_offer;
+    let sibling = matches!(layout, Layout::Sibling);
+    let both = matches!(layout, Layout::MissingPair);
+    let shared = matches!(layout, Layout::SharedOther);
+    let paired = sibling || both || shared || matches!(layout, Layout::TwoPrivate);
+    let invalid = matches!(layout, Layout::InvalidTool);
+    let empty = matches!(layout, Layout::Empty);
+    let bad_direct = matches!(layout, Layout::InvalidDirect);
+    let complete = bad_direct || matches!(layout, Layout::Complete);
+    let has_direct = !matches!(
+        layout,
+        Layout::MissingDirect | Layout::TwoPrivate | Layout::SharedOther
     );
-    let paired = both || sibling || matches!(case, Conflict::TwoNested | Conflict::SharedAndNested);
-    let shared = matches!(case, Conflict::SharedAndNested);
-    let invalid = matches!(case, Conflict::MissingAndInvalid);
-    let empty = matches!(
-        case,
-        Conflict::PrivateEmpty | Conflict::PrivateEmptyDisabled
-    );
-    let upgrade = matches!(case, Conflict::AllOlder | Conflict::AllOlderHook);
-    let complete_all = matches!(case, Conflict::CompleteAll | Conflict::CompleteAllHook);
-    let complete = complete_all || matches!(case, Conflict::Complete);
-    let all = complete_all
-        || matches!(
-            case,
-            Conflict::AllPair | Conflict::AllPartial | Conflict::AllPartialHook
-        )
-        || upgrade
-        || matches!(
-            case,
-            Conflict::All | Conflict::AllHook | Conflict::AllDisabled
-        );
-    let scripts = complete
-        || upgrade
-        || both
-        || sibling
-        || matches!(case, Conflict::All | Conflict::AllHook)
-        || matches!(
-            case,
-            Conflict::Private
-                | Conflict::PrivateHook
-                | Conflict::PrivateEmpty
-                | Conflict::PrivateOlder
-        );
-    let missing_child = all
-        || empty
-        || scripts
-        || matches!(case, Conflict::MissingNested | Conflict::MissingBelowOlder)
-        || invalid;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
@@ -2234,6 +2377,12 @@ fn nested_conflict_update(case: Conflict) {
         keep["dependencies"]["other"] = if shared { json!("2") } else { json!("1") };
     }
     let mut registry = json!([outer, keep, util, direct]);
+    if private_offer && complete {
+        registry
+            .as_array_mut()
+            .unwrap()
+            .insert(2, json!({"name":"util","version":"1.1.0"}));
+    }
     if paired {
         let offer = if both || all { "1.0.0" } else { "1.1.0" };
         registry.as_array_mut().unwrap().extend([
@@ -2247,21 +2396,10 @@ fn nested_conflict_update(case: Conflict) {
             .unwrap()
             .push(json!({"name":"tool","version":"1.0.0"}));
     }
-    if upgrade
-        || matches!(
-            case,
-            Conflict::OlderOwner | Conflict::MissingBelowOlder | Conflict::PrivateOlder
-        )
-    {
+    if owner_offer {
         registry[1]["version"] = json!("1.1.0");
     }
-    if matches!(
-        case,
-        Conflict::OlderNested
-            | Conflict::OlderOwner
-            | Conflict::TwoNested
-            | Conflict::SharedAndNested
-    ) {
+    if private_offer && !complete {
         registry
             .as_array_mut()
             .unwrap()
@@ -2293,8 +2431,12 @@ fn nested_conflict_update(case: Conflict) {
             write_package(&private, &util);
             fs::write(private.join("local"), "private").unwrap();
         }
-        let installed = if missing_child {
-            (parent.join("node_modules/util"), &direct)
+        let outdated = json!({"name":"util","version":"0.9.0"});
+        let installed = if has_direct {
+            (
+                parent.join("node_modules/util"),
+                if bad_direct { &outdated } else { &direct },
+            )
         } else {
             (retained.join("node_modules/util"), &util)
         };
@@ -2305,28 +2447,35 @@ fn nested_conflict_update(case: Conflict) {
     };
     let untouched = root.join("untouched");
     seed(&untouched);
-    if matches!(case, Conflict::CompleteAllHook) {
+    if let Update::RejectNamed(hook) | Update::RejectAll(hook) = update {
         seed(root);
-        return reject_unexpected_hook(root, registry, "util", false);
+        let selected = match hook {
+            Hook::Direct | Hook::Private => {
+                // The injector chooses the first package with this name.
+                let version = if matches!(hook, Hook::Direct) {
+                    "2.0.0"
+                } else if private_offer {
+                    "1.1.0"
+                } else {
+                    "1.0.0"
+                };
+                let offers = registry.as_array_mut().unwrap();
+                let selected = offers
+                    .iter()
+                    .position(|pkg| pkg["name"] == "util" && pkg["version"] == version)
+                    .unwrap();
+                offers.swap(2, selected);
+                "util"
+            }
+            Hook::Owner => "keep",
+            Hook::Other => "other",
+        };
+        return reject_unexpected_hook(root, registry, selected, !all);
     }
-    if matches!(case, Conflict::AllPartialHook) {
-        seed(root);
-        return reject_unexpected_hook(root, registry, "other", false);
-    }
-    if matches!(case, Conflict::AllOlderHook) {
-        seed(root);
-        return reject_unexpected_hook(root, registry, "keep", false);
-    }
-    if matches!(case, Conflict::PrivatePairHook) {
-        seed(root);
-        return reject_unexpected_hook(root, registry, "other", true);
-    }
-    if matches!(
-        case,
-        Conflict::PrivateHook | Conflict::PrivateSiblingHook | Conflict::AllHook
-    ) {
-        seed(root);
-        return reject_unexpected_hook(root, registry, "util", !all);
+    if private_offer && !complete && scripts {
+        // The registry defaults to tagging its first version, 1.0.0.
+        // A satisfying latest would mask the new private offer.
+        registry = json!({"registry":registry,"distTags":{"util":{"latest":"2.0.0"}}});
     }
     let exercise = |oracle: Option<&Path>| {
         seed(root);
@@ -2342,8 +2491,19 @@ fn nested_conflict_update(case: Conflict) {
                 "to":{"name":"tool","version":"1.0.0","path":tool}
             }));
         }
+        if bad_direct {
+            let path = parent.join("node_modules").join("util");
+            changes.push(json!({
+                "from":{"name":"util","version":"0.9.0","path":path},
+                "to":{"name":"util","version":"2.0.0","path":path}
+            }));
+        }
         if all {
-            let mut direct = vec![("util", "2.0.0")];
+            let mut direct = if !has_direct || bad_direct {
+                vec![]
+            } else {
+                vec![("util", "2.0.0")]
+            };
             if paired {
                 direct.push(("other", "2.0.0"));
             }
@@ -2356,9 +2516,12 @@ fn nested_conflict_update(case: Conflict) {
                 }
                 changes.push(json!({"from":entry,"to":target}));
             }
-            if complete {
-                let entry = json!({"name":"util","version":"1.0.0","path":child});
-                changes.push(json!({"from":entry,"to":entry}));
+            if complete || !has_direct {
+                let version = if child_upgrade { "1.1.0" } else { "1.0.0" };
+                changes.push(json!({
+                    "from":{"name":"util","version":"1.0.0","path":child},
+                    "to":{"name":"util","version":version,"path":child}
+                }));
             }
             if sibling {
                 let location = retained.join("node_modules").join("other");
@@ -2366,7 +2529,7 @@ fn nested_conflict_update(case: Conflict) {
                 changes.push(json!({"from":entry,"to":entry}));
             }
         }
-        let added = if missing_child {
+        let added = if has_direct {
             json!({"name":"util","version":"1.0.0","path":child})
         } else {
             json!({"name":"util","version":"2.0.0","path":parent.join("node_modules").join("util")})
@@ -2421,7 +2584,7 @@ fn nested_conflict_update(case: Conflict) {
                     }),
                     "oracle={oracle:?}, preview={preview}, report={report}"
                 );
-            } else if all && oracle.is_some() && report != expected {
+            } else if all && has_direct && oracle.is_some() && report != expected {
                 // npm emitted both complete sibling orders for this tree.
                 let mut alternate = expected.clone();
                 let records = alternate["change"].as_array_mut().unwrap();
@@ -2456,7 +2619,10 @@ fn nested_conflict_update(case: Conflict) {
             assert!(!tool.join("local").exists());
         }
         assert_eq!(version(&parent.join("node_modules/util")), "2.0.0");
-        assert_eq!(version(&child), "1.0.0");
+        assert_eq!(
+            version(&child),
+            if child_upgrade { "1.1.0" } else { "1.0.0" }
+        );
         assert_eq!(version(&retained), if upgrade { "1.1.0" } else { "1.0.0" });
         if all {
             assert!(!retained.join("local").exists());
@@ -2466,12 +2632,16 @@ fn nested_conflict_update(case: Conflict) {
         }
         assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), "keep");
         let shared = parent.join("node_modules/util");
-        let (preserved, added) = if missing_child {
+        let (preserved, added) = if has_direct {
             (shared, child)
         } else {
             (child, shared)
         };
-        assert_eq!(fs::read_to_string(preserved.join("local")).unwrap(), "util");
+        if bad_direct {
+            assert!(!preserved.join("local").exists());
+        } else {
+            assert_eq!(fs::read_to_string(preserved.join("local")).unwrap(), "util");
+        }
         if complete {
             assert_eq!(fs::read_to_string(added.join("local")).unwrap(), "private");
         } else {

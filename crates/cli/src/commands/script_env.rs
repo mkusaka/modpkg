@@ -7,6 +7,38 @@ use std::{collections::BTreeMap, io::IsTerminal, path::Path};
 pub const NPM_VERSION: &str = "12.2.3";
 
 pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String, String> {
+    build_script_env(cfg, prefix, command, false, None)
+}
+
+pub fn script_env_for_selection(
+    cfg: &Config,
+    prefix: &Path,
+    command: &str,
+    selected_workspace: bool,
+) -> BTreeMap<String, String> {
+    // Direct invocations have no JS launcher. Reuse the version cached by
+    // the engine checks, without probing Node during unrelated installs.
+    let detected = if cfg.launcher_node().is_none() {
+        super::run_script::engines::node_runtime().map(|version| format!("v{version}"))
+    } else {
+        None
+    };
+    build_script_env(
+        cfg,
+        prefix,
+        command,
+        selected_workspace,
+        detected.as_deref(),
+    )
+}
+
+fn build_script_env(
+    cfg: &Config,
+    prefix: &Path,
+    command: &str,
+    selected_workspace: bool,
+    detected: Option<&str>,
+) -> BTreeMap<String, String> {
     // Match npm's COLOR setting without mutating the parent process.
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let mut env = BTreeMap::from([
@@ -31,7 +63,56 @@ pub fn script_env(cfg: &Config, prefix: &Path, command: &str) -> BTreeMap<String
     if cfg.lifecycle_production() {
         env.insert("NODE_ENV".into(), "production".into());
     }
-    cfg.set_script_config(&mut env);
+    if let Some(node_version) = cfg
+        .launcher_node()
+        .or(detected)
+        .filter(|v| modpkg_node_semver::clean(v).is_some())
+    {
+        let host = modpkg_npm_install_checks::Environment::current();
+        let ci_name = if std::env::var_os("CI").is_some_and(|v| v == "false") {
+            None
+        } else {
+            [
+                ("GITHUB_ACTIONS", "GitHub Actions"),
+                ("GITLAB_CI", "GitLab CI"),
+                ("CIRCLECI", "CircleCI"),
+            ]
+            .into_iter()
+            .find_map(|(name, provider)| {
+                std::env::var_os(name)
+                    .filter(|v| !v.is_empty())
+                    .map(|_| provider)
+            })
+        };
+        if ci_name == Some("GitHub Actions") {
+            for key in ["GITHUB_SERVER_URL", "RUNNER_ENVIRONMENT"] {
+                if let Ok(value) = std::env::var(key) {
+                    env.insert(key.into(), value);
+                }
+            }
+        }
+        let runtime = modpkg_config::Runtime {
+            node_version,
+            npm_version: NPM_VERSION,
+            platform: host.os,
+            arch: host.cpu,
+            ci_name,
+        };
+        let workspace = selected_workspace
+            || cfg.get("workspaces") == Some("true")
+            || cfg.get_all("workspace").iter().any(|v| !v.is_empty());
+        cfg.set_script_runtime(&mut env, runtime, workspace);
+    } else {
+        cfg.set_script_config(&mut env);
+    }
+    // npm exports the explicit spelling before flattening adds an @.
+    if command != "exec"
+        && cfg.source("scope") == Some(Source::Cli)
+        && !cfg.interpolated("scope")
+        && let Some(scope) = cfg.get("scope").filter(|value| !value.is_empty())
+    {
+        env.insert("npm_config_scope".into(), scope.into());
+    }
     if !cfg.interpolated("node-gyp")
         && cfg.source("node-gyp") != Some(Source::Default)
         && let Some(path) = cfg.get("node-gyp")
@@ -48,6 +129,75 @@ pub(super) fn push_kind(cli: &mut BTreeMap<String, String>, key: &str, kind: &st
         list.push_str("\n\n");
     }
     list.push_str(kind);
+}
+
+// nopt validates keys in declaration order. Repeated scalar operands
+// replace the previous value, while list options keep every member.
+#[derive(Default)]
+pub(super) struct TypedOptions<'a> {
+    values: Vec<(&'a str, Vec<Option<&'a str>>)>,
+}
+
+impl<'a> TypedOptions<'a> {
+    pub(super) fn record(&mut self, key: &'a str, value: Option<&'a str>) {
+        if let Some((_, values)) = self.values.iter_mut().find(|(name, _)| *name == key) {
+            if !matches!(key, "omit" | "include") {
+                values.clear();
+            }
+            values.push(value);
+        } else {
+            self.values.push((key, vec![value]));
+        }
+    }
+
+    pub(super) fn apply(
+        self,
+        cli: &mut BTreeMap<String, String>,
+    ) -> Vec<(&'a str, Option<&'a str>, String)> {
+        let mut invalid_types = Vec::new();
+        for (key, values) in self.values {
+            let list = matches!(key, "omit" | "include");
+            if list {
+                cli.entry(key.into()).or_default();
+            }
+            for value in values {
+                let raw = value.unwrap_or("true");
+                if let Some(reason) = super::config::invalid_requirement(key, raw) {
+                    invalid_types.push((key, value, reason));
+                } else if list {
+                    push_kind(cli, key, raw);
+                } else {
+                    cli.insert(key.into(), raw.into());
+                }
+            }
+        }
+        invalid_types
+    }
+
+    pub(super) fn load(
+        self,
+        prefix: &Path,
+        cli: &mut BTreeMap<String, String>,
+        selection: &super::workspaces::Selection,
+    ) -> Result<Config, String> {
+        let invalid = self.apply(cli);
+        let cfg = Config::load_with_cli(prefix, cli).map_err(|e| e.to_string())?;
+        selection.warn_ignored_config(&cfg);
+        if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+            report_invalid(invalid);
+            super::config::report_dependency_sources(&cfg);
+        }
+        Ok(cfg)
+    }
+}
+
+pub(super) fn report_invalid(invalid_types: Vec<(&str, Option<&str>, String)>) {
+    for (key, value, reason) in invalid_types {
+        let display =
+            value.map_or_else(|| "true".into(), |v| super::config::invalid_display(key, v));
+        eprintln!("mod warn invalid config {key}={display} set in command line options");
+        eprintln!("mod warn invalid config Must be {reason}");
+    }
 }
 
 // Report each key once per config source, in the order it was supplied.

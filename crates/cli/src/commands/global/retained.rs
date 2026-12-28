@@ -276,6 +276,29 @@ pub(super) fn script_free_additions(
         let Some(name) = location.strip_prefix(prefix) else {
             continue;
         };
+        // A missing direct version may coexist with a satisfying
+        // private copy. Check both edges at the private location and
+        // leave that copy out of the new placement count.
+        if let Some((owner, key)) = name.split_once("/node_modules/") {
+            let top = prefix.strip_suffix("/node_modules/")?;
+            let installed = actual.inventory.get(location)?;
+            let from = format!("{prefix}{owner}");
+            let request = ideal.inventory.get(&from)?.edges_out.get(key)?;
+            if !direct_slot(owner, false)
+                || !direct_slot(key, false)
+                || !repairs.contains(&(top.to_owned(), key.to_owned()))
+                || !ideal.satisfied_by(request, installed)
+                || installed.edges_in.len() != 1
+                || !same_incoming(installed, node)
+                || !registry_request(actual, installed, &from, key)
+                || !staged_package(ideal, node)
+                || !no_runtime_entries(&node.package)
+                || !script_free(&node.package, None)
+            {
+                return None;
+            }
+            continue;
+        }
         if !direct_slot(name, true) || !names.insert(name.to_ascii_lowercase()) {
             return None;
         }
@@ -385,9 +408,10 @@ pub(super) fn script_free_conflict(
     Some(leaves)
 }
 
-/// A complete private subtree is eligible only at the same versions.
-/// A named update keeps every directory, while update-all checks every
-/// staged package and refreshes the entire branch.
+/// A complete private subtree can keep the same children under an
+/// owner offer whose unchanged requests still accept those children.
+/// A named update keeps satisfying directories, while update-all
+/// checks every staged package and refreshes the entire branch.
 pub(super) fn complete_private(
     parent: &Path,
     top: &str,
@@ -395,20 +419,64 @@ pub(super) fn complete_private(
     ideal: &Tree,
 ) -> Option<Leaves> {
     let prefix = format!("{top}/node_modules/");
-    let leaves = script_free_conflict(parent, top, actual, ideal, &BTreeSet::new())?;
-    for (name, leaf) in &leaves {
-        let Some(children) = &leaf.nested else {
-            continue;
-        };
-        if children.installed != children.staged {
-            return None;
-        }
-        for key in children.installed.keys() {
-            let path = format!("{prefix}{name}/node_modules/{key}");
-            let child = ideal.inventory.get(&path)?;
-            if !no_runtime_entries(&child.package) || !script_free(&child.package, None) {
+    let repairs: BTreeSet<_> = actual
+        .inventory
+        .get(top)?
+        .edges_out
+        .iter()
+        .filter(|(_, edge)| actual.edge_error(edge) == Some("INVALID"))
+        .map(|(key, _)| (top.to_owned(), key.clone()))
+        .collect();
+    if repairs.len() > 1 {
+        return None;
+    }
+    let (mut leaves, order) = plan_conflict(parent, top, actual, ideal, &repairs)?;
+    if !order.is_empty()
+        || !leaves.values().any(|leaf| leaf.nested.is_some())
+        || !script_free_files(parent, &leaves).ok()?
+    {
+        return None;
+    }
+    for (name, leaf) in &mut leaves {
+        let path = format!("{prefix}{name}");
+        let node = ideal.inventory.get(&path)?;
+        if let Action::Replace {
+            require_unpinned, ..
+        } = &mut leaf.action
+        {
+            // Changing an invalid direct version must not retire the
+            // private copy that satisfies a separate owner's request.
+            if !repairs.contains(&(top.to_owned(), name.clone()))
+                || node.edges_in.len() != 1
+                || !node.edges_out.is_empty()
+                || !no_runtime_entries(&node.package)
+            {
                 return None;
             }
+            *require_unpinned = true;
+        }
+        if let Some(children) = &leaf.nested {
+            // missing_conflicts has checked the installed and offered
+            // versions against the same request. A newer private offer
+            // must occupy the identical slot, never add or remove one.
+            if !children.installed.keys().eq(children.staged.keys()) {
+                return None;
+            }
+            if let Some(version) = &children.staged_owner {
+                leaf.action = Action::CheckedOffer(version.clone());
+            }
+            for key in children.installed.keys() {
+                let child = ideal.inventory.get(&format!("{path}/node_modules/{key}"))?;
+                if !no_runtime_entries(&child.package) || !script_free(&child.package, None) {
+                    return None;
+                }
+            }
+        }
+        if node.version.as_deref() != Some(leaf.staged_version())
+            || !same_runtime_entries(&node.package, &leaf.dependencies)
+            || !script_free(&node.package, None)
+        {
+            return None;
         }
     }
     Some(leaves)
@@ -757,22 +825,31 @@ fn check_update_offers(
         let new = ideal.inventory.get(&path)?;
         if new.version.as_deref() != Some(leaf.staged_version()) {
             // Scope members were checked while enumerating their directory.
-            // Only a plain flat dependency can acquire an offer here.
-            if name.starts_with('@')
-                || leaf.nested.is_some()
-                || !matches!(leaf.action, Action::Keep)
-            {
+            if name.starts_with('@') || !matches!(leaf.action, Action::Keep) {
                 return None;
             }
-            transitive_offer |= !old.edges_in.iter().any(|(from, _)| from == top);
-            *leaf = checked_flat_leaf(
-                &parent.join("node_modules").join(name),
-                &prefix,
-                name,
-                actual,
-                ideal,
-                &mut checked,
-            )?;
+            if let Some(children) = &leaf.nested {
+                // Preserve the independently checked private placements.
+                // Only the direct owner offer changes in this slot.
+                if old.edges_in.len() != 1
+                    || !registry_request(actual, old, top, name)
+                    || !same_incoming(old, new)
+                    || !children.installed.keys().eq(children.staged.keys())
+                {
+                    return None;
+                }
+                leaf.action = Action::CheckedOffer(new.version.clone()?);
+            } else {
+                transitive_offer |= !old.edges_in.iter().any(|(from, _)| from == top);
+                *leaf = checked_flat_leaf(
+                    &parent.join("node_modules").join(name),
+                    &prefix,
+                    name,
+                    actual,
+                    ideal,
+                    &mut checked,
+                )?;
+            }
         }
         if old.version.as_deref() != Some(leaf.version.as_str())
             || new.version.as_deref() != Some(leaf.staged_version())
@@ -1561,6 +1638,10 @@ fn nested_request(
         nested
             .installed
             .insert(key.clone(), installed.version.clone()?);
+        nested.staged.insert(
+            key.clone(),
+            ideal.inventory.get(&location)?.version.clone()?,
+        );
     }
     Some(nested)
 }
@@ -1802,7 +1883,9 @@ pub(super) fn plan_conflict(
                 _ => return None,
             };
         }
-        if old.version != next.version && children.needs_transfer() {
+        if old.version != next.version
+            && (children.needs_transfer() || (repairs.is_empty() && !children.staged.is_empty()))
+        {
             children.staged_owner = Some(next.version.clone()?);
         }
         count += children.missing().count();

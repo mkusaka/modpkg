@@ -75,6 +75,7 @@ pub fn explain(
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
         if super::ls::inspection_option(arg, &mut iter, &mut cli)
+            || options.transport(arg, &mut iter, &mut cli, true)
             || options.dependency(arg, &mut iter, &mut cli, |arg| args.push(arg))?
             || super::ls::listing_option(arg, &mut iter, &mut cli, |arg| args.push(arg))?
         {
@@ -132,7 +133,8 @@ pub fn explain(
     } else {
         local
     };
-    let arborist = Arborist::new(&root);
+    let arborist =
+        Arborist::new(&root).with_legacy_peer_deps(config.get("legacy-peer-deps") == Some("true"));
     let global_tree = global || config.flat_global();
     let mut tree = if global_tree {
         super::prefix::inspection_tree(&arborist)

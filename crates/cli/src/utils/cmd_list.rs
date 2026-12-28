@@ -201,19 +201,30 @@ pub(crate) fn fetch_number_option(arg: &str) -> bool {
 }
 
 fn registry_fetch_number(arg: &str) -> bool {
+    arg.strip_prefix("--").is_some_and(registry_fetch_key)
+}
+
+pub(crate) fn registry_fetch_key(arg: &str) -> bool {
     matches!(
         arg,
-        "--fetch-retries"
-            | "--fetch-timeout"
-            | "--fetch-retry-factor"
-            | "--fetch-retry-mintimeout"
-            | "--fetch-retry-maxtimeout"
-            | "--maxsockets"
+        "fetch-retries"
+            | "fetch-timeout"
+            | "fetch-retry-factor"
+            | "fetch-retry-mintimeout"
+            | "fetch-retry-maxtimeout"
+            | "maxsockets"
+    )
+}
+
+pub(crate) fn exec_config_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--tag" | "--scope" | "--audit-level" | "--install-strategy"
     )
 }
 
 fn exec_takes_value(arg: &str) -> bool {
-    if fetch_number_option(arg) {
+    if fetch_number_option(arg) || exec_config_value(arg) {
         return true;
     }
     matches!(
@@ -341,6 +352,19 @@ fn exec_config_switch(key: &str) -> bool {
     )
 }
 
+pub(crate) fn dependency_choice(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--omit" | "--include" | "--only" | "--also" | "--audit-level" | "--install-strategy"
+    )
+}
+
+// A missing choice is validated as true by nopt. Never consume -- as
+// the value or interpret the following child arguments as npm switches.
+pub(crate) fn exec_missing_choice(arg: &str, tail: &[String]) -> bool {
+    dependency_choice(arg) && tail.first().is_none_or(|next| next == "--")
+}
+
 fn exec_option_width(args: &[String]) -> Option<usize> {
     if let Some((_, _, width)) = exec_switch(args) {
         return Some(width);
@@ -349,6 +373,7 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
     match arg {
         "--" => None,
         "--prefix" | "-C" => Some(2.min(args.len())),
+        _ if exec_missing_choice(arg, &args[1..]) => Some(1),
         _ if exec_takes_value(arg) => Some(2.min(args.len())),
         _ if arg.starts_with('-') => Some(1),
         _ => None,
@@ -432,6 +457,7 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             || arg.starts_with("-w=")
             || matches!(arg.as_str(), "--global" | "-g" | "--location=global");
         if scope
+            || exec_config_value(arg.split('=').next().unwrap())
             || (arg == "--loglevel" && width == 2 && !tail.as_slice()[1].starts_with('-'))
             || arg.starts_with("--loglevel=")
         {
@@ -1015,6 +1041,8 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bo
             || (registry && registry_flag(flag))
             || if inspect {
                 inspection_boolean(flag)
+                    || (command != "outdated"
+                        && crate::commands::ls::listing_boolean(flag).is_some())
             } else {
                 command != "ping" && project_boolean(flag)
             };
@@ -1252,6 +1280,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut leading_script_config = None;
     let mut leading_audit_level = None;
     let mut fetch_numbers_only = true;
+    let mut tree_fetch_only = true;
     let mut leading_fetch = None;
     let mut valid_fetch = true;
     let mut leading_shell_reset = false;
@@ -1266,6 +1295,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut last_unbound = None;
     let mut leading_color = None;
     let mut selectors_only = true;
+    let mut tree_values_only = true;
     let mut json_only = true;
     let mut registry_only = true;
     while i < args.len() {
@@ -1331,12 +1361,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 let selector = flag
                     .strip_prefix("--no-")
                     .or_else(|| flag.strip_prefix("--"));
-                selectors_only &= inspection_boolean(flag)
+                let selector_value = inspection_boolean(flag)
                     || install_preference(flag, false)
                     || matches!(
                         selector,
                         Some("production" | "optional" | "dev" | "dry-run")
                     );
+                selectors_only &= selector_value;
+                tree_values_only &=
+                    selector_value || crate::commands::ls::listing_boolean(flag).is_some();
                 i += 1;
             }
             continue;
@@ -1443,6 +1476,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 leading_script_config.get_or_insert(i);
                 // The same transport options are accepted by registry reads.
                 // A missing or nonnumeric operand must not unlock a command.
+                tree_fetch_only &= registry_fetch_number(s);
                 fetch_numbers_only &= registry_fetch_number(s)
                     && args.get(i + 1).is_some_and(|value| {
                         !value.trim().is_empty()
@@ -1497,6 +1531,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 if modpkg_config::Config::script_boolean(key) {
                     leading_script_config.get_or_insert(i);
                     fetch_numbers_only = false;
+                    tree_fetch_only = false;
                 } else {
                     leading_read.get_or_insert(i);
                 }
@@ -1592,14 +1627,19 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         family,
         Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
     );
+    let inspect_tree = matches!(family, Some("ls" | "ll" | "query" | "explain"));
     if let Some(index) = leading_audit_level
+        && !inspect_tree
         && !read
         && !run
         && !install
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
+    // Local inspection can report invalid numeric settings without
+    // changing the stricter dispatch boundary for executing commands.
     if let Some(index) = leading_script_config
+        && !(inspect_tree && tree_fetch_only)
         && !read
         && !run
         && !(fetch_numbers_only
@@ -1617,6 +1657,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     if let Some(index) = leading_yes
+        && !inspect_tree
         && !install
         && !read
         && !matches!(
@@ -1693,7 +1734,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     }
     let usage = (usage_only.is_some() || first_value.is_some())
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
-    let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query" | "outdated"));
+    let inspect = inspect_tree || family == Some("outdated");
     if let Some(index) = leading_color
         && family != Some("exec")
         && !install
@@ -1724,6 +1765,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = (selectors_only && inspect)
+        || (tree_values_only && inspect_tree)
         || (registry_only && matches!(family, Some("ping" | "outdated")));
     let help = matches!(family, Some("help" | "help-search"));
     let config = matches!(family, Some("config" | "get")) || (json_only && family == Some("set"));
@@ -1775,14 +1817,35 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 bind_fund_browser(args, end);
             }
             expand_group(args, end);
-            // A bare save-prefix releases the next option before the
-            // operand scan, so shorthands like --ws still get expanded.
+            // A bare String option releases the next flag before scanning
+            // operands. In particular, never take --ignore-scripts as a tag.
+            if (run || install)
+                && matches!(args[end].as_str(), "--scope" | "--tag")
+                && args
+                    .get(end + 1)
+                    .is_none_or(|next| next.starts_with('-') && next != "-")
+            {
+                args[end].push('=');
+            }
             if args[end] == "--save-prefix" {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
             if run || install || command == "exec" {
                 bind_negated_shell(args, end);
+                // For Number options nopt converts a missing operand to
+                // Number(true), but an explicit empty string to Number("").
+                // Never consume a child separator or an option-shaped value.
+                if registry_fetch_number(&args[end])
+                    && args.get(end + 1).is_none_or(|next| next == "--")
+                {
+                    args[end].push_str("=1");
+                } else if args[end]
+                    .strip_suffix('=')
+                    .is_some_and(registry_fetch_number)
+                {
+                    args[end].push('0');
+                }
             }
             if local_config || run {
                 bind_local_option(args, end, run)?;
@@ -2951,6 +3014,10 @@ fn registry_fetch_numbers_before_commands_keep_non_reads_and_invalid_values_out(
         ("info", "view"),
         ("find", "search"),
         ("outdated", "outdated"),
+        ("list", "ls"),
+        ("ll", "ll"),
+        ("why", "explain"),
+        ("query", "query"),
     ] {
         for option in [
             "--maxsockets",
@@ -3034,5 +3101,19 @@ fn exec_color_stops_at_the_explicit_separator() {
         let mut args = Vec::from(["exec", "--", "tool", "--color", value].map(String::from));
         normalize(&mut args).unwrap();
         assert_eq!(args, ["exec", "--", "tool", "--color", value]);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn terminal_fetch_numbers_distinguish_missing_from_empty_values() {
+    for action in ["install", "ci", "test", "exec"] {
+        let mut args = Vec::from([action, "--fetch-retries"].map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args, [action, "--fetch-retries=1"]);
+        let mut args =
+            Vec::from([action, "--fetch-retries=", "--", "--fetch-retries"].map(String::from));
+        normalize(&mut args).unwrap();
+        assert_eq!(args, [action, "--fetch-retries=0", "--", "--fetch-retries"]);
     }
 }

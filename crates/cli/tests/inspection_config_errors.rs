@@ -2986,3 +2986,399 @@ fn query_distinguishes_locked_urls_from_manifest_attributes() {
     let virtual_row = read(&["query", "[resolved]", "--package-lock-only"]);
     assert_eq!(virtual_row[0]["resolved"], url);
 }
+
+#[test]
+fn legacy_peer_preference_changes_query_and_explain_but_not_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let project = json!({"name":"app","version":"1.0.0","dependencies":{"host":"1"},"peerDependencies":{"peer":"1"}});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let mut packages = json!({"":project});
+    for name in ["host", "peer", "plugin"] {
+        let location = format!("node_modules/{name}");
+        let dir = root.join(&location);
+        fs::create_dir_all(&dir).unwrap();
+        let mut manifest = json!({"name":name,"version":"1.0.0"});
+        let mut record = json!({"version":"1.0.0"});
+        if name == "host" {
+            manifest["peerDependencies"] = json!({"plugin":"1"});
+            record["peerDependencies"] = json!({"plugin":"1"});
+        }
+        packages[location] = record;
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    }
+    let lock = json!({"name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":packages});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let read = |args: &[&str]| {
+        serde_json::from_slice::<serde_json::Value>(&checked(&root, args, 0)).unwrap()
+    };
+
+    for virtual_tree in [false, true] {
+        let mut args = vec![
+            "ls",
+            "--all",
+            "--json",
+            "--legacy-peer-deps",
+            "--strict-peer-deps",
+        ];
+        let mut peers = vec!["query", ".peer", "--legacy-peer-deps"];
+        if virtual_tree {
+            args.push("--package-lock-only");
+            peers.push("--package-lock-only");
+        }
+        let listed = read(&args);
+        assert_eq!(
+            listed["dependencies"]["host"]["dependencies"]["plugin"]["version"],
+            "1.0.0"
+        );
+        let rows = read(&peers);
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["from"] == json!([]))
+        );
+    }
+    fs::write(root.join(".npmrc"), "legacy-peer-deps=true\n").unwrap();
+    assert_eq!(read(&["why", "plugin", "--json"])[0]["extraneous"], true);
+    let explained = read(&[
+        "why",
+        "plugin",
+        "--json",
+        "--legacy-peer-deps=false",
+        "--strict-peer-deps",
+    ]);
+    assert_eq!(explained[0]["dependents"][0]["type"], "peer");
+    assert_eq!(
+        read(&["query", ":root"])[0]["to"],
+        json!(["node_modules/host"])
+    );
+    let expected = json!(["node_modules/peer", "node_modules/host"]);
+    assert_eq!(
+        read(&["query", ":root", "--no-legacy-peer-deps"])[0]["to"],
+        expected
+    );
+    assert_eq!(
+        read(&["query", ":root", "--legacy-peer-deps", "false"])[0]["to"],
+        expected
+    );
+}
+
+#[test]
+fn inspection_force_warning_uses_final_effective_boolean_and_color() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(root.join(".npmrc"), "force=true\n").unwrap();
+    for (args, warnings) in [
+        (&["-f", "list", "--json", "--color=always"][..], 1),
+        (&["ls", "--force", "--loglevel=error"][..], 0),
+        (&["why", "prod", "--json", "--no-force"][..], 0),
+        (
+            &["query", ":root", "--force", "--no-force", "--force"][..],
+            1,
+        ),
+        (&["query", ":root", "--no-force"][..], 0),
+        (&["ls", "--json"][..], 1),
+    ] {
+        let output = invoke(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            &root,
+            args,
+            0,
+            false,
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr.matches("Recommended protections disabled.").count(),
+            warnings,
+            "{args:?}"
+        );
+        assert_eq!(stderr.contains('\x1b'), args.contains(&"--color=always"));
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            let expected = invoke(npm, &root, args, 0, false);
+            assert_eq!(output.stdout, expected.stdout, "{args:?}");
+            let expected = String::from_utf8(expected.stderr)
+                .unwrap()
+                .replace("npm warn ", "mod warn ")
+                .replace("\x1b[1mnpm\x1b[22m", "\x1b[1mmod\x1b[22m");
+            assert_eq!(stderr, expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn inspection_accepts_shared_install_switches_without_losing_package_operands() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for cmd in [
+        &["list", "prod", "--json"][..],
+        &["why", "prod", "--json"][..],
+        &["query", "#prod"][..],
+    ] {
+        let mut args = vec![
+            "-y",
+            "--foreground-scripts",
+            "--bin-links",
+            "--no-progress",
+            "--prefer-dedupe",
+            "--engine-strict",
+            "--strict-allow-scripts",
+            "--no-update-notifier",
+        ];
+        args.extend_from_slice(cmd);
+        let output = checked(&root, &args, 0);
+        assert_eq!(output, checked(&root, cmd, 0));
+    }
+}
+
+#[test]
+fn leading_inspection_booleans_and_negative_yes_aliases_preserve_the_command_boundary() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for args in [
+        &["--no", "query", "#prod"][..],
+        &["-n", "why", "prod", "--json"][..],
+        &["--no-yes", "list", "--json"][..],
+        &["--yes", "false", "ls", "--all", "--json"][..],
+        &["--force", "false", "--bin-links", "true", "list", "--json"][..],
+        &["--strict-peer-deps", "true", "ll", "--json"][..],
+        &["--legacy-peer-deps", "false", "why", "prod", "--json"][..],
+        &["--legacy-peer-deps", "false", "query", "#prod"][..],
+    ] {
+        let bytes = checked(&root, args, 0);
+        let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            result.get("dependencies").is_some() || result[0]["name"] == "prod",
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn inspection_transport_options_preserve_operands_and_validate_final_values() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for cmd in [
+        &["list", "prod", "--json"][..],
+        &["why", "prod", "--json"][..],
+        &["query", "#prod"][..],
+    ] {
+        let mut args = cmd.to_vec();
+        args.extend([
+            "--registry",
+            "http://127.0.0.1:1/",
+            "--cache",
+            "./local-cache",
+            "--fetch-timeout=2",
+            "--fetch-retries=invalid",
+            "--fetch-retries",
+            "0",
+            "--prefer-online",
+            "--offline",
+        ]);
+        let baseline = checked(&root, cmd, 0);
+        let native = run(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            &root,
+            &args,
+            0,
+            false,
+        );
+        assert_eq!(native, baseline);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            assert_eq!(native, run(npm, &root, &args, 0, false), "{args:?}");
+        }
+    }
+    for (args, requirement) in [
+        (
+            &["ls", "prod", "--json", "--registry=bad"][..],
+            "full url with \"http://\"",
+        ),
+        (
+            &["why", "prod", "--json", "--no-cache"][..],
+            "valid filesystem path",
+        ),
+        (
+            &["query", "#prod", "--fetch-retries=false"][..],
+            "numeric value",
+        ),
+    ] {
+        let native = invoke(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            &root,
+            args,
+            0,
+            false,
+        );
+        let stderr = String::from_utf8(native.stderr).unwrap();
+        assert!(stderr.contains(requirement), "{args:?}: {stderr}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            let expected = invoke(npm, &root, args, 0, false);
+            assert_eq!(native.stdout, expected.stdout, "{args:?}");
+            assert_eq!(
+                stderr,
+                String::from_utf8(expected.stderr)
+                    .unwrap()
+                    .replace("npm warn ", "mod warn "),
+                "{args:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn leading_fetch_numbers_do_not_consume_tree_commands_or_their_operands() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for cmd in [
+        &["list", "prod", "--json"][..],
+        &["why", "prod", "--json"][..],
+        &["query", "#prod"][..],
+    ] {
+        let mut args = vec![
+            "--cache",
+            "local-cache",
+            "--registry",
+            "http://127.0.0.1:1/",
+            "--fetch-timeout",
+            "100",
+            "--fetch-retries",
+            "0",
+            "--maxsockets=2",
+        ];
+        args.extend(cmd);
+        let baseline = checked(&root, cmd, 0);
+        assert_eq!(checked(&root, &args, 0), baseline);
+        let mut args = vec!["--fetch-retries=invalid"];
+        args.extend(cmd);
+        assert_eq!(checked(&root, &args, 0), baseline);
+    }
+}
+
+#[test]
+fn listing_consumes_audit_level_and_inert_lock_preferences_without_changing_the_graph() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for cmd in [
+        &["list", "prod", "--json"][..],
+        &["why", "prod", "--json"][..],
+        &["query", "#prod"][..],
+    ] {
+        let mut args = vec![
+            "--audit-level",
+            "moderate",
+            "--omit-lockfile-registry-resolved",
+            "--no-rebuild-bundle",
+        ];
+        args.extend(cmd);
+        args.extend(["--audit-level=false", "--no-audit-level"]);
+        assert_eq!(checked(&root, &args, 0), checked(&root, cmd, 0));
+    }
+    let args = &["ls", "--json", "--audit-level=invalid"];
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        &root,
+        args,
+        0,
+        false,
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("one of: null, info, low, moderate, high, critical, none"));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let expected = invoke(npm, &root, args, 0, false);
+        assert_eq!(output.stdout, expected.stdout);
+        assert_eq!(
+            stderr,
+            String::from_utf8(expected.stderr)
+                .unwrap()
+                .replace("npm warn ", "mod warn ")
+        );
+    }
+}
+
+#[test]
+fn nested_missing_query_uses_the_link_constructor_before_filtering_edges() {
+    let tmp = workspace();
+    let root = tmp.path().canonicalize().unwrap();
+    let member = root.join("packages/lib");
+    let link = root.join("node_modules/lib");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&member, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&member, &link).unwrap();
+    assert_eq!(
+        checked(&root, &["query", ":link:has(:missing)"], 0),
+        b"[]\n"
+    );
+
+    // Only the root has a missing dependency. Its edge still gets visited
+    // while :has is evaluating the workspace link's direct children.
+    fs::write(root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","workspaces":["packages/*"],"dependencies":{"absent":"^1"}}"#).unwrap();
+    for selector in [":has(:missing)", ":link:has(:missing)", ":has(> :missing)"] {
+        compare(
+            &root,
+            &["query", selector],
+            Some("must provide realpath for Link node"),
+        );
+    }
+    let results: serde_json::Value =
+        serde_json::from_slice(&checked(&root, &["query", ":root:has(> :missing)"], 0)).unwrap();
+    assert_eq!(results[0]["name"], "app");
+}
+
+#[test]
+fn query_distinguishes_attribute_case_flags_and_escaped_values_from_raw_keys() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for (query, matches) in [
+        (r#"[name="APP"I]"#, true),
+        ("[name=APP\ti]", true),
+        (r#"[name="APP" s]"#, false),
+        (r#"[name="app" S]"#, true),
+        (r#"[name="a\70 p"]"#, true),
+        (r#"[name=\000061pp]"#, true),
+        (r#"[na\me="app"]"#, false),
+        (r#":attr(dependencies, [prod="1" s])"#, true),
+    ] {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", query], 0)).unwrap();
+        assert_eq!(rows.len(), usize::from(matches), "{query}");
+        if matches {
+            assert_eq!(rows[0]["name"], "app", "{query}");
+        }
+    }
+}
+
+#[test]
+fn query_semver_compares_empty_ranges_and_uses_first_attribute_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"dep":""},"engines":{"node":""},
+        "config":{"empty":"","release":"^2","inner":{"release":"^1"}}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    for (query, count) in [
+        (":attr(dependencies,[dep])", 0),
+        (":semver(1.2.3,:attr(dependencies,[dep]))", 1),
+        (":semver(1.2.3,:attr(engines,[node]))", 1),
+        (":semver(1.2.3,:attr(config,[empty]))", 1),
+        (":semver(1.2.3,:attr(config,[missing]))", 0),
+        (":semver(1.2.3,:attr(config,inner,[release]))", 0),
+        (":semver(2.2.3,:attr(config,inner,[release]))", 1),
+        (r#":attr(config,inner,[release="^1"])"#, 1),
+    ] {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", query], 0)).unwrap();
+        assert_eq!(rows.len(), count, "{query}");
+    }
+}

@@ -9,7 +9,14 @@ pub fn warn_force(config: &Config) {
     if config.get("force") == Some("true")
         && !matches!(config.get("loglevel"), Some("silent" | "error"))
     {
-        eprintln!("mod warn using --force Recommended protections disabled.");
+        use std::io::IsTerminal;
+        let prefix = modpkg_cli::display::log_prefix(
+            "mod",
+            "warn",
+            "using --force",
+            config.color_for_tty(std::io::stderr().is_terminal()),
+        );
+        eprintln!("{prefix} Recommended protections disabled.");
     }
 }
 

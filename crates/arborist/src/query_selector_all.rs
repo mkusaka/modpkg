@@ -384,6 +384,17 @@ impl Query<'_> {
                     if token == ":missing" {
                         // npm scans all missing edges, then applies a pending
                         // combinator if this is its first right-hand token.
+                        // Inside :has, missingPseudo constructs a detached node
+                        // using the candidate's constructor. A Link requires a
+                        // realpath even when the combinator would reject the edge.
+                        if self.items.len() > self.tree.inventory.nodes.len()
+                            && matches!(scope, Scope::Node(i) if self.items[i].node.target.is_some())
+                        {
+                            return Err(Error::new(
+                                "EQUERYTARGET",
+                                "must provide realpath for Link node",
+                            ));
+                        }
                         if position == 0 && op != '=' {
                             current.retain(|i| self.items[*i].missing);
                         } else {

@@ -226,7 +226,7 @@ pub fn run(
         .as_deref()
         .unwrap_or_else(|| &selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::<String, String>::new();
-    let mut invalid_types = Vec::new();
+    let mut typed = super::script_env::TypedOptions::default();
     let mut pos = vec![];
     let mut it = args.iter().peekable();
     while let Some(s) = it.next() {
@@ -258,24 +258,9 @@ pub fn run(
                         it.next_if(|next| *next != "--").map(String::as_str),
                     ),
                 };
-                if let Some(choices) = modpkg_config::typed_field::npm_choices(key) {
-                    if let Some(choice) = kind.map(str::trim).filter(|v| choices.contains(v)) {
-                        cli.insert(key.into(), choice.into());
-                    } else {
-                        invalid_types.push((key, kind));
-                    }
-                    continue;
-                }
-                let Some(kind) = kind.map(str::trim).filter(|value| {
-                    matches!(*value, "dev" | "optional" | "peer")
-                        || (key == "include" && *value == "prod")
-                }) else {
-                    invalid_types.push((key, kind));
-                    continue;
-                };
-                super::script_env::push_kind(&mut cli, key, kind);
+                typed.record(key, kind.map(str::trim));
             }
-            "--tag" | "--save-prefix" => {
+            "--tag" | "--scope" | "--save-prefix" => {
                 let value = it
                     .next_if(|arg| !arg.starts_with('-') || arg.as_str() == "-")
                     .cloned()
@@ -309,6 +294,7 @@ pub fn run(
                 || s.starts_with("--registry=")
                 || s.starts_with("--location=")
                 || s.starts_with("--tag=")
+                || s.starts_with("--scope=")
                 || s.starts_with("--save-prefix=")
                 || s.starts_with("--node-gyp=")
                 || s.starts_with("--script-shell=")
@@ -330,34 +316,20 @@ pub fn run(
                 };
                 let flag = if flag == "no" { "no-yes" } else { flag };
                 if modpkg_config::Config::script_number(flag) {
-                    if let Some(value) = inline
-                        && modpkg_config::typed_field::number(value).is_some()
-                    {
-                        cli.insert(flag.into(), value.into());
-                    } else {
-                        invalid_types.push((flag, inline));
-                    }
+                    typed.record(flag, inline);
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
                 if matches!(key, "only" | "also") {
-                    if flag != key {
-                        cli.insert(key.into(), "null".into());
-                        continue;
-                    }
-                    let value = inline
-                        .or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
-                        .map(str::trim);
-                    match (key, value) {
-                        (_, Some("null" | "false")) => {
-                            cli.insert(key.into(), "null".into());
-                        }
-                        ("only", Some(kind @ ("prod" | "production")))
-                        | ("also", Some(kind @ ("dev" | "development"))) => {
-                            cli.insert(key.into(), kind.into());
-                        }
-                        _ => invalid_types.push((key, value)),
-                    }
+                    let value = if flag != key {
+                        Some("null")
+                    } else {
+                        inline
+                            .or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
+                            .map(str::trim)
+                            .map(|v| if v == "false" { "null" } else { v })
+                    };
+                    typed.record(key, value);
                     continue;
                 }
                 if !modpkg_config::Config::script_boolean(key) {
@@ -387,38 +359,11 @@ pub fn run(
             _ => pos.push(s.clone()),
         }
     }
-    let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    let cfg = typed.load(prefix, &mut cli, &selection)?;
     // A missing script reaches the outer exit handler before run_selected
     // can emit a shellout status. Use the same loaded npmrc and CLI options.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
-    selection.warn_ignored_config(&cfg);
-    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-        for (key, value) in invalid_types {
-            // As in config set, never echo arbitrary invalid configuration.
-            let display = match value {
-                None => "true".into(),
-                Some(s) if s.len() <= 24 && s.bytes().all(|b| b.is_ascii_alphabetic()) => {
-                    format!("{s:?}")
-                }
-                _ => "(protected)".into(),
-            };
-            eprintln!("mod warn invalid config {key}={display} set in command line options");
-            if modpkg_config::Config::script_number(key) {
-                eprintln!("mod warn invalid config Must be numeric value");
-                continue;
-            }
-            let (quantity, choices) = match key {
-                "audit-level" => ("one", "null, info, low, moderate, high, critical, none"),
-                "install-strategy" => ("one", "hoisted, nested, shallow, linked"),
-                "only" => ("one", "null, prod, production"),
-                "also" => ("one", "null, dev, development"),
-                "include" => ("one or more", "prod, dev, optional, peer"),
-                _ => ("one or more", "dev, optional, peer"),
-            };
-            eprintln!("mod warn invalid config Must be {quantity} of: {choices}");
-        }
-    }
     super::script_env::report_legacy(&cfg, args);
     run_selected(input, command, selection, &pos, cfg, None)
 }
@@ -442,7 +387,16 @@ pub(super) fn run_selected(
         .unwrap_or(&selection.targets[0].1);
     let json = cfg.get("json") == Some("true");
     let parseable = cfg.get("parseable") == Some("true");
-    let env = super::script_env::script_env(&cfg, prefix, command);
+    let env = if pos.is_empty() {
+        Default::default()
+    } else {
+        super::script_env::script_env_for_selection(
+            &cfg,
+            prefix,
+            command,
+            selection.workspace_prefix.is_some(),
+        )
+    };
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let flags = Flags {
         config: &cfg,

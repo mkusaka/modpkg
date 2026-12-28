@@ -57,35 +57,44 @@ impl Config {
         };
         let workspaces = self.get("workspaces") == Some("true")
             || self.get_all("workspace").iter().any(|s| !s.is_empty());
-        let ci = ci_token(runtime, child);
-        let mut result = String::new();
-        let mut rest = template;
-        while let Some((head, tail)) = rest.split_once('{') {
-            result.push_str(head);
-            let Some((name, after)) = tail.split_once('}') else {
-                result.push('{');
-                rest = tail;
-                break;
-            };
-            match name.to_ascii_lowercase().as_str() {
-                "node-version" => result.push_str(runtime.node_version),
-                "npm-version" => result.push_str(runtime.npm_version),
-                "platform" => result.push_str(runtime.platform),
-                "arch" => result.push_str(runtime.arch),
-                "ci" => result.push_str(&ci),
-                "workspaces" => result.push_str(if workspaces { "true" } else { "false" }),
-                _ => {
-                    result.push('{');
-                    result.push_str(name);
-                    result.push('}');
-                }
-            }
-            rest = after;
-        }
-        result.push_str(rest);
-        let result = result.trim();
-        child.insert("npm_config_user_agent".into(), result.into());
+        let result = render(template, workspaces, runtime, child);
+        child.insert("npm_config_user_agent".into(), result.clone());
         flat.insert("userAgent".into(), result.into());
         flat
     }
+}
+
+pub(crate) fn render(
+    template: &str,
+    workspaces: bool,
+    runtime: Runtime<'_>,
+    child: &Env,
+) -> String {
+    let ci = ci_token(runtime, child);
+    let mut result = String::new();
+    let mut rest = template;
+    while let Some((head, tail)) = rest.split_once('{') {
+        result.push_str(head);
+        let Some((name, after)) = tail.split_once('}') else {
+            result.push('{');
+            rest = tail;
+            break;
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "node-version" => result.push_str(runtime.node_version),
+            "npm-version" => result.push_str(runtime.npm_version),
+            "platform" => result.push_str(runtime.platform),
+            "arch" => result.push_str(runtime.arch),
+            "ci" => result.push_str(&ci),
+            "workspaces" => result.push_str(if workspaces { "true" } else { "false" }),
+            _ => {
+                result.push('{');
+                result.push_str(name);
+                result.push('}');
+            }
+        }
+        rest = after;
+    }
+    result.push_str(rest);
+    result.trim().to_owned()
 }

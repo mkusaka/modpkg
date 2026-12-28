@@ -46,6 +46,56 @@ pub(super) struct InspectionOptions {
 }
 
 impl InspectionOptions {
+    // Query can fetch registry data, so retain its validated registry binding.
+    // Local listings still consume the URL and report invalid option values.
+    pub(super) fn transport(
+        &mut self,
+        arg: &str,
+        iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+        cli: &mut BTreeMap<String, String>,
+        local_only: bool,
+    ) -> bool {
+        let Some(raw) = arg.strip_prefix("--") else {
+            return false;
+        };
+        let (flag, inline) = raw
+            .split_once('=')
+            .map_or((raw, None), |(k, v)| (k, Some(v)));
+        let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+        let numeric = crate::utils::cmd_list::registry_fetch_key(key);
+        if !(numeric || key == "cache" || local_only && key == "registry") {
+            return false;
+        }
+        if key != flag && inline.is_some() {
+            return false;
+        }
+        self.invalid.retain(|(name, _)| name != key);
+        cli.remove(key);
+        let operand = inline.or_else(|| {
+            iter.next_if(|v| {
+                v.as_str() != "--" && (flag == key || matches!(v.as_str(), "true" | "false"))
+            })
+            .map(String::as_str)
+        });
+        if flag != key || operand.is_none() {
+            let enabled = (operand != Some("false")) != negated;
+            if numeric {
+                cli.insert(key.into(), u8::from(enabled).to_string());
+            } else {
+                self.invalid.push((key.into(), enabled.to_string()));
+            }
+            return true;
+        }
+        let value = operand.unwrap_or_default().trim();
+        if super::config::invalid_requirement(key, value).is_some() {
+            self.invalid
+                .push((key.into(), super::config::invalid_display(key, value)));
+        } else {
+            cli.insert(key.into(), value.into());
+        }
+        true
+    }
+
     pub(super) fn dependency<'a>(
         &mut self,
         arg: &'a str,
@@ -114,7 +164,7 @@ impl InspectionOptions {
             return Ok(true);
         }
         let list = matches!(key, "include" | "omit");
-        let nullable_scalar = matches!(key, "only" | "also");
+        let nullable_scalar = matches!(key, "only" | "also" | "audit-level");
         let scalar = nullable_scalar || matches!(key, "install-strategy" | "location");
         if !list && !scalar && !matches!(key, "production" | "optional" | "dev" | "install-links") {
             return Ok(false);
@@ -201,6 +251,7 @@ impl InspectionOptions {
         self.report_invalid();
         super::script_env::report_legacy(config, args);
         super::config::report_dependency_sources(config);
+        crate::base_cmd::warn_force(config);
         Ok(())
     }
 
@@ -208,6 +259,12 @@ impl InspectionOptions {
         for (key, value) in self.invalid {
             let requirement = if modpkg_config::typed_field::nullable_number(&key) {
                 "one of: null, numeric value".into()
+            } else if key == "cache" {
+                "valid filesystem path".into()
+            } else if key == "registry" {
+                "full url with \"http://\"".into()
+            } else if modpkg_config::typed_field::npm_number(&key) {
+                "numeric value".into()
             } else if let Some(choices) = modpkg_config::typed_field::npm_choices(&key) {
                 format!("one of: {}", choices.join(", "))
             } else {
@@ -239,7 +296,7 @@ pub(super) fn inspection_option(
     true
 }
 
-fn listing_boolean(flag: &str) -> Option<(&str, bool)> {
+pub(crate) fn listing_boolean(flag: &str) -> Option<(&str, bool)> {
     if let Some(save) = crate::utils::cmd_list::inspection_save(flag) {
         return Some(save);
     }
@@ -247,6 +304,9 @@ fn listing_boolean(flag: &str) -> Option<(&str, bool)> {
         "-l" => "long",
         "-p" => "parseable",
         "-a" => "all",
+        "-f" => "force",
+        "-y" => "yes",
+        "-n" | "--no" => return Some(("yes", true)),
         _ => flag.strip_prefix("--")?,
     };
     let (name, negated) = modpkg_cli::npx::npm_negation(key);
@@ -262,6 +322,22 @@ fn listing_boolean(flag: &str) -> Option<(&str, bool)> {
             | "package-lock-only"
             | "unicode"
             | "package-lock"
+            | "legacy-peer-deps"
+            | "strict-peer-deps"
+            | "force"
+            | "yes"
+            | "foreground-scripts"
+            | "bin-links"
+            | "progress"
+            | "prefer-dedupe"
+            | "omit-lockfile-registry-resolved"
+            | "rebuild-bundle"
+            | "offline"
+            | "prefer-online"
+            | "prefer-offline"
+            | "engine-strict"
+            | "strict-allow-scripts"
+            | "update-notifier"
             | "ignore-scripts"
             | "fund"
             | "audit"
@@ -419,6 +495,7 @@ pub fn ls(
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
         if inspection_option(arg, &mut iter, &mut cli)
+            || options.transport(arg, &mut iter, &mut cli, true)
             || options.dependency(arg, &mut iter, &mut cli, |arg| filters.push(arg))?
             || listing_option(arg, &mut iter, &mut cli, |arg| filters.push(arg))?
         {
@@ -491,6 +568,8 @@ pub fn ls(
         }
     }
     let global_tree = global || config.flat_global();
+    // ls.js explicitly forces legacyPeerDeps=false, even when query
+    // and explain honor the supplied or inherited preference.
     let arb = Arborist::new(&cwd);
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?

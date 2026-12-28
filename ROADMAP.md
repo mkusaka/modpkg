@@ -25,6 +25,25 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Full installation comparison on 8fbf4e0d](https://github.com/mkusaka/modpkg/actions/runs/52397054352)
+matched 87 pinned projects in each of three modes (`ci`, `install` and
+`ci --omit=dev`). All 261 public lockfiles matched. The hidden lock matched
+in 256 comparisons and was absent on both sides in five. Tree comparison
+covered 2,548,277 files, 326,645 directories and 5,984 symlinks.
+[Four builds and test suites](https://github.com/mkusaka/modpkg/actions/runs/52397054286)
+passed on that revision, covering actions/checkout, actions/labeler,
+homebridge/homebridge-plugin-template and typicode/lowdb.
+
+In a separate Linux comparison against npm 12.2.3, all ten child user
+agents matched for `exec` and `run` through the launcher environment.
+The five modes were root, one selected member, all members, implicit
+selection from a member and disabled workspaces from a member.
+Twenty-seven install preference cases and eight missing or empty
+numeric option cases also matched. Replaying six install and ci calls
+confirmed that an unknown install strategy issues two warnings and
+succeeds without changing the lockfile. The corrected assertion passed
+in isolation. These results do not establish full CLI parity.
+
 [Linux on db1624f2](https://github.com/mkusaka/modpkg/actions/runs/52395082775/job/162069116355)
 passed 5,650 Nextest cases and 220 oracle comparisons. Compared with
 04e54572 (job 162053826243),
@@ -2971,6 +2990,20 @@ and both direct packages with scripts enabled and disabled. All ten
 npm-installed prefixes and both reports per case matched. The tests
 also cover rollback into an empty directory and hidden install hooks
 on the private package.
+
+Thirteen further npm-installed prefix comparisons covered a newer
+owner with a missing private child (1), a pair of private requests
+with one or both children missing (4), identical private requests
+under two owners (2), and complete private subtrees (6). Every
+prefix matched. Both reports matched exactly in ten comparisons.
+In three update-all cases npm returned another sibling order.
+
+For two update-all fixtures with three direct siblings, 70 npm dry
+runs with both children missing and 158 with one child missing showed
+all six sibling orders in each fixture. Tests compare complete records,
+keep an existing private change immediately after its owner, and require
+one fixed native order for both preview and write. The private additions
+remain in the same order in every accepted report.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons

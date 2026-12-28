@@ -7,7 +7,8 @@ use std::{collections::HashMap, io::IsTerminal};
 
 // load-virtual.js reads live package data for local links. Only enumerate
 // workspaces found on disk under the project. Lockfile keys never become paths.
-fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
+fn virtual_tree(arborist: &Arborist) -> Result<Tree, String> {
+    let root = &arborist.path;
     if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink() {
         return Err("EINVALIDLOCATION: symlinked project metadata".into());
     }
@@ -19,15 +20,13 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     };
     let lock = Shrinkwrap::load_for_inspection(root).map_err(|_| invalid_lock())?;
     let manifest = PackageJson::load(root).ok().map(|pkg| pkg.content);
-    Arborist::new(root)
-        .load_inspection_tree(lock, manifest)
-        .map_err(|e| {
-            if e.code == "EMISSINGTARGET" {
-                invalid_lock()
-            } else {
-                e.to_string()
-            }
-        })
+    arborist.load_inspection_tree(lock, manifest).map_err(|e| {
+        if e.code == "EMISSINGTARGET" {
+            invalid_lock()
+        } else {
+            e.to_string()
+        }
+    })
 }
 
 pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
@@ -42,13 +41,15 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     while let Some(arg) = args.next() {
         // Global and location flags use query's registry-aware binding below.
         // Dependency filters are config inputs, not positional selectors.
-        if super::ls::listing_option(arg, &mut args, &mut cli, |arg| {
-            selector.get_or_insert(arg);
-        })? || (!arg.starts_with("--global=")
-            && !arg.starts_with("--location=")
-            && options.dependency(arg, &mut args, &mut cli, |arg| {
+        if options.transport(arg, &mut args, &mut cli, false)
+            || super::ls::listing_option(arg, &mut args, &mut cli, |arg| {
                 selector.get_or_insert(arg);
-            })?)
+            })?
+            || (!arg.starts_with("--global=")
+                && !arg.starts_with("--location=")
+                && options.dependency(arg, &mut args, &mut cli, |arg| {
+                    selector.get_or_insert(arg);
+                })?)
         {
             continue;
         }
@@ -66,8 +67,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
                 || s.starts_with("--before=")
                 || s.starts_with("--min-release-age=")
                 || s.starts_with("--min-release-age-exclude=")
-                || s.starts_with("--registry=")
-                || matches!(s, "--offline" | "--prefer-offline") =>
+                || s.starts_with("--registry=") =>
             {
                 registry_flags.push(s.to_string());
             }
@@ -145,14 +145,14 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         project.to_owned()
     };
     let global_tree = global || config.flat_global();
+    let arborist =
+        Arborist::new(&root).with_legacy_peer_deps(config.get("legacy-peer-deps") == Some("true"));
     let mut tree = if frozen {
-        virtual_tree(&root)?
+        virtual_tree(&arborist)?
     } else if global_tree {
-        super::prefix::inspection_tree(&Arborist::new(&root)).map_err(|e| e.to_string())?
+        super::prefix::inspection_tree(&arborist).map_err(|e| e.to_string())?
     } else {
-        Arborist::new(&root)
-            .load_actual_force()
-            .map_err(|e| e.to_string())?
+        arborist.load_actual_force().map_err(|e| e.to_string())?
     };
     // Children of a linked global root belong to the physical target.
     // Resolve only after loadActual so missing prefixes keep their lstat error.

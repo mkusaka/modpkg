@@ -1688,3 +1688,90 @@ console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, 
         assert!(!String::from_utf8_lossy(&required.stdout).contains("finished"));
     }
 }
+
+#[test]
+fn validate_only_the_last_scalar_operand_and_all_list_members_before_running() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"check":"node check.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join(".npmrc"),
+        "install-strategy=nested\nomit[]=dev\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("check.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_install_strategy,process.env.npm_config_omit]))"
+    ).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args([
+            "run",
+            "check",
+            "--install-strategy=linked",
+            "--install-strategy=bad",
+            "--omit=prod",
+            "--audit-level=wrong",
+            "--audit-level=high",
+            "--loglevel=warn",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"["nested",""]"#
+    );
+    let warnings = String::from_utf8(out.stderr).unwrap();
+    assert!(warnings.contains("install-strategy=\"bad\""), "{warnings}");
+    assert!(warnings.contains("omit=\"prod\""), "{warnings}");
+    assert_eq!(warnings.lines().count(), 4, "{warnings}");
+}
+
+#[test]
+fn lifecycle_scope_preserves_cli_spelling_and_releases_following_switches() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"pretest":"node before.cjs","test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("before.cjs"),
+        "require('fs').writeFileSync('ran','')",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_scope,...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for (flags, expected) in [
+        (
+            &["--scope", "demo", "--ignore-scripts"][..],
+            r#"["demo","--scope=child"]"#,
+        ),
+        (
+            &["--scope=@demo", "--ignore-scripts"][..],
+            r#"["@demo","--scope=child"]"#,
+        ),
+        (
+            &["--scope", "--ignore-scripts"][..],
+            r#"[null,"--scope=child"]"#,
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .env_remove("npm_config_scope")
+            .args(["test", "--silent"])
+            .args(flags)
+            .args(["--", "--scope=child"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), expected);
+        assert!(!dir.path().join("ran").exists());
+    }
+}

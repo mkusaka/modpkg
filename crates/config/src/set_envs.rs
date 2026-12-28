@@ -180,6 +180,26 @@ impl Config {
         self.export_config(env, &self.display_layers(), true);
     }
 
+    /// Format the launcher user agent from the same layers as the child
+    /// config. Do not flatten registry options or copy credentials.
+    pub fn set_script_runtime(&self, env: &mut Env, runtime: crate::Runtime<'_>, workspace: bool) {
+        let layers = self.display_layers();
+        self.export_config(env, &layers, true);
+        if self.interpolated("user-agent") {
+            return;
+        }
+        let Some(template) = layers
+            .values()
+            .rev()
+            .find_map(|layer| layer.get("user-agent"))
+            .and_then(Value::as_str)
+        else {
+            return;
+        };
+        let agent = crate::user_agent::render(template, workspace, runtime, env);
+        env.insert("npm_config_user_agent".into(), agent);
+    }
+
     fn export_config(
         &self,
         env: &mut Env,

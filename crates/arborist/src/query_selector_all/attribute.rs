@@ -51,8 +51,61 @@ fn operator(val: &Value, op: &str, expected: &str, insensitive: bool) -> bool {
     }
 }
 
+// postcss-selector-parser separates the flag after a quoted string or
+// unescaped whitespace. Escaped spaces are part of the compared value.
+fn attribute_value(raw: &str) -> (String, bool) {
+    let mut chars = raw.chars().peekable();
+    let quote = chars.next_if(|ch| matches!(ch, '\'' | '"'));
+    let mut value = String::new();
+    while let Some(ch) = chars.next() {
+        if quote == Some(ch) || quote.is_none() && ch.is_ascii_whitespace() {
+            break;
+        }
+        if ch != '\\' {
+            value.push(ch);
+            continue;
+        }
+        // CSS hexadecimal escapes consume at most six digits. A shorter
+        // escape may consume one terminating space, including inside quotes.
+        let mut code = 0;
+        let mut digits = 0;
+        while digits < 6 {
+            let Some(digit) = chars.peek().and_then(|c| c.to_digit(16)) else {
+                break;
+            };
+            chars.next();
+            digits += 1;
+            code = code * 16 + digit;
+        }
+        if digits == 0 {
+            value.push(chars.next().unwrap_or('\\'));
+        } else {
+            if digits < 6 {
+                chars.next_if_eq(&' ');
+            }
+            value.push(
+                char::from_u32(code)
+                    .filter(|&c| c != '\0')
+                    .unwrap_or(char::REPLACEMENT_CHARACTER),
+            );
+        }
+    }
+    let flag = chars.find(|c| !c.is_ascii_whitespace());
+    let insensitive = matches!(flag, Some('i' | 'I')) && chars.all(|c| c.is_ascii_whitespace());
+    (value, insensitive)
+}
+
 pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a Value>, Error> {
+    attribute_values(pkg, selector, false)
+}
+
+fn attribute_values<'a>(
+    pkg: &'a Value,
+    selector: &str,
+    semver: bool,
+) -> Result<Vec<&'a Value>, Error> {
     let mut objects = vec![pkg];
+    let mut looked_up = false;
     let mut matcher = selector;
     while let Some(inner) = matcher
         .strip_prefix(":attr(")
@@ -61,6 +114,12 @@ pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a V
         let mut path = split(inner)?;
         matcher = path.pop().unwrap_or_default();
         for key in path {
+            // semverPseudo returns from inside its lookup loop after the
+            // first property. Ordinary :attr walks the whole path.
+            if semver && looked_up {
+                break;
+            }
+            looked_up = true;
             let key = unquote(key);
             let mut next = Vec::new();
             for obj in objects {
@@ -98,23 +157,25 @@ pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a V
     } else {
         (inner, "", "")
     };
-    let key = unquote(key);
+    // qualifiedAttribute keeps the raw key spelling, unlike the decoded value.
+    let key = key.trim();
     if key.is_empty() {
         return Err(Error::new(
             "EQUERYATTR",
             "`:attr` pseudo-class expects an attribute matcher as the last value",
         ));
     }
-    let insensitive = value.ends_with(" i");
-    let mut value = unquote(value.strip_suffix(" i").unwrap_or(value));
+    let (mut value, insensitive) = attribute_value(value);
     if insensitive {
         value = value.to_lowercase();
     }
     Ok(objects
         .into_iter()
         .filter_map(|obj| {
-            let actual = &obj[&key];
-            test(actual, op, &value, insensitive).then_some(actual)
+            let actual = &obj[key];
+            // A bare semver matcher passes the attribute directly to
+            // validRange. In particular, the empty string means "*".
+            ((semver && op.is_empty()) || test(actual, op, &value, insensitive)).then_some(actual)
         })
         .collect())
 }
@@ -177,7 +238,10 @@ impl<'a> SemverFilter<'a> {
             op,
             version,
         } = *self;
-        for actual in attributes(pkg, matcher)?.iter().filter_map(|v| v.as_str()) {
+        for actual in attribute_values(pkg, matcher, true)?
+            .iter()
+            .filter_map(|v| v.as_str())
+        {
             let exact = semver::SemVer::parse(actual).is_ok();
             if !exact && semver::Range::parse(actual).is_err() {
                 continue;

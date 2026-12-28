@@ -1130,3 +1130,249 @@ fn exec_force_exports_the_selected_value_and_warns_once() {
         );
     }
 }
+
+#[test]
+fn exec_exports_explicit_call_and_repeated_registry_requests() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("child.cjs"),
+        r#"
+const e = process.env
+console.log(JSON.stringify([e.npm_config_package,e.npm_config_call,e.npm_config_tag,
+  e.npm_config_scope,e.npm_config_install_strategy,e.npm_config_audit_level]))
+"#,
+    )
+    .unwrap();
+    let out = run(
+        dir.path(),
+        &[
+            "--package",
+            "@npmcli/foo",
+            "--package=@npmcli/foo@1.2.3",
+            "--tag",
+            "next",
+            "--scope=demo",
+            "--install-strategy",
+            "nested",
+            "--audit-level",
+            "high",
+            "-c",
+            "node child.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let values: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        values,
+        serde_json::json!([
+            "@npmcli/foo\n\n@npmcli/foo@1.2.3",
+            "node child.cjs",
+            "next",
+            "demo",
+            "nested",
+            "high"
+        ])
+    );
+    let out = run(dir.path(), &["--call", "node child.cjs --token=example"]);
+    assert!(out.status.success(), "{out:?}");
+    let values: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(values[1].is_null());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("example"));
+}
+
+#[test]
+fn invalid_exec_options_do_not_replace_explicit_child_arguments() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join(".npmrc"),
+        "install-strategy=nested\nomit[]=dev\ncall=echo ignored\npackage[]=ignored\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("check.cjs"),
+        r#"
+const e = process.env
+console.log(JSON.stringify([e.npm_config_call,e.npm_config_package,e.npm_config_install_strategy,
+  e.npm_config_omit,e.npm_config_scope,e.npm_config_tag,e.npm_config_audit_level]))
+"#,
+    )
+    .unwrap();
+    let out = run(
+        dir.path(),
+        &[
+            "--offline",
+            "--scope=@demo",
+            "--tag=next",
+            "--install-strategy=linked",
+            "--install-strategy=bad",
+            "--omit=prod",
+            "--audit-level=wrong",
+            "--audit-level=low",
+            "--loglevel=warn",
+            "-c",
+            "node check.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        r#"["node check.cjs",null,"nested","","@demo","next","low"]"#
+    );
+    let warnings = String::from_utf8(out.stderr).unwrap();
+    assert!(warnings.contains("install-strategy=\"bad\""), "{warnings}");
+    assert!(warnings.contains("omit=\"prod\""), "{warnings}");
+    assert_eq!(warnings.lines().count(), 4, "{warnings}");
+}
+
+#[test]
+fn missing_choice_does_not_consume_the_exec_argument_separator() {
+    let dir = fixture();
+    for flag in ["--omit", "--only", "--audit-level", "--install-strategy"] {
+        let out = run(
+            dir.path(),
+            &[
+                "--offline",
+                "--loglevel=warn",
+                flag,
+                "--",
+                "tool",
+                "--tag=next",
+                "--audit-level=bad",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(7), "{flag} {out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            ["app npx", "--tag=next", "--audit-level=bad"]
+        );
+        let warnings = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            warnings.contains(&format!("{}=true set in command line options", &flag[2..])),
+            "{warnings}"
+        );
+        assert_eq!(warnings.lines().count(), 2, "{warnings}");
+    }
+}
+
+#[test]
+fn launcher_runtime_formats_the_script_user_agent_without_an_extra_node_probe() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("show-agent.cjs"),
+        "console.log(process.env.npm_config_user_agent)",
+    )
+    .unwrap();
+    let host = modpkg_npm_install_checks::Environment::current();
+    for (ci, suffix) in [("false", ""), ("true", " ci/github-actions/dotcom-hosted")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["exec", "--silent", "--offline", "-c", "node show-agent.cjs"])
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.0.1")
+            .env_remove("npm_config_user_agent")
+            .env("CI", ci)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_SERVER_URL", "https://github.com")
+            .env("RUNNER_ENVIRONMENT", "github-hosted")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!(
+                "npm/12.2.3 node/v24.0.1 {} {} workspaces/false{suffix}",
+                host.os, host.cpu
+            )
+        );
+    }
+}
+
+#[test]
+fn launcher_agent_reflects_explicit_and_implicit_workspaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["child"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"app","scripts":{"check":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("show.cjs"),
+        "console.log(process.env.npm_config_user_agent)",
+    )
+    .unwrap();
+    for (cmd, args) in [
+        ("run", vec!["check"]),
+        ("exec", vec!["-c", "node show.cjs"]),
+    ] {
+        for (cwd, flags, expected) in [
+            (root, vec!["--workspace=app"], true),
+            (root, vec!["--workspaces"], true),
+            (child.as_path(), vec![], true),
+            (child.as_path(), vec!["--workspaces=false"], false),
+        ] {
+            let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(cwd)
+                .arg(cmd)
+                .arg("--silent")
+                .args(&flags)
+                .args(&args)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("CI", "false")
+                .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.0.1")
+                .env_remove("npm_config_user_agent")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(
+                String::from_utf8_lossy(&result.stdout)
+                    .trim()
+                    .ends_with(&format!("workspaces/{expected}")),
+                "{cmd} {flags:?} {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn direct_script_commands_use_the_installed_node_version() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"example","scripts":{"check":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("show.cjs"),
+        "console.log(process.env.npm_config_user_agent.includes(' node/'+process.version+' '))",
+    )
+    .unwrap();
+    for args in [
+        &["run", "--silent", "check"][..],
+        &["exec", "--offline", "--silent", "-c", "node show.cjs"][..],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(args)
+            .env_remove("MODPKG_LAUNCHER_NODE_VERSION")
+            .env_remove("npm_config_user_agent")
+            .env("HOME", dir.path())
+            .env("USERPROFILE", dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
+    }
+}

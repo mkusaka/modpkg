@@ -356,7 +356,21 @@ fn install_tree(
                         .and_then(|node| node.edges_out.get(key))
                         .is_some_and(|edge| actual.edge_error(edge) == Some("INVALID"))
             }));
+        let has_private = || {
+            actual.inventory.iter().any(|(path, _)| {
+                path.strip_prefix(&prefix)
+                    .is_some_and(|child| child.contains("/node_modules/"))
+            })
+        };
+        let invalid_direct = matches!(&refresh, Refresh::Named(repairs)
+        if repairs.len() == 1 && repairs.iter().all(|(from, key)| {
+            from == &top && actual.inventory.get(from)
+                .and_then(|node| node.edges_out.get(key))
+                .is_some_and(|edge| actual.edge_error(edge) == Some("INVALID"))
+        }));
+        let named_private = (named_complete || invalid_direct) && has_private();
         let plain_parent = (!options.ignore_scripts
+            || named_private
             || ignored_invalid_request
             || (matches!(refresh, Refresh::All)
                 && actual.inventory.iter().any(|(location, node)| {
@@ -494,15 +508,13 @@ fn install_tree(
         }
         if plain_parent
             && !script_free_replacement
-            && (named_complete || matches!(refresh, Refresh::All))
-            && actual.inventory.iter().any(|(path, _)| {
-                path.strip_prefix(&prefix)
-                    .is_some_and(|child| child.contains("/node_modules/"))
-            })
+            && preserve.is_none()
+            && !plain_addition
+            && (named_private || (matches!(refresh, Refresh::All) && has_private()))
             && let Some(leaves) = retained::complete_private(&target, &top, &actual, &ideal)
         {
             script_free_replacement = true;
-            if named_complete {
+            if named_private {
                 preserve = Some(leaves);
             } else {
                 checked_leaves = Some(leaves);
@@ -1406,9 +1418,9 @@ fn update_one(
                     // install_tree once the ideal tree is available.
                     || (retained::reachable_siblings(&target, &top, &tree, !options.no_bin_links)
                         .is_none()
-                        && (options.ignore_scripts || !seen.iter().any(|path| {
+                        && !seen.iter().any(|path| {
                             path.strip_prefix(&prefix).is_some_and(|child| child.contains("/node_modules/"))
-                        })))
+                        }))
                 {
                     return Ok(false);
                 }

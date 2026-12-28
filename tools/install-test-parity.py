@@ -87,6 +87,14 @@ def exercise(root, command):
         assert out.returncode == 0, (args, out)
         results.append((events(switches), out.stderr.replace(b"npm warn", b"mod warn")))
 
+    for args in (["ci", "--omit"], ["ci", "--include="], ["ci", "--audit-level"],
+                 ["ci", "--install-strategy"], ["install", "--only"], ["install", "--also"],
+                 ["install", "--no-save", "--omit", "--"]):
+        out = subprocess.run([*command, "--dry-run", "--no-audit", "--no-fund", "--offline", "--loglevel=warn", *args],
+                             cwd=switches, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and len(out.stderr.splitlines()) == 2, (args, out)
+        results.append((events(switches), out.stderr.replace(b"npm warn", b"mod warn")))
+
     kinds = root / "reify-kinds"
     (kinds / "dev").mkdir(parents=True)
     (kinds / "dev/package.json").write_text('{"name":"dev","version":"1.0.0"}')
@@ -386,6 +394,75 @@ def exercise(root, command):
         assert json.loads(values) == ["0", "12000", "3", "250", "1250", "7"], (action, values)
         (fetch / "settings").unlink()
         results.append(values)
+    (fetch / ".npmrc").write_text("fetch-retries=7\n")
+    for args, retries in ((["ci", "--fetch-retries=0", "--fetch-retries=bad"], "7"),
+                          (["install", "--fetch-retries=bad", "--fetch-retries=5"], "5"),
+                          (["install", "--fetch-retries", "foo"], "7"),
+                          (["ci", "--fetch-timeout=bad"], "7")):
+        out = subprocess.run([*command, *args, "--offline", "--dry-run", "--no-audit", "--no-fund",
+                              "--loglevel=warn"], cwd=fetch, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0, (args, out)
+        values = (fetch / "settings").read_bytes()
+        assert json.loads(values) == [retries, None, None, None, None, None], (args, values)
+        (fetch / "settings").unlink()
+        results.append((values, out.stderr.replace(b"npm warn", b"mod warn")))
+    for action in ("install", "ci", "exec", "run"):
+        script = ["-c", "node probe.cjs"] if action == "exec" else ["preinstall"] if action == "run" else []
+        for flags, retries in ((["--fetch-retries", "--"], "1"), (["--fetch-retries="], "0")):
+            out = subprocess.run([*command, action, "--offline", "--dry-run", "--no-audit", "--no-fund",
+                                  "--silent", *script, *flags], cwd=fetch, env=env, capture_output=True, timeout=30)
+            assert out.returncode == 0 and not out.stderr, (action, flags, out)
+            values = (fetch / "settings").read_bytes()
+            assert json.loads(values) == [retries, None, None, None, None, None], (action, flags, values)
+            (fetch / "settings").unlink()
+            results.append(values)
+    (fetch / ".npmrc").write_text("omit[]=dev\ninstall-strategy=nested\n")
+    (fetch / "exec-options.cjs").write_text("""
+        const keys = ['scope', 'tag', 'install_strategy', 'audit_level', 'fetch_retries', 'omit', 'include']
+        console.log(JSON.stringify(keys.map(k => process.env['npm_config_' + k])))
+    """)
+    for flags in (["--omit=prod"], ["--scope=@demo", "--tag=next", "--fetch-retries=bad"],
+                  ["--audit-level=bad", "--audit-level=low"], ["--only=prod", "--only=bad"],
+                  ["--also=bad", "--also=dev"], ["--install-strategy=bad", "--install-strategy=linked"],
+                  ["--install-strategy=shallow", "--install-strategy=bad"]):
+        out = subprocess.run([*command, "exec", "-c", "node exec-options.cjs", *flags, "--offline", "--loglevel=warn"],
+                             cwd=fetch, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and len(json.loads(out.stdout)) == 7, (flags, out)
+        results.append((out.stdout, out.stderr.replace(b"npm warn", b"mod warn")))
+    for flag in ("--omit", "--include", "--only", "--also", "--audit-level", "--install-strategy"):
+        out = subprocess.run([*command, "exec", "--offline", "--loglevel=warn", "-c", "node exec-options.cjs",
+                              flag, "--"], cwd=fetch, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and len(json.loads(out.stdout)) == 7, (flag, out)
+        assert f"{flag[2:]}=true set in command line options".encode() in out.stderr, out
+        results.append((out.stdout, out.stderr.replace(b"npm warn", b"mod warn")))
+    scope_test = root / "scope-options"
+    scope_test.mkdir()
+    (scope_test / "package.json").write_text(json.dumps(dict(manifest, scripts={"preinstall": "node scope.cjs"})))
+    (scope_test / "package-lock.json").write_text(json.dumps(dict(manifest, lockfileVersion=3, packages={"": manifest})))
+    (scope_test / "scope.cjs").write_text("require('fs').writeFileSync('scope', JSON.stringify([process.env.npm_config_scope]))")
+    for args, scope in ((["run", "preinstall", "--scope", "demo"], "demo"),
+                        (["run", "preinstall", "--scope=@demo"], "@demo"),
+                        (["ci", "--scope=demo"], "demo"), (["ci", "--scope", "@demo"], "@demo"),
+                        (["install", "--scope=demo"], "demo"), (["install", "--scope", "@demo"], "@demo"),
+                        (["ci", "--scope="], None)):
+        out = subprocess.run([*command, "--offline", "--no-audit", "--no-fund", "--silent", "--dry-run", *args],
+                             cwd=scope_test, env=env, capture_output=True, timeout=30)
+        assert out.returncode == 0 and not out.stderr and not out.stdout, (args, out)
+        observed = json.loads((scope_test / "scope").read_bytes())
+        (scope_test / "scope").unlink()
+        assert observed == [scope], (args, observed)
+        results.append(observed)
+    for action in ("ci", "install"):
+        for key in ("--tag", "--scope"):
+            invoke(scope_test, action, key, "--ignore-scripts", "--dry-run")
+            assert not (scope_test / "scope").exists(), (action, key)
+    (scope_test / "scope.cjs").write_text("require('fs').writeFileSync('tag', JSON.stringify([process.env.npm_config_tag]))")
+    for arg in ("--tag", "--tag="):
+        invoke(scope_test, "ci", "--dry-run", arg)
+        observed = json.loads((scope_test / "tag").read_bytes())
+        (scope_test / "tag").unlink()
+        assert observed == [""], (arg, observed)
+        results.append(observed)
     banners = root / "banners"
     banners.mkdir()
     hooks = {event: f"echo {event}" for event in ("preinstall", "install", "postinstall")}

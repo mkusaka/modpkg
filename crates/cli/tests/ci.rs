@@ -3289,3 +3289,102 @@ fn invalid_omit_members_warn_without_losing_valid_siblings() {
         );
     }
 }
+
+#[test]
+fn numeric_fetch_warnings_use_the_final_value_and_protect_arbitrary_input() {
+    let dir = fixture();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args([
+            "ci",
+            "--offline",
+            "--dry-run",
+            "--ignore-scripts",
+            "--no-fund",
+            "--no-audit",
+            "--fetch-retries=0",
+            "--fetch-retries=bad",
+            "--fetch-timeout=private-value",
+            "--maxsockets=wrong",
+            "--maxsockets=8",
+            "--loglevel=warn",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        concat!(
+            "mod warn invalid config fetch-retries=\"bad\" set in command line options\n",
+            "mod warn invalid config Must be numeric value\n",
+            "mod warn invalid config fetch-timeout=(protected) set in command line options\n",
+            "mod warn invalid config Must be numeric value\n"
+        )
+    );
+}
+
+#[test]
+fn bare_choices_warn_and_keep_the_install_read_only_on_dry_run() {
+    let dir = fixture();
+    for action in ["install", "ci"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args([
+                action,
+                "--offline",
+                "--dry-run",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--loglevel=warn",
+                "--no-save",
+                "--omit",
+                "--",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            concat!(
+                "mod warn invalid config omit=true set in command line options\n",
+                "mod warn invalid config Must be one or more of: dev, optional, peer\n"
+            )
+        );
+        assert!(dir.path().join("node_modules/test-file").exists());
+    }
+}
+
+#[test]
+fn bare_owner_string_options_leave_ignore_scripts_in_effect() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"demo","scripts":{"preinstall":"echo ran > marker"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{"":{"name":"demo","hasInstallScript":true}}}"#,
+    )
+    .unwrap();
+    for action in ["ci", "install"] {
+        for key in ["--tag", "--scope"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(dir.path())
+                .args([
+                    action,
+                    "--offline",
+                    "--dry-run",
+                    "--no-audit",
+                    "--no-fund",
+                    key,
+                    "--ignore-scripts",
+                ])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{action} {key} {out:?}");
+            assert!(!dir.path().join("marker").exists(), "{action} {key}");
+        }
+    }
+}

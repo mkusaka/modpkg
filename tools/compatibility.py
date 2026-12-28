@@ -1701,7 +1701,7 @@ def lifecycle_omit_options(root):
     (root / "build.cjs").write_text("""
         const e = process.env
         const record = [e.npm_lifecycle_event, e.NODE_ENV, e.npm_config_omit,
-                        e.npm_config_include, process.argv.slice(2)]
+                        e.npm_config_include, e.npm_config_install_strategy, process.argv.slice(2)]
         require('node:fs').appendFileSync('build.jsonl', JSON.stringify(record) + '\\n')
     """)
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
@@ -1713,6 +1713,8 @@ def lifecycle_omit_options(root):
         ("", ["run-script", "--omit=dev", "build", "--include", "dev"], "development"),
         ("", ["run", "build", "--omit=optional", "--include=prod"], "development"),
         ("omit[]=dev\n", ["run", "build"], "production"),
+        ("omit[]=dev\n", ["run", "build", "--omit=prod"], "production"),
+        ("install-strategy=nested\n", ["run", "build", "--install-strategy=shallow", "--install-strategy=bad"], "development"),
         ("omit[]=dev\n", ["run", "build", "--include=dev"], "production"),
         ("omit[]=dev\n", ["run", "build", "--omit=peer"], "production"),
         ("include[]=dev\n", ["run", "build", "--omit=dev"], "development"),
@@ -1732,10 +1734,12 @@ def lifecycle_omit_options(root):
             assert manifest.read_text() == source and not (root / "package-lock.json").exists()
             results.append((out.stdout, out.stderr, marker.read_bytes()))
         assert results[0] == results[1], (args, results)
-    print("Matched npm build artifacts under ten run dependency selectors", flush=True)
+    print("Matched npm build artifacts under twelve run dependency selectors", flush=True)
 
     (root / ".npmrc").unlink()
     for flags in (["--omit=prod"], ["--include", "unknown"], ["--omit=dev", "--omit=unknown"],
+                  ["--only=prod", "--only=bad"], ["--also=bad", "--also=dev"],
+                  ["--install-strategy=bad", "--install-strategy=linked"],
                   ["--include"], ["--omit=invalid", "--silent"]):
         results = []
         for command in (oracle, [binary]):

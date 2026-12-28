@@ -3,6 +3,7 @@ use std::borrow::Cow;
 
 fn value_option(flag: &str) -> bool {
     crate::utils::cmd_list::fetch_number_option(flag)
+        || crate::utils::cmd_list::exec_config_value(flag)
         || matches!(
             flag,
             "--loglevel"
@@ -139,6 +140,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::new();
+    let mut typed = super::script_env::TypedOptions::default();
     let args = selection.args.as_slice();
     let mut call = None;
     let mut yes = None;
@@ -159,12 +161,15 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         rest = tail;
         match arg.as_str() {
             "--" => break,
+            flag if crate::utils::cmd_list::exec_missing_choice(flag, rest) => {
+                typed.record(&flag[2..], None);
+            }
             "--color=always" | "--no-color=always" => {
                 cli.insert("color".into(), "always".into());
             }
             "--no-install" => yes = Some(false),
             "--no-only" | "--no-also" => {
-                cli.insert(arg[5..].into(), "null".into());
+                typed.record(&arg[5..], Some("null"));
             }
             "--production=null" | "--optional=null" => {
                 let (key, _) = arg[2..].split_once('=').unwrap();
@@ -184,23 +189,11 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     rest = tail;
                     (&s[2..], value.as_str())
                 };
-                let kind = kind.trim();
-                if matches!(key, "only" | "also") {
-                    let choice = if kind == "false" { "null" } else { kind };
-                    if !modpkg_config::typed_field::npm_choices(key)
-                        .is_some_and(|choices| choices.contains(&choice))
-                    {
-                        return Err("EUSAGE: invalid dependency type".into());
-                    }
-                    cli.insert(key.into(), choice.into());
-                    continue;
-                }
-                if !(matches!(kind, "dev" | "optional" | "peer")
-                    || key == "include" && kind == "prod")
-                {
-                    return Err("EUSAGE: invalid dependency type".into());
-                }
-                super::script_env::push_kind(&mut cli, key, kind);
+                let kind = match (key, kind.trim()) {
+                    ("only" | "also", "false") => "null",
+                    (_, value) => value,
+                };
+                typed.record(key, Some(kind));
             }
             "--save-prefix" => {
                 let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
@@ -213,20 +206,24 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             "--quiet" | "-q" => {
                 cli.insert("loglevel".into(), "warn".into());
             }
-            s if value_option(s) => {
-                let (value, tail) = rest
-                    .split_first()
-                    .filter(|(value, _)| !value.starts_with('-'))
-                    .ok_or("EUSAGE: missing exec option value")?;
-                rest = tail;
-                cli.insert(arg[2..].into(), value.clone());
-            }
-            s if s
-                .split_once('=')
-                .is_some_and(|(key, _)| value_option(key) || key == "--save-prefix") =>
-            {
-                let (key, value) = s[2..].split_once('=').unwrap();
-                cli.insert(key.into(), value.into());
+            s if value_option(s.split('=').next().unwrap()) || s.starts_with("--save-prefix=") => {
+                let (key, value) = if let Some((key, value)) = s[2..].split_once('=') {
+                    (key, value)
+                } else {
+                    let (value, tail) = rest
+                        .split_first()
+                        .filter(|(value, _)| !value.starts_with('-'))
+                        .ok_or("EUSAGE: missing exec option value")?;
+                    rest = tail;
+                    (&s[2..], value.as_str())
+                };
+                if modpkg_config::Config::script_number(key)
+                    || matches!(key, "audit-level" | "install-strategy")
+                {
+                    typed.record(key, Some(value.trim()));
+                } else {
+                    cli.insert(key.into(), value.into());
+                }
             }
             "--no-script-shell" | "--script-shell=false" => {
                 cli.insert("script-shell".into(), "null".into());
@@ -272,21 +269,34 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     if let Some(path) = crate::utils::cmd_list::missing_project_prefix() {
         return Err(super::prefix::missing_lstat(path));
     }
-    let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
-    selection.warn_ignored_config(&cfg);
-    if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("error" | "silent"))
-    {
-        use std::io::IsTerminal;
-        let prefix = modpkg_cli::display::log_prefix(
-            "mod",
-            "warn",
-            "using --force",
-            cfg.color_for_tty(std::io::stderr().is_terminal()),
-        );
-        eprintln!("{prefix} Recommended protections disabled.");
-    }
+    let cfg = typed.load(prefix, &mut cli, &selection)?;
+    crate::base_cmd::warn_force(&cfg);
     super::script_env::report_legacy(&cfg, args);
-    let env = super::script_env::script_env(&cfg, prefix, "exec");
+    let mut env = super::script_env::script_env_for_selection(
+        &cfg,
+        prefix,
+        "exec",
+        selection.workspace_prefix.is_some(),
+    );
+    // Only propagate explicit CLI input to the final npx child. A project
+    // configuration must not supply a command or a list of packages.
+    if let Some(script) = call
+        && notice_script(script) != "***"
+    {
+        env.insert("npm_config_call".into(), script.to_owned());
+    }
+    if !packages.is_empty()
+        && packages.iter().all(|raw| {
+            use modpkg_npm_package_arg::{Kind, npa};
+            npa(raw, prefix)
+                .is_ok_and(|spec| matches!(spec.kind, Kind::Version | Kind::Range | Kind::Tag))
+        })
+    {
+        env.insert("npm_config_package".into(), packages.join("\n\n"));
+    }
+    if let Some(scope) = cli.get("scope") {
+        env.insert("npm_config_scope".into(), scope.clone());
+    }
     // npm/cli lib/commands/exec.js callExec uses the invocation directory
     // unless a workspace supplies runPath. Keep localPrefix for package
     // resolution and metadata, including when --prefix changed our cwd.

@@ -22,6 +22,7 @@ pub(super) fn takes_value(flag: &str) -> bool {
             | "--cpu"
             | "--libc"
             | "--tag"
+            | "--scope"
             | "--depth"
             | "--script-shell"
             | "--node-gyp"
@@ -85,8 +86,7 @@ pub(super) fn config_from_flags(
     mut cli: BTreeMap<String, String>,
 ) -> Result<modpkg_config::Config, String> {
     let mut unknown = vec![];
-    let mut validation_order = Vec::new();
-    let mut invalid = Vec::new();
+    let mut typed = super::script_env::TypedOptions::default();
     let mut save_flag = None;
     let mut strategy_aliases = Vec::new();
     let mut iter = args.iter();
@@ -107,10 +107,18 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if matches!(
-            arg.as_str(),
-            "--no-script-shell" | "--no-only" | "--no-also"
-        ) {
+        if matches!(arg.as_str(), "--no-only" | "--no-also") {
+            typed.record(&arg[5..], Some("null"));
+            continue;
+        }
+        if crate::utils::cmd_list::dependency_choice(key) {
+            let choice = value
+                .or_else(|| iter.next().map(String::as_str))
+                .map(str::trim);
+            typed.record(&key[2..], choice);
+            continue;
+        }
+        if arg == "--no-script-shell" {
             cli.insert(arg[5..].into(), "null".into());
             continue;
         }
@@ -206,7 +214,7 @@ pub(super) fn config_from_flags(
                 Some(value) => value,
                 None => return Err("EUSAGE: missing value".into()),
             },
-            "--save-prefix" => value
+            "--save-prefix" | "--scope" | "--tag" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
             "--location" if value == Some("user") => "user",
@@ -222,23 +230,8 @@ pub(super) fn config_from_flags(
             _ => return Err(format!("EUSAGE: unsupported ci argument {arg}")),
         };
         let key = &key[2..];
-        if matches!(
-            key,
-            "omit" | "include" | "audit-level" | "install-strategy" | "only" | "also"
-        ) && !validation_order.contains(&key)
-        {
-            validation_order.push(key);
-        }
-        if matches!(key, "omit" | "include") {
-            // nopt keeps valid siblings and an explicitly empty array
-            // still replaces a list inherited from a lower config layer.
-            let value = value.trim();
-            if let Some(reason) = super::config::invalid_requirement(key, value) {
-                cli.entry(key.to_owned()).or_default();
-                invalid.push((key, super::config::invalid_display(key, value), reason));
-            } else {
-                super::script_env::push_kind(&mut cli, key, value);
-            }
+        if modpkg_config::Config::script_number(key) {
+            typed.record(key, Some(value));
         } else if matches!(key, "min-release-age-exclude" | "allow-scripts") {
             let list = cli.entry(key.to_string()).or_default();
             if !list.is_empty() {
@@ -249,16 +242,7 @@ pub(super) fn config_from_flags(
             cli.insert(key.to_owned(), value.to_owned());
         }
     }
-    // Only the last scalar operand participates in validation.
-    for &key in &validation_order {
-        if !matches!(key, "omit" | "include")
-            && let Some(value) = cli.get(key)
-            && let Some(reason) = super::config::invalid_requirement(key, value)
-        {
-            invalid.push((key, super::config::invalid_display(key, value), reason));
-            cli.remove(key);
-        }
-    }
+    let invalid = typed.apply(&mut cli);
     let mut cfg = modpkg_config::Config::load_with_cli_order(root, &cli, &strategy_aliases)
         .map_err(|e| {
             let message = e.to_string();
@@ -272,12 +256,7 @@ pub(super) fn config_from_flags(
             }
         })?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-        for key in validation_order {
-            for (_, display, reason) in invalid.iter().filter(|(name, _, _)| *name == key) {
-                eprintln!("mod warn invalid config {key}={display} set in command line options");
-                eprintln!("mod warn invalid config Must be {reason}");
-            }
-        }
+        super::script_env::report_invalid(invalid);
     }
     cfg.arborist_defaults(root.join("package.json").is_file(), |msg| {
         eprintln!("mod warn {msg}");
