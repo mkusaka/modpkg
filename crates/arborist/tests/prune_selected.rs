@@ -443,7 +443,7 @@ fn unselected_consumer_does_not_protect_a_selected_members_own_dev_tools() {
     for loc in [B, ROOT, "node_modules/shared-dev", "node_modules/shared"] {
         assert!(root.join(loc).is_dir(), "{loc}");
     }
-    for loc in preview {
+    for loc in &preview {
         assert!(!root.join(loc).exists(), "{loc}");
     }
     assert!(select(true).is_empty());
