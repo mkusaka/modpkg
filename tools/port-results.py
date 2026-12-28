@@ -1,6 +1,8 @@
 """Join the pinned mapping ledger to a successful Nextest run on one OS."""
 from collections import defaultdict
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -120,25 +122,82 @@ def check_docs(log, groups):
     print(f"Literal: {count} mapped compile-fail entries matched passing doctests on {sys.platform}")
 
 
-def main(path, docs=False):
-    log = path.read_text(encoding="utf-8", errors="replace")
-    literals = (
+def ledgers():
+    literal = [
         (crate, [target], 1)
         for ledger in sorted(HERE.glob("test-ports*.json"))
         for crate, _, _, _, target in json.loads(ledger.read_text(encoding="utf-8"))
-    )
-    if docs:
-        return check_docs(log, literals)
-    tests = results(log)
-    report(tests, "Literal", literals)
+    ]
     dynamic = json.loads((HERE / "dynamic-ports.json").read_text(encoding="utf-8"))
-    report(tests, "Dynamic", dynamic_targets(dynamic))
-    report(tests, "Parent call", (
+    parents = [
         (suite["crate"], group["rust"], len(group["calls"]))
         for suite in json.loads((HERE / "suite-ports.json").read_text(encoding="utf-8"))
         for group in suite["targets"]
-    ))
+    ]
+    return {"Literal": literal, "Dynamic": list(dynamic_targets(dynamic)), "Parent call": parents}
+
+
+def test_groups(ledgers):
+    # The doctest step independently checks the exact source line of each
+    # compile-fail literal. Never give it credit from a Nextest name.
+    return [(label, crate, targets, count)
+            for label, rows in ledgers.items()
+            for crate, targets, count in rows
+            if not (label == "Literal" and len(targets) == 1 and "::compile_fail:" in targets[0])]
+
+
+def fingerprint(groups):
+    return hashlib.sha256(json.dumps(groups, separators=(",", ":")).encode()).hexdigest()
+
+
+def evidence(tests, groups):
+    # Emit only indexes, keeping job outputs small. A group is observed only
+    # if every required target passed together on this specific runner.
+    missing = [i for i, (_, crate, targets, _) in enumerate(groups)
+               if not targets or any(status(tests, crate, target) != "passed" for target in targets)]
+    return {"ledger": fingerprint(groups), "missing": missing}
+
+
+def verify_matrix(groups, outputs):
+    expected = fingerprint(groups)
+    missing = set(range(len(groups)))
+    for platform in ("linux", "darwin", "win32"):
+        if not outputs.get(platform):
+            raise ValueError(f"No Nextest evidence for {platform}")
+        data = json.loads(outputs[platform])
+        if data.get("ledger") != expected:
+            raise ValueError(f"Different mapping ledger on {platform}")
+        indexes = data.get("missing")
+        if not isinstance(indexes, list) or any(
+                type(i) is not int or not 0 <= i < len(groups) for i in indexes):
+            raise ValueError(f"Invalid mapping indexes on {platform}")
+        missing.intersection_update(indexes)
+    if missing:
+        for i in sorted(missing):
+            print(json.dumps(groups[i]))
+        raise ValueError(f"{len(missing)} mapped groups lack a complete passing run on any OS")
+    for label in dict.fromkeys(group[0] for group in groups):
+        count = sum(n for kind, _, _, n in groups if kind == label)
+        print(f"{label}: {count} mapped entries backed by Nextest across the OS matrix")
+
+
+def main(path, docs=False, output=None):
+    log = path.read_text(encoding="utf-8", errors="replace")
+    mappings = ledgers()
+    if docs:
+        return check_docs(log, mappings["Literal"])
+    tests = results(log)
+    for label, rows in mappings.items():
+        report(tests, label, rows)
+    if output is not None:
+        result = evidence(tests, test_groups(mappings))
+        with output.open("a", encoding="utf-8") as stream:
+            print(f"{sys.platform}={json.dumps(result, separators=(',', ':'))}", file=stream)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), "--doctests" in sys.argv[2:])
+    if sys.argv[1] == "--verify-matrix":
+        verify_matrix(test_groups(ledgers()), json.loads(os.environ["PORT_RESULTS"]))
+    else:
+        destination = Path(os.environ["GITHUB_OUTPUT"]) if "--job-output" in sys.argv else None
+        main(Path(sys.argv[1]), "--doctests" in sys.argv[2:], destination)

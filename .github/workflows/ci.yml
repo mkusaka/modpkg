@@ -15,6 +15,10 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --all --check
   test:
+    outputs:
+      linux: ${{ steps.ports.outputs.linux }}
+      darwin: ${{ steps.ports.outputs.darwin }}
+      win32: ${{ steps.ports.outputs.win32 }}
     # The matrix links hundreds of test executables. Keep debug assertions
     # and overflow checks enabled without emitting full debug symbols.
     env:
@@ -63,12 +67,13 @@ jobs:
             echo "::notice::Skipping syscall counts because child tracing is unavailable"
           fi
       - name: Run Nextest and correlate passing tests with upstream mappings
+        id: ports
         shell: bash
         run: |
           set -o pipefail
           python3 tools/test-port-results.py
           cargo nextest run --locked --workspace --no-fail-fast 2>&1 | tee target/port-nextest.log
-          python3 tools/port-results.py target/port-nextest.log
+          python3 tools/port-results.py target/port-nextest.log --job-output
       - name: Repeat stale lease takeover on Windows
         if: runner.os == 'Windows'
         shell: bash
@@ -179,6 +184,18 @@ jobs:
         if: ${{ !cancelled() && steps.oracle.outcome == 'success' }}
         shell: bash
         run: bash tools/smoke-npm.sh "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+
+  mapped-tests:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require passing evidence for every mapped test group
+        env:
+          PORT_RESULTS: ${{ toJSON(needs.test.outputs) }}
+        run: python3 tools/port-results.py --verify-matrix
 
   benchmark:
     if: github.event_name == 'workflow_dispatch'

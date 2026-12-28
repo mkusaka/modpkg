@@ -1,5 +1,6 @@
 """Regression tests for correlating Nextest logs and pinned Rust selectors."""
 from pathlib import Path
+import json
 import runpy
 import unittest
 from contextlib import redirect_stdout
@@ -57,6 +58,36 @@ class PortResults(unittest.TestCase):
         with redirect_stdout(StringIO()):
             cases = module["dynamic_targets"](groups)
             self.assertEqual(module["report"](self.tests, "dynamic", cases), (1, 6))
+
+    def test_platform_union_requires_complete_groups_and_identical_ledgers(self):
+        a = "src/utils/error_report.rs::local"
+        b = "src/commands/view.rs::fields"
+        groups = module["test_groups"]({
+            "Literal": [("cli", ["src/lib.rs::compile_fail:sample"], 1), ("cli", [a], 1)],
+            "Dynamic": [("cli", [a, b], 7)],
+        })
+        self.assertEqual(len(groups), 2)
+        linux = module["results"](LOG.replace("::fields", "::second"))
+        win = module["results"](LOG.replace("::local", "::first"))
+
+        def result(tests):
+            return json.dumps(module["evidence"](tests, groups))
+
+        outputs = {"linux": result(linux), "darwin": result(linux), "win32": result(win)}
+        verify = module["verify_matrix"]
+        with redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(ValueError, "lack a complete"):
+                verify(groups, outputs)
+            outputs["win32"] = result(self.tests)
+            verify(groups, outputs)
+            with self.assertRaisesRegex(ValueError, "Different mapping"):
+                verify(list(reversed(groups)), outputs)
+            with self.assertRaisesRegex(ValueError, "Invalid mapping"):
+                broken = json.loads(outputs["linux"])
+                broken["missing"] = [len(groups)]
+                verify(groups, {**outputs, "linux": json.dumps(broken)})
+            with self.assertRaisesRegex(ValueError, "No Nextest evidence"):
+                verify(groups, {**outputs, "darwin": ""})
 
     def test_compile_fail_source_line(self):
         source = "/// Example\n/// ```compile_fail,E0423\n/// fn hidden() {\n/// }\n/// ```"

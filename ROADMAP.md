@@ -696,6 +696,13 @@ The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures
 and git. This leaves 174 calls with all targets observed on Windows.
 CI runs `python3 tools/port-results.py target/port-nextest.log` after Nextest.
 It reports literal sites, dynamic cases and parent calls separately.
+The mapped-tests job combines Linux, Windows and macOS evidence for
+one commit. Each runner reports the digest of its ordered groups and
+the indexes that lacked complete passing evidence. A group must match
+all of its required targets on at least one OS. Missing runners, mismatched
+ledgers and groups missed on every OS fail the check. The two compile-fail
+examples remain separate source-line checks. A passing matrix does not
+prove execution of each individual assertion inside a parameterized test.
 The inventory job validates each matrix's reviewed case count against
 the pinned input. A shared Rust test can exercise several inputs. It only counts a group
 when all targets match unique passing names for that crate and test binary.
