@@ -374,7 +374,8 @@ impl Layout<'_> {
             if !selected.contains("") || self.declared.difference(&active).next().is_some() {
                 preserve_store(root, dest)?;
             }
-            if !selected.contains("") {
+            let partial = !self.declared.is_disjoint(&active) && !self.declared.is_subset(&active);
+            if !selected.contains("") || partial {
                 workspace::preserve_unselected(self.arb, dest, &mut hidden)?;
             }
         }

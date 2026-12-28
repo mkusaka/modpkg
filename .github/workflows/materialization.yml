@@ -19,6 +19,7 @@ on:
       - 'crates/arborist/src/arborist/reify/scheduler.rs'
       - 'tools/bench-buffering.py'
       - 'tools/bench-startup.py'
+      - 'tools/bench-launcher.cjs'
       - 'tools/stage-npm.cjs'
       - 'tools/smoke-launcher.cjs'
       - 'npm/cli/bin/**'
@@ -234,3 +235,4 @@ jobs:
           cmp "$native" "$GITHUB_WORKSPACE/target/release/mod"
           python3 "$GITHUB_WORKSPACE/tools/bench-startup.py" "$native" \
             --installed-launcher "$work/node_modules/.bin/mod"
+          node "$GITHUB_WORKSPACE/tools/bench-launcher.cjs" "$native" "$work/node_modules/.bin/mod"

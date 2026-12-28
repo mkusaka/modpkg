@@ -661,7 +661,9 @@ fn project_boolean(flag: &str) -> bool {
 }
 
 fn install_preference(flag: &str, local_config: bool) -> bool {
-    let key = flag.strip_prefix("--no-").or_else(|| flag.strip_prefix("--"));
+    let key = flag
+        .strip_prefix("--no-")
+        .or_else(|| flag.strip_prefix("--"));
     let shared = matches!(
         key,
         Some("offline" | "prefer-offline" | "prefer-online" | "ignore-scripts" | "audit" | "fund")

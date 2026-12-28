@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace checks on 3efe2343](https://github.com/mkusaka/modpkg/actions/runs/52299311939/job/161741929510)
+passed 192 Rust tests and all 76 installation comparisons. The two
+scoped replays matched all 88 entries each, including exact symlink text
+and the public and hidden locks. These runs predate the separate case
+with an explicit root dependency on an unselected workspace.
+
+[The full corpus on 07569d79](https://github.com/mkusaka/modpkg/actions/runs/52295830910)
+matched 088792df on all 261 rows from 87 repositories including every
+entry hash, symlink target and both lock hashes. These comparisons ran
+with scripts disabled. [The command job on 9987f27f](https://github.com/mkusaka/modpkg/actions/runs/52297407933/job/161738648441)
+passed the force warning, prefix and config operand comparisons.
+[Launcher timings](tools/optimization-bench.md#performance-status)
+measure the installed command separately from the native executable.
+
 [The OS matrix on 07569d79](https://github.com/mkusaka/modpkg/actions/runs/52295830840/job/161741246662)
 confirmed 4,719 mapped literal tests and 3,255 dynamic inputs across
 Linux, Windows and macOS. Two mapped compile-fail doctests passed

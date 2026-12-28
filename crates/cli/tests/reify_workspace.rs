@@ -388,3 +388,59 @@ fn linked_workspace_selection_scopes_disk_changes_but_not_the_ideal_lock() {
     assert_eq!(fs::read(hidden).unwrap(), selected);
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
 }
+
+#[test]
+fn linked_root_inclusion_preserves_an_existing_unselected_member_link() {
+    let replay = |oracle: Option<std::ffi::OsString>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_package(
+            root,
+            &json!({"name":"project","version":"1.0.0","workspaces":["packages/*"],
+                "dependencies":{"b":"1.0.0"}}),
+        );
+        for name in ["a", "b"] {
+            write_package(
+                &root.join("packages").join(name),
+                &json!({"name":name,"version":"1.0.0"}),
+            );
+        }
+        let mut states = vec![];
+        for flags in [&[][..], &["-w", "a", "--include-workspace-root"]] {
+            let mut cmd = if let Some(path) = &oracle {
+                let mut node = Command::new("node");
+                node.arg(path);
+                node
+            } else {
+                Command::new(env!("CARGO_BIN_EXE_mod"))
+            };
+            let output = cmd
+                .current_dir(root)
+                .env("HOME", root)
+                .env("npm_config_update_notifier", "false")
+                .args(["install", "--install-strategy=linked", "--offline"])
+                .args(["--no-audit", "--no-fund", "--ignore-scripts"])
+                .args(flags)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{flags:?} {output:?}");
+            let link = root.join("node_modules/b");
+            assert_eq!(
+                link.canonicalize().unwrap(),
+                root.join("packages/b").canonicalize().unwrap()
+            );
+            assert!(!root.join("node_modules/a").is_symlink());
+            states.push((
+                fs::read_link(link).unwrap(),
+                fs::read(root.join("package-lock.json")).unwrap(),
+                fs::read(root.join("node_modules/.package-lock.json")).unwrap(),
+            ));
+        }
+        states
+    };
+    let actual = replay(None);
+    assert_eq!(actual[0], actual[1]);
+    if let Some(path) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        assert_eq!(actual, replay(Some(path)));
+    }
+}

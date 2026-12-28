@@ -748,12 +748,28 @@ pub(super) fn preserve_unselected(
     let actual = arb.load_actual()?;
     let flags = actual.calc_dep_flags(Default::default());
     let declared = actual.root().map(workspace_paths).unwrap_or_default();
+    let workspace_links_only = arb.linked
+        && arb
+            .frozen_locations
+            .as_ref()
+            .is_some_and(|selected| selected.contains(""));
     let mut kept = BTreeSet::new();
     for (loc, node) in actual.inventory.iter() {
         if loc.strip_prefix("node_modules/") != Some(node.name.as_str()) {
             continue;
         }
-        if !arb.outside_selection(loc) {
+        if workspace_links_only {
+            // include-workspace-root adds non-workspace edges to the diff.
+            // Retain only an existing, declared workspace link whose target
+            // is both unselected and unchanged in the isolated ideal layout.
+            if !node.target.as_deref().is_some_and(|target| {
+                declared.contains(target)
+                    && arb.outside_selection(target)
+                    && hidden["packages"][loc]["resolved"].as_str() == Some(target)
+            }) {
+                continue;
+            }
+        } else if !arb.outside_selection(loc) {
             // A selected workspace may use the same store package via a
             // different link. Its out-of-scope root link survives only if
             // it already points at the current ideal store destination.
@@ -826,6 +842,10 @@ pub(super) fn preserve_unselected(
                 }
             }
         }
+    }
+    if workspace_links_only {
+        // The isolated metadata was already generated for every workspace.
+        return Ok(());
     }
     for (loc, node) in actual.inventory.iter() {
         // Unselected workspace links retain both the member and its
