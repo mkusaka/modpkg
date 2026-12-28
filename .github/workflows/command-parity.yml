@@ -40,6 +40,34 @@ on:
 permissions:
   contents: read
 jobs:
+  resolve-verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the optional Sigstore verifier against the current lock
+        run: |
+          sed -i 's/"dep:tough", "dep:tokio"/"dep:tough", "dep:tokio", "dep:sigstore-verify", "modpkg-libnpmpublish\/sigstore-tuf"/' crates/cli/Cargo.toml
+          cat >> crates/cli/Cargo.toml <<'TOML'
+
+          [dependencies.sigstore-verify]
+          version = "=0.18.0"
+          optional = true
+          TOML
+          cat >> crates/libnpmpublish/Cargo.toml <<'TOML'
+
+          [features]
+          sigstore-tuf = ["dep:sigstore-verify"]
+
+          [dependencies.sigstore-verify]
+          version = "=0.18.0"
+          optional = true
+          TOML
+          cargo metadata --format-version 1 --features modpkg-cli/sigstore-tuf --no-default-features > /dev/null
+          git diff --stat Cargo.lock
+          sed 's/^/LOCK:/' Cargo.lock
   authenticated-keys:
     runs-on: ubuntu-latest
     timeout-minutes: 20
