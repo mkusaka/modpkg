@@ -334,11 +334,12 @@ pub(super) fn ci_with_config(
         operand = takes_value(arg);
         arg.starts_with('-') && arg != "-"
     });
+    let ignored_config = selection.ignored_config();
     if let Some(root) = &selection.workspace_prefix {
         crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
     let cfg = config(&selection.args)?;
-    selection.warn_ignored_config(&cfg);
+    super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
     let scope = selection.effective_scope(args, &cfg)?;
     // Environment and npmrc layers can select global mode without any CLI

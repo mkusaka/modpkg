@@ -39,6 +39,11 @@ class Reports(unittest.TestCase):
         check = probe["incremental"]
         chain = [dict(row, phase="2-chain-" + row["phase"]) for row in rows
                  if row["phase"].startswith("hoisted-")]
+        parents = [dict(row, phase="dev-parent-" + row["phase"]) for row in rows
+                   if row["phase"].startswith("shared-")]
+        check(parents, 3, 4, dev_parent=True)
+        for bad in (parents[1:], chain, parents + parents):
+            self.assertRaises(ValueError, check, bad, 3, 4, dev_parent=True)
         check(chain, 3, 2, 2)
         for subset, depth in [(chain, 1), (chain, 3), (chain[:-1], 2), (chain + chain, 2)]:
             self.assertRaises(ValueError, check, subset, 3, 2, depth)

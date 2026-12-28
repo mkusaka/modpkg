@@ -162,16 +162,12 @@ fn stale_launcher(file: &Path, index: usize, owner: &Path) -> io::Result<bool> {
     let Some(script) = old.strip_prefix(&owner).and_then(|s| s.strip_prefix('/')) else {
         return Ok(false);
     };
-    if !script
+    Ok(script
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "@_ .-/".contains(c))
-        || script
+        && script
             .split('/')
-            .any(|s| s.is_empty() || s.ends_with(['.', ' ']))
-    {
-        return Ok(false);
-    }
-    Ok(true)
+            .all(|s| !s.is_empty() && !s.ends_with(['.', ' '])))
 }
 
 #[cfg(any(windows, test))]

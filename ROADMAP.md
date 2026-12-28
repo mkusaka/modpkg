@@ -25,6 +25,36 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The [command job on ab9aceb](https://github.com/mkusaka/modpkg/actions/runs/52388247160/job/162045945078)
+failed an assertion about the working directory of a prefixed executable.
+The pinned CLI runs scripts under the project and exec commands under
+the invoking directory. Both preserve INIT_CWD and select the project
+metadata. Without a separator npm rejects simultaneous global and
+workspace options. The revised local Linux run passed all 765 tests
+from the same command suites before integrating d5076d8.
+The local inspection and global update run passed 522 selected tests,
+with eight focused reruns after narrowing the command-name substitutions
+in an error fixture. These checks do not replace the cross-platform jobs.
+
+[The Linux comparison on 34de779](https://github.com/mkusaka/modpkg/actions/runs/52383151725)
+passed all four shards. The twelve shard and mode summaries total 2,880,906
+entries across 261 installs of 87 projects. There were 256 identical hidden
+locks and five matching absences. This run predates the development-parent
+optimization and the latest changes to inspection and global updates.
+
+The [Windows job on 1fbbc1b](https://github.com/mkusaka/modpkg/actions/runs/52387011318/job/162041722185)
+exposed three scoped path assertions that used a slash inside the package
+name. Expected change records now join every path component using native
+separators. The same job reported the multiline listing and leading
+boolean regressions. The updated boolean test passed in a 449-test Linux
+run. Windows confirmation remains pending.
+
+npm 12.2.3 produced both orders of two changed dependencies in a global
+update with a newer hoisted version. The test accepts only the two exact
+npm reports for those complete and missing-sibling fixtures. Both native
+preview and write must follow the same fixed order. All other fixtures
+retain exact report comparisons.
+
 [All four pinned projects on bcfa5f3](https://github.com/mkusaka/modpkg/actions/runs/52386628205)
 passed. [The checkout job](https://github.com/mkusaka/modpkg/actions/runs/52386628205/job/162042175753)
 matched 16,734 installed entries, 128 named Jest assertions in ten suites,
@@ -1826,6 +1856,33 @@ file replacement and do not establish a latency improvement. Run
 `tools/bench-incremental.py` with `--count 4 --bytes 4096 --runs 3` and
 inspect the six `hoisted-` rows to repeat the comparison.
 
+### PERF-008 development packages sharing production targets
+
+The development package in this fixture requests a direct production
+dependency. The previous native build replaced production files during
+omission. The first fix retained them during omission and restoration but
+still replaced them when the dev package became a production dependency.
+The revised plan validates the direct incoming edge and checks every
+outgoing production request against unchanged installed targets. A
+second incoming edge, missing target or omitted target disqualifies
+the changing parent. Invalid plans use ordinary Rust staging.
+
+Three rotated Linux Ohm trials per client matched npm 12.2.3 including
+both locks, without a warm registry connection. npm and mod retained
+eight files per edit. Forced restaging changed eight files (16,556 bytes).
+The subsequent corruption, rollback and promotion checks passed.
+Concurrent development builds limit timing comparisons.
+
+| Median | npm | mod | Forced restage |
+| --- | ---: | ---: | ---: |
+| Omit dev | 673.42 ms | 26.58 ms | 37.00 ms |
+| Restore dev | 738.44 ms | 23.65 ms | 35.34 ms |
+
+```sh
+python3 tools/bench-incremental.py "$MOD" "$NPM_CLI" --dev-parent --count 4 --runs 3 --bytes 4096 > dev.jsonl
+python3 tools/check-perf-probes.py incremental --dev-parent --count 4 --runs 3 dev.jsonl
+```
+
 ### PERF-008 reverse-ordered indirect dependencies
 
 Two direct parents depend on the same 16-package chain. The dependency
@@ -2674,11 +2731,17 @@ trees (8). Both reports and the complete prefix matched for all 32.
 The CLI checks membership and reachability before moving packages,
 rejects linked scopes and rolls back prior transfers on failure.
 
+Two update-all comparisons with newer scoped offers also matched npm
+for a complete tree and a missing sibling. The CLI validates installed
+and staged versions separately before publishing either upgrade.
+
 On Unix, a dangling global link with an already normalized relative
-target produces a versionless change record without installing into
-the target. Absolute links that npm rewrites, dangling child links,
-deeper conflicting branches and mixed script-enabled repairs remain
-open.
+target produces a versionless change record. Four local comparisons
+also matched npm's relative rewrite of an absolute link to a missing
+entry in the physical directory or its parent. Dry runs never change
+the link. The write rechecks both the old link and target absence.
+Other absolute spellings, dangling child links, deeper conflicting
+branches and mixed script-enabled repairs remain open.
 
 Link preflight covers existing sources and validates save targets
 before requesting absent registry names.

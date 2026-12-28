@@ -453,3 +453,32 @@ fn explicit_prefix_limits_scripts_and_package_selection_to_its_own_workspaces() 
         json!({"@test/a":{"name":"@test/a"}})
     );
 }
+
+#[test]
+fn prefix_does_not_rebase_filters_inside_the_selected_project() {
+    let dir = fixture();
+    let member = dir.path().join("packages/a");
+    for (selector, name) in [(".", "@test/a"), ("../b", "b")] {
+        let args = ["--prefix", "../..", "--workspace", selector];
+        let mut read = args.to_vec();
+        read.extend(["pkg", "get", "name", "--json"]);
+        assert_eq!(get(&member, &read), json!({(name):{"name":name}}));
+        let mut script = args.to_vec();
+        script.extend(["--silent", "run", "test"]);
+        assert_eq!(text(&member, &script).trim(), name);
+    }
+    let output = run(
+        &member,
+        &[
+            "--prefix",
+            "../..",
+            "run",
+            "test",
+            "--silent",
+            "-w",
+            "./packages/b",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+}

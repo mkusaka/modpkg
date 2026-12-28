@@ -880,7 +880,7 @@ fn install_tree(
                                 );
                             }
                             leaves.append(&mut staged_additions);
-                            if !retained::script_free_files(&source, &leaves)? {
+                            if !retained::script_free_staged_files(&source, &leaves)? {
                                 return Err("EMANIFESTMISMATCH: unexpected global leaf".into());
                             }
                         }
@@ -1023,7 +1023,7 @@ fn plan_removal(
 fn replace(
     base: &Path,
     paths: &[PathBuf],
-    place: impl FnOnce() -> Result<(), String>,
+    place: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let retired = tempfile::tempdir_in(base).map_err(io_error)?;
     let mut moved = 0;
@@ -1035,7 +1035,7 @@ fn replace(
             moved += 1;
             Ok(())
         })
-        .and_then(|()| place());
+        .and_then(|()| place(retired.path()));
     if let Err(err) = result {
         for j in (0..moved).rev() {
             if paths[j].symlink_metadata().is_ok()
@@ -1154,7 +1154,7 @@ fn refresh_children(
         paths.push((staged, destination, modules));
     }
     let mut created = Vec::new();
-    let result = replace(base, &retired, || {
+    let result = replace(base, &retired, |_| {
         for (i, (from, to, modules)) in paths.iter().enumerate() {
             let mut place = || {
                 for dir in [modules.as_path(), to.parent().unwrap()] {
@@ -1182,20 +1182,60 @@ fn refresh_children(
     result.map(|()| true)
 }
 
-// npm reports a versionless change for a dangling package link even
-// when reification leaves the same relative target. Check only existence,
-// never a linked manifest. Other spellings can require rewriting the link.
-fn report_dangling_link(path: &Path, name: &str, report: &mut Report) {
+// npm reports a versionless change for a dangling package link. Never
+// read a linked manifest. Rewrite only an absolute spelling whose absent
+// destination is directly in the physical directory or its parent.
+fn report_dangling_link(
+    path: &Path,
+    name: &str,
+    report: &mut Report,
+    dry: bool,
+) -> Result<(), String> {
     if cfg!(unix)
         && let Some(dir) = path.parent()
         && let Ok(raw) = fs::read_link(path)
-        && raw.is_relative()
-        && modpkg_npm_package_arg::node_relative(dir, &dir.join(&raw))
-            .is_ok_and(|normalized| normalized.as_os_str() == raw.as_os_str())
-        && matches!(path.try_exists(), Ok(false))
+        && let Ok(normalized) = modpkg_npm_package_arg::node_relative(dir, &dir.join(&raw))
     {
-        report.repair(path, name, None);
+        if raw.is_relative() {
+            if normalized.as_os_str() == raw.as_os_str() && matches!(path.try_exists(), Ok(false)) {
+                report.repair(path, name, None);
+            }
+            return Ok(());
+        }
+        #[cfg(unix)]
+        if let Some(file) = raw.file_name()
+            && (dir.join(file).as_os_str() == raw.as_os_str()
+                || dir
+                    .parent()
+                    .is_some_and(|parent| parent.join(file).as_os_str() == raw.as_os_str()))
+            && dir
+                .canonicalize()
+                .is_ok_and(|real| real.as_os_str() == dir.as_os_str())
+            && raw
+                .symlink_metadata()
+                .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+        {
+            if !dry {
+                replace(dir, &[path.to_owned()], |retired| {
+                    if fs::read_link(retired.join("0"))
+                        .map_err(io_error)?
+                        .as_os_str()
+                        != raw.as_os_str()
+                        || !raw
+                            .symlink_metadata()
+                            .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+                    {
+                        return Err("EINVALIDLOCATION: global link changed during update".into());
+                    }
+                    std::os::unix::fs::symlink(&normalized, path).map_err(io_error)
+                })?;
+            }
+            report.repair(path, name, None);
+        }
     }
+    #[cfg(not(unix))]
+    let _ = dry;
+    Ok(())
 }
 
 fn update_one(
@@ -1214,7 +1254,7 @@ fn update_one(
     // Never install into a linked project.
     match target.symlink_metadata() {
         Ok(meta) if meta.is_symlink() && !all => {
-            report_dangling_link(&target, name, report);
+            report_dangling_link(&target, name, report, cfg.get("dry-run") == Some("true"))?;
             return Ok(false);
         }
         Ok(meta) if meta.is_symlink() => return Err("EINVALIDLOCATION: unexpected symlink".into()),
@@ -1354,7 +1394,7 @@ fn replace_installation(
         }
     }
     retired.push(target.to_owned());
-    replace(base, &retired, || {
+    replace(base, &retired, |_| {
         fs::rename(source, target).map_err(io_error)?;
         if bins && let Err(err) = BinLinks::default().link(target, manifest, true, true, false) {
             for bin in modpkg_bin_links::owned_paths(target, manifest).map_err(io_error)? {
@@ -1379,7 +1419,7 @@ pub(super) fn installed_names(
 fn scan_installed_names(
     modules: &Path,
     verify_manifest: bool,
-    mut report: Option<&mut Report>,
+    mut links: Option<&mut Vec<(PathBuf, String)>>,
 ) -> Result<Vec<String>, String> {
     if modules.is_symlink() {
         return Err("EINVALIDLOCATION: unexpected symlink".into());
@@ -1395,12 +1435,12 @@ fn scan_installed_names(
             let kind = entry.file_type().map_err(io_error)?;
             if !kind.is_dir() {
                 if kind.is_symlink()
-                    && let Some(output) = report.as_deref_mut()
+                    && let Some(output) = links.as_deref_mut()
                     && let Ok(part) = entry.file_name().into_string()
                 {
                     let name = format!("{scope}{part}");
                     if super::link::check(&name).is_ok() {
-                        report_dangling_link(&entry.path(), &name, output);
+                        output.push((entry.path(), name));
                     }
                 }
                 continue;
@@ -1653,10 +1693,20 @@ pub(super) fn run_with_config(
     let mut report = Report::new(&cfg);
     if cmd == "update" {
         if specs.is_empty() {
+            let mut links = Vec::new();
             let names = {
                 let _preparing = modpkg_arborist::timing::start_user_requests();
-                scan_installed_names(&base.join("node_modules"), true, Some(&mut report))?
+                scan_installed_names(&base.join("node_modules"), true, Some(&mut links))?
             };
+            // Finish scanning before any link replacement changes the directory.
+            for (path, name) in links {
+                report_dangling_link(
+                    &path,
+                    &name,
+                    &mut report,
+                    cfg.get("dry-run") == Some("true"),
+                )?;
+            }
             for name in names {
                 update_one(&cfg, &base, &name, true, &mut report)?;
             }
@@ -1689,7 +1739,7 @@ pub(super) fn run_with_config(
         }
         // Validate all selected packages before retiring any package or bin.
         if !dry && !paths.is_empty() {
-            replace(&base, &paths, || Ok(()))?;
+            replace(&base, &paths, |_| Ok(()))?;
         }
     } else {
         let dry = cfg.get("dry-run") == Some("true");

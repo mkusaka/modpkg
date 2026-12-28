@@ -19,6 +19,14 @@ impl Node {
         }
     }
 
+    /// loadVirtual assigns an absolute file resolution to the node while
+    /// preserving the relative package field used by ls --long.
+    pub fn virtual_file_resolution(&self, root: &Path) -> Option<String> {
+        let resolved = self.package.get("resolved")?;
+        resolved.as_str()?.strip_prefix("file:")?;
+        crate::consistent_resolve::consistent_resolve(Some(resolved), root, None, false)
+    }
+
     pub fn inspection_manifest(&self, cwd: &Path, lock_only: bool) -> Result<Value, String> {
         // loadActual reads normalized manifests. loadVirtual uses the lock
         // record for registry nodes, then Node.syncNormalize in both cases.

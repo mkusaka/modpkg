@@ -30,6 +30,144 @@ fn archive_version<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)>
     Some((slot.to_owned(), version))
 }
 
+impl super::Shrinkwrap {
+    /// Read-only ls/query projection of the legacy table. Installation and
+    /// lockfile writers keep the exact pins and validation from load().
+    pub fn load_for_inspection(root: &Path) -> Result<Self, Error> {
+        // A parse failure leaves Shrinkwrap.loadedFromDisk false. loadVirtual
+        // reports ENOLOCK, whereas install must retain the parse error.
+        let mut document = Self::read_document(root).map_err(|error| {
+            if error.code == "EJSONPARSE" {
+                Self::missing_document()
+            } else {
+                error
+            }
+        })?;
+        // Shrinkwrap.#loadAll detects legacy data from the tables, even
+        // under newer headers. Decide before take_packages moves the map.
+        let legacy = document["packages"].is_null() && document["dependencies"].is_object();
+        if legacy && matches!(document["lockfileVersion"].as_u64(), Some(2..=4)) {
+            if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink()
+            {
+                return Err(Error::new("EINVALIDLOCATION", "symlinked project metadata"));
+            }
+            document["lockfileVersion"] = json!(1);
+        }
+        // A readable empty document still builds a virtual root. The
+        // manifest's missing edges are surfaced in ls and query as usual.
+        if !legacy && document.is_object() {
+            if document["packages"].is_null() {
+                document["packages"] = json!({});
+            }
+            if document["lockfileVersion"].is_null() {
+                document["lockfileVersion"] = json!(3);
+            }
+        }
+        let (mut lock, raw) = Self::from_document(root, document)?;
+        if legacy {
+            let mut pending = vec![(String::new(), &raw)];
+            while let Some((parent, entry)) = pending.pop() {
+                let Some(deps) = entry["dependencies"].as_object() else {
+                    continue;
+                };
+                for (name, dep) in deps {
+                    let location = child_location(&parent, name);
+                    let Some(meta) = lock.packages.get_mut(&location) else {
+                        continue;
+                    };
+                    if meta["link"] == true {
+                        continue;
+                    }
+                    project_legacy_entry(root, name, dep, meta);
+                    pending.push((location, dep));
+                }
+            }
+        }
+        Ok(lock)
+    }
+}
+
+// Shrinkwrap.#metaFromLock selects the request with specFromLock. With no
+// integrity or registry "from", a resolved URL can take precedence over a
+// numeric version. An opaque URL then carries no inferred version at all.
+fn project_legacy_entry(root: &Path, name: &str, raw: &Value, meta: &mut Value) {
+    let Some(spec) = crate::spec_from_lock::spec_from_lock(name, raw, root) else {
+        return;
+    };
+    // The migration has already moved a Git pin out of version. Preserve
+    // that resolution, but never project the original request as a field.
+    let git_pin = spec.kind == Kind::Git
+        && raw["version"].is_string()
+        && meta["version"].is_null()
+        && meta["resolved"].is_string()
+        && raw["integrity"].is_null();
+    if !git_pin
+        && !matches!(
+            spec.kind,
+            Kind::Version | Kind::Remote | Kind::Alias | Kind::File
+        )
+    {
+        return;
+    }
+    let mut projected = json!({});
+    for flag in ["optional", "dev"] {
+        if raw[flag] == true {
+            projected[flag] = json!(true);
+        }
+    }
+    let integrity = raw["integrity"].as_str().filter(|s| !s.is_empty());
+    if let Some(sri) = integrity {
+        projected["integrity"] = json!(sri);
+    } else if spec.registry == Some(true) && raw["version"].is_string() {
+        projected["version"] = raw["version"].clone();
+    }
+    if git_pin {
+        projected["resolved"] = meta["resolved"].take();
+    } else if matches!(spec.kind, Kind::Remote | Kind::File) {
+        if let Some(fetch) = spec.fetch_spec.as_deref() {
+            let local;
+            let url = if spec.kind == Kind::File {
+                local = format!("file:{}", crate::relpath::relpath(root, Path::new(fetch)));
+                &local
+            } else {
+                fetch
+            };
+            projected["resolved"] = json!(url);
+            if let Some((real, version)) = archive_version(name, url) {
+                projected["version"] = json!(version);
+                if real != name {
+                    projected["name"] = json!(real);
+                }
+            }
+        }
+    } else {
+        if raw["resolved"].is_string() {
+            projected["resolved"] = raw["resolved"].clone();
+        }
+        if projected["version"].is_null() {
+            if let Some(alias) = spec.sub_spec {
+                projected["name"] = json!(alias.name);
+                projected["version"] = json!(alias.fetch_spec);
+            } else {
+                projected["version"] = json!(spec.fetch_spec);
+            }
+        }
+    }
+    // The migration has already classified requires and assigned bundles.
+    for key in [
+        "inBundle",
+        "bundleDependencies",
+        "dependencies",
+        "optionalDependencies",
+        "devDependencies",
+    ] {
+        if let Some(value) = meta.get_mut(key) {
+            projected[key] = value.take();
+        }
+    }
+    *meta = projected;
+}
+
 // Old links put the directory in version and the target dependencies in
 // requires. Reject filesystem paths that cannot be safe project locations
 // even before a project directory is available for canonicalization.
@@ -814,5 +952,94 @@ mod tests {
                 Some(("@asdf/foo".to_owned(), "1.2.3"))
             );
         }
+    }
+
+    #[test]
+    fn inspection_inference_does_not_mutate_install_pins() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let input = json!({"lockfileVersion":1,"requires":true,"dependencies":{
+            "alias":{"version":"npm:target@1.0.0","resolved":"https://example.invalid/target/-/target-1.1.0.tgz"},
+            "pinned":{"from":"^1","version":"1.0.0","resolved":"https://example.invalid/pinned/-/pinned-1.1.0.tgz"},
+            "opaque":{"version":"1.0.0","resolved":"https://example.invalid/archive.tgz"},
+            "@scope/abc":{"version":"1.0.0","resolved":"https://example.invalid/@scope/abc/-/abc-1.2.3.tgz"}
+        }});
+        let path = root.join("package-lock.json");
+        std::fs::write(&path, input.to_string()).unwrap();
+        let displayed = crate::Shrinkwrap::load_for_inspection(root)
+            .unwrap()
+            .packages;
+        assert_eq!(displayed["node_modules/alias"]["version"], "1.1.0");
+        assert_eq!(displayed["node_modules/alias"]["name"], "target");
+        assert_eq!(displayed["node_modules/pinned"]["version"], "1.0.0");
+        assert_eq!(displayed["node_modules/@scope/abc"]["version"], "1.2.3");
+        assert!(displayed["node_modules/opaque"].get("version").is_none());
+        let actual = crate::Shrinkwrap::load(root).unwrap();
+        for name in ["alias", "pinned", "opaque", "@scope/abc"] {
+            assert_eq!(
+                actual.packages[&format!("node_modules/{name}")]["version"],
+                "1.0.0"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), input.to_string());
+    }
+
+    #[test]
+    fn inspection_inference_uses_table_shape_without_relaxing_installer_validation() {
+        use crate::Shrinkwrap;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let path = root.join("package-lock.json");
+        let mut document = serde_json::json!({"dependencies":{"a":{"version":"1.0.0"}}});
+        for v in [2, 3, 4] {
+            document["lockfileVersion"] = v.into();
+            std::fs::write(&path, document.to_string()).unwrap();
+            assert_eq!(Shrinkwrap::load(root).unwrap_err().code, "EINVALIDLOCK");
+            let inspected = Shrinkwrap::load_for_inspection(root).unwrap();
+            assert_eq!(inspected.packages["node_modules/a"]["version"], "1.0.0");
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                document.to_string()
+            );
+        }
+        document["lockfileVersion"] = 5.into();
+        std::fs::write(&path, document.to_string()).unwrap();
+        assert_eq!(
+            Shrinkwrap::load_for_inspection(root).unwrap_err().code,
+            "ELOCKFILEVERSION"
+        );
+
+        document["lockfileVersion"] = 1.into();
+        document["packages"] = serde_json::json!({"node_modules/a":{"version":"2.0.0"}});
+        std::fs::write(&path, document.to_string()).unwrap();
+        assert_eq!(
+            Shrinkwrap::load_for_inspection(root).unwrap().packages["node_modules/a"]["version"],
+            "2.0.0"
+        );
+    }
+
+    #[test]
+    fn inspection_inference_distinguishes_unparseable_and_empty_documents() {
+        use crate::Shrinkwrap;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("package-lock.json");
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(
+            Shrinkwrap::load_for_inspection(tmp.path())
+                .unwrap_err()
+                .code,
+            "ENOLOCK"
+        );
+        assert_eq!(Shrinkwrap::load(tmp.path()).unwrap_err().code, "EJSONPARSE");
+        std::fs::write(&path, "{}").unwrap();
+        assert!(Shrinkwrap::load_for_inspection(tmp.path())
+            .unwrap()
+            .packages
+            .is_empty());
+        assert_eq!(
+            Shrinkwrap::load(tmp.path()).unwrap_err().code,
+            "EINVALIDLOCK"
+        );
     }
 }

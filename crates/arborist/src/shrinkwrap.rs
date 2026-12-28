@@ -169,20 +169,34 @@ impl Shrinkwrap {
     }
 
     pub fn load(root: &Path) -> Result<Self, Error> {
+        Self::from_document(root, Self::read_document(root)?).map(|(lock, _)| lock)
+    }
+
+    fn missing_document() -> Error {
+        Error::new(
+            "ENOLOCK",
+            "loadVirtual requires existing package-lock.json file",
+        )
+    }
+
+    fn read_document(root: &Path) -> Result<Value, Error> {
         let bytes = fs::read(root.join("package-lock.json")).map_err(|err| match err.kind() {
-            ErrorKind::NotFound => Error::new(
-                "ENOLOCK",
-                "loadVirtual requires existing package-lock.json file",
-            ),
+            ErrorKind::NotFound => Self::missing_document(),
             _ => Error::new("EIO", err.to_string()),
         })?;
-        Self::parse_at(root, &bytes).map(|(lock, _)| lock)
+        Self::decode_document(&bytes)
+    }
+
+    fn decode_document(bytes: &[u8]) -> Result<Value, Error> {
+        serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+            .map_err(|err| Error::new("EJSONPARSE", err.to_string()))
     }
 
     pub(crate) fn parse_at(root: &Path, bytes: &[u8]) -> Result<(Self, Value), Error> {
-        let mut fields =
-            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                .map_err(|err| Error::new("EJSONPARSE", err.to_string()))?;
+        Self::from_document(root, Self::decode_document(bytes)?)
+    }
+
+    fn from_document(root: &Path, mut fields: Value) -> Result<(Self, Value), Error> {
         let mut parsed = Self::take_packages(&mut fields)?;
         if parsed.version == 1 {
             if let Some(pkg) = fs::read(root.join("package.json"))

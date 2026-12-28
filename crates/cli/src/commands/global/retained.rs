@@ -41,9 +41,9 @@ struct Commands {
 
 enum Action {
     Keep,
-    // A named update can fetch a newer sibling solely for staging.
-    // Verify that offer separately from the retained installation.
-    KeepScopedOffer(String),
+    // Named updates retain the installed version. Update-all publishes
+    // the checked offer. Validate each directory against its own version.
+    CheckedOffer(String),
     Replace {
         version: String,
         require_unpinned: bool,
@@ -66,9 +66,16 @@ impl Leaf {
         matches!(self.action, Action::Replace { .. })
     }
 
+    fn staged_version(&self) -> &str {
+        match &self.action {
+            Action::CheckedOffer(version) => version,
+            _ => &self.version,
+        }
+    }
+
     fn retained(&self) -> bool {
         match &self.action {
-            Action::Keep | Action::KeepScopedOffer(_) => true,
+            Action::Keep | Action::CheckedOffer(_) => true,
             Action::Replace { .. } => false,
             Action::Executable(bin) => !bin.missing,
         }
@@ -326,9 +333,9 @@ pub(super) fn script_free_archive(pkg: &Value, dir: &Path, planned: &Node) -> bo
         }
 }
 
-/// Update-all can replace a whole same-version graph without running
-/// hooks when all members are plain, script-free registry packages.
-/// A hoisted member must keep its version and all incoming requests.
+/// Update-all can replace a whole graph without running hooks when
+/// every member is a plain, script-free registry package. A version
+/// change requires a verified offer and stable requests.
 pub(super) fn script_free_leaves(
     parent: &Path,
     top: &str,
@@ -346,21 +353,7 @@ pub(super) fn script_free_leaves(
     if !complete_leaves(parent, top, actual, ideal, Some(&mut leaves), false) {
         return None;
     }
-    for (name, leaf) in &leaves {
-        let path = format!("{top}/node_modules/{name}");
-        let node = ideal.inventory.get(&path)?;
-        if node.version.as_deref() != Some(leaf.version.as_str())
-            || leaf
-                .dependencies
-                .as_object()
-                .map_or(0, serde_json::Map::len)
-                != node.edges_out.len()
-            || !same_runtime_entries(&node.package, &leaf.dependencies)
-            || !script_free(&node.package, None)
-        {
-            return None;
-        }
-    }
+    check_update_offers(parent, top, actual, ideal, &mut leaves)?;
     script_free_files(parent, &leaves).ok()?.then_some(leaves)
 }
 
@@ -393,23 +386,11 @@ pub(super) fn partial_script_free(
         }
     }
     let count = script_free_additions(&prefix, actual, ideal, &repairs)?;
-    let (installed, order) = plan(parent, &prefix, actual, ideal)?;
+    let (mut installed, order) = plan(parent, &prefix, actual, ideal)?;
     if count == 0 || order.len() != count || !script_free_files(parent, &installed).ok()? {
         return None;
     }
-    for (name, leaf) in &installed {
-        let path = format!("{prefix}{name}");
-        let old = actual.inventory.get(&path)?;
-        let new = ideal.inventory.get(&path)?;
-        if old.version != new.version
-            || !registry_requests(actual, old)
-            || !staged_package(ideal, new)
-            || !script_free(&new.package, None)
-            || !same_runtime_entries(&new.package, &leaf.dependencies)
-        {
-            return None;
-        }
-    }
+    check_update_offers(parent, top, actual, ideal, &mut installed)?;
     let mut added = Leaves::new();
     for name in order.keys() {
         let node = ideal.inventory.get(&format!("{prefix}{name}"))?;
@@ -427,8 +408,74 @@ pub(super) fn partial_script_free(
     Some((installed, added, order))
 }
 
+fn check_update_offers(
+    parent: &Path,
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    leaves: &mut Leaves,
+) -> Option<()> {
+    let prefix = format!("{top}/node_modules/");
+    let mut checked = BTreeSet::new();
+    let mut transitive_offer = false;
+    for (name, leaf) in leaves.iter_mut() {
+        let path = format!("{prefix}{name}");
+        let old = actual.inventory.get(&path)?;
+        let new = ideal.inventory.get(&path)?;
+        if new.version.as_deref() != Some(leaf.staged_version()) {
+            // Scope members were checked while enumerating their directory.
+            // Only a plain flat dependency can acquire an offer here.
+            if name.starts_with('@')
+                || leaf.nested.is_some()
+                || !matches!(leaf.action, Action::Keep)
+            {
+                return None;
+            }
+            transitive_offer |= !old.edges_in.iter().any(|(from, _)| from == top);
+            *leaf = checked_flat_leaf(
+                &parent.join("node_modules").join(name),
+                &prefix,
+                name,
+                actual,
+                ideal,
+                &mut checked,
+            )?;
+        }
+        if old.version.as_deref() != Some(leaf.version.as_str())
+            || new.version.as_deref() != Some(leaf.staged_version())
+            || !registry_requests(actual, old)
+            || !staged_package(ideal, new)
+            || leaf
+                .dependencies
+                .as_object()
+                .map_or(0, serde_json::Map::len)
+                != new.edges_out.len()
+            || !script_free(&new.package, None)
+            || !same_runtime_entries(&new.package, &leaf.dependencies)
+        {
+            return None;
+        }
+    }
+    if transitive_offer {
+        require_reachable(&prefix, actual, leaves)?;
+    }
+    Some(())
+}
+
 /// Load the actual manifests, since registry packuments can omit hooks.
 pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, String> {
+    script_free_files_using(parent, leaves, |leaf| &leaf.version)
+}
+
+pub(super) fn script_free_staged_files(parent: &Path, leaves: &Leaves) -> Result<bool, String> {
+    script_free_files_using(parent, leaves, Leaf::staged_version)
+}
+
+fn script_free_files_using(
+    parent: &Path,
+    leaves: &Leaves,
+    version: fn(&Leaf) -> &str,
+) -> Result<bool, String> {
     let modules = parent.join("node_modules");
     if !modules.symlink_metadata().map_err(io_error)?.is_dir() {
         return Ok(false);
@@ -455,7 +502,7 @@ pub(super) fn script_free_files(parent: &Path, leaves: &Leaves) -> Result<bool, 
                 return Ok(false);
             };
             let path = modules.join(key);
-            if !leaf_manifest(&path, key, &leaf.version)?.is_some_and(|pkg| {
+            if !leaf_manifest(&path, key, version(leaf))?.is_some_and(|pkg| {
                 same_runtime_entries(&pkg, &leaf.dependencies) && script_free_parent(&pkg, &path)
             }) {
                 return Ok(false);
@@ -756,7 +803,7 @@ pub(super) fn complete_leaves(
                 let Some(member) = known.get_mut(&key) else {
                     return false;
                 };
-                let Some(verified) = scoped_leaf(
+                let Some(verified) = checked_flat_leaf(
                     &modules.join(&key),
                     &prefix,
                     &key,
@@ -1490,7 +1537,7 @@ fn scope_members(modules: &Path, scope: &str) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-fn scoped_leaf(
+fn checked_flat_leaf(
     dir: &Path,
     prefix: &str,
     key: &str,
@@ -1533,7 +1580,7 @@ fn scoped_leaf(
         action: if old.version == new.version {
             Action::Keep
         } else {
-            Action::KeepScopedOffer(new.version.clone()?)
+            Action::CheckedOffer(new.version.clone()?)
         },
     };
     leaf.matches(dir, key).ok()?.then_some(leaf)
@@ -1565,7 +1612,7 @@ pub(super) fn plan(
                 let top = prefix.strip_suffix("/node_modules/")?;
                 let old = actual.inventory.get(&format!("{prefix}{name}"))?;
                 transitive_scope |= !old.edges_in.iter().any(|(from, _)| from == top);
-                let leaf = scoped_leaf(
+                let leaf = checked_flat_leaf(
                     &modules.join(&name),
                     prefix,
                     &name,
@@ -1616,26 +1663,28 @@ pub(super) fn plan(
         leaves.insert(key, leaf);
     }
     if transitive_scope {
-        let top = prefix.strip_suffix("/node_modules/")?;
-        let owner = actual.inventory.get(top)?;
-        let roots = owner.edges_out.iter().filter_map(|(name, edge)| {
-            (edge.prod()
-                && edge.to.as_deref() == Some(format!("{prefix}{name}").as_str())
-                && actual.edge_valid(edge))
-            .then_some(name)
-        });
-        if !scopes_reachable(&leaves, roots) {
-            return None;
-        }
+        require_reachable(prefix, actual, &leaves)?;
     }
     let order = hoisted_order(prefix, actual, ideal, &leaves)?;
     check_missing(&modules, &leaves, &order)?;
     Some((leaves, order))
 }
 
+fn require_reachable(prefix: &str, actual: &Tree, leaves: &Leaves) -> Option<()> {
+    let top = prefix.strip_suffix("/node_modules/")?;
+    let owner = actual.inventory.get(top)?;
+    let roots = owner.edges_out.iter().filter_map(|(name, edge)| {
+        (edge.prod()
+            && edge.to.as_deref() == Some(format!("{prefix}{name}").as_str())
+            && actual.edge_valid(edge))
+        .then_some(name)
+    });
+    all_reachable(leaves, roots).then_some(())
+}
+
 // A cycle has incoming requests even when it is disconnected. Follow
 // only validated retained slots, never a missing or nested branch.
-fn scopes_reachable<'a>(leaves: &'a Leaves, roots: impl Iterator<Item = &'a String>) -> bool {
+fn all_reachable<'a>(leaves: &'a Leaves, roots: impl Iterator<Item = &'a String>) -> bool {
     let mut pending: Vec<_> = roots.collect();
     let mut seen = BTreeSet::new();
     while let Some(name) = pending.pop() {
@@ -1649,9 +1698,7 @@ fn scopes_reachable<'a>(leaves: &'a Leaves, roots: impl Iterator<Item = &'a Stri
             pending.extend(requests.keys());
         }
     }
-    leaves
-        .keys()
-        .all(|name| !name.starts_with('@') || seen.contains(name))
+    seen.len() == leaves.len()
 }
 
 fn known_scope(leaves: &Leaves, scope: &str) -> bool {
@@ -1767,13 +1814,16 @@ pub(super) fn validate_publication(
                 let disposable = staged.join(&name);
                 let verified = match &leaf.action {
                     Action::Keep => leaf.matches(&disposable, &name)?,
-                    Action::KeepScopedOffer(version) => leaf_manifest(&disposable, &name, version)?
+                    Action::CheckedOffer(version) => leaf_manifest(&disposable, &name, version)?
                         .is_some_and(|pkg| {
                             same_runtime_entries(&pkg, &leaf.dependencies)
                                 && script_free_parent(&pkg, &disposable)
                         }),
                     _ => false,
                 };
+                if !verified && matches!(leaf.action, Action::CheckedOffer(_)) {
+                    return Err("EMANIFESTMISMATCH: unexpected scoped offer".into());
+                }
                 if !verified || !leaf.matches(&installed.join(&name), &name)? {
                     return Err("EINVALIDLOCATION: changed scope member".into());
                 }
@@ -1984,7 +2034,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn disconnected_flat_cycle_cannot_authorize_a_transitive_offer() {
+        check_cycle_reachability("a", "b");
+    }
+
+    #[test]
     fn disconnected_scoped_cycle_cannot_authorize_a_partial_repair() {
+        check_cycle_reachability("@scope/a", "@scope/b");
+    }
+
+    fn check_cycle_reachability(a: &str, b: &str) {
         let leaf = |name: &str| Leaf {
             version: "1.0.0".into(),
             dependencies: json!({(name):"1"}),
@@ -1994,13 +2053,13 @@ mod tests {
         };
         let leaves = Leaves::from([
             ("keep".into(), leaf("missing")),
-            ("@scope/a".into(), leaf("@scope/b")),
-            ("@scope/b".into(), leaf("@scope/a")),
+            (a.into(), leaf(b)),
+            (b.into(), leaf(a)),
         ]);
         let mut roots = vec!["keep".to_owned()];
-        assert!(!scopes_reachable(&leaves, roots.iter()));
-        roots.push("@scope/a".into());
-        assert!(scopes_reachable(&leaves, roots.iter()));
+        assert!(!all_reachable(&leaves, roots.iter()));
+        roots.push(a.into());
+        assert!(all_reachable(&leaves, roots.iter()));
     }
 
     #[test]
@@ -2213,13 +2272,22 @@ mod tests {
                 dependencies: Value::Null,
                 hoisted: true,
                 nested: None,
-                action: Action::KeepScopedOffer("1.1.0".into()),
+                action: Action::CheckedOffer("1.1.0".into()),
             },
         )]);
         write(&installed, "1.0.0");
         write(&staged, "1.0.0");
+        assert_eq!(
+            script_free_staged_files(&staged, &leaves).unwrap_err(),
+            "EMANIFESTMISMATCH"
+        );
         assert!(validate_publication(&installed, &staged, &leaves).is_err());
         write(&staged, "1.1.0");
+        assert!(script_free_staged_files(&staged, &leaves).unwrap());
+        assert_eq!(
+            script_free_files(&staged, &leaves).unwrap_err(),
+            "EMANIFESTMISMATCH"
+        );
         validate_publication(&installed, &staged, &leaves).unwrap();
         write(&installed, "1.1.0");
         assert!(validate_publication(&installed, &staged, &leaves).is_err());

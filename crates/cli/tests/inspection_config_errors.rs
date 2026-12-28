@@ -740,6 +740,8 @@ fn explain_and_query_parse_listing_flags_without_changing_their_output() {
     fs::write(module.join("package.json"), demo.to_string()).unwrap();
     let expected = checked(root, &["explain", "demo", "--json"], 0);
     for args in [
+        &["--save-dev", "false", "why", "--json", "demo"][..],
+        &["why", "--no-save", "-E", "true", "--json", "demo"][..],
         &["why", "--json", "--package-lock-only", "true", "demo"][..],
         &["why", "--all", "true", "demo", "--long", "--json"][..],
         &["explain", "--depth", "0", "--json", "demo"][..],
@@ -751,6 +753,8 @@ fn explain_and_query_parse_listing_flags_without_changing_their_output() {
     }
     let expected = checked(root, &["query", "#demo"], 0);
     for args in [
+        &["--save", "true", "query", "-O", "false", "#demo"][..],
+        &["query", "--save-peer=false", "--save-bundle", "#demo"][..],
         &["query", "--all", "--long", "--parseable", "#demo"][..],
         &["query", "--depth", "0", "#demo"][..],
         &["query", "--link", "--unicode", "#demo"][..],
@@ -2017,4 +2021,186 @@ fn inspection_numeric_attributes_and_output_share_binary64_number_formatting() {
         }
     }
     assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), raw);
+}
+
+#[test]
+fn legacy_lock_inspection_recovers_registry_versions_from_the_selected_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let manifest = json!({"name":"demo","version":"1.0.0","dependencies":{"a":"^1.0.0"},"devDependencies":{"b":"^1.0.0"}});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let path = root.join("package-lock.json");
+    let mut lock = json!({"name":"demo","version":"1.0.0","lockfileVersion":1,"requires":true,"dependencies":{
+        "a":{"version":"1.2.3","resolved":"https://example.invalid/a.tgz","license":"MIT","requires":{"c":"1"}},
+        "b":{"version":"1.0.1","resolved":"https://example.invalid/b.tgz","dev":true},
+        "c":{"version":"1.0.0"}
+    }});
+    fs::write(&path, lock.to_string()).unwrap();
+    let list = |status| {
+        serde_json::from_slice::<serde_json::Value>(&checked(
+            &root,
+            &["ls", "--package-lock-only", "--json", "--all", "--long"],
+            status,
+        ))
+        .unwrap()
+    };
+    let invalid = list(1);
+    assert_eq!(invalid["error"]["code"], "ELSPROBLEMS");
+    assert_eq!(invalid["problems"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        invalid["dependencies"]["a"]["dependencies"]["c"]["version"],
+        "1.0.0"
+    );
+    let query = || {
+        serde_json::from_slice::<Vec<serde_json::Value>>(&checked(
+            &root,
+            &["query", "*", "--package-lock-only"],
+            0,
+        ))
+        .unwrap()
+    };
+    let items = query();
+    assert_eq!(items[1]["pkgid"], "a@");
+    assert!(items[1].get("license").is_none());
+    assert!(items[1].get("_id").is_none());
+    assert_eq!(items[2]["pkgid"], "b@");
+    assert!(items[2]["dev"].as_bool().unwrap());
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+
+    lock["dependencies"]["a"]["resolved"] = json!("https://example.invalid/a/-/a-1.2.4.tgz");
+    lock["dependencies"]["b"]["integrity"] = json!(
+        "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    );
+    // npm reads dependencies-only tables under every supported header.
+    for version in 1..=4 {
+        lock["lockfileVersion"] = json!(version);
+        fs::write(&path, lock.to_string()).unwrap();
+        let valid = list(0);
+        assert_eq!(valid["dependencies"]["a"]["version"], "1.2.4");
+        assert_eq!(valid["dependencies"]["b"]["version"], "1.0.1");
+        let items = query();
+        assert_eq!(items[1]["_id"], "a@1.2.4");
+        assert_eq!(items[2]["_id"], "b@1.0.1");
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+#[test]
+fn virtual_file_resolution_separates_absolute_node_urls_from_long_manifest_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let root = Path::new(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let relative = "file:vendor/a-1.2.3.tgz";
+    let absolute = format!("file:{}", root.join("vendor").join("a-1.2.3.tgz").display());
+    let manifest = json!({"name":"demo","version":"1.0.0","dependencies":{"a":relative}});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let path = root.join("package-lock.json");
+    for version in [1, 2, 3] {
+        let mut lock =
+            json!({"name":"demo","version":"1.0.0","lockfileVersion":version,"requires":true});
+        if version == 1 {
+            // An unpinned legacy entry takes its version from the archive name.
+            lock["dependencies"] = json!({"a":{"version":"1.0.0","resolved":relative}});
+        } else {
+            lock["packages"] =
+                json!({"":manifest,"node_modules/a":{"version":"1.2.3","resolved":relative}});
+        }
+        fs::write(&path, lock.to_string()).unwrap();
+        let read = |args: &[&str]| {
+            serde_json::from_slice::<serde_json::Value>(&checked(root, args, 0)).unwrap()
+        };
+        let short = read(&["ls", "--json", "--package-lock-only"]);
+        assert_eq!(short["dependencies"]["a"]["resolved"], absolute);
+        assert_eq!(short["dependencies"]["a"]["version"], "1.2.3");
+        let long = read(&["ls", "--json", "--long", "--package-lock-only"]);
+        assert_eq!(long["dependencies"]["a"]["resolved"], relative);
+        let query = read(&["query", "*", "--package-lock-only"]);
+        assert_eq!(query[1]["resolved"], absolute);
+        assert_eq!(query[1]["pkgid"], "a@1.2.3");
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+        assert!(!root.join("vendor").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+#[test]
+fn virtual_tree_distinguishes_unparseable_locks_and_empty_package_tables() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","dependencies":{"a":"1"}}"#,
+    )
+    .unwrap();
+    let lock = root.join("package-lock.json");
+    let query = ["query", "*", "--package-lock-only"];
+    let list = ["ls", "--json", "--package-lock-only"];
+    for raw in ["", "{"] {
+        fs::write(&lock, raw).unwrap();
+        let (stdout, _) = listing_error(root, &list);
+        let report: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOLOCK");
+        let actual = run(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            root,
+            &query,
+            1,
+            true,
+        );
+        let report: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+        assert_eq!(report["error"]["code"], "EUSAGE");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            let expected = String::from_utf8(run(npm, root, &query, 1, true)).unwrap();
+            let expected = expected
+                .replace("npm query <", "mod query <")
+                .replace("npm install`", "mod install`")
+                .replace("npm help query", "mod help query");
+            assert_eq!(actual, expected.as_bytes());
+        }
+        assert_eq!(fs::read_to_string(&lock).unwrap(), raw);
+    }
+    for raw in ["{}", r#"{"lockfileVersion":3}"#] {
+        fs::write(&lock, raw).unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&checked(root, &list, 1)).unwrap();
+        assert_eq!(report["error"]["code"], "ELSPROBLEMS");
+        assert_eq!(report["dependencies"]["a"]["missing"], true);
+        let result: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(root, &query, 0)).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["pkgid"], "demo@1.0.0");
+        assert_eq!(fs::read_to_string(&lock).unwrap(), raw);
+    }
+}
+
+#[test]
+fn legacy_lock_inspection_distinguishes_git_provenance_from_query_parents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = "git+https://example.invalid/group/a.git";
+    let pin = format!("{source}#{}", "a".repeat(40));
+    let manifest = json!({"name":"demo","version":"1.0.0","dependencies":{"a":source}});
+    let lock = json!({"name":"demo","version":"1.0.0","lockfileVersion":1,"requires":true,
+        "dependencies":{"a":{"version":pin,"from":source}}});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    let path = root.join("package-lock.json");
+    fs::write(&path, lock.to_string()).unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&checked(
+        root,
+        &["ls", "--long", "--all", "--json", "--package-lock-only"],
+        0,
+    ))
+    .unwrap();
+    let dep = &report["dependencies"]["a"];
+    assert_eq!(dep["resolved"], pin);
+    assert!(dep.get("from").is_none());
+    assert!(dep.get("version").is_none());
+    let items: Vec<serde_json::Value> =
+        serde_json::from_slice(&checked(root, &["query", "*", "--package-lock-only"], 0)).unwrap();
+    assert_eq!(items[1]["resolved"], pin);
+    assert_eq!(items[1]["from"], json!([""]));
+    assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+    assert!(!root.join("node_modules").exists());
 }

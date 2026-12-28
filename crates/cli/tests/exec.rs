@@ -882,3 +882,50 @@ console.log(JSON.stringify([
         );
     }
 }
+
+#[test]
+fn absent_prefix_never_executes_or_edits_in_the_callers_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest = root.join("package.json");
+    let original = r#"{"name":"caller"}"#;
+    fs::write(&manifest, original).unwrap();
+    fs::write(
+        root.join("mark.cjs"),
+        "require('fs').writeFileSync('ran','')",
+    )
+    .unwrap();
+    for (args, operation) in [
+        (vec!["exec", "-c", "node mark.cjs"], "lstat"),
+        (vec!["exec", "--workspaces", "-c", "node mark.cjs"], "open"),
+        (vec!["pkg", "delete", "name"], "open"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([
+                "--prefix",
+                "absent/nested",
+                "--silent",
+                "--json",
+                "--offline",
+            ])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        assert!(out.stderr.is_empty());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = &report["error"];
+        assert_eq!(error["code"], "ENOENT", "{args:?} {out:?}");
+        let summary = error["summary"].as_str().unwrap();
+        assert!(summary.contains(&format!(", {operation} '")), "{summary}");
+        if operation == "lstat" {
+            assert!(summary.ends_with("absent'"), "{summary}");
+        } else {
+            assert!(summary.ends_with("package.json'"), "{summary}");
+        }
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+        assert!(!root.join("absent").exists());
+        assert!(!root.join("ran").exists());
+    }
+}

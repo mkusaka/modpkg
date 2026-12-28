@@ -250,6 +250,9 @@ jobs:
             TMPDIR="$work/mount/probe" python3 tools/bench-incremental.py "$GITHUB_WORKSPACE/target/release/mod" \
               "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --chain 16 --count 18 --runs 3 --bytes 4096 | tee "$work/chain.log"
             python3 tools/check-perf-probes.py incremental "$work/chain.log" --chain 16 --count 18 --runs 3
+            TMPDIR="$work/mount/probe" python3 tools/bench-incremental.py "$GITHUB_WORKSPACE/target/release/mod" \
+              "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --dev-parent --count 4 --runs 3 --bytes 4096 | tee "$work/dev-parent.log"
+            python3 tools/check-perf-probes.py incremental "$work/dev-parent.log" --dev-parent --count 4 --runs 3
             {
               echo "### $fs"
               echo '~~~text'
@@ -261,7 +264,7 @@ jobs:
               grep -oE 'verified_alias reuse=.*median_ns=[0-9]+' "$work/reuse.log"
               jq -c '{cli, warm, packages, unique, extra_files, file_bytes, median_ms, samples_ms, requests}' "$work/install.log"
               jq -c '{cli, warm, packages, unique, mixed_integrity, median_ms, requests}' "$work/pairs.log"
-              jq -c '{cli, phase, retained_files, connections, median}' "$work/incremental.log" "$work/chain.log"
+              jq -c '{cli, phase, retained_files, connections, median}' "$work/incremental.log" "$work/chain.log" "$work/dev-parent.log"
               echo '~~~'
             } >> "$GITHUB_STEP_SUMMARY"
             cleanup

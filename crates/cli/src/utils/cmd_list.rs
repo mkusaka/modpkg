@@ -10,12 +10,12 @@ static INVOCATION_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 // Install validates options and config first, including read-only modes.
 static MISSING_INSTALL_PREFIX: OnceLock<PathBuf> = OnceLock::new();
 
-// Report a missing script package after log and usage options are applied.
+// Report a missing project after log and usage options are applied.
 // Never fall back to running scripts from the invocation directory.
-static MISSING_SCRIPT_PREFIX: OnceLock<PathBuf> = OnceLock::new();
+static MISSING_PROJECT_PREFIX: OnceLock<PathBuf> = OnceLock::new();
 
-pub fn missing_script_prefix() -> Option<&'static std::path::Path> {
-    MISSING_SCRIPT_PREFIX.get().map(PathBuf::as_path)
+pub fn missing_project_prefix() -> Option<&'static std::path::Path> {
+    MISSING_PROJECT_PREFIX.get().map(PathBuf::as_path)
 }
 
 pub fn missing_install_prefix() -> Option<&'static std::path::Path> {
@@ -329,6 +329,16 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     if !args[start + 1..].iter().any(|arg| arg.starts_with('-')) {
         return start;
     }
+    // npm rejects global workspace selection even when the options
+    // follow the executable. A literal separator keeps child flags opaque.
+    let global = global_requested(args)
+        && args.iter().take_while(|a| *a != "--").any(|a| {
+            matches!(
+                a.as_str(),
+                "--workspace" | "-w" | "--workspaces" | "-ws" | "--workspaces=true"
+            ) || a.starts_with("--workspace=")
+                || a.starts_with("-w=")
+        });
     let mut tail = args.split_off(start).into_iter();
     let mut child = Vec::with_capacity(tail.len());
     while let Some(arg) = tail.as_slice().first() {
@@ -348,7 +358,23 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             continue;
         }
         let width = exec_option_width(tail.as_slice()).unwrap_or(1);
-        if (arg == "--loglevel" && width == 2 && !tail.as_slice()[1].starts_with('-'))
+        let scope = global
+            && (matches!(
+                arg.as_str(),
+                "--global"
+                    | "-g"
+                    | "--location=global"
+                    | "--workspace"
+                    | "-w"
+                    | "--workspaces"
+                    | "-ws"
+                    | "--no-workspaces"
+                    | "--workspaces=true"
+                    | "--workspaces=false"
+            ) || arg.starts_with("--workspace=")
+                || arg.starts_with("-w="));
+        if scope
+            || (arg == "--loglevel" && width == 2 && !tail.as_slice()[1].starts_with('-'))
             || arg.starts_with("--loglevel=")
         {
             args.extend(tail.by_ref().take(width));
@@ -817,24 +843,50 @@ fn consume_install_preferences(args: &mut Vec<String>, command: &str) {
     });
 }
 
-fn inspection_boolean(flag: &str) -> bool {
+// Read-only commands still parse npm's save flags and enforce conflicts.
+// Keep these out of positional filters, including leading shorthand values.
+pub(crate) fn inspection_save(flag: &str) -> Option<(&str, bool)> {
+    let key = if let Some(name) = flag.strip_prefix("--") {
+        name
+    } else {
+        let [long] = modpkg_cli::npx::npm_shorthand(flag.strip_prefix('-')?) else {
+            return None;
+        };
+        long.strip_prefix("--")?
+    };
+    let (name, negated) = modpkg_cli::npx::npm_negation(key);
     matches!(
-        flag.strip_prefix("--no-")
-            .or_else(|| flag.strip_prefix("--")),
-        Some(
-            "json"
-                | "all"
-                | "long"
-                | "parseable"
-                | "unicode"
-                | "link"
-                | "install-links"
-                | "package-lock-only"
-                | "expect-results"
-                | "workspaces"
-                | "include-workspace-root"
-        )
+        name,
+        "save"
+            | "save-exact"
+            | "save-bundle"
+            | "save-dev"
+            | "save-optional"
+            | "save-peer"
+            | "save-prod"
     )
+    .then_some((name, negated))
+}
+
+fn inspection_boolean(flag: &str) -> bool {
+    inspection_save(flag).is_some()
+        || matches!(
+            flag.strip_prefix("--no-")
+                .or_else(|| flag.strip_prefix("--")),
+            Some(
+                "json"
+                    | "all"
+                    | "long"
+                    | "parseable"
+                    | "unicode"
+                    | "link"
+                    | "install-links"
+                    | "package-lock-only"
+                    | "expect-results"
+                    | "workspaces"
+                    | "include-workspace-root"
+            )
+        )
 }
 
 fn registry_switch(key: &str) -> bool {
@@ -1781,14 +1833,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 }
                 match change_directory(path) {
                     Err(e)
-                        if (run || command == "install")
+                        if (run || matches!(command.as_str(), "install" | "exec" | "pkg"))
                             && e.kind() == std::io::ErrorKind::NotFound =>
                     {
                         let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
-                        if run {
-                            let _ = MISSING_SCRIPT_PREFIX.set(prefix);
-                        } else {
+                        if command == "install" {
                             let _ = MISSING_INSTALL_PREFIX.set(prefix);
+                        } else {
+                            let _ = MISSING_PROJECT_PREFIX.set(prefix);
                         }
                     }
                     result => result.map_err(|e| e.to_string())?,

@@ -12,25 +12,7 @@ fn regular_json(path: &Path) -> Option<Value> {
 
 pub(super) fn virtual_tree(arb: &Arborist) -> Result<(Tree, bool), String> {
     let root = &arb.path;
-    let mut lock = match Shrinkwrap::load(root) {
-        Ok(lock) => lock,
-        Err(err) if err.code == "EINVALIDLOCK" => {
-            // Some npm 7 lockfiles have a v2 header and only the legacy
-            // dependency table. Read that table without changing the input.
-            let Some(mut data) = regular_json(&root.join("package-lock.json")) else {
-                return Err(err.to_string());
-            };
-            if data["lockfileVersion"] != 2
-                || !data["dependencies"].is_object()
-                || data.get("packages").is_some()
-            {
-                return Err(err.to_string());
-            }
-            data["lockfileVersion"] = 1.into();
-            Shrinkwrap::from_json(data).map_err(|e| e.to_string())?
-        }
-        Err(err) => return Err(err.to_string()),
-    };
+    let mut lock = Shrinkwrap::load_for_inspection(root).map_err(|err| err.to_string())?;
     let legacy = lock.version == 1;
     if legacy {
         for entry in lock.packages.values_mut() {

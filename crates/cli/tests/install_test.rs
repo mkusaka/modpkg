@@ -1803,3 +1803,57 @@ fn run_and_exec_parse_legacy_cache_limits_without_exposing_aliases() {
         );
     }
 }
+
+#[test]
+fn workspace_config_warning_follows_the_invocation_not_the_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["a","b"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        r#"{"name":"root","lockfileVersion":3,"packages":{
+        "":{"name":"root","workspaces":["a","b"]},
+        "a":{"name":"a","version":"1.0.0"},"b":{"name":"b","version":"1.0.0"},
+        "node_modules/a":{"resolved":"a","link":true},"node_modules/b":{"resolved":"b","link":true}
+    }}"#,
+    )
+    .unwrap();
+    for member in ["a", "b"] {
+        let dir = root.join(member);
+        fs::create_dir(&dir).unwrap();
+        let manifest =
+            serde_json::json!({"name":member,"version":"1.0.0","scripts":{"test":"echo ok"}});
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    }
+    let cwd = root.join("a");
+    fs::write(cwd.join(".npmrc"), "color=false\n").unwrap();
+    for action in ["test", "exec", "install", "ci"] {
+        for explicit in [false, true] {
+            let mut args = vec!["--loglevel=warn"];
+            if explicit {
+                args.extend(["--prefix", "..", "-w", "a"]);
+            } else {
+                args.extend(["-w", "b"]);
+            }
+            if action == "exec" {
+                args.extend(["-c", "echo ok"]);
+            } else if matches!(action, "install" | "ci") {
+                args.extend(["--dry-run", "--no-audit", "--no-fund", "--ignore-scripts"]);
+            }
+            let out = run(&cwd, action, &args);
+            assert!(out.status.success(), "{action} {args:?} {out:?}");
+            let log = String::from_utf8(out.stderr).unwrap();
+            if explicit {
+                assert!(log.is_empty(), "{action} {log}");
+            } else {
+                assert_eq!(log.lines().count(), 1, "{action} {log}");
+                assert!(log.starts_with("mod warn config ignoring workspace config at "));
+                assert!(log.trim_end().ends_with(".npmrc"));
+            }
+        }
+    }
+}

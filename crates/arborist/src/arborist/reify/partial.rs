@@ -213,6 +213,17 @@ fn retained_edges(
     omitted: &IndexSet<String>,
     hoisted: &BTreeSet<&str>,
 ) -> Option<()> {
+    validate_edges(tree, node, absent, omitted, hoisted, false)
+}
+
+fn validate_edges(
+    tree: &Tree,
+    node: &Node,
+    absent: &IndexSet<String>,
+    omitted: &IndexSet<String>,
+    hoisted: &BTreeSet<&str>,
+    adding: bool,
+) -> Option<()> {
     let root = &tree.root()?.package;
     let stable = |n: &Node| {
         !absent.contains(&n.location)
@@ -224,7 +235,33 @@ fn retained_edges(
                 || hoisted.contains(n.location.as_str()))
     };
     let deps = production_dependencies(&node.package)?;
-    if !stable(node) || deps.len() != node.edges_out.len() {
+    // A dev dependency may be omitted, restored or promoted. Only allow
+    // a new production parent when all its own targets are stable.
+    let direct_parent = || {
+        let (kind, section) = if root["dependencies"][&node.name].is_null() {
+            (crate::EdgeType::Dev, "devDependencies")
+        } else if adding && absent.contains(&node.location) && !omitted.contains(&node.location) {
+            (crate::EdgeType::Prod, "dependencies")
+        } else {
+            return false;
+        };
+        root[section][&node.name]
+            .as_str()
+            .is_some_and(|s| !s.starts_with("npm:"))
+            && node.package_name() == node.name
+            && matches!(node.edges_in.as_slice(), [(from, key)] if from.is_empty() && key == &node.name)
+            && tree
+                .root()
+                .and_then(|n| n.edges_out.get(&node.name))
+                .is_some_and(|edge| {
+                    edge.kind == kind
+                        && edge.to.as_deref() == Some(node.location.as_str())
+                        && edge.override_key.is_none()
+                        && edge.raw_spec == edge.spec
+                        && tree.edge_valid(edge)
+                })
+    };
+    if deps.len() != node.edges_out.len() || !(stable(node) || direct_parent()) {
         return None;
     }
     for (name, spec) in deps {
@@ -603,6 +640,7 @@ impl Plan {
         let mut previous = IndexSet::new();
         let mut retained = Vec::new();
         let mut edits = BTreeMap::new();
+        let mut new_parents = Vec::new();
         let mut removed = 0;
         for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
             let name = &node.name;
@@ -640,7 +678,7 @@ impl Plan {
             let omitted = inert.contains(loc);
             if !present {
                 if production_dependencies(&node.package).is_some() {
-                    return None;
+                    new_parents.push(node);
                 }
                 previous.insert(loc.to_owned());
             } else {
@@ -681,6 +719,9 @@ impl Plan {
         let old: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
         if old != tree.hidden_lockfile_for(flags, &previous).ok()? {
             return None;
+        }
+        for node in new_parents {
+            validate_edges(tree, node, &previous, inert, &hoisted, true)?;
         }
         for (node, path) in &retained {
             if production_dependencies(&node.package).is_some() {
@@ -1104,6 +1145,34 @@ mod tests {
         let mut nested = leaf.clone();
         nested.location = "node_modules/parent/node_modules/leaf".into();
         assert!(!hoisted_production(&tree, &nested));
+    }
+
+    #[test]
+    fn dev_parent_requires_stable_production_targets() {
+        let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+            "lockfileVersion":3, "packages":{
+                "":{"devDependencies":{"tool":"1"},"dependencies":{"leaf":"1"}},
+                "node_modules/tool":{"version":"1.0.0","dev":true,"dependencies":{"leaf":"^1"}},
+                "node_modules/leaf":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let node = tree.inventory.get("node_modules/tool").unwrap();
+        let none = IndexSet::new();
+        let tool = IndexSet::from([node.location.clone()]);
+        let leaf = IndexSet::from([String::from("node_modules/leaf")]);
+        let check =
+            |n: &Node, absent, omitted| retained_edges(&tree, n, absent, omitted, &BTreeSet::new());
+        assert!(check(node, &tool, &none).is_some());
+        assert!(check(node, &none, &tool).is_some());
+        assert!(check(node, &leaf, &tool).is_none());
+        assert!(check(node, &tool, &leaf).is_none());
+        let mut shared = node.clone();
+        shared
+            .edges_in
+            .push(("node_modules/other".into(), "tool".into()));
+        assert!(check(&shared, &none, &tool).is_none());
     }
 
     #[test]

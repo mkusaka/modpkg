@@ -49,7 +49,7 @@ fn inspection_lookup(args: &[String], lookup: Lookup) -> Result<Selection, Strin
         args,
         !crate::utils::cmd_list::global_requested(args),
         super::prefix::local_prefix()?,
-        crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd),
+        &cwd,
         lookup,
     )
 }
@@ -292,13 +292,12 @@ pub(super) fn select_for_package(
         .path(modpkg_config::Source::Project)
         .and_then(Path::parent)
         .ok_or("Missing project configuration path")?;
-    let current = std::env::current_dir().map_err(|e| e.to_string())?;
-    let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     select_at_inner(
         &effective,
         false,
         root.to_owned(),
-        cwd,
+        &cwd,
         Lookup::ConfiguredRoot,
     )
     .map(Some)
@@ -354,7 +353,8 @@ fn select_at_inner(
     }
     let mut root = prefix.clone();
     let inspection = matches!(lookup, Lookup::Inspection | Lookup::Query);
-    let manifest = if scripts || inspection {
+    let explicit = crate::utils::cmd_list::invocation_directory().is_some();
+    let manifest = if scripts || inspection || explicit {
         super::pkg::load_manifest(&root, false)?
     } else {
         PackageJson::load(&root)?
@@ -362,8 +362,7 @@ fn select_at_inner(
     let mut pkg = manifest.content;
     // Config.loadLocalPrefix stops at an explicit --prefix. Applying it to a
     // member must not enable selectors for siblings in the parent project.
-    let fixed_root = matches!(lookup, Lookup::ConfiguredRoot)
-        || crate::utils::cmd_list::invocation_directory().is_some();
+    let fixed_root = matches!(lookup, Lookup::ConfiguredRoot) || explicit;
     if !fixed_root && pkg.get("workspaces").is_none() {
         for parent in prefix.ancestors().skip(1) {
             if !parent.join("package.json").is_file() {
@@ -391,6 +390,9 @@ fn select_at_inner(
     } else {
         // get-workspaces.js resolves explicit paths from the invocation
         // directory, or from the prefix for callers outside the project.
+        // BaseCommand.setWorkspaces uses process.cwd() before our
+        // --prefix chdir. A member can select a sibling relative to itself.
+        let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(cwd);
         let relative_from = if cwd.starts_with(&root) { cwd } else { &root };
         for filter in &filters {
             // Explicit read-only selectors are literal operands, even when
@@ -454,58 +456,40 @@ pub struct Scope {
     enabled: bool,
 }
 
+pub(super) fn report_ignored_config(cfg: &modpkg_config::Config, message: Option<String>) {
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+        && let Some(message) = message
+    {
+        let safe = crate::utils::error_message::terminal(&message);
+        eprintln!("mod warn config {safe}");
+    }
+}
+
 impl Selection {
-    /// Inspection filters choose what to display. The ignored npmrc belongs
-    /// to the invoking member even when the selector names a sibling.
-    pub(super) fn warn_inspection_config(&self, cfg: &modpkg_config::Config) {
-        let Some(root) = &self.workspace_prefix else {
-            return;
-        };
-        if crate::utils::cmd_list::invocation_directory().is_some()
-            || matches!(cfg.get("loglevel"), Some("silent" | "error"))
-        {
-            return;
+    /// Config.loadLocalPrefix ignores the invoking member's npmrc even
+    /// when the filter targets a sibling. Capture it before install and ci
+    /// change into the project root. An explicit prefix skips discovery.
+    pub(super) fn ignored_config(&self) -> Option<String> {
+        let root = self.workspace_prefix.as_ref()?;
+        if crate::utils::cmd_list::invocation_directory().is_some() {
+            return None;
         }
-        let Ok(member) = super::prefix::local_prefix() else {
-            return;
-        };
+        let member = super::prefix::local_prefix().ok()?;
         if &member == root || !member.starts_with(root) {
-            return;
+            return None;
         }
-        let Some(message) = modpkg_config::Config::ignored_workspace_config(&member) else {
-            return;
-        };
+        let message = modpkg_config::Config::ignored_workspace_config(&member)?;
         if self.targets.iter().any(|(_, path)| path == &member)
             || matches!(super::prefix::workspace_parent(&member), Ok(Some((_, owner))) if owner == *root)
         {
-            let safe = crate::utils::error_message::terminal(&message);
-            eprintln!("mod warn config {safe}");
+            Some(message)
+        } else {
+            None
         }
     }
 
-    /// Config loading starts at the chosen root. Warn about the member
-    /// npmrc only for an invocation inside it, never for a root selector.
     pub(super) fn warn_ignored_config(&self, cfg: &modpkg_config::Config) {
-        let Some(root) = &self.workspace_prefix else {
-            return;
-        };
-        if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
-            return;
-        }
-        let cwd = std::env::current_dir().ok();
-        let Some(start) = crate::utils::cmd_list::invocation_directory().or(cwd.as_deref()) else {
-            return;
-        };
-        if let Some((_, member)) = self
-            .targets
-            .iter()
-            .filter(|(_, path)| path != root && start.starts_with(path))
-            .max_by_key(|(_, path)| path.components().count())
-            && let Some(message) = modpkg_config::Config::ignored_workspace_config(member)
-        {
-            let safe = crate::utils::error_message::terminal(&message);
-            eprintln!("mod warn config {safe}");
-        }
+        report_ignored_config(cfg, self.ignored_config());
     }
 
     pub(super) fn require_targets(&self, args: &[String]) -> Result<(), String> {

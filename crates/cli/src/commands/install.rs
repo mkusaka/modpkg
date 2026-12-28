@@ -402,6 +402,7 @@ pub(super) fn install_with_config(
     };
     // Workspace edits target the selected manifest, but the lockfile and
     // dependency tree belong to the root project.
+    let ignored_config = selection.ignored_config();
     if let Some(root) = &selection.workspace_prefix {
         crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
@@ -471,7 +472,7 @@ pub(super) fn install_with_config(
         }
     }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
-    selection.warn_ignored_config(&cfg);
+    super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &flags);
     let requested = configured_save_type(&cfg, save_flag, requested)?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;

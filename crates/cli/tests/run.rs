@@ -229,19 +229,23 @@ fn prefix_changes_project_without_consuming_child_options_or_init_cwd() {
             .args(forwarded)
             .output()
             .unwrap();
+        if !args.contains(&"--") {
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+                json!({"error":{"summary":"Workspaces not supported for global packages","detail":""}})
+            );
+            continue;
+        }
         assert!(out.status.success(), "{args:?}: {out:?}");
         let observed: Value = serde_json::from_slice(&out.stdout).unwrap();
-        // npm exec consumes --json until the option terminator, even
-        // when the command name precedes the flag.
-        let mut expected_args = forwarded.to_vec();
-        if !args.contains(&"--") {
-            expected_args.retain(|arg| *arg != "--json");
-        }
-        assert_eq!(observed[3], json!(expected_args), "{args:?}");
-        for (i, expected) in [dir.as_path(), temp.path(), dir.as_path()]
-            .iter()
-            .enumerate()
-        {
+        assert_eq!(observed[3], json!(forwarded), "{args:?}");
+        let cwd = if args.iter().any(|arg| matches!(*arg, "x" | "exec")) {
+            temp.path()
+        } else {
+            dir.as_path()
+        };
+        for (i, expected) in [cwd, temp.path(), dir.as_path()].iter().enumerate() {
             assert_eq!(
                 fs::canonicalize(observed[i].as_str().unwrap()).unwrap(),
                 fs::canonicalize(expected).unwrap()

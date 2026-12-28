@@ -229,7 +229,11 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         }
     }
     if call.is_some() != rest.is_empty() || call == Some("") {
-        return Err("EUSAGE: expected a command or --call".into());
+        return Err(super::help::usage_error("exec", ""));
+    }
+    // A failed explicit chdir must never execute against the caller's tree.
+    if let Some(path) = crate::utils::cmd_list::missing_project_prefix() {
+        return Err(super::prefix::missing_lstat(path));
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
     selection.warn_ignored_config(&cfg);

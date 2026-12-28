@@ -289,6 +289,17 @@ def check(binary, oracle, root):
                 raise AssertionError((args, expected, actual))
     print("Matched 9 absent script prefix errors without creating directories")
 
+    for action in (["exec", "--call", "echo unexpected"], ["exec", "--workspaces", "-c", "echo unexpected"],
+                   ["pkg", "get", "name"], ["pkg", "delete", "name"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["--prefix", str(absent / "nested"), *action, *flags]
+            expected = expected_missing_file(args)
+            actual = missing([binary], args)
+            if (expected[0] != 254 or actual != expected or absent.exists()
+                    or manifest.read_bytes() != original):
+                raise AssertionError((args, expected, actual))
+    print("Matched 12 absent exec and pkg prefix errors without changing the caller")
+
     shell_root = root / "absent-shell"
     shell_root.mkdir()
     (shell_root / "package.json").write_text(json.dumps({

@@ -11,7 +11,7 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
     if root.join("package-lock.json").is_symlink() || root.join("package.json").is_symlink() {
         return Err("EINVALIDLOCATION: symlinked project metadata".into());
     }
-    let mut lock = Shrinkwrap::load(root).map_err(|_| {
+    let mut lock = Shrinkwrap::load_for_inspection(root).map_err(|_| {
         super::help::usage_error(
             "query",
             "A package-lock.json file is required in package-lock-only mode",
@@ -123,7 +123,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     } else {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };
-    selection.warn_inspection_config(&config);
+    selection.warn_ignored_config(&config);
     options.report(&config, input).inspect_err(|_| {
         // A failure while loading npmrc precedes Query.exec's forced JSON.
         *exit_json = config.get("json") == Some("true");
@@ -295,7 +295,11 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
                 item["path"] = Value::Null;
                 item["realpath"] = Value::Null;
             }
-            item["resolved"] = n.package["resolved"].clone();
+            item["resolved"] = if frozen && let Some(file) = n.virtual_file_resolution(&root) {
+                Value::String(file)
+            } else {
+                n.package["resolved"].clone()
+            };
             let mut incoming = n
                 .edges_in
                 .iter()

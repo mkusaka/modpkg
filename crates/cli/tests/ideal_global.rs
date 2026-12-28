@@ -354,34 +354,64 @@ fn named_link_update(installed: &str) {
 #[cfg(unix)]
 #[test]
 fn named_global_update_reports_a_dangling_relative_link_without_replacing_it() {
-    dangling_relative_update(true);
+    dangling_link_update(true, "outer", "../missing", false);
 }
 
 #[cfg(unix)]
 #[test]
 fn update_all_reports_a_dangling_relative_link_without_replacing_it() {
-    dangling_relative_update(false);
+    dangling_link_update(false, "outer", "../missing", false);
 }
 
 #[cfg(unix)]
-fn dangling_relative_update(named: bool) {
+#[test]
+fn named_global_update_normalizes_a_dangling_absolute_link() {
+    dangling_link_update(true, "outer", "../missing", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_all_normalizes_a_dangling_absolute_link() {
+    dangling_link_update(false, "outer", "../missing", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_global_update_normalizes_an_absolute_link_to_a_missing_sibling() {
+    dangling_link_update(true, "outer", "missing", true);
+}
+
+#[cfg(unix)]
+#[test]
+fn named_global_update_normalizes_a_scoped_dangling_absolute_link() {
+    dangling_link_update(true, "@scope/outer", "../missing", true);
+}
+
+#[cfg(unix)]
+fn dangling_link_update(named: bool, name: &str, relative: &str, absolute: bool) {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
+    let root = &tmp.path().canonicalize().unwrap();
     let prefix = root.join("prefix");
-    let link = modules(root).join("outer");
-    let entry = json!({"name":"outer","path":link});
+    let link = modules(root).join(name);
+    let entry = json!({"name":name,"path":link});
     let expected = json!({
         "added":0,"add":[],"removed":0,"remove":[],"changed":1,
         "change":[{"from":entry,"to":entry}],"funding":0,"audited":0,
     });
-    let registry = json!([{"name":"outer","version":"1.0.0"}]);
+    let registry = json!([{"name":name,"version":"1.0.0"}]);
     let exercise = |oracle: Option<&Path>| {
-        fs::create_dir_all(modules(root)).unwrap();
-        std::os::unix::fs::symlink("../missing", &link).unwrap();
+        let dir = link.parent().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let target = match (absolute, relative) {
+            (true, "../missing") => dir.parent().unwrap().join("missing"),
+            (true, _) => dir.join(relative),
+            _ => relative.into(),
+        };
+        std::os::unix::fs::symlink(&target, &link).unwrap();
         for dry in [true, false] {
             let mut args = vec!["update", "--long", "--json"];
             if named {
-                args.push("outer");
+                args.push(name);
             }
             if dry {
                 args.push("--dry-run");
@@ -390,7 +420,14 @@ fn dangling_relative_update(named: bool) {
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(report, expected);
-            assert_eq!(fs::read_link(&link).unwrap(), Path::new("../missing"));
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                if dry {
+                    target.as_path()
+                } else {
+                    Path::new(relative)
+                }
+            );
             assert!(!link.try_exists().unwrap());
         }
     };
@@ -400,6 +437,34 @@ fn dangling_relative_update(named: bool) {
         fs::rename(&prefix, &saved).unwrap();
         exercise(Some(Path::new(&script)));
         compare_prefix(&saved, &prefix);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn dangling_absolute_link_rewrite_requires_an_absent_direct_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = &tmp.path().canonicalize().unwrap();
+    let dir = modules(root);
+    fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("outer");
+    let target = dir.join("indirect");
+    std::os::unix::fs::symlink("../missing", &target).unwrap();
+    for raw in [target.clone(), dir.join("../missing"), root.join("missing")] {
+        std::os::unix::fs::symlink(&raw, &link).unwrap();
+        let out = run(
+            root,
+            &json!([]),
+            &["update", "outer", "--long", "--json"],
+            true,
+        );
+        assert!(out.status.success(), "{out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["changed"], 0);
+        assert_eq!(fs::read_link(&link).unwrap().as_os_str(), raw.as_os_str());
+        assert_eq!(fs::read_link(&target).unwrap(), Path::new("../missing"));
+        assert!(!link.try_exists().unwrap());
+        fs::remove_file(&link).unwrap();
     }
 }
 
@@ -1093,17 +1158,17 @@ fn invalid_update_with_replacements(
         let mut changes = vec![json!({"from":outer,"to":outer})];
         for name in invalid {
             changes.push(json!({
-                "from":{"name":name,"version":"2.0.0","path":nested.join(name)},
-                "to":{"name":name,"version":"1.0.0","path":nested.join(name)}
+                "from":{"name":name,"version":"2.0.0","path":nested.join(name.split('/').collect::<PathBuf>())},
+                "to":{"name":name,"version":"1.0.0","path":nested.join(name.split('/').collect::<PathBuf>())}
             }));
         }
         for name in refreshed {
-            let entry = json!({"name":name,"version":"1.0.0","path":nested.join(name)});
+            let entry = json!({"name":name,"version":"1.0.0","path":nested.join(name.split('/').collect::<PathBuf>())});
             changes.push(json!({"from":entry,"to":entry}));
         }
         let add: Vec<_> = additions
             .iter()
-            .map(|name| json!({"name":name,"version":"1.0.0","path":nested.join(name)}))
+            .map(|name| json!({"name":name,"version":"1.0.0","path":nested.join(name.split('/').collect::<PathBuf>())}))
             .collect();
         let expected = json!({"add":add,"added":add.len(),"remove":[],"removed":0,"change":changes,"changed":changes.len(),"funding":0,"audited":0});
         for preview in [true, false] {
@@ -3566,6 +3631,50 @@ fn update_all_keeps_partial_siblings_when_an_archive_contains_an_unexpected_hook
 }
 
 #[test]
+fn update_all_rechecks_a_newer_scoped_offer_before_upgrading() {
+    reject_upgrade_hook("@scope/keep", false);
+}
+
+#[test]
+fn update_all_rechecks_a_newer_direct_offer_before_upgrading() {
+    reject_upgrade_hook("keep", false);
+}
+
+#[test]
+fn update_all_rechecks_a_newer_scoped_offer_before_restoring_a_sibling() {
+    reject_upgrade_hook("@scope/keep", true);
+}
+
+#[test]
+fn update_all_rechecks_a_newer_direct_offer_before_restoring_a_sibling() {
+    reject_upgrade_hook("keep", true);
+}
+
+fn reject_upgrade_hook(name: &str, partial: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut outer = json!({"name":"outer","version":"1.0.0","dependencies":{(name):"1"}});
+    if partial {
+        outer["dependencies"]["tool"] = json!("1");
+    }
+    let mut keep = json!({"name":name,"version":"1.0.0"});
+    for base in [root, &root.join("untouched")] {
+        let parent = modules(base).join("outer");
+        write_package(&parent, &outer);
+        let child = parent.join("node_modules").join(name);
+        write_package(&child, &keep);
+        fs::write(child.join("local"), "edit").unwrap();
+    }
+    keep["version"] = json!("1.1.0");
+    reject_unexpected_hook(
+        root,
+        json!([outer, keep, {"name":"tool","version":"1.0.0"}]),
+        name,
+        false,
+    );
+}
+
+#[test]
 fn update_all_rejects_an_unexpected_install_hook_in_a_missing_branch() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -4554,6 +4663,88 @@ fn named_update_restores_a_missing_sibling_of_a_cyclic_scoped_dependency() {
     );
 }
 
+#[test]
+fn update_all_upgrades_an_older_scoped_sibling_in_a_complete_graph() {
+    run_grouped_update(&["@scope/keep"], &[], &[], &["@scope/keep"], true, false);
+}
+
+#[test]
+fn update_all_upgrades_an_older_scoped_sibling_when_restoring_a_missing_member() {
+    run_grouped_update(
+        &["@scope/keep"],
+        &[("outer", &["@scope/keep", "@scope/tool"])],
+        &["@scope/tool"],
+        &["@scope/keep"],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_upgrades_an_older_direct_sibling_in_a_complete_graph() {
+    run_grouped_update(&["keep"], &[], &[], &["keep"], true, false);
+}
+
+#[test]
+fn update_all_upgrades_an_older_direct_sibling_when_restoring_a_missing_member() {
+    run_grouped_update(
+        &["keep"],
+        &[("outer", &["keep", "tool"])],
+        &["tool"],
+        &["keep"],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_upgrades_an_older_direct_owner_when_restoring_a_hoist() {
+    run_grouped_update(
+        &["keep"],
+        &[("keep", &["tool"])],
+        &["tool"],
+        &["keep"],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_upgrades_an_older_direct_owner_when_restoring_a_shared_request() {
+    run_grouped_update(
+        &["keep"],
+        &[("outer", &["keep", "tool"]), ("keep", &["tool"])],
+        &["tool"],
+        &["keep"],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_upgrades_an_older_transitive_leaf_in_a_complete_graph() {
+    run_grouped_update(
+        &["tool", "keep"],
+        &[("outer", &["tool"]), ("tool", &["keep"])],
+        &[],
+        &["keep"],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_upgrades_an_older_transitive_leaf_when_restoring_a_missing_member() {
+    run_grouped_update(
+        &["tool", "keep"],
+        &[("outer", &["tool", "third"]), ("tool", &["keep"])],
+        &["third"],
+        &["keep"],
+        true,
+        false,
+    );
+}
+
 fn run_grouped_update(
     installed: &[&str],
     edges: &[(&str, &[&str])],
@@ -4633,7 +4824,11 @@ fn run_grouped_update(
             for name in installed {
                 let target = nested.join(name.split('/').collect::<PathBuf>());
                 let child = json!({"name":name,"version":"1.0.0","path":target});
-                changes.push(json!({"from":child,"to":child}));
+                let mut updated = child.clone();
+                if newer.contains(name) {
+                    updated["version"] = json!("1.1.0");
+                }
+                changes.push(json!({"from":child,"to":updated}));
             }
         }
         let expected = json!({
@@ -4654,14 +4849,34 @@ fn run_grouped_update(
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            // npm 12.2.3 visited the retained owner and upgraded hoist
+            // in either order with or without third. Native preview and
+            // write must both follow the same fixed order.
+            if oracle.is_some()
+                && !named
+                && installed == ["tool", "keep"]
+                && (additions.is_empty() || additions == ["third"])
+                && newer == ["keep"]
+                && report != expected
+            {
+                let mut alternate = expected.clone();
+                alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
+            } else {
+                assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
+            }
             if preview {
                 compare_prefix(&prefix, &untouched.join("prefix"));
             }
         }
         assert!(!parent.join("local").exists());
         for name in installed {
-            assert_eq!(version(&nested.join(name)), manifest(name)["version"]);
+            let expected_version = if !named && newer.contains(name) {
+                json!("1.1.0")
+            } else {
+                manifest(name)["version"].clone()
+            };
+            assert_eq!(version(&nested.join(name)), expected_version);
             let edit = nested.join(name).join("local");
             if named {
                 assert_eq!(fs::read_to_string(edit).unwrap(), *name);

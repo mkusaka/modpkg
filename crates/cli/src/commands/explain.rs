@@ -98,7 +98,7 @@ pub fn explain(
         .map_or(exit.json, |value| value == "true");
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
-    selection.warn_inspection_config(&config);
+    selection.warn_ignored_config(&config);
     options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;
     if args.is_empty() {

@@ -214,7 +214,7 @@ pub fn run(
     command: &str,
     exit: &mut crate::utils::exit_handler::ExitHandler,
 ) -> Result<i32, String> {
-    if let Some(prefix) = crate::utils::cmd_list::missing_script_prefix() {
+    if let Some(prefix) = crate::utils::cmd_list::missing_project_prefix() {
         return Err(crate::utils::error_message::missing_manifest(
             &prefix.join("package.json"),
         ));

@@ -160,7 +160,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
-        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False):
+        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False, dev_parent=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -187,6 +187,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     development = ["only-development", "other-development"] if nested else ["only-development"]
     if last_child:
         development = ["only-development"]
+    if dev_parent:
+        shared_edges = {development[0]: {names[0]: "^1.0.0"}}
     if scoped:
         development = ["@fixture/" + name for name in development]
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
@@ -515,7 +517,9 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 phase = "alias-" + phase
             if shared:
                 phase = ("hoisted-" if hoisted else "shared-") + phase
-                if chain:
+                if dev_parent:
+                    phase = "dev-parent-" + phase
+                elif chain:
                     phase = f"{leaves}-chain-" + phase
                 elif cycle:
                     phase = "cycle-" + phase
@@ -532,11 +536,17 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=24)
     parser.add_argument("--bytes", type=int, default=65536)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--chain", type=int, metavar="DEPTH",
+    shape = parser.add_mutually_exclusive_group()
+    shape.add_argument("--dev-parent", action="store_true",
+                       help="Omit and restore a development package requesting a stable production dependency")
+    shape.add_argument("--chain", type=int, metavar="DEPTH",
                         help="Run only the reverse-ordered hoisted chain comparison")
     args = parser.parse_args()
     if min(args.runs, args.count, args.bytes) < 1:
         parser.error("runs, count and bytes must be positive")
+    if args.dev_parent:
+        run(args, shared=True, dev_parent=True)
+        raise SystemExit(0)
     if args.chain is not None:
         if args.chain < 2:
             parser.error("chain depth must be at least two")

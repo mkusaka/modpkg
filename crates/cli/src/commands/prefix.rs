@@ -2,6 +2,9 @@
 mod global_prefix;
 use std::path::PathBuf;
 pub fn local_prefix() -> Result<PathBuf, String> {
+    if let Some(prefix) = crate::utils::cmd_list::missing_project_prefix() {
+        return Ok(prefix.to_owned());
+    }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     // normalize() has already applied --prefix. A missing manifest under
     // that exact directory must not redirect edits to an ancestor project.
@@ -59,6 +62,13 @@ fn failed_component(root: &std::path::Path, kind: std::io::ErrorKind) -> Option<
     None
 }
 
+pub(super) fn missing_lstat(root: &std::path::Path) -> String {
+    let path = failed_component(root, std::io::ErrorKind::NotFound);
+    let raw = path.as_deref().unwrap_or(root).to_string_lossy();
+    let path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    format!("ENOENT: no such file or directory, lstat '{path}'")
+}
+
 pub(super) fn inspection_tree(
     arborist: &modpkg_arborist::Arborist,
 ) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
@@ -101,6 +111,11 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
         if matches!(key, "--location" | "--no-location")
             && options.dependency(arg, &mut it, &mut cli, |_| {})?
+        {
+            continue;
+        }
+        if crate::utils::cmd_list::inspection_save(key).is_some()
+            && super::ls::listing_option(arg, &mut it, &mut cli, |_| {})?
         {
             continue;
         }

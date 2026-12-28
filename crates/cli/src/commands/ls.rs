@@ -239,6 +239,36 @@ pub(super) fn inspection_option(
     true
 }
 
+fn listing_boolean(flag: &str) -> Option<(&str, bool)> {
+    if let Some(save) = crate::utils::cmd_list::inspection_save(flag) {
+        return Some(save);
+    }
+    let key = match flag {
+        "-l" => "long",
+        "-p" => "parseable",
+        "-a" => "all",
+        _ => flag.strip_prefix("--")?,
+    };
+    let (name, negated) = modpkg_cli::npx::npm_negation(key);
+    matches!(
+        name,
+        "all"
+            | "json"
+            | "color"
+            | "expect-results"
+            | "long"
+            | "parseable"
+            | "link"
+            | "package-lock-only"
+            | "unicode"
+            | "package-lock"
+            | "ignore-scripts"
+            | "fund"
+            | "audit"
+    )
+    .then_some((name, negated))
+}
+
 // npm parses these options for every inspection command. Only ls uses
 // display and depth, query can also select the virtual tree, and explain
 // always reads the installed tree, even with --package-lock-only.
@@ -268,36 +298,9 @@ pub(super) fn listing_option<'a>(
     let (flag, inline) = arg
         .split_once('=')
         .map_or((arg, None), |(k, v)| (k, Some(v)));
-    let key = match flag {
-        "-l" => "long",
-        "-p" => "parseable",
-        "-a" => "all",
-        _ => {
-            let Some(key) = flag.strip_prefix("--") else {
-                return Ok(false);
-            };
-            key
-        }
-    };
-    let (name, negated) = modpkg_cli::npx::npm_negation(key);
-    if !matches!(
-        name,
-        "all"
-            | "json"
-            | "color"
-            | "expect-results"
-            | "long"
-            | "parseable"
-            | "link"
-            | "package-lock-only"
-            | "unicode"
-            | "package-lock"
-            | "ignore-scripts"
-            | "fund"
-            | "audit"
-    ) {
+    let Some((name, negated)) = listing_boolean(flag) else {
         return Ok(false);
-    }
+    };
     let value = inline.or_else(|| {
         iter.next_if(|arg| {
             matches!(arg.as_str(), "true" | "false") || name == "color" && arg.as_str() == "always"
@@ -422,7 +425,7 @@ pub fn ls(
         if force_long { "ll" } else { "ls" },
         config.color_for_tty(std::io::stderr().is_terminal()),
     ));
-    selection.warn_inspection_config(&config);
+    selection.warn_ignored_config(&config);
     options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;
     // ll.js sets long after config loading, including an explicit --no-long.
@@ -670,6 +673,8 @@ pub fn ls(
                 } else {
                     if let Some(target) = &n.target {
                         output["resolved"] = json!(link_resolved(&n.location, target));
+                    } else if lock_only && let Some(file) = n.virtual_file_resolution(&cwd) {
+                        output["resolved"] = json!(file);
                     } else if let Some(url) = resolved {
                         output["resolved"] = json!(url);
                     }

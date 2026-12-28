@@ -2069,9 +2069,19 @@ def lifecycle_workspace_filters(root):
                 results.append(out.stdout)
             assert results[0] == results[1], (subcommand, flags, results)
 
+    (root / ".npmrc").unlink()
+    for subcommand in (["run", "check"], ["exec", "--call", "node probe.cjs"], ["pkg", "get", "name"]):
+        for selector, status in ((".", 0), ("../sibling", 0), ("./sibling", 1)):
+            results = []
+            for command in (oracle, [binary]):
+                argv = [*command, "--prefix", "..", "--silent", "--json", *subcommand, "-w", selector]
+                out = subprocess.run(argv, cwd=child, env=env, timeout=30, capture_output=True)
+                assert out.returncode == status and not out.stderr, (argv, out)
+                results.append(out.stdout)
+            assert results[0] == results[1], (subcommand, selector, results)
+
     # Null is a reset, distinct from both true and false. Preserve the
     # inherited process variable even as the CLI changes target selection.
-    (root / ".npmrc").unlink()
     for folder in (root, child):
         manifest = folder / "package.json"
         data = json.loads(manifest.read_text())
@@ -2095,7 +2105,16 @@ def lifecycle_workspace_filters(root):
                 assert json.loads(out.stdout) == [target, inherited], (args, out)
                 results.append(out.stdout)
             assert results[0] == results[1], (args, results)
-    print("Matched npm run workspace root inclusion, unmatched filter diagnostics and nullable selection")
+    (child / ".npmrc").write_text("color=false\n")
+    for action in (["run", "check"], ["exec", "--call", "node probe.cjs"]):
+        for flags in (["-w", "sibling"], ["--prefix", "..", "-w", "child"]):
+            results = []
+            for command in (oracle, [binary]):
+                argv = [*command, *action, "--loglevel=warn", *flags]
+                out = subprocess.run(argv, cwd=child, env=env, timeout=30, capture_output=True, check=True)
+                results.append((out.stdout, out.stderr.replace(b"npm warn config ", b"mod warn config ")))
+            assert results[0] == results[1], (argv, results)
+    print("Matched npm run workspace root inclusion, filter diagnostics, nullable selection and npmrc warnings")
 
 
 def lifecycle_package_config_order(root):
@@ -3503,10 +3522,18 @@ def prefix_paths(root, command):
             result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
                                     capture_output=True, check=True)
             paths[args] = (result.stdout, result.stderr.replace(b"npm warn ", b"mod warn "))
-    for args in (("--dry-run", "false", "ls", "--json"), ("ls", "--dry-run=true", "--json")):
+    for args in (("--dry-run", "false", "ls", "--json"), ("ls", "--dry-run=true", "--json"),
+                 ("--dev", "true", "--dry-run", "false", "list", "--json", "--silent"),
+                 ("--dev", "true", "--save-dev", "false", "list", "--json", "--silent"),
+                 ("ls", "--no-save", "-E", "true", "-B", "--json")):
         result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
                                 capture_output=True, check=True)
         paths[args] = json.loads(result.stdout)
+    for args in (("root", "--save-dev"), ("--save-peer", "false", "prefix"),
+                 ("ls", "-P", "-D", "--json"), ("query", ":root", "--save-optional", "--save-peer"),
+                 ("why", "demo", "--save-dev=false", "--save-prod")):
+        result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30, capture_output=True)
+        paths[args] = (result.returncode, result.stdout, result.stderr)
     (root / "lib").mkdir(exist_ok=True)
     for args in (("--global", "true", "list"), ("ls", "--global=true"), ("--local", "false", "ls"),
                  ("-L", "global", "ls", "--no-global"), ("--global", "false", "ls"),
