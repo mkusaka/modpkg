@@ -3,7 +3,7 @@
 use serde_json::json;
 use std::{env, fs, path::Path, process::Command};
 
-fn output(dir: &Path, oracle: Option<&Path>, args: &[&str]) -> String {
+fn streams(dir: &Path, oracle: Option<&Path>, args: &[&str]) -> (String, String) {
     let mut cmd = if let Some(path) = oracle {
         let mut cmd = Command::new("node");
         cmd.arg(path);
@@ -24,19 +24,30 @@ fn output(dir: &Path, oracle: Option<&Path>, args: &[&str]) -> String {
         .output()
         .unwrap();
     assert!(out.status.success(), "{args:?} {oracle:?} {out:?}");
-    assert!(out.stderr.is_empty(), "{args:?} {oracle:?} {out:?}");
-    String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
+    let normalize = |bytes| String::from_utf8(bytes).unwrap().replace("\r\n", "\n");
+    (normalize(out.stdout), normalize(out.stderr))
+}
+
+fn output(dir: &Path, oracle: Option<&Path>, args: &[&str]) -> String {
+    let (stdout, stderr) = streams(dir, oracle, args);
+    assert!(stderr.is_empty(), "{args:?} {oracle:?} {stderr:?}");
+    stdout
+}
+
+fn pinned_oracle(root: &Path) -> Option<std::path::PathBuf> {
+    let oracle = env::var_os("MODPKG_NPM_ORACLE").map(std::path::PathBuf::from);
+    if let Some(path) = oracle.as_deref() {
+        assert!(path.is_absolute());
+        assert_eq!(output(root, Some(path), &["--version"]).trim(), "12.2.3");
+    }
+    oracle
 }
 
 #[test]
 fn color_values_do_not_become_workspace_scripts_or_arguments() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let oracle = env::var_os("MODPKG_NPM_ORACLE").map(std::path::PathBuf::from);
-    if let Some(path) = oracle.as_deref() {
-        assert!(path.is_absolute());
-        assert_eq!(output(root, Some(path), &["--version"]).trim(), "12.2.3");
-    }
+    let oracle = pinned_oracle(root);
     fs::write(
         root.join("package.json"),
         r#"{"name":"root","workspaces":["packages/*"]}"#,
@@ -111,4 +122,94 @@ fn script_listing_uses_tty_detection_unless_color_is_forced() {
     let forced = output(root, None, &["run", "--color=always"]);
     assert!(forced.contains('\x1b'));
     assert_eq!(output(root, None, &["run", "--color", "always"]), forced);
+}
+
+#[test]
+fn lifecycle_notices_are_deduplicated_on_stderr_with_independent_color() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let oracle = pinned_oracle(root);
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"app","version":"1.0.0","scripts":{
+            "prebuild":"node probe.cjs",
+            "build":"node probe.cjs",
+            "postbuild":"node probe.cjs"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        "console.log(process.env.npm_lifecycle_event)",
+    )
+    .unwrap();
+    for (color, level) in [
+        ("true", "notice"),
+        ("always", "notice"),
+        ("always", "warn"),
+        ("false", "error"),
+    ] {
+        let args = [
+            "run", "build", "--color", color, "--loglevel", level, "--", "a b",
+        ];
+        let (stdout, stderr) = streams(root, None, &args);
+        assert_eq!(stdout, "prebuild\nbuild\npostbuild\n");
+        let prefix = if color == "always" {
+            "\x1b[1mmod\x1b[22m \x1b[96mnotice\x1b[39m \x1b[94mrun\x1b[39m"
+        } else {
+            "mod notice run"
+        };
+        let mut expected = String::new();
+        if level == "notice" {
+            for message in [
+                "app@1.0.0 prebuild",
+                "node probe.cjs",
+                "app@1.0.0 build",
+                "node probe.cjs a b",
+                "app@1.0.0 postbuild",
+            ] {
+                expected.push_str(&format!("{prefix} {message}\n"));
+            }
+        }
+        assert_eq!(stderr, expected, "{args:?}");
+        if let Some(path) = oracle.as_deref() {
+            let (out, err) = streams(root, Some(path), &args);
+            assert_eq!(out, stdout, "{args:?}");
+            assert_eq!(err, stderr.replace("mod", "npm"), "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn verbose_notices_repeat_hooks_and_keep_credentials_out_of_the_log() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("package.json"),
+        json!({"name":"app","scripts":{
+            "prebuild":"node empty.cjs",
+            "build":"node empty.cjs",
+            "postbuild":"node empty.cjs"
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(root.join("empty.cjs"), "").unwrap();
+    let (stdout, stderr) = streams(
+        root,
+        None,
+        &[
+            "run",
+            "build",
+            "--no-color",
+            "--loglevel=verbose",
+            "--",
+            "https://fixture:fictional@example.invalid/path",
+        ],
+    );
+    assert!(stdout.is_empty());
+    assert_eq!(stderr.matches("mod notice run node empty.cjs").count(), 3);
+    assert!(stderr.contains("https://fixture:***@example.invalid/path"));
+    assert!(!stderr.contains("fictional"));
 }

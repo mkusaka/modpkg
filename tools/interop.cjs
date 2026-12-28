@@ -1,6 +1,8 @@
 // Real registry smoke test using the pinned npm oracle. All writes are temporary.
 'use strict'
 const { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } = require('node:fs')
+const { lstatSync, readdirSync, readlinkSync } = require('node:fs')
+const { createHash } = require('node:crypto')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { execFileSync } = require('node:child_process')
@@ -14,6 +16,38 @@ const env = { ...process.env, npm_config_cache: join(cwd, 'cache'), npm_config_a
 const run = (file, ...args) => execFileSync(file, args, { cwd, env, stdio: 'inherit', timeout: 150000 })
 const oracle = (...args) => run(process.execPath, npm, ...args)
 const write = (file, content) => writeFileSync(join(cwd, file), content)
+// Include directories, launchers and the hidden lock. Keep symlink text
+// instead of following it and report the first mismatched path explicitly.
+function installed (root) {
+  const entries = new Map()
+  function visit (path) {
+    const full = join(root, path)
+    const stat = lstatSync(full)
+    const mode = stat.mode & 0o7777
+    if (stat.isDirectory()) {
+      entries.set(path, ['directory', mode])
+      for (const name of readdirSync(full).sort()) visit(join(path, name))
+    } else if (stat.isSymbolicLink()) {
+      entries.set(path, ['link', mode, readlinkSync(full)])
+    } else {
+      assert(stat.isFile(), path)
+      const hash = createHash('sha256').update(readFileSync(full)).digest('hex')
+      entries.set(path, ['file', mode, stat.size, hash])
+    }
+  }
+  visit('node_modules')
+  assert(entries.has(join('node_modules', '.package-lock.json')))
+  return entries
+}
+
+function compareInstalled (stage, actual, expected) {
+  for (const [path, metadata] of expected) {
+    assert.deepEqual(actual.get(path), metadata, stage + ': ' + path)
+  }
+  for (const path of actual.keys()) assert(expected.has(path), stage + ': unexpected ' + path)
+  console.log(stage + ': matched ' + expected.size + ' installed entries including hidden lock')
+}
+
 const snapshot = () => ['package.json', 'package-lock.json'].map(file => readFileSync(join(cwd, file)))
 try {
   write('package.json', JSON.stringify({name: 'fixture', version: '1.0.0',
@@ -28,20 +62,25 @@ try {
   write('index.ts', 'const answer: number = 42; if (answer !== 42) throw Error();')
   oracle('install', '--ignore-scripts')
   const before = snapshot()
+  const react = installed(cwd)
   run(mod, 'install', '--ignore-scripts', '--offline')
   assert.deepEqual(snapshot(), before)
+  compareInstalled('React incremental install', installed(cwd), react)
   run(mod, 'ci', '--ignore-scripts', '--offline', '--omit=dev')
   assert(!existsSync(join(cwd, 'node_modules/typescript')))
   run(mod, 'test')
   run(mod, 'ci', '--ignore-scripts', '--offline')
   run(mod, 'test')
+  compareInstalled('React clean install', installed(cwd), react)
   run(mod, 'run', 'build')
   run(process.execPath, 'index.js')
   assert.deepEqual(snapshot(), before)
   run(mod, 'install', 'is-number@7.0.0', '--ignore-scripts')
   const after = snapshot()
+  const edited = installed(cwd)
   oracle('ci', '--ignore-scripts', '--offline')
   assert.deepEqual(snapshot(), after)
+  compareInstalled('npm replay of mod add', installed(cwd), edited)
   oracle('test')
 
   // Exercise empty peer maps, optional native dependencies and nested bins.
@@ -51,9 +90,12 @@ try {
   write('entry.js', 'document.title = "fixture"')
   oracle('install', '--ignore-scripts')
   const server = snapshot()
+  const vite = installed(cwd)
   run(mod, 'ci', '--offline', '--ignore-scripts')
+  compareInstalled('Express and Vite clean install', installed(cwd), vite)
   run(process.execPath, '-e', 'require("express")()')
   run(mod, 'install', '--offline', '--ignore-scripts')
+  compareInstalled('Express and Vite incremental install', installed(cwd), vite)
   run(mod, 'exec', '--', 'vite', 'build')
   assert(existsSync(join(cwd, 'dist/index.html')))
   assert.deepEqual(snapshot(), server)
@@ -70,6 +112,8 @@ try {
   }
   const expected = fresh('reference', process.execPath, [npm])
   assert.deepEqual(fresh('native', mod, []), expected)
+  compareInstalled('Express fresh resolution', installed(join(base, 'native', 'fresh')),
+    installed(join(base, 'reference', 'fresh')))
 } finally {
   rmSync(base, { recursive: true, force: true })
 }
@@ -78,7 +122,6 @@ try {
 // negotiate the same representation. No installed tree or lock is copied.
 async function publicPackumentReplay () {
   const { createServer } = require('node:http')
-  const { createHash } = require('node:crypto')
   const { cpSync } = require('node:fs')
   const exec = require('node:util').promisify(require('node:child_process').execFile)
   const archive = readFileSync(join(__dirname, '../crates/pacote/tests/fixtures/abbrev-1.1.1.tgz'))
@@ -129,11 +172,12 @@ async function publicPackumentReplay () {
       await exec(native ? mod : process.execPath, native ? args : [npm, ...args], { cwd, env, timeout: 30000 })
       const files = ['package.json', 'package-lock.json', 'node_modules/.package-lock.json',
         'node_modules/abbrev/package.json', 'node_modules/abbrev/abbrev.js']
-      return { cache, files: files.map(file => readFileSync(join(cwd, file))) }
+      return { cache, tree: installed(cwd), files: files.map(file => readFileSync(join(cwd, file))) }
     }
     const reference = await install('npm', false)
     const seed = await install('mod', true)
     assert.deepEqual(seed.files, reference.files)
+    compareInstalled('Public metadata seed', seed.tree, reference.tree)
     assert.deepEqual(requests.filter(([url]) => url === '/abbrev'), [
       ['/abbrev', 'application/json', false],
       ['/abbrev', 'application/json', false],
@@ -147,6 +191,7 @@ async function publicPackumentReplay () {
     const before = requests.length
     const replay = await install('replay', false, seed.cache)
     assert.deepEqual(replay.files, reference.files)
+    compareInstalled('Public metadata replay', replay.tree, reference.tree)
     assert.deepEqual(readFileSync(bucket), original)
     assert.equal(requests.length, before)
     console.log('npm installed offline without a lock from public mod metadata and tarball bytes')

@@ -6,7 +6,7 @@ pub(super) mod did_you_mean;
 use modpkg_run_script::{RunOptions, run_foreground_pkg, script_banner};
 use serde_json::Value;
 use std::{
-    io::Write,
+    io::IsTerminal,
     path::{Path, PathBuf},
 };
 
@@ -17,6 +17,40 @@ struct Flags {
     silent: bool,
     shell: Option<PathBuf>,
     env: std::collections::BTreeMap<String, String>,
+}
+
+// npm/cli display.js sends run notices to stderr. Deduplication spans all
+// workspaces and lifecycle hooks in one command, including a nested restart.
+fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ {
+    let level = cfg.get("loglevel");
+    let color = match cfg.get("color") {
+        Some("always") => true,
+        Some("false") => false,
+        _ => std::io::stderr().is_terminal(),
+    };
+    let prefix = if color {
+        "\x1b[1mmod\x1b[22m \x1b[96mnotice\x1b[39m \x1b[94mrun\x1b[39m"
+    } else {
+        "mod notice run"
+    };
+    let mut seen = std::collections::HashSet::new();
+    move |message: &str| {
+        if matches!(level, Some("silent" | "error" | "warn")) {
+            return;
+        }
+        if !matches!(level, Some("verbose" | "silly")) && !seen.insert(message.to_owned()) {
+            return;
+        }
+        for line in message.split('\n') {
+            let clean: String = line.chars().filter(|c| !c.is_control()).collect();
+            let safe = crate::utils::error_message::redact(&clean);
+            if safe.is_empty() {
+                eprintln!("{prefix}");
+            } else {
+                eprintln!("{prefix} {safe}");
+            }
+        }
+    }
 }
 
 fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
@@ -195,6 +229,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             .map(PathBuf::from),
         env: super::script_env::script_env(&cfg, prefix, command),
     };
+    let mut notice = run_notices(&cfg);
     let mut aggregate = serde_json::json!({});
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
@@ -247,7 +282,7 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
             }
             continue;
         }
-        let outcome = run_at(&root, &pkg, &pos[0], &pos[1..], &flags);
+        let outcome = run_at(&root, &pkg, &pos[0], &pos[1..], &flags, &mut notice);
         if let Some(name) = workspace {
             match outcome {
                 Ok(0) => (),
@@ -293,6 +328,7 @@ fn run_at(
     event: &str,
     args: &[String],
     flags: &Flags,
+    notice: &mut dyn FnMut(&str),
 ) -> Result<i32, String> {
     let mut main = RunOptions::new(root, event);
     let mut restart = false;
@@ -337,7 +373,7 @@ fn run_at(
                 nested.if_present = command == "stop" || flags.if_present;
                 nested.env.insert("npm_command".into(), command.into());
                 let forwarded = if command == "start" { args } else { &[] };
-                let code = run_at(root, pkg, command, forwarded, &nested)?;
+                let code = run_at(root, pkg, command, forwarded, &nested, notice)?;
                 if code != 0 {
                     return Ok(code);
                 }
@@ -350,10 +386,8 @@ fn run_at(
         let Some([title, line]) = script_banner(&opts, pkg) else {
             continue;
         };
-        if !flags.silent {
-            println!("\n> {title}\n> {line}\n");
-            std::io::stdout().flush().map_err(|e| e.to_string())?;
-        }
+        notice(&title);
+        notice(&line);
         let result = run_foreground_pkg(&opts, pkg).map_err(|e| e.to_string())?;
         if result.code != 0 {
             return Ok(result.code);

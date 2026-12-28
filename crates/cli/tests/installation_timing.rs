@@ -235,3 +235,74 @@ fn lock_only_stages_and_publishes_once_while_no_save_skips_both() {
     let lock: Value = serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
     assert_eq!(lock["packages"]["node_modules/alpha"]["version"], "1.0.0");
 }
+
+fn timed_preview(root: &Path, args: &[&str]) -> std::process::Output {
+    let logs = tempfile::tempdir_in(root).unwrap();
+    let out = cli(root)
+        .args(args)
+        .args([
+            "--dry-run",
+            "--offline",
+            "--ignore-scripts",
+            "--no-audit",
+            "--timing",
+            "--logs-dir",
+        ])
+        .arg(logs.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{args:?} {out:?}");
+    let data = report(logs.path());
+    let timers = &data["timers"];
+    let ms = timers["idealTree:userRequests"].as_u64().unwrap();
+    let line = format!("mod timing idealTree:userRequests Completed in {ms}ms");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stderr.matches(&line).count(), 1, "{stderr}");
+    assert!(timers.get("reify:save").is_none());
+    out
+}
+
+#[test]
+fn named_and_all_updates_time_selection_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    project(root);
+    let prefix = root.join("prefix");
+    fs::create_dir(&prefix).unwrap();
+    let path = prefix.to_str().unwrap();
+    for args in [
+        &["update", "alpha"][..],
+        &["update"],
+        &["update", "-g", "--prefix", path, "absent"],
+        &["update", "-g", "--prefix", path],
+    ] {
+        timed_preview(root, args);
+    }
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+#[test]
+fn dedupe_times_initial_candidates_once_before_replacement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (loc, pkg) in [
+        ("", json!({"name":"root","dependencies":{"a":"1","x":"1"}})),
+        (
+            "node_modules/a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"x":"1"}}),
+        ),
+        ("node_modules/x", json!({"name":"x","version":"1.0.0"})),
+        (
+            "node_modules/a/node_modules/x",
+            json!({"name":"x","version":"1.1.0"}),
+        ),
+    ] {
+        fs::create_dir_all(root.join(loc)).unwrap();
+        fs::write(root.join(loc).join("package.json"), pkg.to_string()).unwrap();
+    }
+    let out = timed_preview(root, &["dedupe", "--json"]);
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(summary["removed"], 1, "{summary}");
+    assert!(root.join("node_modules/a/node_modules/x").is_dir());
+}

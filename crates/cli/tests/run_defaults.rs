@@ -165,7 +165,12 @@ fn isolated_env_hooks_respect_ignore_scripts_and_silent() {
         } else {
             assert!(before.unwrap() < event && event < after.unwrap());
         }
-        assert_eq!(lines.contains("> x@1.2.3 env"), !args.contains(&"--silent"));
+        assert!(!lines.contains("> x@1.2.3 env"));
+        let notices = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            notices.contains("mod notice run x@1.2.3 env"),
+            !args.contains(&"--silent")
+        );
     }
 }
 

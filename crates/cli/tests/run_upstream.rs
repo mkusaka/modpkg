@@ -93,9 +93,11 @@ fn default_env_and_override() {
             isolated.env(key, value);
         }
     }
-    let out = success(isolated.args(["run", "env"]).output().unwrap());
+    let result = isolated.args(["run", "env"]).output().unwrap();
+    let notices = String::from_utf8_lossy(&result.stderr).replace("\r\n", "\n");
+    let out = success(result);
     let cmd = if cfg!(windows) { "SET" } else { "env" };
-    assert!(out.contains(&format!("> x@1.2.3 env\n> {cmd}\n")));
+    assert!(notices.contains(&format!("mod notice run x@1.2.3 env\nmod notice run {cmd}\n")));
     for line in [
         "npm_lifecycle_event=env",
         "npm_package_name=x",

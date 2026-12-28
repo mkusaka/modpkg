@@ -131,6 +131,14 @@ impl Tree {
         eligible: Option<&std::collections::HashSet<String>>,
     ) -> Result<usize, Error> {
         let initial = self.inventory.iter().len();
+        // npm's dedupe prepares named update requests. Here the public
+        // operation queues locations directly. Internal repair passes do
+        // not apply user requests, and replacement runs after preparation.
+        let preparing = if !frozen && prior.is_none() && eligible.is_none() {
+            crate::timing::start_user_requests()
+        } else {
+            None
+        };
         let mut nested: Vec<_> = self
             .inventory
             .iter()
@@ -141,6 +149,7 @@ impl Tree {
             .map(|(loc, _)| loc.to_owned())
             .collect();
         nested.sort_by_key(|loc| std::cmp::Reverse(loc.matches('/').count()));
+        drop(preparing);
         for loc in nested {
             let node = &self.inventory.nodes[&loc];
             if frozen

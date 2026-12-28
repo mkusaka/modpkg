@@ -555,6 +555,10 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         local = Some(root);
     }
     if matches!(cmd, "uninstall" | "update") {
+        // A named global update validates its requests here. An update
+        // without names discovers them in the prefix below instead.
+        let _preparing = (cmd == "update" && !specs.is_empty())
+            .then(modpkg_arborist::timing::start_user_requests);
         for name in &specs {
             super::install::check_edit_arg(cmd, name)?;
         }
@@ -582,6 +586,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if cmd == "update" {
         let mut changed = 0;
         let names = if specs.is_empty() {
+            let _preparing = modpkg_arborist::timing::start_user_requests();
             installed_names(&base.join("node_modules"), true)?
         } else {
             specs.into_iter().cloned().collect()

@@ -868,7 +868,6 @@ pub(super) fn install_with_config(
             }
         }
     }
-    drop(preparing);
     // As in build-ideal-tree.js, a project-wide update starts from the
     // project declarations. A named update considers the current graph,
     // including constraints from consumers that were not explicitly named.
@@ -891,6 +890,7 @@ pub(super) fn install_with_config(
             })
         });
     arb = arb.with_named_update(registry_update && !specs.is_empty());
+    drop(preparing);
     let old_patches = project_manifest.get("patchedDependencies").cloned();
     let bundle_root = project_manifest.clone();
     for name in &deferred {
