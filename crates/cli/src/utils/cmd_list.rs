@@ -399,6 +399,21 @@ fn project_options(args: &mut Vec<String>, run: bool) {
     args.drain(write..read);
 }
 
+// When a command does not consume a leading option itself, it may still
+// be the subject of a usage request. Check the same boundaries as dispatch
+// before accepting any additional option forms.
+fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
+    args[..=index].rotate_right(1);
+    let end = if command == "exec" {
+        1 + exec_options_end(&args[1..])
+    } else {
+        args.iter().position(|arg| arg == "--").unwrap_or(args.len())
+    };
+    let requested = usage_requested(&args[..end]).is_some();
+    args[..=index].rotate_left(1);
+    requested
+}
+
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-?" | "-H" | "--usage" | "--usage=true"))
     {
@@ -416,6 +431,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut i = 0;
     let mut prefixes = Vec::new();
     let mut first_value = None;
+    let mut usage_only = None;
     let mut selectors_only = true;
     while let Some(a) = args.get_mut(i) {
         expand_prefix(a);
@@ -439,7 +455,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         match a.as_str() {
             "-g" | "--global" | "-s" | "--silent" | "--long" | "-l" | "-y" | "--yes"
-            | "--timing" | "--no-timing" | "-?" | "-H" | "-h" | "--usage" | "--dry-run" => i += 1,
+            | "--timing" | "--no-timing" | "--dry-run" => i += 1,
+            "-?" | "-H" | "-h" | "--usage" => {
+                i += 1;
+                if args.get(i).is_some_and(|value| value == "true") {
+                    usage_only.get_or_insert(i - 1);
+                    args.remove(i);
+                }
+            }
+            "--viewer" | "--install-strategy" => {
+                usage_only.get_or_insert(i);
+                i += 2;
+            }
             "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
             | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
             | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,
@@ -469,6 +496,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    let usage = (usage_only.is_some() || first_value.is_some())
+        && family.is_some_and(|cmd| requests_usage(args, i, cmd));
+    if let Some(index) = usage_only.filter(|_| !usage) {
+        family = None;
+        i = index;
+        prefixes.retain(|(range, _)| range.end <= i);
+    }
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let install = matches!(
         family,
@@ -478,11 +512,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = selectors_only && matches!(family, Some("ls" | "ll" | "explain"));
-    if !run
+    if !usage
+        && !run
         && !install
         && !pkg
         && !selectors
-        && let Some(value) = first_value
+        && let Some(value) = first_value.filter(|&value| value < i)
     {
         family = None;
         i = value;
@@ -725,6 +760,10 @@ mod tests {
         assert!(!scan(&["rum", "test", "--", "-C", "child", "-h"]));
         assert!(!scan(&["trust", "github", "--usage"]));
         assert!(!scan(&["i", "--usage=true", "--no-usage"]));
+        assert!(!scan(&["--viewer", "--usage", "list"]));
+        assert!(!scan(&["--install-strategy", "nested", "i", "--", "--usage"]));
+        assert!(!scan(&["--json", "false", "x", "tool", "--usage"]));
+        assert!(!scan(&["--usage", "true", "list", "--no-usage"]));
     }
 }
 

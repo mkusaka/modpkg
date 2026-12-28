@@ -867,7 +867,7 @@ impl Tree {
     }
 
     // #queueNamedUpdates and #problemEdges include peer requests. A
-    // provider owned exclusively by one mandatory peer has no ordinary
+    // provider owned exclusively by mandatory peers has no ordinary
     // edge to trigger the update. Refresh it on the consumer's normal
     // visit, not on the preparatory peer pass or after a fresh placement.
     fn named_peer_leaf(&self, edge: &Edge, lock: Option<&Tree>) -> bool {
@@ -892,9 +892,33 @@ impl Tree {
             && node.name == node.package_name()
             && node.target.is_none()
             && node.package["inBundle"] != true
-            && node.edges_in.len() == 1
             && node.edges_out.is_empty()
             && self.edge_valid(edge)
+            && (node.edges_in.len() == 1 || self.shared_peer_leaf(node))
+    }
+
+    // Like Node.canReplaceWith, let each peer try its candidate against
+    // every consumer. If the broad range's latest release is incompatible,
+    // KEEP leaves the original lock in place for the narrower request.
+    fn shared_peer_leaf(&self, node: &Node) -> bool {
+        let root = &self.inventory.nodes[""];
+        node.in_node_modules() == Some("")
+            && !root.edges_out.contains_key(&node.name)
+            && root.package["workspaces"].is_null()
+            && root.package["overrides"].is_null()
+            && node.edges_in.iter().all(|(from, key)| {
+                let consumer = &self.inventory.nodes[from];
+                let peer = &consumer.edges_out[key];
+                consumer.in_node_modules() == Some("")
+                    && consumer.target.is_none()
+                    && consumer.name == consumer.package_name()
+                    && consumer.package["inBundle"] != true
+                    && peer.kind == crate::EdgeType::Peer
+                    && peer.override_key.is_none()
+                    && peer.raw_spec == peer.spec
+                    && modpkg_node_semver::Range::parse(&peer.spec).is_ok()
+                    && self.edge_valid(peer)
+            })
     }
 
     fn has_pending_request(&self, peer: &Edge) -> bool {

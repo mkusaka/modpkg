@@ -69,9 +69,22 @@ jobs:
           python3 tools/test-port-results.py
           cargo nextest run --locked --workspace --no-fail-fast 2>&1 | tee target/port-nextest.log
           python3 tools/port-results.py target/port-nextest.log
+      - name: Repeat stale lease takeover on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for sample in {1..20}; do
+            echo "Stale lease takeover $sample/20"
+            cargo nextest run --locked -p modpkg-libnpmexec -E 'test(=with_lock::tests::takeover_race)'
+          done
       # Report independent compatibility failures together. Each check is required.
-      - run: cargo test --locked --workspace --doc
+      - name: Run doctests and verify mapped compile-fail examples
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --workspace --doc 2>&1 | tee target/port-doc.log
+          python3 tools/port-results.py target/port-doc.log --doctests
       - name: Prepare the pinned npm reference
         id: oracle
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

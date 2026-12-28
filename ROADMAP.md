@@ -25,6 +25,20 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Latest Linux verification
+
+[Linux at af97683](https://github.com/mkusaka/modpkg/actions/runs/52198576345/job/161414816837)
+passed 3,964 Nextest tests without skips. The name join matched 4,539
+of 4,546 mapped literal sites, 3,099 of 3,107 mapped dynamic cases and
+all 186 mapped parent calls. Two literal targets are compile-fail examples
+checked by rustdoc, and the remaining unmatched names are Windows tests.
+The [full corpus](https://github.com/mkusaka/modpkg/actions/runs/52198576315)
+matched 261 runs and the [three projects](https://github.com/mkusaka/modpkg/actions/runs/52198576327)
+passed. The six named peer updates matched npm through offline replay.
+Cache handoff used independent copies, including a stale private pointer
+and npm replay using content digests only. Without the lock, npm still
+needs its own metadata index.
+
 ### Verification after the workspace and placement changes
 
 At 2cf8d54, [Linux](https://github.com/mkusaka/modpkg/actions/runs/52194964955/job/161403173987)

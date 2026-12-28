@@ -58,6 +58,12 @@ class PortResults(unittest.TestCase):
             cases = module["dynamic_targets"](groups)
             self.assertEqual(module["report"](self.tests, "dynamic", cases), (1, 6))
 
+    def test_compile_fail_source_line(self):
+        source = "/// Example\n/// ```compile_fail,E0423\n/// fn hidden() {\n/// }\n/// ```"
+        self.assertEqual(module["doctest_line"](source, "hidden"), 2)
+        with self.assertRaises(ValueError):
+            module["doctest_line"](source.replace("compile_fail", "rust"), "hidden")
+
     def test_fail_closed_on_partial_logs(self):
         for text in ("", LOG.replace("4 passed", "3 passed"), LOG.replace("PASS", "SKIP", 1)):
             with self.assertRaises(ValueError):

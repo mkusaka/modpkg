@@ -1,5 +1,5 @@
 //! npm/cli build-ideal-tree.js #queueNamedUpdates and #problemEdges.
-//! The only request for host comes from a transitive mandatory peer.
+//! Update installed providers held exclusively by mandatory peers.
 use modpkg_arborist::{Arborist, EdgeType, InstallStrategy, Shrinkwrap, Tree};
 use serde_json::{json, Value};
 
@@ -110,4 +110,98 @@ fn named_update_respects_a_direct_provider_pin() {
         )
         .unwrap();
     assert_eq!(ideal.inventory.get(HOST).unwrap().version(), "1.0.0");
+}
+
+const SECOND: &str = "node_modules/second";
+
+fn shared(second: &str) -> Value {
+    let mut data = packages();
+    data[""]["dependencies"]["second"] = json!("1");
+    data[SECOND] = json!({"version":"1.0.0","peerDependencies":{"host":second}});
+    data
+}
+
+// npm/cli lib/can-place-dep.js checkCanPlaceCurrent and lib/node.js
+// canReplaceWith. An upgrade may keep a shared slot only if both ranges
+// accept the same candidate. A valid current version survives a conflict.
+#[test]
+fn named_update_checks_both_mandatory_peer_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    for (range, narrow, expected) in [
+        ("1.x", "1.9.0", "1.9.0"),
+        ("~1.0.0", "1.0.2", "1.0.2"),
+        ("1.0.0", "1.0.0", "1.0.0"),
+    ] {
+        let prior = locked(shared(range));
+        let mut requests = Vec::new();
+        let tree = Arborist::new(dir.path())
+            .with_named_update(true)
+            .build_ideal_tree_at(
+                prior.root().unwrap().package.clone(),
+                Some(&prior),
+                &["host".into()],
+                |edge| {
+                    assert_eq!(edge.kind, EdgeType::Peer);
+                    assert_eq!(edge.name, "host");
+                    requests.push(edge.from.clone());
+                    let version = match edge.from.as_str() {
+                        PLUGIN => "1.9.0",
+                        SECOND => narrow,
+                        _ => panic!("unexpected request {edge:?}"),
+                    };
+                    Ok(json!({
+                        "name":"host","version":version,
+                        "resolved":format!("https://example.org/host-{version}.tgz")
+                    }))
+                },
+            )
+            .unwrap();
+        // Once a candidate wins, the remaining valid requests reuse
+        // that placement instead of fetching the same release again.
+        if expected == "1.9.0" {
+            assert_eq!(requests, [PLUGIN]);
+        } else {
+            assert_eq!(requests, [PLUGIN, SECOND]);
+        }
+        assert_eq!(tree.inventory.iter().len(), 4);
+        let host = tree.inventory.get(HOST).unwrap();
+        assert_eq!(host.version(), expected);
+        assert_eq!(host.edges_in.len(), 2);
+        for owner in [PLUGIN, SECOND] {
+            let peer = &tree.inventory.get(owner).unwrap().edges_out["host"];
+            assert_eq!(peer.to.as_deref(), Some(HOST));
+            assert!(tree.edge_valid(peer));
+        }
+        let lock = tree.lockfile_v3().unwrap();
+        assert_eq!(lock["packages"][HOST]["peer"], true);
+        assert_eq!(
+            lock["packages"][HOST]["resolved"],
+            format!("https://example.org/host-{expected}.tgz")
+        );
+    }
+}
+
+#[test]
+fn named_update_leaves_mixed_requests_to_the_ordinary_edge() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut data = shared("1.0.0");
+    data[SECOND] = json!({"version":"1.0.0","dependencies":{"host":"1.0.0"}});
+    data[HOST].as_object_mut().unwrap().shift_remove("peer");
+    let prior = locked(data);
+    let mut requests = Vec::new();
+    let tree = Arborist::new(dir.path())
+        .with_named_update(true)
+        .build_ideal_tree_at(
+            prior.root().unwrap().package.clone(),
+            Some(&prior),
+            &["host".into()],
+            |edge| {
+                requests.push(edge.from.clone());
+                assert_eq!(edge.kind, EdgeType::Prod);
+                Ok(prior.inventory.get(HOST).unwrap().package.clone())
+            },
+        )
+        .unwrap();
+    assert_eq!(requests, [SECOND]);
+    assert_eq!(tree.inventory.get(HOST).unwrap().version(), "1.0.0");
 }

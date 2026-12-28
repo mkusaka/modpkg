@@ -151,3 +151,18 @@ fn usage_shorthands_select_the_command_reference() {
         assert_eq!(invoke(&[command, "list", "-?"], true), usage);
     }
 }
+
+#[test]
+fn leading_option_values_do_not_hide_the_command_reference() {
+    for (command, args) in [
+        ("ls", &["--usage", "true", "list"][..]),
+        ("ls", &["--json", "false", "--usage", "list"]),
+        ("ls", &["--viewer", "man", "--usage", "list"]),
+        ("install", &["--install-strategy", "nested", "--usage", "i"]),
+        ("ci", &["--viewer", "man", "install-cl", "-H"]),
+        ("run", &["-?", "true", "rum", "--", "--no-usage"]),
+    ] {
+        let expected = invoke(&[command, "--usage"], true);
+        assert_eq!(invoke(args, true), expected, "{args:?}");
+    }
+}

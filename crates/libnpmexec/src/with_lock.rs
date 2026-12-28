@@ -120,6 +120,11 @@ fn acquire(fs: &impl Filesystem, path: &Path) -> io::Result<File> {
             ));
         }
         if stat.modified()?.elapsed().is_ok_and(|age| age > STALE) {
+            // Serialize only the final stale check and removal. Otherwise two
+            // local contenders can both validate the same stale directory,
+            // and the later removal can target the winner's new lease.
+            static TAKEOVER: Mutex<()> = Mutex::new(());
+            let _takeover = TAKEOVER.lock().map_err(|_| compromised())?;
             // Recheck identity and timestamp before attempting a stale takeover.
             match contended_stat(fs, path) {
                 Ok(now) if same_dir(&stat, &now) && stat.modified()? == now.modified()? => {}
@@ -167,6 +172,15 @@ impl LeaseState {
             return Ok(());
         }
         self.released = true;
+        // Windows can deny removal transiently while another process
+        // examines the lease. Never retry a delete by path alone.
+        for retry in 0..3 {
+            self.verify(fs)?;
+            match fs.remove(&self.path) {
+                Err(e) if busy(&e) => thread::sleep(Duration::from_millis(10 << retry)),
+                result => return result,
+            }
+        }
         self.verify(fs)?;
         fs.remove(&self.path)
     }
@@ -460,6 +474,64 @@ mod tests {
         };
         run(&fs, &path, FAST, |_| Ok(())).unwrap();
         assert_eq!(fs.attempts.load(Ordering::Relaxed), 2);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn release_rechecks_ownership_after_contention() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.lock");
+        let fs = Faults {
+            remove: Some(ErrorKind::ResourceBusy),
+            ..Default::default()
+        };
+        run(&fs, &path, FAST, |_| Ok(())).unwrap();
+        assert_eq!(fs.removals.load(Ordering::Relaxed), 2);
+        assert!(!path.exists());
+
+        struct Replaced;
+        impl Filesystem for Replaced {
+            fn remove(&self, p: &Path) -> io::Result<()> {
+                fs::rename(p, p.with_extension("old"))?;
+                stale(p);
+                Err(ErrorKind::ResourceBusy.into())
+            }
+        }
+        let error = run(&Replaced, &path, FAST, |_| Ok(())).unwrap_err();
+        assert!(error.to_string().starts_with("ECOMPROMISED"));
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn persistent_busy_release_is_bounded() {
+        #[derive(Default)]
+        struct Busy(AtomicUsize);
+        impl Filesystem for Busy {
+            fn remove(&self, _: &Path) -> io::Result<()> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Err(ErrorKind::ResourceBusy.into())
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.lock");
+        let fs = Busy::default();
+        let error = run(&fs, &path, FAST, |_| Ok(())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceBusy);
+        assert_eq!(fs.0.load(Ordering::Relaxed), 4);
+        assert!(path.is_dir());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn release_retries_transient_access_denied() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a.lock");
+        let fs = Faults {
+            remove: Some(ErrorKind::PermissionDenied),
+            ..Default::default()
+        };
+        run(&fs, &path, FAST, |_| Ok(())).unwrap();
+        assert_eq!(fs.removals.load(Ordering::Relaxed), 2);
         assert!(!path.exists());
     }
 

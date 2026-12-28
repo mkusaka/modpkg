@@ -89,13 +89,48 @@ def dynamic_targets(groups):
                 yield group["crate"], [case["rust"], *case.get("also", [])], 1
 
 
-def main(path):
-    tests = results(path.read_text(encoding="utf-8", errors="replace"))
-    report(tests, "Literal", (
+def doctest_line(source, function):
+    fence = None
+    marker = "/// ```"
+    for line, text in enumerate(source.splitlines(), 1):
+        if text.startswith(marker):
+            fence = line if "compile_fail" in text else None
+        elif fence and text == "/// fn " + function + "() {":
+            return fence
+    raise ValueError(f"Missing compile-fail example: {function}")
+
+
+def check_docs(log, groups):
+    passed = set(re.findall(
+        r"test (crates/\S+\.rs) - .*? \(line (\d+)\) - compile fail \.\.\. ok",
+        log.replace("\\", "/")))
+    count = 0
+    for crate, targets, _ in groups:
+        for target in targets:
+            if "::compile_fail:" not in target:
+                continue
+            source, function = target.split("::compile_fail:")
+            if ":" in source:
+                crate, source = source.split(":", 1)
+            file = Path("crates", crate, source)
+            line = doctest_line((HERE.parent / file).read_text(encoding="utf-8"), function)
+            if (file.as_posix(), str(line)) not in passed:
+                raise ValueError(f"No passing doctest for {target} at {file}:{line}")
+            count += 1
+    print(f"Literal: {count} mapped compile-fail entries matched passing doctests on {sys.platform}")
+
+
+def main(path, docs=False):
+    log = path.read_text(encoding="utf-8", errors="replace")
+    literals = (
         (crate, [target], 1)
         for ledger in sorted(HERE.glob("test-ports*.json"))
         for crate, _, _, _, target in json.loads(ledger.read_text(encoding="utf-8"))
-    ))
+    )
+    if docs:
+        return check_docs(log, literals)
+    tests = results(log)
+    report(tests, "Literal", literals)
     dynamic = json.loads((HERE / "dynamic-ports.json").read_text(encoding="utf-8"))
     report(tests, "Dynamic", dynamic_targets(dynamic))
     report(tests, "Parent call", (
@@ -106,4 +141,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), "--doctests" in sys.argv[2:])
