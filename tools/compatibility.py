@@ -2595,6 +2595,10 @@ def config_set_choices(root):
                npm_config_update_notifier="false")
     for field, quiet in (("access=private", False), ("access=foo", False),
                          ("auth-type=foo", False), ("install-strategy=foo", False),
+                         ("init-version=foo", False), ("init-version=1.2.3", False),
+                         ("umask=foo", False), ("umask=022", False),
+                         ("proxy=false", False), ("https-proxy=false", False),
+                         ("registry=foo", False), ("init-author-url=foo", False),
                          ("omit=peer", False), ("include=prod", False),
                          ("omit=foo", False), ("include=foo", False),
                          ("omit=foo", True), ("access=foo", True)):
@@ -2610,7 +2614,7 @@ def config_set_choices(root):
             assert rc.read_bytes() == (field + "\n").encode(), (args, rc.read_bytes())
             logs.append(out.stderr)
         assert logs[0].replace("npm warn ", "mod warn ") == logs[1], (args, logs)
-        assert bool(logs[0]) == (field.endswith("=foo") and not quiet), (args, logs)
+        assert bool(logs[0]) == ((field.endswith("=foo") or field == "https-proxy=false") and not quiet), (args, logs)
 
 
 def config_warning_order(root):
@@ -2643,6 +2647,9 @@ def config_unknown_reads(root):
     for args in (
         ["config", "get", "tag", "--unknown-cli-demo=nonpublic-value"],
         ["config", "get", "unknown-cli-demo", "--unknown-cli-demo=public"],
+        ["config", "--unknown-cli-demo=one", "get", "unknown-cli-demo", "--unknown-cli-demo=two"],
+        ["config", "--unknown-cli-demo", "get", "tag"],
+        ["config", "--unknown-cli-demo", "--silent", "get", "tag"],
         ["config", "get", "unknown-cli-demo", "--unknown-cli-demo"],
         ["config", "get", "unknown-cli-demo", "--no-unknown-cli-demo"],
         ["config", "get", "tag", "--unknown-cli-demo", "false"],
@@ -2722,10 +2729,26 @@ def config_invalid_reads(root):
         ("fetch-retries", "many", "2", "numeric value"),
         ("depth", "many", "null", "one of: null, numeric value"),
         ("lockfile-version", "4", "null", "one of: null, 1, 2, 3"),
+        ("registry", "bad", "https://registry.npmjs.org/", 'full url with "http://"'),
+        ("proxy", "bad", "null", 'full url with "http://"'),
+        ("https-proxy", "bad", "null", 'full url with "http://"'),
+        ("init-author-url", "bad", "", 'full url with "http://"'),
+        ("init-version", "1.2", "1.0.0", "full valid SemVer string"),
+        ("umask", "0", "0", "octal number in range 0o000..0o777 (0..511)"),
         ("install-strategy", "other", "hoisted", "one of: hoisted, nested, shallow, linked"),
     ):
         flag = f"--{key}={bad}"
         cases = [([flag], expected, True), ([f"--{key}", bad, "--silent"], expected, False)]
+        if key == "proxy":
+            cases += [(["--no-proxy"], "false", False)]
+        if key == "https-proxy":
+            cases += [(["--no-https-proxy"], "null", False), (["--https-proxy=false"], "null", False)]
+        if key == "init-author-url":
+            cases += [(["--init-author-url="], "", False)]
+        if key == "init-version":
+            cases += [([flag, "--init-version=v2.3.4+build"], "2.3.4", False)]
+        if key == "umask":
+            cases += [([flag, "--umask=022"], "18", False)]
         if key == "fetch-retries":
             cases += [(["--fetch-retries=5", flag], "2", True), ([flag, "--fetch-retries=5"], "5", False)]
         for flags, result, warn in cases:

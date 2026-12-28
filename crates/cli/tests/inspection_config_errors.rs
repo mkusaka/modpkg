@@ -883,3 +883,127 @@ fn incomplete_explanation_uses_normalized_manifest_fields() {
         })
     );
 }
+
+#[test]
+fn explaining_an_empty_install_slot_keeps_the_manifest_read_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"*"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::create_dir_all(root.join("node_modules/demo")).unwrap();
+    compare(
+        root,
+        &["why", "--json", "demo"],
+        Some("No dependencies found matching demo"),
+    );
+    let rows: serde_json::Value =
+        serde_json::from_slice(&checked(root, &["why", "--json", "node_modules/demo"], 0)).unwrap();
+    assert_eq!(rows[0]["package"], json!({}));
+    let error = &rows[0]["errors"][0];
+    assert_eq!(error["code"], "ENOENT");
+    assert_eq!(error["errno"], if cfg!(windows) { -4058 } else { -2 });
+    assert_eq!(error["syscall"], "open");
+    assert!(Path::new(error["path"].as_str().unwrap()).ends_with("node_modules/demo/package.json"));
+}
+
+#[test]
+fn explain_reports_json_parse_positions_in_utf16_without_echoing_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"demo":"*"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let module = root.join("node_modules/demo");
+    fs::create_dir_all(&module).unwrap();
+    let path = module.join("package.json");
+    for (input, expected) in [
+        ("{", 1),
+        ("{\n", 2),
+        ("{\"name\":\"\u{1f48e}\",\n bad}", 15),
+        (r#"{"name":"x","v":1,}"#, 18),
+        (r#"{"name":unquoted}"#, 0),
+    ] {
+        fs::write(&path, input).unwrap();
+        let rows: serde_json::Value =
+            serde_json::from_slice(&checked(root, &["why", "--json", "node_modules/demo"], 0))
+                .unwrap();
+        let error = &rows[0]["errors"][0];
+        assert_eq!(error["code"], "EJSONPARSE");
+        assert_eq!(error["position"], expected, "{input:?}");
+        assert_eq!(error["systemError"], json!({}));
+        assert_eq!(rows[0]["package"], json!({}));
+        assert!(error.get("message").is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), input);
+    }
+}
+
+#[test]
+fn missing_node_filters_and_parent_edges_match_query() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("node_modules/a");
+    fs::create_dir_all(&dir).unwrap();
+    let app = json!({"name":"app","version":"1.0.0","dependencies":{"top":"1","a":"1"}});
+    let dep = json!({"name":"a","version":"1.0.0","dependencies":{"under-a":"*"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(dir.join("package.json"), dep.to_string()).unwrap();
+    for (selector, expected) in [
+        (":missing.dev", &["top", "under-a"][..]),
+        ("#a:missing", &["top", "under-a"][..]),
+        ("#a > :missing", &["under-a"][..]),
+        (":missing:not(#top)", &["under-a"][..]),
+        (":missing:invalid", &[][..]),
+    ] {
+        let bytes = checked(root, &["query", selector], 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        let names: Vec<_> = items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, expected, "{selector}");
+        assert!(
+            items
+                .iter()
+                .all(|item| item["queryContext"]["missing"] == true)
+        );
+    }
+}
+
+#[test]
+fn query_sorts_installed_and_virtual_locations_with_english_collation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut app = json!({"name":"root","version":"1.0.0","dependencies":{}});
+    let mut packages = json!({"":{}});
+    for name in [
+        "a.foo", "a-foo", "a_foo", "afoo", "a10", "a2", "@demo/x", "Zebra", "abc",
+    ] {
+        let location = format!("node_modules/{name}");
+        let folder = root.join(&location);
+        fs::create_dir_all(&folder).unwrap();
+        let child = json!({"name":name,"version":"1.0.0"});
+        fs::write(folder.join("package.json"), child.to_string()).unwrap();
+        app["dependencies"][name] = json!("1");
+        packages[location] = json!({"version":"1.0.0"});
+    }
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    packages[""] = app;
+    let lock = json!({"lockfileVersion":3,"packages":packages});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    for args in [
+        &["query", ":root > *"][..],
+        &["query", ":root > *", "--package-lock-only"][..],
+    ] {
+        let bytes = checked(root, args, 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        let names: Vec<_> = items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "@demo/x", "a_foo", "a-foo", "a.foo", "a10", "a2", "abc", "afoo", "Zebra"
+            ]
+        );
+    }
+}

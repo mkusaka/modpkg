@@ -227,10 +227,10 @@ def approved_hooks(base, commands):
         env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
                    npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
         samples = []
-        for iteration in (1, 2):
+        for iteration, flags in enumerate(([], ["--strict-allow-scripts"]), 1):
             output = subprocess.check_output(
                 [*cmd, "install", "--install-strategy=linked", "--offline", "--json",
-                 "--no-audit", "--no-fund", "file:../member"], cwd=root, env=env, timeout=60)
+                 "--no-audit", "--no-fund", *flags, "file:../member"], cwd=root, env=env, timeout=60)
             log = (source / "ran").read_text().splitlines()
             if log != list(events[:3]) * iteration:
                 raise AssertionError((label, log))

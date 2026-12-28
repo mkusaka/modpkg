@@ -82,6 +82,19 @@ fn config_choices(key: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+fn url_option(key: &str) -> bool {
+    matches!(
+        key,
+        "https-proxy" | "proxy" | "registry" | "init-author-url" | "init.author.url"
+    )
+}
+
+// These definitions use nopt scalar validators. Preserve invalid
+// operands for final validation after all overrides are known.
+fn validated_scalar(key: &str) -> bool {
+    url_option(key) || matches!(key, "init-version" | "init.version" | "umask")
+}
+
 // A no- prefix selects boolean parsing even when the definition itself
 // is not boolean. nopt then validates that result against the original type.
 fn negated_scalar(
@@ -231,6 +244,20 @@ fn read_flag_ordered(
         cli.insert(flag.into(), value.into());
         return Ok(true);
     }
+    if validated_scalar(flag) {
+        let raw = inline
+            .or_else(|| iter.next_if(|arg| *arg != "--").map(String::as_str))
+            .unwrap_or("true");
+        let value = match flag {
+            "https-proxy" if raw == "false" => "null".to_owned(),
+            _ if url_option(flag) => {
+                url::Url::parse(raw).map_or_else(|_| raw.to_owned(), String::from)
+            }
+            _ => raw.to_owned(),
+        };
+        cli.insert(flag.into(), value);
+        return Ok(true);
+    }
     if modpkg_config::typed_field::npm_path(flag)
         || modpkg_config::typed_field::special_option(flag)
         || flag == "location"
@@ -239,13 +266,7 @@ fn read_flag_ordered(
             .or_else(|| iter.next().map(String::as_str))
             .filter(|s| !s.is_empty() && !s.starts_with('-'))
             .ok_or("EUSAGE: missing option value")?;
-        let normalized = match flag {
-            "https-proxy" | "proxy" | "registry" | "init-author-url" | "init.author.url" => {
-                url::Url::parse(value).map_or_else(|_| value.to_owned(), String::from)
-            }
-            _ => value.to_owned(),
-        };
-        cli.insert(flag.into(), normalized);
+        cli.insert(flag.into(), value.to_owned());
         return Ok(true);
     }
     // nopt checks the literal, nullable and string alternatives after
@@ -482,7 +503,7 @@ fn parse_with_loader(
                 if !list {
                     choice_booleans.remove(&(key, 0));
                 }
-                if (list || choices.is_some())
+                if (list || choices.is_some() || validated_scalar(key))
                     && (flag != key || (inline.is_none() && iter.peek().is_none()))
                 {
                     let repeated = cli.contains_key(key);
@@ -490,7 +511,9 @@ fn parse_with_loader(
                         order.push(key.to_owned());
                     }
                     let next = inline.or_else(|| iter.peek().copied().map(String::as_str));
-                    let literal = next.filter(|v| invalid_requirement(key, v).is_none());
+                    let literal = next.filter(|v| {
+                        !validated_scalar(key) && invalid_requirement(key, v).is_none()
+                    });
                     let boolean = next.filter(|v| matches!(*v, "true" | "false"));
                     if literal.is_some() || boolean.is_some() {
                         if inline.is_none() {
@@ -513,7 +536,9 @@ fn parse_with_loader(
                     let enabled = (boolean != Some("false")) != negated;
                     if let Some(raw) = literal {
                         value.push_str(raw);
-                    } else if !enabled && choices.is_some_and(|c| c.contains(&"null")) {
+                    } else if !enabled
+                        && (key == "https-proxy" || choices.is_some_and(|c| c.contains(&"null")))
+                    {
                         value.push_str("null");
                     } else {
                         choice_booleans.insert((key, index), enabled);
@@ -620,7 +645,7 @@ fn parse_with_loader(
             }
             // npm config get skips BaseCommand's unknown-option check.
             // Without '=', only a literal boolean belongs to this option.
-            _ if action == Some("get")
+            _ if matches!(action, None | Some("get"))
                 && let Some(name) = crate::utils::cmd_list::unknown_option(a)
                 && !is_private(name, value.unwrap_or_default())
                 && !name.chars().any(char::is_control) =>
@@ -640,7 +665,12 @@ fn parse_with_loader(
                     let (_, negated) = modpkg_cli::npx::npm_negation(key);
                     (boolean_operand(value, &mut iter)? != negated).to_string()
                 };
-                cli.insert(name.to_owned(), resolved);
+                // nopt promotes repeated unknown names to arrays.
+                unknown.push(name);
+                cli.entry(name.to_owned())
+                    .and_modify(|list| list.push_str("\n\n"))
+                    .or_default()
+                    .push_str(&resolved);
                 continue;
             }
             _ => return Err("EUSAGE: unsupported option".into()),
@@ -651,6 +681,11 @@ fn parse_with_loader(
     // invalid option reveals the value from the next config layer.
     let mut invalid = Vec::new();
     if !validate {
+        // Leading flags are bound before the action is known. A mutation
+        // must still reject unknown switches before loading any settings.
+        if !unknown.is_empty() && fields.first().is_none_or(|action| action != "get") {
+            return Err("EUSAGE: unsupported option".into());
+        }
         for key in order.iter() {
             let Some(value) = cli.get(key) else { continue };
             if matches!(key.as_str(), "omit" | "include")
@@ -1209,6 +1244,25 @@ fn invalid_requirement(key: &str, value: &str) -> Option<String> {
             || (key == "include" && value == "prod")))
             .then(|| dependency_requirement(key).to_owned());
     }
+    if url_option(key) {
+        let literal = matches!(
+            (key, value),
+            ("proxy" | "https-proxy", "null")
+                | ("proxy", "false")
+                | ("init-author-url" | "init.author.url", "")
+        );
+        return (!literal && url::Url::parse(value).is_err())
+            .then(|| "full url with \"http://\"".into());
+    }
+    if matches!(key, "init-version" | "init.version") {
+        return modpkg_node_semver::valid(value)
+            .is_none()
+            .then(|| "full valid SemVer string".into());
+    }
+    if key == "umask" {
+        return (!modpkg_config::typed_field::valid_umask_string(value))
+            .then(|| "octal number in range 0o000..0o777 (0..511)".into());
+    }
     if let Some(choices) = config_choices(key) {
         if choices.contains(&value) {
             return None;
@@ -1235,7 +1289,10 @@ fn invalid_requirement(key: &str, value: &str) -> Option<String> {
 fn invalid_display(key: &str, value: &str) -> String {
     // Display public version numbers, short plain words or dependency types.
     if value.len() <= 24
-        && ((key == "lockfile-version" && value.parse::<f64>().is_ok())
+        && ((matches!(
+            key,
+            "lockfile-version" | "umask" | "init-version" | "init.version"
+        ) && value.parse::<f64>().is_ok())
             || value.bytes().all(|b| b.is_ascii_alphabetic())
             || (matches!(key, "include" | "omit")
                 && value

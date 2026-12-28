@@ -147,7 +147,7 @@ pub(super) enum Predicate<'a> {
 impl<'a> Predicate<'a> {
     pub(super) fn parse(key: &str, args: &'a str) -> Result<Self, Error> {
         Ok(match key {
-            "*" | ":missing" => Self::Any,
+            "*" => Self::Any,
             ":root" => Self::Root,
             ":scope" => Self::Scope,
             ":empty" => Self::Empty,

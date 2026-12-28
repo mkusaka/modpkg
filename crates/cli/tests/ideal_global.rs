@@ -831,12 +831,85 @@ fn invalid_named_update_graph(
     invalid_update_with_offers(children, invalid, edges, additions, &[]);
 }
 
+#[test]
+fn current_global_parent_refreshes_an_invalid_owner_and_its_private_dependency() {
+    invalid_owner_update(&[("tool", "keep", "1")], &["keep"]);
+}
+
+#[test]
+fn current_global_parent_preserves_the_external_consumer_of_an_invalid_owner_dependency() {
+    invalid_owner_update(&[("tool", "keep", "1"), ("third", "keep", "1")], &[]);
+}
+
+#[test]
+fn current_global_parent_refreshes_the_private_chain_of_an_invalid_owner() {
+    invalid_owner_update(
+        &[("tool", "keep", "1"), ("keep", "third", "1")],
+        &["third", "keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_refreshes_the_private_hoist_of_an_invalid_owner() {
+    invalid_update_with_replacements(
+        &["keep", "third", "tool"],
+        &["tool"],
+        &[("tool", "keep", "1")],
+        &[],
+        &[],
+        &["keep"],
+        &["keep"],
+    );
+}
+
+#[test]
+fn current_global_parent_keeps_the_dependencies_of_an_invalid_owner_with_a_valid_consumer() {
+    invalid_owner_update(&[("tool", "keep", "1"), ("third", "tool", "*")], &[]);
+}
+
+#[test]
+fn current_global_parent_keeps_the_private_hoist_of_an_invalid_owner_with_a_valid_consumer() {
+    invalid_update_with_replacements(
+        &["keep", "third", "tool"],
+        &["tool"],
+        &[("tool", "keep", "1"), ("third", "tool", "*")],
+        &[],
+        &[],
+        &[],
+        &["keep"],
+    );
+}
+
+fn invalid_owner_update(edges: &[(&str, &str, &str)], refreshed: &[&str]) {
+    invalid_update_with_replacements(
+        &["keep", "third", "tool"],
+        &["tool"],
+        edges,
+        &[],
+        &[],
+        refreshed,
+        &[],
+    );
+}
+
 fn invalid_update_with_offers(
     children: &[&str],
     invalid: &[&str],
     edges: &[(&str, &str, &str)],
     additions: &[&str],
     newer: &[&str],
+) {
+    invalid_update_with_replacements(children, invalid, edges, additions, newer, &[], &[]);
+}
+
+fn invalid_update_with_replacements(
+    children: &[&str],
+    invalid: &[&str],
+    edges: &[(&str, &str, &str)],
+    additions: &[&str],
+    newer: &[&str],
+    refreshed: &[&str],
+    hoisted: &[&str],
 ) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -856,7 +929,9 @@ fn invalid_update_with_offers(
         packages.push(manifest(name, "1.0.0"));
     }
     for name in children {
-        owner["dependencies"][*name] = json!("1");
+        if !hoisted.contains(name) {
+            owner["dependencies"][*name] = json!("1");
+        }
         packages.push(manifest(
             name,
             if newer.contains(name) {
@@ -897,6 +972,10 @@ fn invalid_update_with_offers(
                 "to":{"name":name,"version":"1.0.0","path":nested.join(name)}
             }));
         }
+        for name in refreshed {
+            let entry = json!({"name":name,"version":"1.0.0","path":nested.join(name)});
+            changes.push(json!({"from":entry,"to":entry}));
+        }
         let add: Vec<_> = additions
             .iter()
             .map(|name| json!({"name":name,"version":"1.0.0","path":nested.join(name)}))
@@ -910,12 +989,24 @@ fn invalid_update_with_offers(
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            // npm can finish the two independent invalid leaves in
-            // either order. The native preview and write must both
-            // produce the fixed order, and the parent remains first.
-            if oracle.is_some() && invalid == ["tool", "keep"] && report != expected {
+            // npm emitted both sibling orders for two invalid leaves
+            // and for the invalid owner with a private dependency, with
+            // or without a direct root request. Keep the parent first
+            // and require a fixed native preview and write order.
+            let pair = invalid == ["tool", "keep"]
+                || (invalid == ["tool"]
+                    && refreshed == ["keep"]
+                    && children == ["keep", "third", "tool"]);
+            let chain = refreshed == ["third", "keep"] && hoisted.is_empty();
+            if oracle.is_some() && (pair || chain) && report != expected {
                 let mut alternate = expected.clone();
                 alternate["change"].as_array_mut().unwrap().swap(1, 2);
+                if chain && report != alternate {
+                    // The pinned CLI also emitted tool, keep, third
+                    // for the three siblings in this exact chain.
+                    alternate = expected.clone();
+                    alternate["change"].as_array_mut().unwrap().swap(2, 3);
+                }
                 assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
             } else {
                 assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
@@ -931,7 +1022,10 @@ fn invalid_update_with_offers(
         for name in children {
             let dir = nested.join(name);
             assert_eq!(version(&dir), "1.0.0");
-            assert_eq!(dir.join("local").exists(), !invalid.contains(name));
+            assert_eq!(
+                dir.join("local").exists(),
+                !invalid.contains(name) && !refreshed.contains(name)
+            );
         }
     };
     exercise(None);

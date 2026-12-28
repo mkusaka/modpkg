@@ -116,6 +116,12 @@ impl Parser<'_> {
     }
 }
 
+/// The npm CLI validator receives a raw string. A single "0" is not
+/// an octal string, even though an already parsed numeric zero is valid.
+pub fn valid_umask_string(raw: &str) -> bool {
+    raw != "0" && parse_umask(raw).is_some()
+}
+
 /// Options with custom validation or a union of unrelated literal types.
 pub fn special_option(name: &str) -> bool {
     matches!(

@@ -25,6 +25,35 @@ fn io_error(err: io::Error) -> Error {
     Error::new(code, err.to_string())
 }
 
+// json-parse-even-better-errors exposes a zero-based JavaScript string
+// offset. Convert serde's byte column before releasing the input buffer.
+fn json_error(data: &[u8], error: serde_json::Error) -> Error {
+    let mut result = Error::new("EJSONPARSE", error.to_string());
+    let position = if result.message.starts_with("expected value") {
+        // Unexpected bare tokens have no V8 position, so npm defaults to 0.
+        0
+    } else if error.is_eof() {
+        let length = String::from_utf8_lossy(data).encode_utf16().count();
+        if result.message.starts_with("EOF while parsing a value") {
+            length.saturating_sub(1)
+        } else {
+            length
+        }
+    } else {
+        let line_start: usize = data
+            .split_inclusive(|b| *b == b'\n')
+            .take(error.line().saturating_sub(1))
+            .map(<[u8]>::len)
+            .sum();
+        let offset = line_start.saturating_add(error.column().saturating_sub(1));
+        String::from_utf8_lossy(&data[..offset.min(data.len())])
+            .encode_utf16()
+            .count()
+    };
+    result.json_position = Some(position);
+    result
+}
+
 // Only storage is reused. Every node opens and parses its own manifest.
 #[derive(Default)]
 struct ManifestScratch {
@@ -57,8 +86,8 @@ fn load_with_scratch(
         .and_then(|mut file| file.read_to_end(data))
         .map_err(io_error)
         .and_then(|_| {
-            serde_json::from_slice::<Value>(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
-                .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
+            let input = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+            serde_json::from_slice::<Value>(input).map_err(|e| json_error(input, e))
         });
     // One unusually large or malformed manifest must not set the retained
     // capacity for the rest of the traversal.

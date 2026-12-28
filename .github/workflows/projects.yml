@@ -10,6 +10,12 @@ on:
       - 'tools/test-project-parity.py'
       - 'tools/tree-parity.py'
       - 'crates/cli/src/commands/ci.rs'
+      - 'crates/cli/src/commands/ci/**'
+      - 'crates/arborist/src/arborist/rebuild.rs'
+      - 'crates/arborist/src/arborist/rebuild/**'
+      - 'crates/arborist/src/arborist/reify.rs'
+      - 'crates/arborist/src/arborist/reify/**'
+      - 'crates/bin-links/src/**'
       - 'crates/cli/src/commands/run_script*'
       - 'crates/cli/src/commands/run_script/**'
       - 'crates/run-script/**'
@@ -42,7 +48,7 @@ jobs:
         with:
           node-version: '24.24.0'
       - run: python3 tools/test-project-parity.py
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mod-linux-${{ github.sha }}
           path: target/debug

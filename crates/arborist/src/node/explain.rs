@@ -162,6 +162,26 @@ impl<'a> Explainer<'a> {
             result["errors"] = json!([{}]);
             result["package"] = node.inspection_manifest(self.base, false)?;
         }
+        if !details
+            && node
+                .errors
+                .iter()
+                .any(|e| e.code == "ENOENT" || e.json_position.is_some())
+        {
+            // Node's fs error exposes these fields to JSON.stringify, but
+            // the localized message and stack are not enumerable.
+            let mut path = self.base.to_owned();
+            path.extend(node.location.split('/'));
+            path.push("package.json");
+            result["errors"] =
+                if let Some(position) = node.errors.iter().find_map(|e| e.json_position) {
+                    json!([{"position":position,"code":"EJSONPARSE","systemError":{},"path":path}])
+                } else {
+                    let errno = if cfg!(windows) { -4058 } else { -2 };
+                    json!([{"errno":errno,"code":"ENOENT","syscall":"open","path":path}])
+                };
+            result["package"] = node.inspection_manifest(self.base, false)?;
+        }
         if details {
             if !node.errors.is_empty() || invalid {
                 result["package"] = node.package.clone();

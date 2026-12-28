@@ -490,12 +490,23 @@ fn install_tree(
                 continue;
             }
             let installed = actual.inventory.get(location);
-            if installed.is_some_and(|old| old.version == node.version)
-                && (!compare_sources
-                    || !modpkg_arborist::FilteredDiff::changes_at(&actual, &ideal, location, base)
-                        .map_err(|e| e.to_string())?)
-            {
-                continue;
+            if installed.is_some_and(|old| old.version == node.version) {
+                let replacing = preserve
+                    .as_ref()
+                    .and_then(|leaves| leaves.get(child))
+                    .is_some_and(retained::Leaf::replacing);
+                if !compare_sources && !replacing {
+                    continue;
+                }
+                if !modpkg_arborist::FilteredDiff::changes_at(&actual, &ideal, location, base)
+                    .map_err(|e| e.to_string())?
+                {
+                    if replacing {
+                        // Never discard an unchanged installed source.
+                        return Ok((name, false));
+                    }
+                    continue;
+                }
             }
             let mut parts = child.split("/node_modules/").peekable();
             let mut ancestor = format!("node_modules/{name}");

@@ -63,7 +63,7 @@ impl Arborist {
         lock: Option<&Tree>,
         update_names: &[String],
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
-    ) -> Result<Tree, crate::IdealTreeError> {
+    ) -> Result<Tree, Box<crate::IdealTreeError>> {
         let mut current = None;
         let extract = |node: &Node, _: &std::path::Path| {
             Err(Error::new(
@@ -72,7 +72,7 @@ impl Arborist {
             ))
         };
         self.plan_ideal_tree(root, lock, update_names, fetch, Some(extract), &mut current)
-            .map_err(|error| crate::IdealTreeError { error, current })
+            .map_err(|error| Box::new(crate::IdealTreeError { error, current }))
     }
 
     pub fn build_ideal_tree_with_bundles(

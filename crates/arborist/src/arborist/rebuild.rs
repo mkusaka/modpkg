@@ -1412,6 +1412,23 @@ impl Arborist {
                 .strict_review_policy
                 .as_ref()
                 .filter(|_| options.strict_allow_scripts);
+            // External targets have no registry identity. Match the same
+            // project-relative source used by the linked publication step.
+            // A decision in either direction satisfies strict review.
+            if linked_target
+                && loc.starts_with("../")
+                && project
+                    .directories()
+                    .is_some_and(|dirs| dirs.allows_location(&self.path, loc))
+                && crate::script_allowed::is_script_allowed(
+                    review.unwrap_or(policy),
+                    &format!("file:{loc}"),
+                    false,
+                )
+                .is_some()
+            {
+                continue;
+            }
             if review.map_or_else(
                 || tree.script_decision(&task, policy, false).is_some(),
                 |policy| tree.reviewed(&task, policy, false),

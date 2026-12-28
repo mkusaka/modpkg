@@ -1368,7 +1368,7 @@ impl Arborist {
         self.root_script(&tree, "preinstall", options)?;
         // install.js dispatches the owner's preinstall first. Check only
         // reachable packages in the pruned ideal tree before extraction.
-        if incremental
+        if (incremental || (self.linked && mode == InstallMode::Fresh))
             && options.strict_allow_scripts
             && !options.ignore_scripts
             && !self.allow_all_scripts

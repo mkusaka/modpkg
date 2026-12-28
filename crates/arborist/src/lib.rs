@@ -39,6 +39,8 @@ pub use shrinkwrap::Shrinkwrap;
 pub struct Error {
     pub code: &'static str,
     pub message: String,
+    /// Offset in UTF-16 code units when a local package manifest could not be parsed.
+    pub json_position: Option<usize>,
     /// Only set when publication failed and rollback itself was incomplete.
     pub rollback: Option<Box<RollbackDetails>>,
 }
@@ -79,6 +81,7 @@ impl Error {
         Self {
             code,
             message: message.into(),
+            json_position: None,
             rollback: None,
         }
     }

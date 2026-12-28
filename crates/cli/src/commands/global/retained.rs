@@ -56,6 +56,10 @@ pub(super) struct Leaf {
 pub(super) type Leaves = BTreeMap<String, Leaf>;
 
 impl Leaf {
+    pub(super) fn replacing(&self) -> bool {
+        matches!(self.action, Action::Replace)
+    }
+
     fn retained(&self) -> bool {
         match &self.action {
             Action::Keep => true,
@@ -865,6 +869,8 @@ pub(super) fn plan_conflict(
     let mut seen = BTreeSet::new();
     let mut count = 0;
     let mut invalid = 0;
+    let mut invalid_owner = None;
+    let mut hoists = 0;
     let mut pending = BTreeSet::new();
     for entry in fs::read_dir(&modules).ok()? {
         let entry = entry.ok()?;
@@ -876,12 +882,37 @@ pub(super) fn plan_conflict(
         let path = format!("{prefix}{name}");
         let old = actual.inventory.get(&path)?;
         let next = ideal.inventory.get(&path)?;
-        let before = root.edges_out.get(&name)?;
-        let after = next_root.edges_out.get(&name)?;
-        let replace = actual.edge_error(before) == Some("INVALID");
+        // An invalid direct owner can have a private leaf hoisted
+        // beside it. Never count an unrequested physical entry as
+        // private without a single matching incoming registry edge.
+        let (from, before, after) = if let Some(before) = root.edges_out.get(&name) {
+            (top, before, next_root.edges_out.get(&name)?)
+        } else {
+            let (requester, key) = repairs.first()?;
+            let [(owner, dependency)] = old.edges_in.as_slice() else {
+                return None;
+            };
+            if requester != top
+                || repairs.len() != 1
+                || owner.strip_prefix(&prefix) != Some(key.as_str())
+                || dependency != &name
+                || !old.edges_out.is_empty()
+                || !same_incoming(old, next)
+            {
+                return None;
+            }
+            hoists += 1;
+            (
+                owner.as_str(),
+                actual.inventory.get(owner)?.edges_out.get(&name)?,
+                ideal.inventory.get(owner)?.edges_out.get(&name)?,
+            )
+        };
+        let replace = from == top && actual.edge_error(before) == Some("INVALID");
         if replace {
-            // Only a plain direct leaf may be retired. Validate the same
-            // request and physical destination before replacing its owner.
+            // Validate the same request and physical destination before
+            // replacing its owner. Non-leaf repairs need an ownership
+            // check after validating the entire physical sibling set.
             if !repairs.contains(&(top.to_owned(), name.clone()))
                 || !before.prod()
                 || before.raw_spec != before.spec
@@ -890,12 +921,17 @@ pub(super) fn plan_conflict(
                 || before.spec != after.spec
                 || old.package_name() != name
                 || !same_incoming(old, next)
-                || !old.edges_out.is_empty()
-                || !next.edges_out.is_empty()
                 || old.version == next.version
                 || modpkg_node_semver::SemVer::parse(old.version.as_deref()?).is_err()
             {
                 return None;
+            }
+            if !old.edges_out.is_empty() {
+                // Do not combine branch pruning with other repairs.
+                if repairs.len() != 1 {
+                    return None;
+                }
+                invalid_owner = Some(path);
             }
             // A shared leaf can be invalid only for the root. Count
             // repairs per request and keep other requests valid at the
@@ -910,7 +946,7 @@ pub(super) fn plan_conflict(
                     return None;
                 }
             }
-        } else if !registry_request(actual, old, top, &name) {
+        } else if !registry_request(actual, old, from, &name) {
             return None;
         } else if old.version != next.version {
             // A shared sibling can stay installed only if the very
@@ -928,7 +964,7 @@ pub(super) fn plan_conflict(
         }
         if old.target.is_some()
             || !old.errors.is_empty()
-            || !registry_request(ideal, next, top, &name)
+            || !registry_request(ideal, next, from, &name)
             || old.package["dependencies"] != next.package["dependencies"]
             || !staged_package(ideal, next)
         {
@@ -957,6 +993,35 @@ pub(super) fn plan_conflict(
             return None;
         }
         leaves.insert(name, leaf);
+    }
+    if hoists != 0 && invalid_owner.is_none() {
+        return None;
+    }
+    if let Some(owner) = invalid_owner {
+        // The global parent is being replaced. Its direct requests no
+        // longer keep the invalid owner's private dependencies alive.
+        // Restrict pruning to complete, plain, flat registry graphs.
+        if leaves.len() != root.edges_out.len() + hoists
+            || leaves.values().any(|leaf| leaf.nested.is_some())
+        {
+            return None;
+        }
+        let mut retired = actual.invalid_replacement_set(top);
+        // A valid outside request can keep the entire branch out of
+        // the prune set. The direct owner itself must still change to
+        // satisfy the root. Its other requests accept both versions.
+        retired.insert(owner);
+        for path in retired {
+            let old = actual.inventory.get(&path)?;
+            let next = ideal.inventory.get(&path)?;
+            if !same_incoming(old, next)
+                || !old.package["integrity"].is_null()
+                || !old.package["_integrity"].is_null()
+            {
+                return None;
+            }
+            leaves.get_mut(path.strip_prefix(&prefix)?)?.action = Action::Replace;
+        }
     }
     // A broken conflict can coexist with missing direct dependencies
     // or hoists. Each such request must be absent in the actual graph
@@ -990,7 +1055,7 @@ pub(super) fn plan_conflict(
     // Direct replacements keep their incoming placements. A separate
     // nested conflict may therefore be repaired in the same parent move.
     if (invalid == 0 && count == 0)
-        || leaves.len() + direct != root.edges_out.len()
+        || leaves.len() + direct != root.edges_out.len() + hoists
         || invalid + count + missing != repairs.len()
     {
         return None;

@@ -25,6 +25,22 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+Strict source review now applies to a fresh linked Arborist tree as
+well as incremental installs. The eight sibling cases passed locally.
+A reviewed file source may be explicitly refused. A matching package
+name without a source still leaves the hook unreviewed. Approved hooks
+in project paths containing a POSIX PATH separator remain a difference:
+the script launcher rejects ambiguous generated PATH entries.
+
+The Linux registry comparison now runs the entire global installation
+test binary. For an invalid owner with a private dependency, npm emitted
+both child orders. The regression accepts both full npm reports and
+checks fixed native order in preview and write mode. It passed after
+the oracle adjustment. The CLI color regression also passed after
+isolating host npm configuration in both child processes. A separate
+stable Clippy run passed across the workspace with warnings denied.
+The real-project workflow now includes reify, rebuild and bin link changes.
+
 The Linux stable run before [dbe8625](https://github.com/mkusaka/modpkg/commit/dbe862567f93002411aab1b66f7de9f8dfa167cc66e696475abc3cac88dff254)
 passed all 666 selected CLI and Arborist cases with the pinned oracle.
 The [workspace lifecycle comparison](https://github.com/mkusaka/modpkg/actions/runs/52373941352),
@@ -2327,10 +2343,12 @@ retained siblings and their transitive requests. The direct parent
 is processed ahead of siblings, including shared branches. Tests check
 exact addition order, preserved edits and full prefixes.
 If a direct version is missing while a conflicting version is physically
-nested under a retained sibling, that sibling can move with its single
-terminal child, even when the registry offers a newer version in range.
-The named update replaces the parent, preserves both
-edited directories and adds the missing direct version. In the reverse
+nested under a retained sibling, the sibling can move with its terminal
+children. Existing shared requests must resolve to the same locations.
+When the registry offers a newer owner with identical requests, a named
+update can retain the older satisfying owner and its edits. If children
+must be transferred, the staged and installed owner manifests are checked
+against their respective versions before publication. In the reverse
 case conflicting direct leaves can stay in place while their other
 versions are staged below retained siblings. Each owner may receive
 multiple terminal children in a missing or partially populated directory.
@@ -2351,12 +2369,16 @@ prevent this extra replacement. In the two-leaf comparisons with and
 without an executable, npm returned the sibling events in different orders between preview and
 publication. The test accepts both orders for that pair and checks every
 field. Both mod reports must equal the full expected JSON in fixed order.
-A named update can restore the missing binary directory for one
-executable dependency when the installed
-versions match the staged tree. Satisfying non-executable siblings
-retain local edits. Existing directory links are preserved. Larger
-nested branches, linked packages and multiple executable repairs
-still need comparison. Link preflight covers existing sources
+A named update can repair multiple missing executables while retaining
+owned launchers, satisfying siblings and their edits. With bin links
+disabled, only previously owned launchers of retained packages move.
+A direct repair can coexist with a separate nested conflict. Shared
+requests that already accept the installed version must still accept
+the replacement at the same location. The global suite compares an
+npm-installed prefix with edited shared dependencies as well as manual
+fixtures. The command parity workflow runs the entire suite with the
+pinned npm oracle. Dangling package links, deeper conflicting branches
+and mixed script-enabled repairs remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global

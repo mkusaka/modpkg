@@ -73,6 +73,13 @@ on:
       - 'crates/cli/src/commands/global/**'
       - 'crates/cli/tests/remote_tarball.rs'
       - 'crates/cli/tests/ideal_global.rs'
+      - 'crates/cli/tests/support/isolated_registry.rs'
+      - 'crates/arborist/src/arborist/load_actual.rs'
+      - 'crates/arborist/src/arborist/load_actual/**'
+      - 'crates/arborist/src/diff/filtered.rs'
+      - 'crates/arborist/src/gather_dep_set.rs'
+      - 'crates/arborist/src/place_dep/retire.rs'
+      - 'crates/bin-links/src/**'
       - 'crates/cli/src/cli/npx.rs'
       - 'crates/cli/src/commands/config/**'
       - 'crates/arborist/tests/vuln.rs'
@@ -169,8 +176,10 @@ jobs:
       - name: Compare global updates and removals with pinned npm
         if: ${{ !cancelled() }}
         run: |
+          cargo test --locked -p modpkg-arborist --lib 'place_dep::retire::tests::'
+          cargo test --locked -p modpkg-cli --bin mod -- 'commands::global::retained::tests::'
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-            cargo test --locked -p modpkg-cli --test ideal_global -- current_global_parent_refreshes_ global_uninstall_reports_
+            cargo test --locked -p modpkg-cli --test ideal_global
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-config 'oidc::'

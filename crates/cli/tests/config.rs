@@ -1254,6 +1254,8 @@ fn config_set_warns_about_invalid_numbers_without_changing_saved_values() {
     let file = tmp.path().join(".npmrc");
     for (field, warning) in [
         ("fetch-retries=many", "numeric value"),
+        ("init-version=many", "full valid SemVer string"),
+        ("umask=many", "octal number in range 0o000..0o777 (0..511)"),
         ("depth=many", "one of: null, numeric value"),
     ] {
         let output = invoke(tmp.path(), &["set", field]);
@@ -1308,6 +1310,13 @@ fn invalid_read_options_use_lower_layers_and_validate_only_the_final_value() {
     for (key, bad, expected, reason) in [
         ("fetch-retries", "many", "8", "numeric value"),
         ("lockfile-version", "4", "null", "one of: null, 1, 2, 3"),
+        ("init-version", "1.2", "1.0.0", "full valid SemVer string"),
+        (
+            "umask",
+            "0",
+            "0",
+            "octal number in range 0o000..0o777 (0..511)",
+        ),
         ("depth", "many", "null", "one of: null, numeric value"),
         (
             "install-strategy",
@@ -1344,6 +1353,39 @@ fn invalid_read_options_use_lower_layers_and_validate_only_the_final_value() {
     let out = invoke(root, &["get", "fetch-retries", bad, good]);
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     assert_eq!(out.stdout, b"5\n");
+}
+
+#[test]
+fn config_url_options_accept_literal_alternatives_and_inherit_after_malformed_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "registry=https://registry.example.invalid/\n",
+    )
+    .unwrap();
+    let out = invoke(root, &["get", "registry", "--registry=bad"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"https://registry.example.invalid/\n");
+    assert_eq!(out.stderr, b"mod warn invalid config registry=\"bad\" set in command line options\nmod warn invalid config Must be full url with \"http://\"\n");
+    for (key, flag, expected) in [
+        ("proxy", "--no-proxy", "false\n"),
+        ("https-proxy", "--no-https-proxy", "null\n"),
+        ("https-proxy", "--https-proxy=false", "null\n"),
+        ("init-author-url", "--init-author-url=", "\n"),
+        (
+            "registry",
+            "--registry=https://example.invalid",
+            "https://example.invalid/\n",
+        ),
+    ] {
+        let out = invoke(root, &["get", key, flag]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert_eq!(out.stdout, expected.as_bytes());
+    }
+    let out = invoke(root, &["get", "proxy", "--proxy=bad://u:nonpublic-value@"]);
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("nonpublic-value"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("nonpublic-value"));
 }
 
 #[test]
@@ -1518,6 +1560,18 @@ fn config_get_binds_unknown_flags_without_consuming_unrelated_keys() {
     ] {
         assert_eq!(ok(root, &["get", "example-option", arg]), expected);
     }
+    assert_eq!(
+        ok(
+            root,
+            &[
+                "--example-option=one",
+                "get",
+                "example-option",
+                "--example-option=two"
+            ]
+        ),
+        "one,two\n"
+    );
     let out = invoke(root, &["get", "tag", "--example-option", "demo-2"]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"tag=latest\ndemo-2=undefined\n");
@@ -1528,6 +1582,7 @@ fn config_get_binds_unknown_flags_without_consuming_unrelated_keys() {
     for args in [
         ["get", "example-token", "--example-token=nonpublic-value"],
         ["set", "tag=changed", "--example-option=nonpublic-value"],
+        ["--example-option=nonpublic-value", "set", "tag=changed"],
     ] {
         let out = invoke(root, &args);
         assert!(!out.status.success());

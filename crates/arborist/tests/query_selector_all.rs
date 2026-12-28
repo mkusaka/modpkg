@@ -160,3 +160,38 @@ fn nested_is_returns_descendants_and_empty_semver_keeps_prereleases() {
         assert_eq!(names, expected, "{selector}");
     }
 }
+
+#[test]
+fn detached_missing_nodes_retain_constructor_flags_and_pending_combinators() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{
+        "":{"name":"app","dependencies":{"top":"1","a":"1","b":"1"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"under-a":"*"}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"under-b":"*"}}
+    }}))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for (selector, expected) in [
+        (":missing.dev", "top,under-a,under-b"),
+        (":missing.optional", "top,under-a,under-b"),
+        (":missing.peer", "top,under-a,under-b"),
+        (":missing:extraneous", "top,under-a,under-b"),
+        (":missing:link", ""),
+        (":missing.prod", ""),
+        (":missing:invalid", ""),
+        ("#a:missing", "top,under-a,under-b"),
+        ("#a > :missing", "under-a"),
+        ("#a > #absent:missing", "top,under-a,under-b"),
+        (":root > :missing", "top"),
+        (":missing:not(#top)", "under-a,under-b"),
+        ("*:has(> :missing)", "app,a,b"),
+        ("*:not(:missing)", "app,a,b"),
+    ] {
+        let found = tree.query_selector_all(selector, "").unwrap();
+        let names = found
+            .iter()
+            .map(|item| item.node.name.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert_eq!(names, expected, "{selector}");
+    }
+}

@@ -140,7 +140,9 @@ impl Tree {
                         .push((edge.from.clone(), edge.name.clone()));
                     items.push(QueryItem {
                         node: Cow::Owned(missing),
-                        flags: Flags::default(),
+                        // missingPseudo constructs detached Nodes whose
+                        // dependency flags have not been recalculated.
+                        flags: Flags::RESET,
                         missing: true,
                         bundled: false,
                         advisories: None,
@@ -190,7 +192,8 @@ impl Tree {
         let scope = *index
             .get(scope)
             .ok_or_else(|| Error::new("ENOENT", scope))?;
-        let all = (0..items.len()).collect();
+        // Synthetic missing nodes are not members of the initial inventory.
+        let all = (0..index.len()).collect();
         let q = Query {
             tree: self,
             items,
@@ -226,7 +229,8 @@ impl Tree {
                 Some(item)
             })
             .collect();
-        result.sort_by(|a, b| a.node.location.cmp(&b.node.location));
+        result
+            .sort_by(|a, b| crate::printable::compare_english(&a.node.location, &b.node.location));
         Ok(result)
     }
 }
@@ -276,9 +280,20 @@ impl Query<'_> {
             for (op, step) in steps(branch)? {
                 current = self.expand(op, &current);
                 let filters = compound(step)?;
-                let missing = filters.contains(&":missing");
-                current.retain(|i| self.items[*i].missing == missing);
-                for token in filters {
+                if op != '=' && filters.first() != Some(&":missing") {
+                    current.retain(|i| !self.items[*i].missing);
+                }
+                for (position, token) in filters.into_iter().enumerate() {
+                    if token == ":missing" {
+                        // npm scans all missing edges, then applies a pending
+                        // combinator if this is its first right-hand token.
+                        if position == 0 && op != '=' {
+                            current.retain(|i| self.items[*i].missing);
+                        } else {
+                            current = (self.tree.inventory.nodes.len()..self.items.len()).collect();
+                        }
+                        continue;
+                    }
                     let (key, args) = token
                         .split_once('(')
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
@@ -352,7 +367,9 @@ impl Query<'_> {
                             }
                             Predicate::Private => n.package["private"] == true,
                             Predicate::Extraneous => item.flags.extraneous,
-                            Predicate::Link => n.target.is_some() || n.is_top() && i != self.root,
+                            Predicate::Link => {
+                                n.target.is_some() || n.is_top() && i != self.root && !item.missing
+                            }
                             Predicate::Deduped => {
                                 let target = n
                                     .target
@@ -369,9 +386,9 @@ impl Query<'_> {
                                 !inner.is_empty()
                             }
                             Predicate::Invalid => n.edges_in.iter().any(|(from, name)| {
-                                !self
-                                    .tree
-                                    .edge_valid(&self.tree.inventory.nodes[from].edges_out[name])
+                                self.tree
+                                    .edge_error(&self.tree.inventory.nodes[from].edges_out[name])
+                                    == Some("INVALID")
                             }),
                             Predicate::Workspace => self.workspace.contains(&i),
                             Predicate::Bundled => item.logical_bundle,

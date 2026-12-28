@@ -20,6 +20,16 @@ fn streams_with_status(
     } else {
         Command::new(env!("CARGO_BIN_EXE_mod"))
     };
+    // Make the command-line diagnostics independent of the host npm configuration.
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("npm_config_")
+        {
+            cmd.env_remove(key);
+        }
+    }
     let out = cmd
         .current_dir(dir)
         .env("HOME", dir)

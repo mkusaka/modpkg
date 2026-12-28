@@ -320,3 +320,45 @@ fn approved_sibling_runs_at_its_source_and_rolls_back_publication_on_failure() {
         }
     }
 }
+
+#[test]
+fn strict_sibling_review_requires_a_source_key_even_when_the_name_matches() {
+    for (policy, reviewed) in [
+        (json!({"file:../member":false}), true),
+        (json!({"member@file:../member":false}), true),
+        (json!({"member":true}), false),
+        (json!({"file:../different":true}), false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        let source = tmp.path().join("member");
+        package(
+            &root,
+            &json!({"name":"app","version":"1.0.0","allowScripts":policy}),
+        );
+        package(
+            &source,
+            &json!({"name":"member","version":"1.0.0",
+            "scripts":{"prepare":"echo prepared > ran","install":"echo installed > ran"}}),
+        );
+        let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        let arg = "file:../member";
+        arb.authorize_directory(arg).unwrap();
+        let result = install_with(
+            &arb,
+            &[arg.into()],
+            ReifyOptions {
+                strict_allow_scripts: true,
+                ..Default::default()
+            },
+        );
+        if reviewed {
+            result.unwrap();
+            check_link(&root.join("node_modules/member"), &source);
+        } else {
+            assert_eq!(result.unwrap_err().code, "ESTRICTALLOWSCRIPTS", "{policy}");
+            assert!(!root.join("node_modules/member").exists());
+        }
+        assert!(!source.join("ran").exists());
+    }
+}

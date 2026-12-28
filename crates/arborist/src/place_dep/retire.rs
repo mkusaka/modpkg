@@ -3,6 +3,24 @@ use crate::{Node, Tree};
 use indexmap::IndexSet;
 
 impl Tree {
+    /// The invalid-edge part of PlaceDep.pruneForReplacement. Ignore
+    /// the replaced owner's votes but preserve a dependency with any
+    /// valid consumer outside the replacement set.
+    pub fn invalid_replacement_set(&self, owner: &str) -> IndexSet<String> {
+        let Some(node) = self.inventory.get(owner) else {
+            return IndexSet::new();
+        };
+        let seeds = node
+            .edges_out
+            .values()
+            .filter(|edge| edge.to.is_some() && !self.edge_valid(edge))
+            .filter_map(|edge| edge.to.clone())
+            .collect();
+        self.gather_dep_set(seeds, |edge| {
+            edge.from != owner && edge.to.as_deref() != Some(owner) && self.edge_valid(edge)
+        })
+    }
+
     // Capture ownership while the old edges still carry their source and
     // version constraints. Recheck all consumers after linking the new node.
     pub(super) fn retired_dependencies(&self, next: &Node) -> IndexSet<String> {
@@ -82,5 +100,42 @@ impl Tree {
             self.inventory.delete(&location);
         }
         self.resolve_edges();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    #[test]
+    fn invalid_replacement_set_keeps_a_cycle_with_an_outside_consumer() {
+        for (spec, shared) in [("1", true), ("2", false)] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{"dependencies":{"tool":"1","keep":"1","third":"1","missing":"1"}},
+                    "node_modules/tool":{"version":"2.0.0","dependencies":{"keep":"1"}},
+                    "node_modules/third":{"version":"1.0.0","dependencies":{"leaf":spec}},
+                    "node_modules/keep":{"version":"1.0.0","dependencies":{"leaf":"1"}},
+                    "node_modules/leaf":{"version":"1.0.0","dependencies":{"keep":"1"}}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let mut expected = vec!["node_modules/tool"];
+            if !shared {
+                expected.extend(["node_modules/keep", "node_modules/leaf"]);
+            }
+            let retired = tree.invalid_replacement_set("");
+            assert_eq!(
+                retired.iter().map(String::as_str).collect::<Vec<_>>(),
+                expected
+            );
+            assert!(tree.invalid_replacement_set("node_modules/keep").is_empty());
+            assert!(tree
+                .invalid_replacement_set("node_modules/missing")
+                .is_empty());
+        }
     }
 }
