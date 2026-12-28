@@ -393,10 +393,20 @@ fn endpoint(
     }
     if let Some(settings) = manifest.get("publishConfig") {
         let settings = settings.as_object().ok_or("Invalid publishConfig")?;
-        if settings
-            .keys()
-            .any(|k| !matches!(k.as_str(), "access" | "tag" | "registry"))
-        {
+        // npm warns for unknown extension keys. Never silently ignore a
+        // supported policy, credential, scoped option or registry setting.
+        if settings.keys().any(|key| {
+            if matches!(key.as_str(), "access" | "tag" | "registry") {
+                return false;
+            }
+            let lower = key.to_ascii_lowercase();
+            key.is_empty()
+                || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                || modpkg_config::valid_option(&lower)
+                || ["auth", "password", "token", "secret", "provenance", "otp"]
+                    .iter()
+                    .any(|part| lower.contains(part))
+        }) {
             return Err("ENOTSUP: unsupported publishConfig setting".into());
         }
         if let Some(value) = settings.get("registry")

@@ -869,6 +869,12 @@ runtime command is installed by these fixtures.
 The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
+The Linux loopback tests in `publish_mtls.rs` exercise the upload
+payload after prepare, hook order and stage warnings from publish.js:28,63
+and stage/index.js:243. They still require a matching explicit registry.
+The manifest alone cannot redirect an upload. Keep these cases open until
+registry selection is equivalent.
+
 The reviewed literal count is 4,613 of 4,730, leaving 117 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known

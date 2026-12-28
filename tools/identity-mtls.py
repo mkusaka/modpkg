@@ -52,6 +52,8 @@ class Identity(BaseHTTPRequestHandler):
                  and payload["name"] == self.server.package
                  and payload["versions"]["1.0.0"]["name"] == self.server.package
                  and len(payload["_attachments"]) == 1)
+        if self.server.config is not None:
+            valid = valid and payload["versions"]["1.0.0"].get("publishConfig") == self.server.config
         self.server.events.append((self.command, self.path, valid))
         self.send_response(201 if valid else 403)
         self.send_header("Content-Type", "application/json")
@@ -104,7 +106,8 @@ def compare(root, server, binary):
 
     if len(sys.argv) > 2:
         case = sys.argv[2]
-        stage = case in ("stage", "stage-basic")
+        stage = case in ("stage", "stage-basic", "stage-config")
+        with_config = case in ("publish-config", "stage-config", "prepare-config")
         basic = base64.b64encode(b"test-user:test-password").decode()
         if case in ("basic", "basic-scoped", "token", "stage-basic"):
             if case == "token":
@@ -122,12 +125,30 @@ def compare(root, server, binary):
         server.package = "@npmcli/test-package" if stage else "@npm/test-package"
         server.lookup = "/team/" + server.package.replace("/", "%2f")
         manifest = {"name": server.package, "version": "1.0.0"}
+        if with_config:
+            server.config = {"registry": f"https:{scope}"}
+            if case == "prepare-config":
+                manifest["scripts"] = {"prepare": "cp next.json package.json"}
+                (project / "next.json").write_text(json.dumps(dict(manifest, publishConfig=server.config)))
+            else:
+                server.config["other"] = "unknown-value"
+                manifest["publishConfig"] = server.config
+                if not stage:
+                    manifest["scripts"] = {hook: f"echo {hook} >> hooks" for hook in
+                                           ("prepublishOnly", "prepublish", "publish", "postpublish")}
         (project / "package.json").write_text(json.dumps(manifest))
         args = ["stage", "publish"] if stage else ["publish"]
-        args.extend(["--registry", f"https:{scope}", "--ignore-scripts"])
+        args.extend(["--registry", f"https:{scope}"])
+        args.append("--foreground-scripts=false" if with_config else "--ignore-scripts")
         result = subprocess.run([binary, *args], cwd=project, env=env, text=True,
                                 capture_output=True, timeout=30)
         assert result.returncode == 0, (result.returncode, result.stderr)
+        if with_config:
+            warning = 'Unknown publishConfig config "other"'
+            assert result.stderr.count(warning) == int(case != "prepare-config"), result.stderr
+            assert "unknown-value" not in result.stderr
+            if case == "publish-config":
+                assert (project / "hooks").read_text().splitlines() == ["prepublishOnly", "publish", "postpublish"]
         print(json.dumps([result.stdout, server.events]))
         return
 
@@ -154,6 +175,7 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     if sys.argv[2:] and sys.argv[2] in ("basic", "basic-scoped", "token", "stage-basic"):
         context.verify_mode = ssl.CERT_OPTIONAL
     server.client = ssl.PEM_cert_to_DER_cert((root / "client.pem").read_text())
+    server.config = None
     server.lookup = None
     server.events = []
     server.redirect = False

@@ -75,3 +75,18 @@ fn publish_with_scope_basic() {
 fn stage_with_username_and_password() {
     check_stage("stage-basic");
 }
+
+#[test]
+fn publish_config_preserves_hook_order_and_warns_once() {
+    check_publish("publish-config");
+}
+
+#[test]
+fn prepare_adds_publish_config_to_uploaded_metadata() {
+    check_publish("prepare-config");
+}
+
+#[test]
+fn stage_preserves_publish_config_and_warns_once() {
+    check_stage("stage-config");
+}

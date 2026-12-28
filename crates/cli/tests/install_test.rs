@@ -97,3 +97,33 @@ fn dry_run_still_tests_with_the_effective_install_script_policy() {
         assert_eq!(invoke(&test_only), "test\n");
     }
 }
+
+#[test]
+fn local_scope_flags_apply_to_install_before_the_test_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","scripts":{"test":"echo run >> tested"}}"#,
+    )
+    .unwrap();
+    for args in [
+        ["--global", "false", "it"],
+        ["cit", "--global", "--local"],
+        ["--location", "project", "sit"],
+        ["clean-install-test", "--no-global", "true"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root)
+            .args(args)
+            .args(["--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+    }
+    let log = fs::read_to_string(root.join("tested")).unwrap();
+    assert_eq!(log.lines().count(), 4);
+}

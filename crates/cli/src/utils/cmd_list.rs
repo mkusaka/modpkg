@@ -725,8 +725,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let scoped_install = matches!(family, Some("install" | "ci" | "uninstall" | "update"));
-    let path_command = scoped_install
+    let install = matches!(
+        family,
+        Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
+    );
+    let path_command = install
         || matches!(
             family,
             Some("root" | "prefix" | "outdated" | "query" | "explain" | "diff" | "rebuild")
@@ -743,15 +746,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
-    let installation = |command: Option<&str>| {
-        matches!(
-            command,
-            Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
-        )
-    };
     if let Some(index) = leading_install
         && family != Some("outdated")
-        && !installation(family)
+        && !install
         && !matches!(
             family,
             Some("ls" | "ll" | "explain" | "query" | "dedupe" | "find-dupes" | "prune")
@@ -779,7 +776,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     }
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let search = family == Some("search");
-    let install = installation(family);
     let pkg = family == Some("pkg");
     let package = matches!(
         family,
@@ -841,7 +837,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 end += 1;
             }
         }
-        if scoped_install
+        if install
             || pkg
             || matches!(
                 command.as_str(),
@@ -1400,7 +1396,7 @@ fn leading_log_levels_do_not_become_command_names() {
 #[cfg(test)]
 #[test]
 fn install_scope_obeys_last_switch_and_literal_boundaries() {
-    for alias in ["i", "ci", "rm", "up"] {
+    for alias in ["i", "ci", "rm", "up", "it", "cit", "sit"] {
         for (args, global) in [
             (vec!["--global", "true", alias], true),
             (vec![alias, "--no-global=false"], true),

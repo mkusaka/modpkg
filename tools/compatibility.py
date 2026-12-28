@@ -892,6 +892,23 @@ def filtered_update(base, command, registry):
     return results
 
 
+def install_test_scope(home, command):
+    """The selected local project must be installed and tested once per alias."""
+    root = home / "project"
+    root.mkdir(parents=True)
+    manifest = {"name": "app", "version": "1.0.0", "scripts": {"test": "echo run >> tested"}}
+    (root / "package.json").write_text(json.dumps(manifest))
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home), PREFIX=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false", npm_config_audit="false")
+    states = []
+    for args in (("--global", "false", "it"), ("cit", "--global", "--local"),
+                 ("--location", "project", "sit"), ("clean-install-test", "--no-global", "true")):
+        subprocess.run([*command, *args, "--ignore-scripts"], cwd=root, env=env,
+                       timeout=30, capture_output=True, check=True)
+        states.append(((root / "tested").read_bytes(), (root / "package-lock.json").read_bytes()))
+    return states
+
+
 def uninstall_scope(home, command):
     """Only the selected tree may change when unregistering a package."""
     env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
@@ -1368,6 +1385,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
+    expected = install_test_scope(Path(d) / "npm-test-scope", oracle)
+    found = install_test_scope(Path(d) / "mod-test-scope", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm install-test aliases, test executions and lockfiles")
     expected = uninstall_scope(Path(d) / "npm-uninstall-scope", oracle)
     found = uninstall_scope(Path(d) / "mod-uninstall-scope", [binary])
     assert found == expected, (found, expected)
