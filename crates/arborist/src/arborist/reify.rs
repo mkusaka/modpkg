@@ -1214,6 +1214,13 @@ impl Arborist {
         // Workspace roots still require independent canonical path validation.
         let modules = self.path.join("node_modules");
         if modules.is_symlink() {
+            // Resolve the parent only. Resolving node_modules would report
+            // the link target and would fail on a dangling link.
+            let link_path = self
+                .path
+                .canonicalize()
+                .map_err(io_error)?
+                .join("node_modules");
             #[cfg(windows)]
             {
                 use std::os::windows::fs::FileTypeExt;
@@ -1228,7 +1235,7 @@ impl Arborist {
             fs::remove_file(&modules).map_err(io_error)?;
             eprintln!(
                 "mod warn reify Removing non-directory {}",
-                modules.display()
+                link_path.display()
             );
         }
         // The root preinstall hook must see a clean tree. When there is

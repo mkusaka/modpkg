@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 binary = str(Path(sys.argv[1]).resolve())
 oracle = ["node", str(Path(sys.argv[2]).resolve())]
@@ -96,6 +97,20 @@ class Registry(BaseHTTPRequestHandler):
     def do_GET(self):
         self.requests.append(self.path)
         name = self.path.removeprefix("/")
+        if self.path.startswith("/-/v1/search?"):
+            query = parse_qs(urlsplit(self.path).query)
+            if query.get("text") != ["demo"]:
+                self.send_error(400)
+                return
+            package = {"name": "demo", "description": "Local example", "version": "1.0.0",
+                       "date": "2020-01-02T00:00:00.000Z", "maintainers": [], "keywords": ["demo"]}
+            payload = json.dumps({"objects": [{"package": package}], "total": 1}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if name in prune_specs:
             registry = url.rsplit("/", 1)[0]
             versions = {}
@@ -266,6 +281,14 @@ def exercise(root, command, url):
     marker.write_bytes(b"retained")
     run("cache", "clean", "--force", "false", "--cache", str(cache), ok=False)
     assert marker.read_bytes() == b"retained"
+    for args in (["search", "demo", "--description", "false"],
+                 ["--no-description", "true", "se", "demo"],
+                 ["--desc", "true", "find", "demo"],
+                 ["--searchlimit", "10", "--searchexclude", "run", "search", "demo"],
+                 ["search", "demo", "--no-description=false"]):
+        line = run(*args, "--parseable", "--cache", str(root / "search-cache"))
+        assert "Local example" in line, (args, line)
+        result.append(line)
     for args in (["-q", "c", "get", "loglevel"],
                  ["-s", "config", "get", "loglevel"],
                  ["-d", "c", "get", "loglevel"],

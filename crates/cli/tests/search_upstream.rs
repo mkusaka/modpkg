@@ -175,3 +175,18 @@ fn registry_failure_preserves_status_without_response_body() {
     assert!(!diagnostic.contains("private registry detail"));
     assert!(result.stdout.is_empty());
 }
+
+#[test]
+fn description_flags_are_consumed_without_changing_the_projection() {
+    // npm 12.2.3 still includes descriptions in its parseable stream.
+    let packages = &fixture()["packages"];
+    for flag in ["--description", "--no-description", "--desc"] {
+        for value in ["true", "false"] {
+            snapshot(
+                &["libnpm", flag, value, "--parseable"],
+                packages,
+                "<name> --parseable",
+            );
+        }
+    }
+}

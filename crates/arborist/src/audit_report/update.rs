@@ -112,8 +112,10 @@ impl Arborist {
             if linked.is_empty() {
                 return Err(invalid());
             }
-            let tree = self.build_ideal_tree_at(project.package.clone(), Some(lock), &[], fetch)?;
+            let root = project.package.clone();
+            let mut tree = self.build_ideal_tree_at(root, Some(lock), &[], fetch)?;
             for path in linked {
+                self.hoist_linked_pins(&mut tree, path)?;
                 let name = fix.name;
                 let range = fix.range.escape_default();
                 let path = path.escape_default();

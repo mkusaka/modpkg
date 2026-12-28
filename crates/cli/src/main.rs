@@ -247,7 +247,10 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
     }
-    let json = if matches!(args[0].as_str(), "pack" | "view" | "cache" | "rebuild") {
+    let json = if matches!(
+        args[0].as_str(),
+        "pack" | "view" | "cache" | "rebuild" | "search"
+    ) {
         args.retain(|arg| {
             !matches!(
                 arg.as_str(),

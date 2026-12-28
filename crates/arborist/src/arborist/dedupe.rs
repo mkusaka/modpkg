@@ -333,3 +333,50 @@ impl Tree {
         Ok((added, removed, changed))
     }
 }
+
+impl crate::Arborist {
+    // A v1 lock serializes a linked project's dependencies under its link.
+    // During a forced repair npm places the project's private, unconflicted
+    // registry closure at the root. Keep each pin and move the whole group
+    // only when no other edge could acquire a different provider.
+    pub(crate) fn hoist_linked_pins(&self, tree: &mut Tree, owner: &str) -> Result<(), Error> {
+        if self.install_strategy != crate::InstallStrategy::Hoisted
+            || tree.original.as_ref().is_none_or(|lock| lock.version != 1)
+        {
+            return Ok(());
+        }
+        let prefix = format!("{owner}/node_modules/");
+        let mut members = std::collections::BTreeMap::new();
+        for (path, node) in tree.inventory.iter() {
+            if !path.starts_with(&prefix) {
+                continue;
+            }
+            let destination = format!("node_modules/{}", node.name);
+            if node.in_node_modules() != Some(owner)
+                || node.target.is_some()
+                || node.package["inBundle"] == true
+                || !tree.legacy_registry_pin(node)
+                || tree.inventory.get(&destination).is_some()
+                || node.edges_out.values().any(|edge| {
+                    let target = edge.to.as_deref().unwrap_or_default();
+                    edge.peer() || !tree.edge_valid(edge) || !target.starts_with(&prefix)
+                })
+            {
+                return Ok(());
+            }
+            members.insert(node.name.clone(), path.to_owned());
+        }
+        for (path, node) in tree.inventory.iter() {
+            if path == owner || path.starts_with(&prefix) {
+                continue;
+            }
+            if node.edges_out.keys().any(|name| members.contains_key(name)) {
+                return Ok(());
+            }
+        }
+        for path in members.into_values() {
+            tree.move_node(&path, "", true)?;
+        }
+        Ok(())
+    }
+}

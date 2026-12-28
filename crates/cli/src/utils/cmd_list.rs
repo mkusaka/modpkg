@@ -320,6 +320,9 @@ fn takes_value(arg: &str) -> bool {
                 | "--save-prefix"
                 | "--lockfile-version"
                 | "--viewer"
+                | "--searchlimit"
+                | "--searchopts"
+                | "--searchexclude"
                 | "--expect-result-count"
                 | "--location"
                 | "--pack-destination"
@@ -393,6 +396,8 @@ fn project_boolean(flag: &str) -> bool {
                 .or_else(|| flag.strip_prefix("--")),
             Some(
                 "save"
+                    | "description"
+                    | "desc"
                     | "save-exact"
                     | "save-bundle"
                     | "save-optional"
@@ -559,6 +564,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut leading_location = None;
     let mut leading_path = None;
     let mut leading_pack = None;
+    let mut leading_search = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
@@ -637,6 +643,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // Values can themselves be commands (e.g. --package run x).
             // Consume the pair before looking up aliases or exec's child boundary.
             "--package" | "--call" | "-c" | "--expect-result-count" => i += 2,
+            "--searchlimit" | "--searchopts" | "--searchexclude" => {
+                leading_search.get_or_insert(i);
+                i += 2;
+            }
             "--pack-destination" | "--global-ignore-file" => {
                 leading_pack.get_or_insert(i);
                 i += 2;
@@ -683,6 +693,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    if let Some(index) = leading_search
+        && family != Some("search")
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_pack
         && family != Some("pack")
     {
@@ -721,6 +736,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query"));
     if let Some(index) = leading_color
         && !inspect
+        && family != Some("search")
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -734,6 +750,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         prefixes.retain(|(range, _)| range.end <= i);
     }
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
+    let search = family == Some("search");
     let install = installation(family);
     let pkg = family == Some("pkg");
     let package = matches!(
@@ -749,6 +766,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         && !help
         && !config
         && !run
+        && !search
         && !install
         && !pkg
         && !package
@@ -873,8 +891,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 args.drain(range);
             }
         }
-        if run || install || pkg || inspect || package {
-            project_options(args, run, inspect);
+        if run || search || install || pkg || inspect || package {
+            project_options(args, run || search, inspect);
         }
         if command == "pkg" {
             normalize_pkg(args)?;

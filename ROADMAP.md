@@ -25,6 +25,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux on 9a965ff](https://github.com/mkusaka/modpkg/actions/runs/52237588433/job/161539385815)
+passed 4,240 of 4,242 tests. All six explicit publication fixtures passed
+over loopback HTTPS. The two failures were a relative warning path and
+the layout of dependencies inherited from a v1 linked lock. The worker
+limit, inflight, pool, verified buffer and CLI differential checks passed.
+
 [Linux at 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236214065/job/161534988950)
 passed 4,221 Nextest cases, the 63 additional CLI oracle cases, the
 Arborist edge oracle, doctests, Clippy and the differential CLI suite.
@@ -675,6 +681,16 @@ builds added noise. The adaptive limit trades memory for parallelism and
 does not consistently improve elapsed time on these workloads.
 
 ### PERF-011 and PERF-012 inventory indexes
+
+[Baseline a9f2b0b](https://github.com/mkusaka/modpkg/actions/runs/52238032894/job/161540805201)
+and [optimized 030c3d4](https://github.com/mkusaka/modpkg/actions/runs/52238168477/job/161541251866)
+ran the same single-threaded counting allocator. For 10,000 nodes and
+1,000 distinct names, allocations fell from 39,614 to 30,614. Retained
+bytes stayed at 9,751,964. With all names distinct both took 30,120
+allocations. Reserving space for 2,001 virtual nodes reduced requested
+bytes from 8,890,954 to 6,912,678 and retained bytes from 5,383,455 to
+4,788,247. This measures allocator requests, not process RSS. The second
+job subsequently failed the linked-project snapshot mentioned above.
 
 A counting allocator measured insertion into empty secondary indexes
 for 10,000 prebuilt nodes with 10% aliases and 20% funding entries.
