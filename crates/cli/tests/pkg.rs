@@ -255,6 +255,9 @@ fn literal_flags_cannot_switch_the_pkg_action_or_output_mode() {
 #[test]
 fn location_is_an_option_before_and_after_pkg() {
     for args in [
+        ["--global", "false", "pkg", "get", "version"],
+        ["pkg", "--global", "--local", "get", "version"],
+        ["pkg", "get", "version", "--no-global", "true"],
         ["--location", "project", "pkg", "get", "version"],
         ["pkg", "--location", "user", "get", "version"],
         ["pkg", "get", "version", "--location", "project"],
@@ -264,6 +267,9 @@ fn location_is_an_option_before_and_after_pkg() {
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "1.1.1");
     }
     for args in [
+        ["--no-global", "false", "pkg", "get", "name"],
+        ["pkg", "--local", "--global", "get", "name"],
+        ["pkg", "get", "name", "--location=global", "-g=false"],
         ["--location", "global", "pkg", "get", "name"],
         ["pkg", "--location", "global", "get", "name"],
     ] {

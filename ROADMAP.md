@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux at 574a761](https://github.com/mkusaka/modpkg/actions/runs/52238601030/job/161542638118)
+passed 4,253 Nextest tests, 63 CLI oracle tests, the edge comparison,
+Clippy, doctests and CLI differential checks. This includes the absolute
+root warning, the linked lock layout and all three shim byte comparisons.
+The [workspace selection tests on 55686f0](https://github.com/mkusaka/modpkg/actions/runs/52239730880/job/161546232112)
+passed all four controls.
+
 [Windows release on 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236213952/job/161534988603)
 ran three paired script-disabled trials per case. Median wall times in
 milliseconds (mod, npm) were lowdb offline (979, 6,874), empty (645, 8,653),
@@ -758,6 +765,14 @@ and its GitHub plugin. Median peak RSS fell from 35,888 to 33,324 KiB and
 from 1,057 to 1,813 ms and 1,682 to 1,383 ms. Timing remains inconclusive.
 
 ### PERF-015 through PERF-021
+
+[The 55686f0 allocation run](https://github.com/mkusaka/modpkg/actions/runs/52239730880/job/161546232112)
+used 36,135 allocations and 5,486,682 requested bytes for fresh or stale
+actual-tree input. Verified reuse reduced these to 27,114 and 4,533,823.
+All three retained 2,188,635 bytes. The probe verified every package's
+version, source and integrity, including after a same-length change.
+The v2 and v3 changed snapshot renderers made zero reallocations and
+requested 1,241,362 and 822,882 bytes respectively.
 
 PERF-015 reuses the parsed public lock within one invocation only when
 the current bytes match. A missing or stale hidden lock still requires

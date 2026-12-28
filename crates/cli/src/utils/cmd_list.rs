@@ -729,11 +729,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let path_command = scoped_install
         || matches!(
             family,
-            Some("root" | "prefix" | "outdated" | "query" | "diff" | "rebuild")
+            Some("root" | "prefix" | "outdated" | "query" | "explain" | "diff" | "rebuild")
         );
     if let Some(index) = leading_path
         && !path_command
-        && !matches!(family, Some("config" | "get" | "ls" | "ll"))
+        && !matches!(family, Some("config" | "get" | "set" | "pkg" | "ls" | "ll"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -842,14 +842,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
         }
         if scoped_install
+            || pkg
             || matches!(
                 command.as_str(),
-                "ls" | "ll" | "outdated" | "query" | "diff" | "rebuild"
+                "ls" | "ll" | "outdated" | "query" | "explain" | "diff" | "rebuild"
             )
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
-            end = normalize_global_scope(args, end)?;
+            end = normalize_global_scope(args, end, pkg)?;
             prefixes.clear();
             i = 0;
         }
@@ -943,10 +944,10 @@ pub fn global_requested(args: &[String]) -> bool {
         match arg {
             "--" => break,
             "--global" | "-g" | "--location=global" => return true,
-            _ if takes_value(arg) || matches!(arg, "--prefix" | "-C") => {
-                if options.next() == Some("--") {
-                    break;
-                }
+            _ if (takes_value(arg) || matches!(arg, "--prefix" | "-C"))
+                && options.next() == Some("--") =>
+            {
+                break;
             }
             _ => {}
         }
@@ -957,7 +958,11 @@ pub fn global_requested(args: &[String]) -> bool {
 // npm.global combines the last value of global with location=global.
 // Keep the flag at its first option position so it cannot become the
 // value of another option or cross a literal separator.
-fn normalize_global_scope(args: &mut Vec<String>, mut end: usize) -> Result<usize, String> {
+fn normalize_global_scope(
+    args: &mut Vec<String>,
+    mut end: usize,
+    pkg: bool,
+) -> Result<usize, String> {
     let mut first = None;
     let mut global = false;
     let mut location_global = false;
@@ -978,7 +983,9 @@ fn normalize_global_scope(args: &mut Vec<String>, mut end: usize) -> Result<usiz
                 global = matches!(key, "--global" | "-g") != (operand == Some("false"));
                 explicit && inline.is_none()
             }
-            "--location" => {
+            // pkg must apply each CLI override independently to the loaded
+            // config. A local location does not cancel an inherited global.
+            "--location" if !pkg => {
                 location_global = match operand {
                     Some("global") => true,
                     Some("project" | "user") => false,
@@ -996,11 +1003,14 @@ fn normalize_global_scope(args: &mut Vec<String>, mut end: usize) -> Result<usiz
         args.drain(i..i + width);
         end -= width;
     }
-    if let Some(index) = first
-        && (global || location_global)
-    {
-        args.insert(index, "--global".into());
-        end += 1;
+    if let Some(index) = first {
+        if global || location_global {
+            args.insert(index, "--global".into());
+            end += 1;
+        } else if pkg {
+            args.insert(index, "--global=false".into());
+            end += 1;
+        }
     }
     Ok(end)
 }

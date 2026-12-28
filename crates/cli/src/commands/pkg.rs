@@ -17,6 +17,7 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
     let config = modpkg_config::Config::load(prefix).map_err(|e| e.to_string())?;
+    let mut global = config.get("global") == Some("true");
     let mut global_location = config.get("location") == Some("global");
     let mut json = json || config.get("json") == Some("true");
     let mut force = config.get("force") == Some("true");
@@ -45,7 +46,8 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
             "--json=false" | "--no-json" | "--no-json=true" => json = false,
             "--force=true" | "-f" | "--force" | "--no-force=false" => force = true,
             "--force=false" | "--no-force" | "--no-force=true" => force = false,
-            "--global=false" | "--no-global" | "--silent" | "-s" => (),
+            "--global=false" | "--no-global" => global = false,
+            "--silent" | "-s" => (),
             "--loglevel" => loglevel = true,
             flag if flag.starts_with("--loglevel=") => (),
             _ => {
@@ -55,7 +57,7 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         }
         false
     });
-    if config.get("global") == Some("true") || global_location {
+    if global || global_location {
         return Err("EPKGGLOBAL: There's no package.json file to manage on global mode".into());
     }
     if unknown_option || location {

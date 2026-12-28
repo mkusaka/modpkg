@@ -181,24 +181,13 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
         let (key, value) = flag
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
-        if !validate && matches!(key, "json" | "no-json") {
+        if !validate && matches!(key, "global" | "no-global" | "local" | "json" | "no-json") {
             let enabled = boolean_operand(value, &mut iter)?;
-            cli.insert("json".into(), (enabled == (key == "json")).to_string());
-            continue;
-        }
-        if validate
-            && matches!(
-                key,
-                "description" | "no-description" | "desc" | "no-parseable"
-            )
-        {
-            let enabled = boolean_operand(value, &mut iter)?;
-            let name = if key == "no-parseable" {
-                "parseable"
-            } else {
-                "description"
+            let name = match key {
+                "json" | "no-json" => "json",
+                _ => "global",
             };
-            cli.insert(name.into(), (enabled != key.starts_with("no-")).to_string());
+            cli.insert(name.into(), (enabled == (name == key)).to_string());
             continue;
         }
         let value = match key {
@@ -558,6 +547,8 @@ pub fn config(args: &[String]) -> Result<(), String> {
         .iter()
         .map(|a| match a.as_str() {
             "-g" => "--global".into(),
+            "-g=false" => "--global=false".into(),
+            "-g=true" => "--global=true".into(),
             "-l" => "--long".into(),
             _ => a.clone(),
         })

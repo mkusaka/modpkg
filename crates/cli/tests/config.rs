@@ -412,3 +412,20 @@ fn global_and_project_switches_bind_before_the_action() {
         }
     }
 }
+
+#[test]
+fn explicit_scope_on_config_writes_updates_only_the_selected_layer() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    ok(d, &["set", "--global", "true", "tag=global"]);
+    ok(d, &["set", "tag=user", "--global", "false"]);
+    ok(d, &["set", "tag=project", "--local", "-L", "project"]);
+    let read = |path: &str| fs::read_to_string(d.join(path)).unwrap();
+    assert_eq!(read("project/.npmrc").trim(), "tag=project");
+    assert_eq!(read(".npmrc").trim(), "tag=user");
+    assert_eq!(read("etc/npmrc").trim(), "tag=global");
+    ok(d, &["delete", "tag", "--no-global", "false"]);
+    assert!(!d.join("etc/npmrc").exists());
+    assert_eq!(read(".npmrc").trim(), "tag=user");
+    assert_eq!(read("project/.npmrc").trim(), "tag=project");
+}

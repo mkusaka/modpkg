@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/materialization.yml'
       - 'tools/bench.py'
+      - 'tools/bench-startup.py'
       - 'tools/measure-command.py'
       - 'tools/tree-parity.py'
       - 'crates/pacote/src/extracted.rs'
@@ -29,6 +30,8 @@ jobs:
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Build the release CLI
         run: cargo build --release --locked --bin mod
+      - name: Measure startup of the release CLI
+        run: python3 tools/bench-startup.py target/release/mod
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
       - name: Measure extraction, verified reads and alias installs on disposable ext4 and XFS images

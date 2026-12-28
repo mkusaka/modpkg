@@ -14,6 +14,7 @@ struct Fixture {
     id: String,
     public: bool,
     fail_exchange: bool,
+    response: Option<&'static str>,
     error: RefCell<Option<VisibilityError>>,
     checked: Cell<bool>,
     log: RefCell<String>,
@@ -30,7 +31,7 @@ impl Publisher for Fixture {
         if self.fail_exchange {
             return Err(std::io::Error::other("registry unavailable"));
         }
-        Ok(Some("fixture-exchange".into()))
+        Ok(Some(self.response.unwrap_or("fixture-exchange").into()))
     }
 
     fn visibility(&self) -> Result<bool, VisibilityError> {
@@ -213,4 +214,71 @@ fn workspace_file_disables_inference() {
         assert_eq!(data.checked.get(), !file);
         assert!(cfg.borrow().get("provenance").is_none());
     }
+}
+
+// npm/cli publish.js:1424,1479. Use one Exchange across all package
+// operations, as the workspace command does with flattened options.
+fn sequence(fallback: Option<&str>) {
+    let cfg = SharedConfig::default();
+    if let Some(value) = fallback {
+        cfg.borrow_mut()
+            .layers
+            .entry(Source::User)
+            .or_default()
+            .insert(KEY.into(), vec![value.into()]);
+    }
+    let mut exchange = Exchange::default();
+    let mut sent = Vec::new();
+    let mut previous = Options::default();
+    for (package, response) in [
+        ("workflow-one", Some("first-exchange")),
+        ("workflow-two", None),
+        ("workflow-three", Some("third-exchange")),
+    ] {
+        let mut data = fixture("private");
+        data.response = response;
+        data.fail_exchange = response.is_none();
+        let opts = Options::default();
+        if let Some(value) = cfg.borrow().get(KEY) {
+            opts.borrow_mut().insert(KEY.into(), value.into());
+        }
+        let identity = Identity {
+            provider: GITHUB,
+            token: None,
+        };
+        let success = exchange.publish(&cfg, &opts, REGISTRY, identity, false, &data);
+        assert_eq!(success, response.is_some());
+        assert!(!data.checked.get());
+        let expected = response.or(fallback);
+        assert_eq!(cfg.borrow().get(KEY), expected);
+        assert_eq!(opts.borrow().get(KEY).and_then(Value::as_str), expected);
+        if package == "workflow-two" {
+            assert_eq!(previous.borrow().get(KEY).and_then(Value::as_str), fallback);
+        }
+        if let Some(value) = expected {
+            sent.push((package, value));
+        }
+        previous = opts;
+    }
+    drop(exchange);
+    assert_eq!(cfg.borrow().get(KEY), fallback);
+    assert_eq!(previous.borrow().get(KEY).and_then(Value::as_str), fallback);
+    assert_eq!(sent[0], ("workflow-one", "first-exchange"));
+    assert_eq!(sent.last(), Some(&("workflow-three", "third-exchange")));
+    if let Some(value) = fallback {
+        assert_eq!(sent[1], ("workflow-two", value));
+        assert_eq!(sent.len(), 3);
+    } else {
+        assert_eq!(sent.len(), 2);
+    }
+}
+
+#[test]
+fn workspace_exchange_restores_user_config() {
+    sequence(Some("user-fallback"));
+}
+
+#[test]
+fn sequential_exchange_recovers_without_carrying_previous_identity() {
+    sequence(None);
 }

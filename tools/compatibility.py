@@ -309,11 +309,16 @@ def exercise(root, command, url):
                  ["config", "get", "json", "--json", "--no-json"],
                  ["--json", "false", "config", "get", "json"],
                  ["--location", "project", "config", "get", "location"],
+                 ["--global", "false", "pkg", "get", "name"],
+                 ["pkg", "--global", "--local", "get", "version"],
+                 ["pkg", "get", "version", "--no-global", "true"],
                  ["--location", "project", "pkg", "get", "name"],
                  ["pkg", "--location", "user", "get", "version"]):
         result.append(run(*args))
-    run("pkg", "--location", "global", "set", "name=wrong", ok=False)
-    assert (root / "package.json").read_text() == files["package.json"]
+    for args in (["pkg", "--location", "global"], ["--no-global", "false", "pkg"],
+                 ["pkg", "--local", "--global"], ["pkg", "--location=global", "--global=false"]):
+        run(*args, "set", "name=wrong", ok=False)
+        assert (root / "package.json").read_text() == files["package.json"]
     for operands in ([], ["unknown"], ["set"], ["set", "missing"], ["delete"]):
         report = json.loads(run("pkg", *operands, "--silent", "--json", ok=False))
         error = report["error"]
@@ -492,6 +497,25 @@ def command_help(root, oracle, binary):
             assert marker == notice and footer == footers[name], (args, marker, footer)
 
 
+def config_scope(home, command):
+    """Exercise config and set against isolated user, global and project files."""
+    root = home / "project"
+    root.mkdir(parents=True)
+    (root / "package.json").write_text('{"name":"config-target","version":"1.0.0"}')
+    files = (root / ".npmrc", home / ".npmrc", home / "etc/npmrc")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               PREFIX=str(home), npm_config_userconfig=str(files[1]), npm_config_globalconfig=str(files[2]),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    states = []
+    for args in (("--global", "true", "set", "tag=global"),
+                 ("config", "set", "tag=user", "--global", "false"),
+                 ("--local", "set", "-L", "project", "tag=project"),
+                 ("config", "delete", "tag", "--no-global", "false")):
+        subprocess.run([*command, *args], cwd=root, env=env, timeout=30, capture_output=True, check=True)
+        states.append(tuple(path.read_bytes() if path.exists() else None for path in files))
+    return states
+
+
 def config_listing(root, command):
     """Check npm's different JSON handling for keyless get and explicit list."""
     root.mkdir()
@@ -572,6 +596,14 @@ def query_scope(root, command):
                  ("--location", "project", "query")):
         out = subprocess.run([*command, "--prefix", str(root), *args, "[name=lorem]"],
                              cwd=root, env=env, timeout=30, capture_output=True, check=True)
+        results[args] = json.loads(out.stdout)
+        assert len(results[args]) == 1, out
+    # explain uses npm.prefix directly, including for global explanations.
+    for args in (("--global", "true", "why"), ("-L", "global", "explain"),
+                 ("--no-global", "false", "why"), ("--global", "false", "explain"),
+                 ("explain", "--global", "--local")):
+        out = subprocess.run([*command, "--prefix", str(root), *args, "lorem", "--json"],
+                             cwd=root.parent, env=env, timeout=30, capture_output=True, check=True)
         results[args] = json.loads(out.stdout)
         assert len(results[args]) == 1, out
     return results
@@ -1292,6 +1324,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     print("Matched offline run and exec command operands and forwarded arguments")
     command_help(Path(d) / "usage", oracle, binary)
     print("Matched npm command help and verified native support guidance")
+    expected = config_scope(Path(d) / "npm-config-scope", oracle)
+    found = config_scope(Path(d) / "mod-config-scope", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm isolated config and set file selection")
     config_listing(Path(d) / "npm-listing", oracle)
     config_listing(Path(d) / "mod-listing", [binary])
     print("Matched npm config get and list output modes")
@@ -1307,7 +1343,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = query_scope(Path(d) / "query-scope", [binary])
     for key, report in expected.items():
         assert found[key] == report, (key, found[key], report)
-    print("Matched npm query global and local inventories")
+    print("Matched npm query inventories and explain dependency reports across scopes")
     expected = list_directory_packages(Path(d) / "list-directories", oracle)
     found = list_directory_packages(Path(d) / "list-directories", [binary])
     for key, report in expected.items():
