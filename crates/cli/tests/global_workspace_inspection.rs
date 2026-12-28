@@ -135,7 +135,7 @@ fn linked_global_prefix_reports_the_target_and_its_physical_children() {
     fixture(&root);
     fs::rename(root.join("store"), root.join("real")).unwrap();
     std::os::unix::fs::symlink("real", root.join("store")).unwrap();
-    for name in ["ls", "query"] {
+    for name in ["ls", "query", "why"] {
         let run = |cmd| execute(cmd, &root, name, None, false);
         let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")));
         if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
@@ -147,6 +147,10 @@ fn linked_global_prefix_reports_the_target_and_its_physical_children() {
             assert_eq!(actual["resolved"], "file:../real/lib");
             assert!(actual.get("name").is_none());
             assert_eq!(actual["dependencies"]["demo"]["version"], "3.0.0");
+        } else if name == "why" {
+            let origin = &actual[0]["dependents"][0]["from"]["location"];
+            assert_eq!(origin, &serde_json::json!(root.join("real")));
+            assert_eq!(actual[0]["version"], "2.0.0");
         } else {
             let path = serde_json::json!(root.join("real/lib/node_modules/demo"));
             assert_eq!(actual[0]["path"], path);

@@ -139,7 +139,14 @@ pub fn explain(
     let bundled = tree.bundled_locations();
     let mut results = Vec::new();
     let mut selected = HashSet::new();
-    let explain = Explainer::new(&tree, &root);
+    // Dependents report the physical global root, even when the requested
+    // prefix crosses a symlink. Keep the lexical root for argument selection.
+    let origin = if cfg!(unix) && global {
+        root.canonicalize().map_err(|e| e.to_string())?
+    } else {
+        root.clone()
+    };
+    let explain = Explainer::new(&tree, &origin);
     let current = std::env::current_dir().map_err(|e| e.to_string())?;
     let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
     for &arg in &args {

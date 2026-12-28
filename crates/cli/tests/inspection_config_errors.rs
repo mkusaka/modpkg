@@ -565,11 +565,20 @@ fn query_path_resolves_absolute_globs_and_parent_segments_from_the_project() {
     fs::write(root.join("package.json"), app.to_string()).unwrap();
     fs::write(dep.join("package.json"), package.to_string()).unwrap();
 
+    // :path resolves selectors lexically. Use the same spelling for the
+    // working directory and selector, including Windows 8.3 temp paths.
     let real = root.canonicalize().unwrap();
-    let path = real
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .replace('\\', "/");
+    let cwd = Path::new(real.to_str().unwrap().trim_start_matches(r"\\?\"));
+    if cfg!(windows) && cwd != root {
+        let short = root.to_string_lossy().replace('\\', "/");
+        let selector = format!(":path({short})");
+        let bytes = checked(&root, &["query", &selector], 0);
+        let items: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(items.len(), 1, "{selector}");
+        assert_eq!(items[0]["name"], "app");
+    }
+    let root = cwd.to_path_buf();
+    let path = root.to_string_lossy().replace('\\', "/");
     for (value, expected) in [
         (path.clone(), "app"),
         (format!("{path}/node_modules/@scope/*"), "@scope/demo"),

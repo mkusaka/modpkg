@@ -934,7 +934,12 @@ fn install_links_validates_physical_directories_and_workspace_links() {
 #[test]
 fn global_list_ignores_a_project_manifest_at_the_installation_root() {
     let temp = tempfile::tempdir().unwrap();
-    let prefix = temp.path().join("global");
+    // Exercise a non-link root even when macOS maps /var to /private/var.
+    let prefix = if cfg!(unix) {
+        temp.path().canonicalize().unwrap().join("global")
+    } else {
+        temp.path().join("global")
+    };
     let root = if cfg!(windows) {
         prefix.clone()
     } else {

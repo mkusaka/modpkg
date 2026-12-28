@@ -2015,11 +2015,11 @@ fn nested_conflict_update(case: Conflict) {
         seed(root);
         let parent = modules(root).join("outer");
         let retained = parent.join("node_modules").join("keep");
-        let child = retained.join("node_modules/util");
+        let child = retained.join("node_modules").join("util");
         let entry = json!({"name":"outer","version":"1.0.0","path":parent});
         let mut changes = vec![json!({"from":entry,"to":entry})];
         if invalid {
-            let tool = parent.join("node_modules/tool");
+            let tool = parent.join("node_modules").join("tool");
             changes.push(json!({
                 "from":{"name":"tool","version":"2.0.0","path":tool},
                 "to":{"name":"tool","version":"1.0.0","path":tool}
@@ -2028,7 +2028,7 @@ fn nested_conflict_update(case: Conflict) {
         let added = if missing_child {
             json!({"name":"util","version":"1.0.0","path":child})
         } else {
-            json!({"name":"util","version":"2.0.0","path":parent.join("node_modules/util")})
+            json!({"name":"util","version":"2.0.0","path":parent.join("node_modules").join("util")})
         };
         let expected = json!({
             "added":1, "add":[added], "removed":0, "remove":[],
@@ -2060,7 +2060,7 @@ fn nested_conflict_update(case: Conflict) {
             }
         }
         if invalid {
-            let tool = parent.join("node_modules/tool");
+            let tool = parent.join("node_modules").join("tool");
             assert_eq!(version(&tool), "1.0.0");
             assert!(!tool.join("local").exists());
         }
