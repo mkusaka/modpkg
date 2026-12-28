@@ -199,6 +199,41 @@
           680
         ],
         "rust": "tests/place_virtual_snapshots.rs::bounce_off_newer_provider"
+      },
+      {
+        "name": "replacing existing peer set",
+        "inputs": [
+          811
+        ],
+        "rust": "tests/place_peer_replacement.rs::replacing_existing_peer_set"
+      },
+      {
+        "name": "existing peer set which can be pushed deeper, no current",
+        "inputs": [
+          839
+        ],
+        "rust": "tests/place_peer_replacement.rs::displacement_without_current"
+      },
+      {
+        "name": "existing peer set which can be pushed deeper, with invalid current",
+        "inputs": [
+          867
+        ],
+        "rust": "tests/place_peer_replacement.rs::displacement_with_invalid_current"
+      },
+      {
+        "name": "existing peer set which can be pushed deeper, with valid current",
+        "inputs": [
+          909
+        ],
+        "rust": "tests/place_peer_replacement.rs::displacement_with_valid_current"
+      },
+      {
+        "name": "existing peer set which can be pushed deeper, conflict on peer",
+        "inputs": [
+          938
+        ],
+        "rust": "tests/place_peer_replacement.rs::displacement_on_indirect_peer_conflict"
       }
     ],
     "expectedCases": 75
@@ -5196,6 +5231,26 @@
       {
         "name": "symlinked-node-modules/example",
         "rust": "tests/load_actual_sibling_modules.rs::symlinked_node_modules_example"
+      },
+      {
+        "name": "external-link/root",
+        "rust": "tests/actual_external.rs::actual_external_link_graphs"
+      },
+      {
+        "name": "external-link-cached-dummy-dep/root",
+        "rust": "tests/actual_external.rs::actual_external_link_graphs"
+      },
+      {
+        "name": "pnpm",
+        "rust": "tests/shrinkwrap_extra.rs::pnpm"
+      },
+      {
+        "name": "other",
+        "rust": "tests/shrinkwrap_extra.rs::other"
+      },
+      {
+        "name": "tap-with-yarn-lock",
+        "rust": "tests/shrinkwrap_extra.rs::tap_with_yarn_lock"
       }
     ],
     "expectedCases": 29

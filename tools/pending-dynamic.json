@@ -278,11 +278,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "replacing existing peer set",
-      "existing peer set which can be pushed deeper, no current",
-      "existing peer set which can be pushed deeper, with invalid current",
-      "existing peer set which can be pushed deeper, with valid current",
-      "existing peer set which can be pushed deeper, conflict on peer",
       "existing peer set cannot be pushed deeper, but new dep set can",
       "nest peer set under dependent node",
       "existing peer set cannot be pushed deeper, neither can new set",
@@ -327,21 +322,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        811
-      ],
-      [
-        839
-      ],
-      [
-        867
-      ],
-      [
-        909
-      ],
-      [
-        938
-      ],
       [
         967
       ],
@@ -479,21 +459,6 @@
       [
         2017
       ]
-    ]
-  },
-  {
-    "crate": "arborist",
-    "file": "test/shrinkwrap.js",
-    "line": 1367,
-    "name": "root",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "pnpm",
-      "external-link/root",
-      "external-link-cached-dummy-dep/root",
-      "other",
-      "tap-with-yarn-lock"
     ]
   }
 ]

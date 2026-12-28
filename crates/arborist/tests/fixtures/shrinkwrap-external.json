@@ -1,0 +1,156 @@
+{
+  "external-link-cached-dummy-dep": {
+    "lockfileVersion": 3,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "x": "",
+          "z": ""
+        },
+        "name": "root"
+      },
+      "../a": {},
+      "../a/node_modules/b": {
+        "dependencies": {
+          "x": ""
+        },
+        "version": "1.0.0"
+      },
+      "../a/node_modules/b/node_modules/x": {
+        "dependencies": {
+          "y": ""
+        },
+        "version": "1.0.0"
+      },
+      "../a/node_modules/b/node_modules/y": {
+        "version": "1.0.0"
+      },
+      "../a/t/u/v/w/x/y/z": {
+        "dependencies": {
+          "b": ""
+        },
+        "version": "1.0.0"
+      },
+      "node_modules/x": {
+        "link": true,
+        "resolved": "../a/node_modules/b/node_modules/x"
+      },
+      "node_modules/z": {
+        "link": true,
+        "resolved": "../a/t/u/v/w/x/y/z"
+      }
+    },
+    "requires": true
+  },
+  "external-link": {
+    "dependencies": {
+      "j": {
+        "requires": {
+          "k": ""
+        },
+        "version": "file:../i/j"
+      },
+      "o": {
+        "requires": {
+          "p": ""
+        },
+        "version": "file:../m/node_modules/n/o"
+      },
+      "o2": {
+        "requires": {
+          "p": ""
+        },
+        "version": "file:../m/node_modules/n/o2"
+      },
+      "x": {
+        "dependencies": {
+          "b": {
+            "requires": {
+              "c": ""
+            },
+            "version": "file:../a/node_modules/b"
+          }
+        },
+        "requires": {
+          "b": "file:../../../a/node_modules/b"
+        },
+        "version": "1.0.0"
+      }
+    },
+    "lockfileVersion": 2,
+    "name": "root",
+    "packages": {
+      "": {
+        "dependencies": {
+          "j": "file:../i/j",
+          "o": "file:../m/node_modules/n/o",
+          "o2": "file:../m/node_modules/n/o2",
+          "x": ""
+        },
+        "name": "root",
+        "version": "1.0.0"
+      },
+      "../a": {},
+      "../a/node_modules/b": {
+        "dependencies": {
+          "c": ""
+        },
+        "version": "1.0.0"
+      },
+      "../a/node_modules/c": {
+        "version": "1.0.0"
+      },
+      "../i": {},
+      "../i/j": {
+        "dependencies": {
+          "k": ""
+        },
+        "version": "1.0.0"
+      },
+      "../i/node_modules/k": {
+        "version": "1.0.0"
+      },
+      "../m": {},
+      "../m/node_modules/n/o": {
+        "dependencies": {
+          "p": ""
+        },
+        "version": "1.0.0"
+      },
+      "../m/node_modules/n/o2": {
+        "dependencies": {
+          "p": ""
+        },
+        "version": "1.0.0"
+      },
+      "../m/node_modules/p": {
+        "version": "1.0.0"
+      },
+      "node_modules/j": {
+        "link": true,
+        "resolved": "../i/j"
+      },
+      "node_modules/o": {
+        "link": true,
+        "resolved": "../m/node_modules/n/o"
+      },
+      "node_modules/o2": {
+        "link": true,
+        "resolved": "../m/node_modules/n/o2"
+      },
+      "node_modules/x": {
+        "dependencies": {
+          "b": "file:../../../a/node_modules/b"
+        },
+        "version": "1.0.0"
+      },
+      "node_modules/x/node_modules/b": {
+        "link": true,
+        "resolved": "../a/node_modules/b"
+      }
+    },
+    "requires": true,
+    "version": "1.0.0"
+  }
+}

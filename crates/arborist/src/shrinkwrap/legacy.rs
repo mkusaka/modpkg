@@ -497,12 +497,53 @@ impl Tree {
     }
 
     fn legacy_dependencies(&self, packages: &Value) -> Result<Map<String, Value>, Error> {
+        self.legacy_dependencies_with(packages, |_| true)
+    }
+
+    // The v2 packages table records all physical locations. Its legacy
+    // dependencies tree instead starts at the project and descends through
+    // installed children, following each link to its actual target. A pnpm
+    // store slot or an external provider is not itself a child of the root.
+    pub(super) fn actual_legacy_dependencies(
+        &self,
+        packages: &Value,
+    ) -> Result<Map<String, Value>, Error> {
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (location, node) in self.inventory.iter() {
+            if let Some(parent) = node.in_node_modules() {
+                children
+                    .entry(parent)
+                    .or_default()
+                    .push(node.target.as_deref().unwrap_or(location));
+            }
+        }
+        let mut pending = vec![""];
+        let mut visited = HashSet::new();
+        while let Some(parent) = pending.pop() {
+            visited.insert(parent);
+            if let Some(nodes) = children.remove(parent) {
+                pending.extend(nodes);
+            }
+        }
+        self.legacy_dependencies_with(packages, |node| {
+            node.in_node_modules()
+                .is_some_and(|parent| visited.contains(parent))
+        })
+    }
+
+    fn legacy_dependencies_with(
+        &self,
+        packages: &Value,
+        include: impl Fn(&crate::Node) -> bool,
+    ) -> Result<Map<String, Value>, Error> {
         let mut children = Map::new();
         let mut locations: Vec<_> = self
             .inventory
             .iter()
             .filter(|(loc, node)| {
-                !node.is_top() && (packages.get(*loc).is_some() || !self.is_archive_member(node))
+                !node.is_top()
+                    && include(node)
+                    && (packages.get(*loc).is_some() || !self.is_archive_member(node))
             })
             .collect();
         // Descendants of a workspace are physically under its target, but

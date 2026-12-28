@@ -107,6 +107,25 @@ fn editor_packages(data: &Value) -> Result<serde_json::Map<String, Value>, Error
     Ok(packages)
 }
 
+// npm creates an empty filesystem parent when dependency resolution
+// consults a directory without a manifest. Derive these placeholders
+// only from the inspected graph, never by opening an ancestor on disk.
+fn add_lookup_parents(tree: &crate::Tree, packages: &mut serde_json::Map<String, Value>) {
+    for (location, node) in tree.inventory.iter() {
+        let Some(parent) = node.in_node_modules() else {
+            continue;
+        };
+        let mut incoming = node.edges_in.iter();
+        let external = parent.starts_with("../") && incoming.any(|(p, _)| p.starts_with("../"));
+        if (external || parent.starts_with("node_modules/.pnpm/"))
+            && tree.inventory.get(parent).is_none()
+            && packages.contains_key(location)
+        {
+            packages.entry(parent).or_insert_with(|| json!({}));
+        }
+    }
+}
+
 impl LockfileEditor {
     /// Discover the target without reading the old contents.
     pub fn reset(root: &Path, hidden: bool) -> Result<Self, Error> {
@@ -356,7 +375,24 @@ impl LockfileEditor {
             .root()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Missing project root"))?;
         if self.original_version == Some(2) && !self.hidden {
-            return tree.lockfile_with_version(Some(2));
+            let inspected = tree.inventory.iter().any(|(loc, _)| {
+                loc.starts_with("../") || loc.starts_with("node_modules/.pnpm/")
+            });
+            if !inspected {
+                return tree.lockfile_with_version(Some(2));
+            }
+            // The v2 package table includes physical lookup directories.
+            // Its legacy section follows only the logical dependency tree.
+            let mut lock = tree.lockfile_with_version(Some(3))?;
+            if lock["lockfileVersion"] == 3 {
+                add_lookup_parents(tree, lock["packages"].as_object_mut().unwrap());
+                let deps = tree.actual_legacy_dependencies(&lock["packages"])?;
+                lock["lockfileVersion"] = 2.into();
+                if !deps.is_empty() {
+                    lock["dependencies"] = Value::Object(deps);
+                }
+            }
+            return Ok(lock);
         }
         let mut editor = Self::reset(root, self.hidden)?;
         editor.original_version = self.original_version;
@@ -449,6 +485,9 @@ impl LockfileEditor {
                     }
                 }
             }
+        }
+        if !self.hidden && !linked {
+            add_lookup_parents(tree, packages);
         }
         editor.commit(None)
     }

@@ -706,15 +706,18 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,555 of 4,730, leaving 175 unmapped.
-292 dynamic sites have 3,156 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 4 are partial with 54 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 99 test
-inputs across 17 active sites, including 54 in partial groups.
+292 dynamic sites have 3,166 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 44 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 89 test
+inputs across 16 active sites, including 44 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-28 have mapped cases. The 47 pending entries include source lines for the
+33 have mapped cases. The 42 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
+The lockfile matrix checks 29 snapshot names. External packages require
+explicit fixture authorization. The tap-with-yarn-lock case uses 393
+project and dependency manifests and compares the regenerated Yarn lock.
 The Git clone ledger distinguishes Windows and POSIX for both repositories,
 two shallow settings and seven refs. Platform-specific entry points require
 passing results from both platforms in the combined job.

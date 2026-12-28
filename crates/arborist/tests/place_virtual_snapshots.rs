@@ -107,10 +107,7 @@ fn bounce_off_newer_provider() {
             assert_eq!(higher.own, Placement::Replace);
             assert_eq!(higher.conflicts.len(), 1);
             assert_eq!(higher.conflicts[0].edge.name, "a");
-            parent_checks = Some([
-                (local.placement, local.own),
-                (higher.placement, higher.own),
-            ]);
+            parent_checks = Some([(local.placement, local.own), (higher.placement, higher.own)]);
         }
         assert_eq!(
             parent_checks,

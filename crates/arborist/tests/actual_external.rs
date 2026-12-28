@@ -4,7 +4,7 @@
 //! tap-snapshots/test/arborist/load-actual.js.test.cjs at 7acc37758c66bd6c7fb04d80e21b61c2e886a71a.
 #![cfg(unix)]
 
-use modpkg_arborist::{Arborist, Flags};
+use modpkg_arborist::{shrinkwrap::LockfileEditor, Arborist, Flags};
 use serde_json::{json, Value};
 use std::{fs, os::unix::fs::symlink, path::Path};
 
@@ -17,6 +17,12 @@ fn write(base: &Path, dir: &str, manifest: &Value) {
 #[test]
 fn actual_external_link_graphs() {
     let cases: Value = serde_json::from_str(include_str!("fixtures/actual-external.json")).unwrap();
+    // test/shrinkwrap.js:1367. The v2 fixture's legacy entries are stale.
+    // Compare the rebuilt document with the pinned TAP snapshot, including
+    // filesystem parents that are absent from the package inventory.
+    let locks: Value =
+        serde_json::from_str(include_str!("fixtures/shrinkwrap-external.json")).unwrap();
+    assert_eq!(cases.as_object().unwrap().len(), 2);
     for (fixture, case) in cases.as_object().unwrap() {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path();
@@ -34,11 +40,22 @@ fn actual_external_link_graphs() {
             fs::create_dir_all(link.parent().unwrap()).unwrap();
             symlink(to.as_str().unwrap(), link).unwrap();
         }
-        let arb = Arborist::new(base.join("root"));
+        let root = base.join("root");
+        if fixture == "external-link" {
+            fs::write(
+                root.join("package-lock.json"),
+                include_str!("fixtures/external-link-lock.json"),
+            )
+            .unwrap();
+        }
+        let arb = Arborist::new(&root);
         let allowed: Vec<_> = allowed.iter().map(String::as_str).collect();
         let tree = arb
             .load_actual_with_external_packages(base, &allowed)
             .unwrap();
+        let editor = LockfileEditor::load(&root).unwrap();
+        let lock = editor.commit_actual(&tree).unwrap();
+        assert_eq!(lock, locks[fixture], "{fixture}/root");
         let flags = tree.calc_dep_flags(Flags::default());
         assert_eq!(tree.inventory.iter().len(), packages.len() + links.len());
         for (location, expected) in case["expected"].as_object().unwrap() {

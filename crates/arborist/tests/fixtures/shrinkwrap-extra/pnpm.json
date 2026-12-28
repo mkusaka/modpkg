@@ -1,0 +1,100 @@
+{
+  "dependencies": {
+    "@scope/x": {
+      "requires": {
+        "a": "",
+        "b": "",
+        "c": ""
+      },
+      "version": "file:node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x"
+    },
+    "a": {
+      "requires": {
+        "b": "",
+        "c": ""
+      },
+      "version": "file:node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a"
+    }
+  },
+  "lockfileVersion": 2,
+  "name": "pnpm-root",
+  "packages": {
+    "": {
+      "dependencies": {
+        "@scope/x": "",
+        "a": ""
+      },
+      "name": "pnpm-root",
+      "version": "1.0.0"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0": {},
+    "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x": {
+      "dependencies": {
+        "a": "",
+        "b": "",
+        "c": ""
+      },
+      "version": "1.0.0"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/a": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/b": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/c": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/a/1.0.0": {},
+    "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a": {
+      "dependencies": {
+        "b": "",
+        "c": ""
+      },
+      "version": "1.0.0"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/b": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/c": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/b/1.0.0": {},
+    "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/b": {
+      "dependencies": {
+        "c": ""
+      },
+      "version": "1.0.0"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/b/1.0.0/node_modules/c": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/c/1.0.0": {},
+    "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/@scope/x": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x"
+    },
+    "node_modules/.pnpm/registry.npmjs.org/c/1.0.0/node_modules/c": {
+      "dependencies": {
+        "@scope/x": ""
+      },
+      "version": "1.0.0"
+    },
+    "node_modules/@scope/x": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/@scope/x/1.0.0/node_modules/@scope/x"
+    },
+    "node_modules/a": {
+      "link": true,
+      "resolved": "node_modules/.pnpm/registry.npmjs.org/a/1.0.0/node_modules/a"
+    }
+  },
+  "requires": true,
+  "version": "1.0.0"
+}
