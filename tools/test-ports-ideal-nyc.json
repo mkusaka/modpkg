@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/build-ideal-tree.js", 841, "force a new nyc (and update mkdirp nicely)", "tests/ideal_tap.rs::force_nyc_and_update_mkdirp_within_range"]
+]

@@ -1,5 +1,5 @@
 //! Graph ports from npm/cli workspaces/arborist/test/arborist/
-//! build-ideal-tree.js:204,725 (ISC). See tools/ideal-tap-fixtures.cjs.
+//! build-ideal-tree.js:204,725,841 (ISC). See tools/ideal-tap-fixtures.cjs.
 //! The registry and snapshots are projected independently. In particular,
 //! the selected versions and paths never come from the snapshot in fetch().
 //! The checked-in projections run on every platform. Set MODPKG_TAP_COLLISION
@@ -172,5 +172,36 @@ fn nested_react_does_not_change_the_production_dependency_graph() {
         let provider = full.inventory.get(location).unwrap();
         assert_eq!(provider.version(), node.version(), "{location}");
         assert_eq!(provider.edges_out, node.edges_out, "{location}");
+    }
+}
+
+// npm/cli build-ideal-tree.js:841. This tests the placement phase of an
+// already authorized update using registry fixtures, without any network.
+#[test]
+fn force_nyc_and_update_mkdirp_within_range() {
+    let data: Value = serde_json::from_str(include_str!("fixtures/ideal-nyc.json")).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("audit-nyc-mkdirp");
+    fs::create_dir(&project).unwrap();
+    let mut root = data["root"].clone();
+    fs::write(project.join("package.json"), root.to_string()).unwrap();
+    let lock = Shrinkwrap::from_json(data["lock"].clone()).unwrap();
+    let prior = Arborist::load_from_shrinkwrap(lock, Some(root.clone())).unwrap();
+    let latest = data["metadata"]["nyc"]["tags"]["latest"].as_str().unwrap();
+    let updates = ideal_tap_full::nyc_requests(&mut root, latest);
+    let preview = Arborist::new(&project)
+        .with_named_update(true)
+        .preview_ideal_tree(root, Some(&prior), &updates, |edge| {
+            Ok(fetch(&data["metadata"], edge))
+        })
+        .unwrap();
+    let base = Path::new("{CWD}/test/fixtures/audit-nyc-mkdirp");
+    assert_eq!(preview.printable(base), data["snapshot"]);
+    for (name, version) in [("mkdirp", "0.5.5"), ("nyc", "15.1.0")] {
+        let path = format!("node_modules/{name}");
+        assert_eq!(preview.inventory.get(&path).unwrap().version(), version);
+    }
+    if let Some(input) = std::env::var_os("MODPKG_NYC") {
+        ideal_tap_full::replay(Path::new(&input), Some("nyc"));
     }
 }

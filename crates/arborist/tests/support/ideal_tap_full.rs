@@ -1,4 +1,4 @@
-//! Full npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js:204,725.
+//! Full npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js:204,725,841.
 //! Generate input with tools/ideal-tap-fixtures.cjs --full-collision or
 //! --full-flow. For flow, pass all or ink after the fixture filename.
 //! The expected tree is used only after resolution. All fetches are local.
@@ -85,18 +85,27 @@ fn compare(label: &str, nodes: usize, actual: Value, expected: &Value) {
     println!("{label}: all {nodes} nodes match");
 }
 
+// The caller authorizes an explicit major change to nyc. Its sibling
+// mkdirp remains governed by the project's original compatible range.
+pub fn nyc_requests(root: &mut Value, latest: &str) -> Vec<String> {
+    assert_eq!(root["dependencies"]["nyc"], "11.9.0");
+    root["dependencies"]["nyc"] = latest.into();
+    vec!["mkdirp".to_owned(), "nyc".to_owned()]
+}
+
 pub fn replay(input: &Path, mode: Option<&str>) {
     let mut fixture = read(input);
-    let (name, snapshot, nodes, updates) = match mode {
+    let (name, snapshot, nodes, mut updates) = match mode {
         None => ("tap-react15-collision", "snapshot", 371, Vec::new()),
         Some("all") => ("tap-and-flow", "all", 349, Vec::new()),
         Some("ink") => ("tap-and-flow", "ink", 472, vec!["ink".to_owned()]),
+        Some("nyc") => ("audit-nyc-mkdirp", "snapshot", 143, Vec::new()),
         _ => panic!("unknown update mode"),
     };
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join(name);
     fs::create_dir(&project).unwrap();
-    let root = fixture["root"].take();
+    let mut root = fixture["root"].take();
     fs::write(project.join("package.json"), root.to_string()).unwrap();
     if mode.is_some() {
         assert_eq!(fixture["lock"]["lockfileVersion"], 1);
@@ -105,10 +114,13 @@ pub fn replay(input: &Path, mode: Option<&str>) {
     }
     // npm starts update-all at the root. A named update retains the v1
     // graph, including bundled children, and inflates missing metadata.
-    let prior = (!updates.is_empty()).then(|| {
+    let prior = (mode == Some("nyc") || !updates.is_empty()).then(|| {
         let lock = Shrinkwrap::from_json(fixture["lock"].take()).unwrap();
         Arborist::load_from_shrinkwrap(lock, Some(root.clone())).unwrap()
     });
+    if mode == Some("nyc") {
+        updates = nyc_requests(&mut root, fixture["latest"].as_str().unwrap());
+    }
     let mut cache = HashMap::new();
     let tree = Arborist::new(&project)
         .with_named_update(!updates.is_empty())

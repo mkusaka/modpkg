@@ -1,5 +1,5 @@
 // Fixture projections of npm/cli workspaces/arborist/test/arborist/build-ideal-tree.js
-// :204 and :725 (ISC). Use checkout 7acc37758c66bd6c7fb04d80e21b61c2e886a71a.
+// :204, :725 and :841 (ISC). Use checkout 7acc37758c66bd6c7fb04d80e21b61c2e886a71a.
 // node tools/ideal-tap-fixtures.cjs /path/to/npm-cli > crates/arborist/tests/fixtures/ideal-tap.json
 // Add --full-collision or --full-flow to replay the complete TAP snapshots.
 // Default output keeps a subset of branches for routine offline Rust tests.
@@ -25,10 +25,55 @@ function expected (label) {
     .replace(/,\s*([\]}])/g, '$1'))
 }
 
+// The caller supplies the force-approved NYC release via the pinned tag.
+// Keep the compatible mkdirp range unchanged and resolve both requests.
+if (process.argv[3] === '--project-nyc') {
+  const root = json('audit-nyc-mkdirp/package.json')
+  const lock = json('audit-nyc-mkdirp/package-lock.json')
+  const old = lock.dependencies.nyc
+  old.requires = { mkdirp: old.requires.mkdirp }
+  old.dependencies = { mkdirp: old.dependencies.mkdirp, minimist: old.dependencies.minimist }
+  const pins = {
+    nyc: [old.version, 'latest'],
+    mkdirp: [lock.dependencies.mkdirp.version, 'legacy', 'latest'],
+    minimist: [lock.dependencies.minimist.version, 'latest'],
+    'make-dir': ['latest'],
+    semver: ['6.3.0', 'latest'],
+  }
+  const metadata = {}
+  for (const [name, requests] of Object.entries(pins)) {
+    const pack = json('registry-mocks/content/' + name + '.min.json')
+    const tags = pack['dist-tags']
+    const versions = {}
+    for (const request of requests) {
+      const { version, dist, dependencies } = pack.versions[tags[request] || request]
+      const manifest = { name, version, resolved: dist.tarball, integrity: dist.integrity }
+      const deps = Object.entries(dependencies || {}).filter(([key]) => Object.hasOwn(pins, key))
+      if (deps.length) manifest.dependencies = Object.fromEntries(deps)
+      versions[version] = manifest
+    }
+    metadata[name] = { tags, versions }
+  }
+  const snapshot = expected('force a new nyc (and update mkdirp nicely) > must match snapshot')
+  for (const [name, node] of Object.entries(snapshot.children)) {
+    if (!Object.hasOwn(pins, name)) {
+      delete snapshot.children[name]
+      continue
+    }
+    node.edgesIn = node.edgesIn.filter(edge =>
+      !edge.from || Object.hasOwn(pins, edge.from.replace(/^node_modules\//, '')))
+    for (const key of Object.keys(node.edgesOut || {})) {
+      if (!Object.hasOwn(pins, key)) delete node.edgesOut[key]
+    }
+  }
+  fs.writeFileSync(1, JSON.stringify({ root, lock, metadata, snapshot }, null, 2) + '\n')
+  process.exit(0)
+}
+
 // The CI replay resolves requests from the whole mock registry. Build the
 // file index without inspecting the expected graph, even for scoped names.
 // Keep only paths here so Rust can read packuments on demand.
-if (['--full-collision', '--full-flow'].includes(process.argv[3])) {
+if (['--full-collision', '--full-flow', '--full-nyc'].includes(process.argv[3])) {
   const registry = Object.create(null)
   const index = dir => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -45,7 +90,13 @@ if (['--full-collision', '--full-flow'].includes(process.argv[3])) {
     }
   }
   index(path.join(base, 'test/fixtures/registry-mocks/content'))
-  const result = process.argv[3] === '--full-flow' ? {
+  const result = process.argv[3] === '--full-nyc' ? {
+    registry,
+    root: json('audit-nyc-mkdirp/package.json'),
+    lock: json('audit-nyc-mkdirp/package-lock.json'),
+    latest: json('registry-mocks/content/nyc.min.json')['dist-tags'].latest,
+    snapshot: expected('force a new nyc (and update mkdirp nicely) > must match snapshot'),
+  } : process.argv[3] === '--full-flow' ? {
     registry,
     root: json('tap-and-flow/package.json'),
     lock: json('tap-and-flow/package-lock.json'),

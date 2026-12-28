@@ -1,0 +1,285 @@
+{
+  "root": {
+    "name": "fooo",
+    "dependencies": {
+      "mkdirp": "^0.5.1",
+      "nyc": "11.9.0"
+    }
+  },
+  "lock": {
+    "name": "fooo",
+    "requires": true,
+    "lockfileVersion": 1,
+    "dependencies": {
+      "minimist": {
+        "version": "0.0.8",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.8.tgz",
+        "integrity": "sha1-hX/Kv8M5fSYluCKCYuhqp6ARsF0="
+      },
+      "mkdirp": {
+        "version": "0.5.1",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.1.tgz",
+        "integrity": "sha1-MAV0OOrGz3+MR2fzhkjWaX11yQM=",
+        "requires": {
+          "minimist": "0.0.8"
+        }
+      },
+      "nyc": {
+        "version": "11.9.0",
+        "resolved": "https://registry.npmjs.org/nyc/-/nyc-11.9.0.tgz",
+        "integrity": "sha512-w8OdJAhXL5izerzZMdqzYKMj/pgHJyY3qEPYBjLLxrhcVoHEY9pU5ENIiZyCgG9OR7x3VcUMoD40o6PtVpfR4g==",
+        "requires": {
+          "mkdirp": "^0.5.0"
+        },
+        "dependencies": {
+          "mkdirp": {
+            "version": "0.5.1",
+            "bundled": true,
+            "requires": {
+              "minimist": "0.0.8"
+            }
+          },
+          "minimist": {
+            "version": "0.0.8",
+            "bundled": true
+          }
+        }
+      }
+    }
+  },
+  "metadata": {
+    "nyc": {
+      "tags": {
+        "latest": "15.1.0",
+        "latest-12": "12.0.1"
+      },
+      "versions": {
+        "11.9.0": {
+          "name": "nyc",
+          "version": "11.9.0",
+          "resolved": "https://registry.npmjs.org/nyc/-/nyc-11.9.0.tgz",
+          "integrity": "sha512-w8OdJAhXL5izerzZMdqzYKMj/pgHJyY3qEPYBjLLxrhcVoHEY9pU5ENIiZyCgG9OR7x3VcUMoD40o6PtVpfR4g==",
+          "dependencies": {
+            "mkdirp": "^0.5.0"
+          }
+        },
+        "15.1.0": {
+          "name": "nyc",
+          "version": "15.1.0",
+          "resolved": "https://registry.npmjs.org/nyc/-/nyc-15.1.0.tgz",
+          "integrity": "sha512-jMW04n9SxKdKi1ZMGhvUTHBN0EICCRkHemEoE5jm6mTYcqcdas0ATzgUgejlQUHMvpnOZqGB5Xxsv9KxJW1j8A==",
+          "dependencies": {
+            "make-dir": "^3.0.0"
+          }
+        }
+      }
+    },
+    "mkdirp": {
+      "tags": {
+        "latest": "1.0.4",
+        "legacy": "0.5.5"
+      },
+      "versions": {
+        "0.5.1": {
+          "name": "mkdirp",
+          "version": "0.5.1",
+          "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.1.tgz",
+          "dependencies": {
+            "minimist": "0.0.8"
+          }
+        },
+        "0.5.5": {
+          "name": "mkdirp",
+          "version": "0.5.5",
+          "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.5.tgz",
+          "integrity": "sha512-NKmAlESf6jMGym1++R0Ra7wvhV+wFW63FaSOFPwRahvea0gMUcGUhVeAg/0BC0wiv9ih5NYPB1Wn1UEI1/L+xQ==",
+          "dependencies": {
+            "minimist": "^1.2.5"
+          }
+        },
+        "1.0.4": {
+          "name": "mkdirp",
+          "version": "1.0.4",
+          "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-1.0.4.tgz",
+          "integrity": "sha512-vVqVZQyf3WLx2Shd0qJ9xuvqgAyKPLAiqITEtqW0oIUjzo3PePDd6fW9iFz30ef7Ysp/oiWqbhszeGWW2T6Gzw=="
+        }
+      }
+    },
+    "minimist": {
+      "tags": {
+        "latest": "1.2.5"
+      },
+      "versions": {
+        "0.0.8": {
+          "name": "minimist",
+          "version": "0.0.8",
+          "resolved": "https://registry.npmjs.org/minimist/-/minimist-0.0.8.tgz"
+        },
+        "1.2.5": {
+          "name": "minimist",
+          "version": "1.2.5",
+          "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz",
+          "integrity": "sha512-FM9nNUYrRBAELZQT3xeZQ7fmMOBg6nWNmJKTcgsJeaLstP/UODVpGsr5OhXhhXg6f+qtJ8uiZ+PUxkDWcgIXLw=="
+        }
+      }
+    },
+    "make-dir": {
+      "tags": {
+        "latest": "3.1.0"
+      },
+      "versions": {
+        "3.1.0": {
+          "name": "make-dir",
+          "version": "3.1.0",
+          "resolved": "https://registry.npmjs.org/make-dir/-/make-dir-3.1.0.tgz",
+          "integrity": "sha512-g3FeP20LNwhALb/6Cz6Dd4F2ngze0jz7tbzrD2wAV+o9FeNHe4rL+yK2md0J/fiSf1sa1ADhXqi5+oVwOM/eGw==",
+          "dependencies": {
+            "semver": "^6.0.0"
+          }
+        }
+      }
+    },
+    "semver": {
+      "tags": {
+        "latest": "7.3.2",
+        "legacy": "5.7.1"
+      },
+      "versions": {
+        "6.3.0": {
+          "name": "semver",
+          "version": "6.3.0",
+          "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.0.tgz",
+          "integrity": "sha512-b39TBaTSfV6yBrapU89p5fKekE2m/NwnDocOVruQFS1/veMgdzuPcnOM34M6CwxW8jH/lxEa5rBoDeUwu5HHTw=="
+        },
+        "7.3.2": {
+          "name": "semver",
+          "version": "7.3.2",
+          "resolved": "https://registry.npmjs.org/semver/-/semver-7.3.2.tgz",
+          "integrity": "sha512-OrOb32TeeambH6UrhtShmF7CRDqhL6/5XpPNp2DuRH6+9QLw/orhp72j87v8Qa1ScDkvrrBNpZcDejAirJmfXQ=="
+        }
+      }
+    }
+  },
+  "snapshot": {
+    "children": {
+      "make-dir": {
+        "edgesIn": [
+          {
+            "from": "node_modules/nyc",
+            "name": "make-dir",
+            "spec": "^3.0.0",
+            "type": "prod"
+          }
+        ],
+        "edgesOut": {
+          "semver": {
+            "name": "semver",
+            "spec": "^6.0.0",
+            "to": "node_modules/semver",
+            "type": "prod"
+          }
+        },
+        "location": "node_modules/make-dir",
+        "name": "make-dir",
+        "path": "{CWD}/test/fixtures/audit-nyc-mkdirp/node_modules/make-dir",
+        "resolved": "https://registry.npmjs.org/make-dir/-/make-dir-3.1.0.tgz",
+        "version": "3.1.0"
+      },
+      "minimist": {
+        "edgesIn": [
+          {
+            "from": "node_modules/mkdirp",
+            "name": "minimist",
+            "spec": "^1.2.5",
+            "type": "prod"
+          }
+        ],
+        "location": "node_modules/minimist",
+        "name": "minimist",
+        "path": "{CWD}/test/fixtures/audit-nyc-mkdirp/node_modules/minimist",
+        "resolved": "https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz",
+        "version": "1.2.5"
+      },
+      "mkdirp": {
+        "edgesIn": [
+          {
+            "from": "",
+            "name": "mkdirp",
+            "spec": "^0.5.1",
+            "type": "prod"
+          }
+        ],
+        "edgesOut": {
+          "minimist": {
+            "name": "minimist",
+            "spec": "^1.2.5",
+            "to": "node_modules/minimist",
+            "type": "prod"
+          }
+        },
+        "location": "node_modules/mkdirp",
+        "name": "mkdirp",
+        "path": "{CWD}/test/fixtures/audit-nyc-mkdirp/node_modules/mkdirp",
+        "resolved": "https://registry.npmjs.org/mkdirp/-/mkdirp-0.5.5.tgz",
+        "version": "0.5.5"
+      },
+      "nyc": {
+        "edgesIn": [
+          {
+            "from": "",
+            "name": "nyc",
+            "spec": "15.1.0",
+            "type": "prod"
+          }
+        ],
+        "edgesOut": {
+          "make-dir": {
+            "name": "make-dir",
+            "spec": "^3.0.0",
+            "to": "node_modules/make-dir",
+            "type": "prod"
+          }
+        },
+        "location": "node_modules/nyc",
+        "name": "nyc",
+        "path": "{CWD}/test/fixtures/audit-nyc-mkdirp/node_modules/nyc",
+        "resolved": "https://registry.npmjs.org/nyc/-/nyc-15.1.0.tgz",
+        "version": "15.1.0"
+      },
+      "semver": {
+        "edgesIn": [
+          {
+            "from": "node_modules/make-dir",
+            "name": "semver",
+            "spec": "^6.0.0",
+            "type": "prod"
+          }
+        ],
+        "location": "node_modules/semver",
+        "name": "semver",
+        "path": "{CWD}/test/fixtures/audit-nyc-mkdirp/node_modules/semver",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.0.tgz",
+        "version": "6.3.0"
+      }
+    },
+    "edgesOut": {
+      "mkdirp": {
+        "name": "mkdirp",
+        "spec": "^0.5.1",
+        "to": "node_modules/mkdirp",
+        "type": "prod"
+      },
+      "nyc": {
+        "name": "nyc",
+        "spec": "15.1.0",
+        "to": "node_modules/nyc",
+        "type": "prod"
+      }
+    },
+    "isProjectRoot": true,
+    "location": "",
+    "name": "audit-nyc-mkdirp",
+    "packageName": "fooo",
+    "path": "{CWD}/test/fixtures/audit-nyc-mkdirp"
+  }
+}
