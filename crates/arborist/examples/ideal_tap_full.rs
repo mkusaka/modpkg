@@ -77,7 +77,10 @@ fn compare(actual: Value, expected: &Value) {
         for key in found.keys().filter(|key| !oracle.contains_key(*key)) {
             eprintln!("unexpected {key}");
         }
-        panic!("tap-react15-collision differs: {} actual nodes", found.len());
+        panic!(
+            "tap-react15-collision differs: {} actual nodes",
+            found.len()
+        );
     }
     println!("tap-react15-collision: all {} nodes match", oracle.len());
 }

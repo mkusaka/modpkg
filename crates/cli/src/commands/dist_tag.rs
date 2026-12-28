@@ -68,28 +68,44 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         && selection.workspace_prefix.is_some()
         && (fields.is_empty() || matches!(fields.as_slice(),[s] if s=="."||s.starts_with(".@")))
     {
-        let mut result = Ok(());
-        for (name, _) in selection.targets {
-            let name = name.ok_or(usage)?;
-            println!("{}:", name.escape_default());
-            if let Err(e) = run(&cfg, &[name], None, usage) {
-                result = Err(e);
-            }
-        }
-        return result;
+        return list_workspaces(
+            &cfg,
+            selection.targets.into_iter().map(|(name, _)| name),
+            usage,
+            None,
+        );
     }
     if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
         eprintln!("mod warn dist-tag Ignoring workspaces for specified package");
     }
     run(&cfg, &fields, change, usage)
 }
+fn list_workspaces(
+    cfg: &Config,
+    names: impl IntoIterator<Item = Option<String>>,
+    usage: &str,
+    source: Option<&dyn IdentitySource>,
+) -> Result<(), String> {
+    let mut session = TagSession::default();
+    let mut result = Ok(());
+    for name in names {
+        let name = name.ok_or(usage)?;
+        println!("{}:", name.escape_default());
+        let identity = source.map(|provider| (&mut session, provider));
+        if let Err(error) = run_with(cfg, &[name], None, usage, identity, Path::new(".")) {
+            result = Err(error);
+        }
+    }
+    result
+}
+
 fn run(
     cfg: &modpkg_config::Config,
     fields: &[String],
     change: Option<bool>,
     usage: &str,
 ) -> Result<(), String> {
-    run_with(cfg, fields, change, usage, None)
+    run_with(cfg, fields, change, usage, None, Path::new("."))
 }
 
 fn run_with(
@@ -98,6 +114,7 @@ fn run_with(
     change: Option<bool>,
     usage: &str,
     identity: Option<(&mut TagSession, &dyn IdentitySource)>,
+    root: &Path,
 ) -> Result<(), String> {
     let dry_run = cfg.get("dry-run") == Some("true");
     let verbose = matches!(cfg.get("loglevel"), Some("verbose" | "silly"));
@@ -108,7 +125,7 @@ fn run_with(
     };
     let pkg = match fields {
         [] if change.is_none() && cfg.get("global") != Some("true") => {
-            PackageJson::load(Path::new("."))?.content["name"]
+            PackageJson::load(root)?.content["name"]
                 .as_str()
                 .ok_or(usage)?
                 .to_owned()
@@ -117,7 +134,7 @@ fn run_with(
         [name, _] if change.is_some() => name.clone(),
         _ => return Err(usage.into()),
     };
-    let spec = npa(&pkg, Path::new(".")).map_err(|e| format!("{}: {e}", e.code))?;
+    let spec = npa(&pkg, root).map_err(|e| format!("{}: {e}", e.code))?;
     if !matches!(spec.kind, Kind::Version | Kind::Tag | Kind::Range) {
         return Err(usage.into());
     }

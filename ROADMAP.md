@@ -725,11 +725,14 @@ passed 4,093 Nextest tests and 47 reruns with the npm oracle.
 passed 3,973 tests. On 6b73127, 59 Linux oracle tests passed but the
 workspace run failed the case-variant dependency order assertion. The
 updated test checks both root and nested ordering against npm's Arborist.
+[Linux on 93c2cc1](https://github.com/mkusaka/modpkg/actions/runs/52232714591/job/161523975126)
+passed 4,157 workspace tests, the separate root and nested order comparison
+and 59 CLI tests rerun with the npm oracle.
 
 ## Upstream inventory
 
 The reviewed
-literal count is 4,580 of 4,730, leaving 150 unmapped.
+literal count is 4,583 of 4,730, leaving 147 unmapped.
 297 dynamic sites have 3,235 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test
