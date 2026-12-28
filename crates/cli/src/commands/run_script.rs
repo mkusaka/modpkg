@@ -335,7 +335,15 @@ fn workspace_error(color: bool, key: &str, message: &str) {
     } else {
         format!(" {key}")
     };
-    write_log(prefix, &title, message);
+    // util.formatWithOptions colors a numeric exit status as a number.
+    if color
+        && key == "code"
+        && let Ok(code) = message.parse::<i32>()
+    {
+        eprintln!("{prefix}{title} \x1b[33m{code}\x1b[39m");
+    } else {
+        write_log(prefix, &title, message);
+    }
 }
 
 fn write_log(prefix: &str, title: &str, message: &str) {

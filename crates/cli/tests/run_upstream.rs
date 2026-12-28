@@ -357,7 +357,10 @@ fn single_failed_workspace() {
     );
     assert!(errors.contains("/packages/c\nmod error workspace c@1.0.0\nmod error location "));
     assert!(errors.contains("/packages/c\nmod error command failed\nmod error command "));
-    assert!(errors.ends_with(" node -e \"process.exit(17)\"\n"), "{errors}");
+    assert!(
+        errors.ends_with(" node -e \"process.exit(17)\"\n"),
+        "{errors}"
+    );
 }
 
 // The default restart script runs "npm stop --if-present && npm start".

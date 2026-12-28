@@ -32,7 +32,11 @@ fn streams_with_status(
         .args(args)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(status), "{args:?} {oracle:?} {out:?}");
+    assert_eq!(
+        out.status.code(),
+        Some(status),
+        "{args:?} {oracle:?} {out:?}"
+    );
     let normalize = |bytes| String::from_utf8(bytes).unwrap().replace("\r\n", "\n");
     (normalize(out.stdout), normalize(out.stderr))
 }
@@ -271,6 +275,12 @@ fn failed_workspace_reports_the_actual_hook_and_runs_subsequent_members() {
         let (stdout, stderr) = streams_with_status(root, None, &args, 17);
         assert_eq!(stdout, "b\n");
         assert_eq!(stderr.contains('\x1b'), color == "always");
+        let status = if color == "always" {
+            "\x1b[94mcode\x1b[39m \x1b[33m17\x1b[39m\n"
+        } else {
+            "mod error code 17\n"
+        };
+        assert!(stderr.contains(status), "{stderr}");
         assert!(!stderr.contains("main argument"));
         assert!(stderr.ends_with(" node fail.cjs\n\n"), "{stderr}");
         if let Some(path) = oracle.as_deref() {
@@ -327,7 +337,9 @@ fn failed_command_escapes_forwarded_arguments_and_redacts_credentials() {
         "-c node fail.cjs 'a b' ''"
     };
     assert!(
-        stderr.ends_with(&format!("{suffix} https://fixture:***@example.invalid/path\n")),
+        stderr.ends_with(&format!(
+            "{suffix} https://fixture:***@example.invalid/path\n"
+        )),
         "{stderr}"
     );
 }

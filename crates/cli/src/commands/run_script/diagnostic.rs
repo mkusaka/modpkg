@@ -38,9 +38,9 @@ fn explicit_batch(script: &str) -> bool {
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(&token);
-    token.rsplit_once('.').is_some_and(|(_, ext)| {
-        ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat")
-    })
+    token
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
 fn cmd_arg(input: &str, batch: bool) -> String {
