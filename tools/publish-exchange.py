@@ -75,7 +75,7 @@ def exercise(binary, test, case, root, server):
             operations.append(("workspace-b", "existing-fallback"))
     else:
         manifest = {}
-        if case == "custom-manifest":
+        if case in ("custom-manifest", "dry-run-implicit"):
             manifest["publishConfig"] = {"registry": "https:" + prefix}
         package(project, "@npmcli/test-package", **manifest)
         token = "existing-fallback" if case.startswith("fallback-") else "fixture-exchange"
@@ -96,6 +96,8 @@ def exercise(binary, test, case, root, server):
         assert token not in result.stderr + result.stdout
     if case.startswith("dry-run"):
         assert "(dry-run)" in result.stderr, result.stderr
+        for value in ("existing-fallback", "fixture-request", "fixture-exchange"):
+            assert value not in result.stdout + result.stderr
     if case == "missing":
         assert "+ workspace-b@" not in result.stdout
     if case == "sequence":

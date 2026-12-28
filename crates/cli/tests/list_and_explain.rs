@@ -535,7 +535,16 @@ fn dependency_selection_filters_ls_root_edges_but_keeps_explanations() {
 fn project_workspace_config_yields_to_explicit_read_command_switches() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    manifest(root, "", json!({"name":"team","workspaces":["packages/*"]}));
+    manifest(
+        root,
+        "",
+        json!({"name":"team","workspaces":["packages/*"],"dependencies":{"direct":"1"}}),
+    );
+    manifest(
+        root,
+        "node_modules/direct",
+        json!({"name":"direct","version":"1.0.0"}),
+    );
     manifest(
         root,
         "packages/member",
@@ -552,17 +561,37 @@ fn project_workspace_config_yields_to_explicit_read_command_switches() {
     #[cfg(windows)]
     std::os::windows::fs::symlink_dir(root.join("packages/member"), link).unwrap();
 
+    let reference = |args: &[&str], success: bool| {
+        let npm = std::env::var_os("MODPKG_NPM_ORACLE")?;
+        let output = Command::new("node")
+            .arg(npm)
+            .args(args)
+            .args(["--offline", "--no-update-notifier", "--json"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{args:?}: {output:?}");
+        success.then(|| serde_json::from_slice::<Value>(&output.stdout).unwrap())
+    };
     let check = |options: &[&str], include: bool| {
         let mut args = vec!["ls"];
         args.extend_from_slice(options);
         let out = read_json(root, &args, true);
         assert_eq!(out["dependencies"]["member"].is_object(), include, "{out}");
+        if let Some(expected) = reference(&args, true) {
+            assert_eq!(expected["dependencies"]["member"].is_object(), include);
+        }
         args[0] = "fund";
         let funding = read_json(root, &args, true);
-        assert_eq!(funding["length"], u8::from(include), "{funding}");
+        // fund.js applies named workspace filters but ignores --no-workspaces.
+        assert_eq!(funding["length"], 1, "{funding}");
+        if let Some(expected) = reference(&args, true) {
+            assert_eq!(expected["length"], funding["length"]);
+        }
         args[0] = "explain";
         args.push("leaf");
         run(root, &args, include);
+        let _ = reference(&args, include);
     };
     fs::write(root.join(".npmrc"), "workspaces=false\n").unwrap();
     check(&[], false);
@@ -570,4 +599,23 @@ fn project_workspace_config_yields_to_explicit_read_command_switches() {
     fs::write(root.join(".npmrc"), "workspaces=true\n").unwrap();
     check(&[], true);
     check(&["--no-workspaces"], false);
+
+    // explain.js skips an empty filter. Named members also include their
+    // direct extraneous children through Arborist.workspaceDependencySet.
+    manifest(root, "", json!({"name":"team","workspaces":["packages/*"]}));
+    manifest(
+        root,
+        "packages/member/node_modules/loose",
+        json!({"name":"loose","version":"1.0.0"}),
+    );
+    for args in [
+        ["explain", "leaf", "--no-workspaces"],
+        ["explain", "loose", "--workspace=member"],
+    ] {
+        let actual = read_json(root, &args, true);
+        assert_eq!(actual[0]["name"], args[1]);
+        if let Some(expected) = reference(&args, true) {
+            assert_eq!(actual[0]["location"], expected[0]["location"]);
+        }
+    }
 }

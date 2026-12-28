@@ -32,7 +32,10 @@ impl Fixture<'_> {
 
 impl Transport for Fixture<'_> {
     fn check_issuer(&self, url: &Url) -> Result<(), Failure> {
-        if matches!(self.case, "fallback-unknown" | "dry-run") {
+        if matches!(
+            self.case,
+            "fallback-unknown" | "dry-run" | "dry-run-implicit"
+        ) {
             assert_eq!(
                 url.as_str(),
                 "https://issuer.invalid/id?audience=npm%3A127.0.0.1"
@@ -152,6 +155,12 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
     if case.starts_with("dry-run") {
         args.push("--dry-run".into());
     }
+    if case == "dry-run" {
+        args.push("--offline".into());
+    }
+    if case == "dry-run-implicit" {
+        args = vec!["--ignore-scripts".into(), "--dry-run".into()];
+    }
     if case == "explicit-false" {
         args.push("--no-provenance".into());
     }
@@ -171,7 +180,7 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
         execute_with_source(&args, false, case == "stage", source).unwrap();
     }
     let expected: &[&str] = match case {
-        "dry-run" | "fallback-unknown" => &["validate"],
+        "dry-run" | "dry-run-implicit" | "fallback-unknown" => &["validate"],
         "dry-run-url" | "fallback-local" | "fallback-github" | "fallback-gitlab"
         | "fallback-circle" | "fallback-url" => &[],
         "fallback-status" | "fallback-value" => &["issuer"],
@@ -381,8 +390,19 @@ fn stage_with_exchanged_identity() {
     exercise("stage_with_exchanged_identity", "stage", None);
 }
 
-// publish.js:1540. npm exchanges identity while previewing. The Rust CLI
-// keeps dry runs offline, including both the issuer and the registry.
+// publish.js:1540. The transport checks the issuer, audience, identity and
+// exact package endpoint. The TLS fixture rejects every upload and checks
+// that the fallback credential is unchanged and neither token was logged.
+#[test]
+fn dry_run_checks_identity_without_publishing() {
+    exercise(
+        "dry_run_checks_identity_without_publishing",
+        "dry-run-exchange",
+        None,
+    );
+}
+
+// Explicit offline mode validates the issuer locally.
 #[test]
 fn dry_run_keeps_identity_and_registry_offline() {
     exercise(
@@ -409,5 +429,14 @@ fn preview_reports_malformed_issuer_without_exchange() {
         "preview_reports_malformed_issuer_without_exchange",
         "dry-run-url",
         Some("verbose oidc Failure with message: Invalid URL"),
+    );
+}
+
+#[test]
+fn registry_in_manifest_cannot_request_preview_credentials() {
+    exercise(
+        "registry_in_manifest_cannot_request_preview_credentials",
+        "dry-run-implicit",
+        Some("verbose oidc Checked local OIDC configuration without requesting a token (dry-run)"),
     );
 }

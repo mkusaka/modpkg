@@ -37,6 +37,29 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     execute_with_source(args, json, stage, None)
 }
 
+// Check the identity in a disposable configuration. This path never
+// receives an upload target and returns no reusable credentials.
+fn check_preview_exchange(
+    source: &dyn PublishSource,
+    registry: &str,
+    name: &str,
+    config: &modpkg_config::Config,
+) -> Result<bool, String> {
+    use modpkg_config::oidc::{Exchange, Options, SharedConfig};
+
+    let publisher = source.publisher(registry, name, config)?;
+    let isolated = SharedConfig::new(config.clone().into());
+    let mut exchange = Exchange::default();
+    Ok(exchange.publish(
+        &isolated,
+        &Options::default(),
+        registry,
+        source.identity(),
+        source.sigstore_available(),
+        publisher.as_ref(),
+    ))
+}
+
 fn preview_identity(
     source: Option<&dyn PublishSource>,
     registry: &str,
@@ -404,18 +427,30 @@ fn execute_with_source(
         opts.node_version = super::run_script::engines::node_runtime().map(str::to_owned);
         opts.npm_version = Some(super::script_env::NPM_VERSION.into());
     }
-    // Only a direct, explicit npm registry upload may use the built-in CI
-    // source. Injected sources own their own destination and transport.
+    // A dry run may verify CI identity only for an explicit destination.
+    // A package manifest or npmrc alone cannot initiate an exchange.
+    let check_identity = preview
+        && explicit
+        && !offline
+        && !config.offline()
+        && !stage
+        && !use_workspaces
+        && opts.registry_scope.is_none()
+        && paths.len() == 1
+        && paths[0].is_dir();
     let ci = if explicit
         && source.is_none()
         && opts.registry_scope.is_none()
-        && upload.is_some_and(|(url, cfg)| {
-            url.trim_end_matches('/')
-                == modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/')
-                && !cfg.offline()
-                && !cfg.interpolated("registry")
-                && cfg.get("cafile").is_none()
+        && (upload.is_some() || check_identity)
+        && registry.as_deref().is_some_and(|url| {
+            matches!(
+                url,
+                "https://registry.npmjs.org" | "https://registry.npmjs.org/"
+            )
         })
+        && !config.offline()
+        && !config.interpolated("registry")
+        && config.get("cafile").is_none()
         && paths.iter().all(|path| path.is_dir())
     {
         modpkg_config::oidc::ci::Ci::detect(
@@ -426,8 +461,7 @@ fn execute_with_source(
         None
     };
     let source = source.or_else(|| ci.as_ref().map(|value| value as &dyn PublishSource));
-    // An identity belongs to one HTTPS publication. Never exchange during
-    // previews, for archives, or for the separate scoped-credential mode.
+    // The preview and upload paths never share exchanged credentials.
     let preview_source = source;
     let source = source.filter(|_| {
         upload.is_some_and(|(url, _)| url.starts_with("https://"))
@@ -517,6 +551,27 @@ fn execute_with_source(
             }
             out => out?,
         };
+        let package_name = data.contents["name"]
+            .as_str()
+            .ok_or("Missing package name")?;
+        let raw = registry::selected(
+            registry.as_deref(),
+            data.publish_registry.as_deref(),
+            &config,
+            package_name,
+        );
+        let checked = if check_identity
+            && registry.as_deref() == Some(raw)
+            && raw.starts_with("https://")
+            && let Some(provider) = preview_source
+        {
+            check_preview_exchange(provider, raw, package_name, &config)?
+        } else {
+            if preview && !silent && root.is_dir() && opts.registry_scope.is_none() {
+                preview_identity(preview_source, raw, &config);
+            }
+            false
+        };
         if !silent {
             for warning in data.config_warnings {
                 eprintln!("mod warn {label} {warning}");
@@ -539,21 +594,14 @@ fn execute_with_source(
             if !json {
                 super::pack::notices::report(&data.contents, unicode);
             }
-            let raw = registry::selected(
-                registry.as_deref(),
-                data.publish_registry.as_deref(),
-                &config,
-                data.contents["name"].as_str().unwrap_or_default(),
-            );
-            if preview && root.is_dir() && opts.registry_scope.is_none() {
-                preview_identity(preview_source, raw, &config);
-            }
             let origin = url::Url::parse(raw)
                 .ok()
                 .filter(|url| matches!(url.scheme(), "http" | "https"))
                 .map(|url| format!("{}/", url.origin().ascii_serialization()))
                 .unwrap_or_else(|| "configured registry".into());
-            if preview && modpkg_npm_registry_fetch::public_metadata(raw, &config).unwrap_or(false)
+            if preview
+                && !checked
+                && modpkg_npm_registry_fetch::public_metadata(raw, &config).unwrap_or(false)
             {
                 eprintln!(
                     "mod warn {label} This command requires you to be logged in to {origin} (dry-run)"
@@ -567,10 +615,7 @@ fn execute_with_source(
             );
         }
         if json {
-            let name = data.contents["name"]
-                .as_str()
-                .ok_or("Missing package name")?;
-            result.insert(name.into(), data.contents);
+            result.insert(package_name.into(), data.contents);
         } else if !silent {
             let id = data.contents["id"].as_str().unwrap_or_default();
             println!("{}", registry::summary(&data.contents, stage));

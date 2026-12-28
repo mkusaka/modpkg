@@ -290,6 +290,31 @@ impl Scope {
         }
     }
 
+    // libnpmfund and explain.js both treat an empty filter as unrestricted.
+    // They select named workspace members without adding root dependencies.
+    pub(super) fn member_dependencies<'a>(
+        &self,
+        tree: &'a modpkg_arborist::Tree,
+    ) -> Option<std::collections::HashSet<&'a str>> {
+        if self.names.is_empty() {
+            return None;
+        }
+        let names: Vec<_> = self.names.iter().map(String::as_str).collect();
+        let members = tree.workspace_dependency_set(&names, false, |_, _| {});
+        (!members.is_empty()).then(|| members.into_iter().collect())
+    }
+
+    pub(super) fn explain_dependencies<'a>(
+        &self,
+        tree: &'a modpkg_arborist::Tree,
+    ) -> Option<std::collections::HashSet<&'a str>> {
+        if self.enabled {
+            return self.member_dependencies(tree);
+        }
+        let root = tree.exclude_workspaces_dependency_set();
+        (!root.is_empty()).then(|| root.into_iter().collect())
+    }
+
     pub fn dependencies<'a>(
         &self,
         tree: &'a modpkg_arborist::Tree,

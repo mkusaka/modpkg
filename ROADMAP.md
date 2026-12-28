@@ -106,8 +106,8 @@ automatic identity selection.
 
 [Inventory at 3053d48b](https://github.com/mkusaka/modpkg/actions/runs/52270133537/job/161644782154)
 checks literal and dynamic registrations, parent suites, module calls and
-standalone assertions against pinned sources. The ten remaining literal
-differences have regression tests and do not count as equivalent. A green
+standalone assertions against pinned sources. At that revision, ten literal
+differences had regression tests and did not count as equivalent. A green
 inventory establishes that targets exist. The separate Rust matrix requires
 all selectors for each group to pass together on at least one operating system.
 
@@ -1158,12 +1158,11 @@ benchmark. Omit / restore block outputs fell from 3,280 / 3,416 to
 16 / 152. npm recorded 40 / 176. The reuse path is limited to verified
 flat Linux installs without lifecycle scripts.
 
-The Nextest matrix separately checks the Rust regressions for ten
+The Nextest matrix separately checks the Rust regressions for nine
 [known behavior differences](tools/port-differences.json). They cover
-seven token cases, HTTP credentials, the Emacs viewer argument and OIDC
-preview. No passing divergence test contributes to the literal count.
+seven token cases, HTTP credentials and the Emacs viewer argument. No passing divergence test contributes to the literal count.
 
-The reviewed literal count is 4,720 of 4,730, leaving 10 unmapped.
+The reviewed literal count is 4,721 of 4,730, leaving 9 unmapped.
 305 dynamic sites have 3,255 reviewed cases tracked separately.
 Of 310 dynamic sites, 5 are unreviewed and 0 are partial with 0 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 0 test inputs
@@ -1595,8 +1594,13 @@ selection remain separate gaps. This run also passed script approvals,
 exec cache metadata and local directory comparisons against pinned npm.
 
 [Staging and sequential exchange tests](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587378916)
-passed. Previews still avoid network requests, unlike the upstream identity
-exchange preview. [The optional TUF provider](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587379235)
+passed. The newer publish.js:1540 mapping checks the mock issuer and
+package exchange without an upload. It awaits the Linux test run.
+With a CI identity, a direct directory publish preview can now request
+a short-lived credential when --registry explicitly selects the npm
+registry. The credential is discarded within that operation. Use --offline
+to prevent requests. An implicit registry, workspace, stage or archive
+preview cannot start an exchange. [The optional TUF provider](https://github.com/mkusaka/modpkg/actions/runs/52252673012/job/161587379235)
 passed signed offline fixtures and Clippy. This verifies registry key
 retrieval separately from provenance and bundle verification.
 

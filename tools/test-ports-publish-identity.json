@@ -21,5 +21,6 @@
   ["cli", "test/lib/commands/publish.js", 1980, "attempt to publish a private package with OIDC provenance should be false", "src/commands/publish/exchange_tests/provider.rs::private_package_does_not_attest"],
   ["cli", "test/lib/commands/publish.js", 2003, "attempt to publish a private repository with OIDC provenance should be false", "src/commands/publish/exchange_tests/provider.rs::private_repository_skips_visibility"],
   ["cli", "test/lib/commands/publish.js", 1479, "sequential operations clear OIDC tokens after exchange failure", "src/commands/publish/exchange_tests/provider.rs::sequential_exchange_failure_then_recovery"],
+  ["cli", "test/lib/commands/publish.js", 1540, "dry-run can be used to check oidc config but not publish", "src/commands/publish/exchange_tests/provider.rs::dry_run_checks_identity_without_publishing"],
   ["cli", "test/lib/commands/stage/index.js", 35, "stages a package with the OIDC exchange token", "src/commands/publish/exchange_tests/provider.rs::stage_with_exchanged_identity"]
 ]

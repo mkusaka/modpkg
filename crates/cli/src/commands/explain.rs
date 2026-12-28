@@ -102,7 +102,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }
-    let allowed = scope.dependencies(&tree);
+    let allowed = scope.explain_dependencies(&tree);
     let flags = tree.calc_dep_flags(Flags::default());
     let bundled = tree.bundled_locations();
     let mut results = Vec::new();

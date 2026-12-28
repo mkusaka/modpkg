@@ -45,8 +45,8 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let tree = Arborist::new(&root)
         .load_actual()
         .map_err(|e| e.to_string())?;
-    let selected = scope.dependencies(&tree);
     if let [spec] = fields.as_slice() {
+        let selected = scope.dependencies(&tree);
         let arg = npa(spec, &root).map_err(|e| e.to_string())?;
         let local = arg
             .name
@@ -117,6 +117,8 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     if !fields.is_empty() {
         return Err("EUSAGE: mod fund [package]".into());
     }
+    // npm's summary only applies a nonempty workspaceNames filter.
+    let selected = scope.member_dependencies(&tree);
     let info = read_tree_with_options(&tree, root.to_str(), false, selected.as_ref())?;
     if json {
         println!("{}", serde_json::to_string_pretty(&info).unwrap());
