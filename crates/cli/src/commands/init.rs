@@ -25,8 +25,8 @@ fn ask(label: &str, current: &str) -> Result<String, String> {
     Ok(line.trim().into())
 }
 
-fn template(dir: &Path, cfg: &Config, yes: bool, silent: bool) -> Result<bool, String> {
-    if !yes && !silent {
+fn template(dir: &Path, cfg: &Config, yes: bool) -> Result<bool, String> {
+    if !yes {
         println!("This utility will walk you through creating a package.json file.
 It only covers the most common items, and tries to guess sensible defaults.
 
@@ -37,6 +37,9 @@ Use `mod install <pkg>` afterwards to install a package and save it as a depende
 Press ^C at any time to quit.");
     }
     let pkg = modpkg_init_package_json::prepare(dir, cfg, !yes, ask)?;
+    // init-package-json checks the literal silent setting. The --silent
+    // shorthand changes loglevel, which only affects npm diagnostics.
+    let silent = cfg.get("silent") == Some("true");
     Ok(modpkg_init_package_json::finish(pkg, yes, silent, ask, io::stdout())?.is_some())
 }
 
@@ -133,7 +136,6 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     let mut workspaces = vec![];
     let mut include_root = false;
 
-    let mut silent = false;
     let mut initializer = vec![];
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -180,8 +182,16 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             continue;
         }
         match flag {
-            "-s" | "--silent" => silent = true,
-            "--script-shell"
+            "-s" | "--silent" => {
+                values.insert("loglevel".into(), "silent".into());
+            }
+            "-q" | "--quiet" => {
+                values.insert("loglevel".into(), "warn".into());
+            }
+            "--userconfig"
+            | "--globalconfig"
+            | "--loglevel"
+            | "--script-shell"
             | "--registry"
             | "--cache"
             | "--allow-git"
@@ -213,6 +223,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
         }
     }
     let cfg = Config::load_with_cli(&cwd, &values).map_err(|e| e.to_string())?;
+    let silent = cfg.get("loglevel") == Some("silent");
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()
         && initializer.is_empty()
@@ -230,7 +241,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     }
     let initialize = |dir: &Path| {
         if initializer.is_empty() {
-            match template(dir, &cfg, yes, silent) {
+            match template(dir, &cfg, yes) {
                 Err(e) if e == "Canceled" => {
                     if !silent {
                         eprintln!("mod warn init canceled");
@@ -248,6 +259,9 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
         let mut flags = vec!["--no-audit".to_owned(), "--no-fund".to_owned()];
         for key in [
             "offline",
+            "userconfig",
+            "globalconfig",
+            "loglevel",
             "strict-allow-scripts",
             "ignore-scripts",
             "registry",

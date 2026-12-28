@@ -220,3 +220,39 @@ fn missing_revoke_operands_and_unknown_subcommands_include_the_reference() {
         assert!(!summary.contains("not.public"));
     }
 }
+
+#[test]
+fn invalid_cidr_json_separates_the_code_and_protects_unrecognized_input() {
+    // npm/cli test/lib/commands/token.js:449,464. Invalid ranges stop
+    // before prompting for a password or contacting the registry.
+    let dir = tempfile::tempdir().unwrap();
+    for (entry, reason) in [
+        (
+            "::1/128",
+            "CIDR whitelist can only contain IPv4 addresses, ::1/128 is IPv6",
+        ),
+        (
+            "apple/cider",
+            "CIDR whitelist contains invalid CIDR entry: apple/cider",
+        ),
+        (
+            "not-a-range",
+            "CIDR whitelist contains invalid CIDR entry: [redacted]",
+        ),
+    ] {
+        let out = command(dir.path())
+            .args(["token", "create", "--cidr", entry])
+            .args(["--json", "--offline", "--logs-max=0"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = json!({"code":"EINVALIDCIDR","summary":reason,"detail":""});
+        assert_eq!(report["error"], error);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let prefix = format!("mod error code EINVALIDCIDR\nmod error {reason}\n");
+        assert!(stderr.starts_with(&prefix));
+        assert!(!stderr.contains("not-a-range"));
+    }
+}

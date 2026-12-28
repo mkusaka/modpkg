@@ -38,7 +38,7 @@ class SummaryTests(unittest.TestCase):
                 sample = parse_summary(ZERO.replace("statx", name))
                 self.assertEqual(count(sample, "calls"), 19)
                 self.assertEqual(count(sample, "errors"), 0)
-        for name in ("fstat", "openat", "readlink", "mkdir"):
+        for name in ("fstat", "openat", "openat2", "readlink", "mkdir"):
             self.assertEqual(count(parse_summary(ZERO.replace("statx", name)), "calls"), 0)
 
     def test_blank_errors(self):

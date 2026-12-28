@@ -622,11 +622,9 @@ pub(super) fn install_with_config(
             let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
             if !location.is_empty()
                 && cmd == "install"
-                && matches!(arg.kind, Kind::File | Kind::Git | Kind::Remote)
+                && matches!(arg.kind, Kind::Git | Kind::Remote)
             {
-                return Err(
-                    "ENOTSUP: workspace edits require registry or workspace package names".into(),
-                );
+                return Err("ENOTSUP: workspace edits do not support Git or remote URLs".into());
             }
             if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
                 let manifest = if arg.kind == Kind::Remote {
@@ -663,7 +661,9 @@ pub(super) fn install_with_config(
                 continue;
             }
             if cmd == "install" && arg.kind == Kind::File {
-                if cfg.get("allow-file") == Some("none") {
+                if cfg.get("allow-file") == Some("none")
+                    || (!location.is_empty() && cfg.get("allow-file").unwrap_or("all") != "all")
+                {
                     return Err("EALLOWFILE".into());
                 }
                 let manifest = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
@@ -671,10 +671,22 @@ pub(super) fn install_with_config(
                     .as_str()
                     .ok_or("Missing name in tarball")?
                     .to_owned();
+                // Arborist resolves an explicit file from the invocation
+                // directory. Save the request relative to its consumer but
+                // retain the project-relative resolved path in the lock.
+                let resolved = manifest["resolved"]
+                    .as_str()
+                    .and_then(|raw| raw.strip_prefix("file:"))
+                    .ok_or("Missing tarball path")?;
+                let relative = modpkg_npm_package_arg::relative(&dir, &project.join(resolved));
+                let relative = relative
+                    .to_str()
+                    .ok_or("Invalid tarball path")?
+                    .replace('\\', "/");
                 save_dep(
                     &mut root,
                     &name,
-                    manifest["resolved"].clone(),
+                    format!("file:{relative}").into(),
                     requested,
                     bundle,
                 );

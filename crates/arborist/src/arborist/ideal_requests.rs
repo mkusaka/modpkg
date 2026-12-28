@@ -256,22 +256,6 @@ impl Arborist {
     }
 }
 
-#[cfg(test)]
-mod global_tests {
-    use super::*;
-    use crate::InstallStrategy::{Hoisted, Shallow};
-
-    #[test]
-    fn global_install_strategy() {
-        let global = Arborist::new_global(".", &[]).unwrap();
-        assert_eq!(global.install_strategy, Shallow);
-        let local = Arborist::new(".");
-        assert_eq!(local.install_strategy, Hoisted);
-        let explicit = local.with_install_strategy(Hoisted);
-        assert_eq!(explicit.install_strategy, Hoisted);
-    }
-}
-
 /// The requested entry point may be a symlink to the actual project.
 /// Keep its metadata outside the installable inventory, whose locations
 /// must always be relative to the real project root.
@@ -376,5 +360,21 @@ impl Arborist {
             *slot = Some(IdealProject::from_tree(path, realpath, tree)?);
         }
         Ok(slot.as_ref().expect("initialized ideal tree"))
+    }
+}
+
+#[cfg(test)]
+mod global_tests {
+    use super::*;
+    use crate::InstallStrategy::{Hoisted, Shallow};
+
+    #[test]
+    fn global_install_strategy() {
+        let global = Arborist::new_global(".", &[]).unwrap();
+        assert_eq!(global.install_strategy, Shallow);
+        let local = Arborist::new(".");
+        assert_eq!(local.install_strategy, Hoisted);
+        let explicit = local.with_install_strategy(Hoisted);
+        assert_eq!(explicit.install_strategy, Hoisted);
     }
 }

@@ -98,6 +98,26 @@ fn path_buffer(relative: &Path) -> PathBuf {
     PathBuf::with_capacity(relative.as_os_str().len().min(256))
 }
 
+// node-tar dist/commonjs/winchars.js shifts reserved characters into
+// the private-use area. Colons remain forbidden by our path policy.
+#[cfg(any(windows, test))]
+fn windows_member(name: &str) -> std::borrow::Cow<'_, str> {
+    const RESERVED: [char; 4] = ['|', '<', '>', '?'];
+    if !name.contains(RESERVED) {
+        return name.into();
+    }
+    name.chars()
+        .map(|c| {
+            if RESERVED.contains(&c) {
+                char::from_u32(0xf000 + u32::from(c)).expect("reserved ASCII character")
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .into()
+}
+
 fn stripped(path: &Path) -> io::Result<PathBuf> {
     let mut parts = path.components();
     let bad = || Error::new(ErrorKind::InvalidData, "invalid tarball path");
@@ -116,7 +136,10 @@ fn stripped(path: &Path) -> io::Result<PathBuf> {
         if name.to_string_lossy().ends_with([' ', '.']) {
             return Err(bad());
         }
-        out.push(name)
+        #[cfg(windows)]
+        out.push(windows_member(name.to_str().ok_or_else(bad)?).as_ref());
+        #[cfg(not(windows))]
+        out.push(name);
     }
     Ok(out)
 }
@@ -302,18 +325,28 @@ fn visit_archive(
             skipped_special = true;
             continue;
         }
-        if !kind.is_dir() && !kind.is_file() && !kind.is_contiguous() {
+        // pacote's filter also skips GNU incremental directory markers.
+        // Do not interpret incremental backup metadata or restore deletions.
+        let directory = kind.is_dir()
+            || (kind == tar::EntryType::new(b'D')
+                && entry.size() == 0
+                && !matches!(mode, ArchiveMode::Checkout));
+        if !directory && !kind.is_file() && !kind.is_contiguous() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "unsupported archive entry",
             ));
         }
         // Windows treats a backslash as a separator before Path::components.
-        if entry.path_bytes().contains(&b'\\') {
+        let raw_path = entry.path_bytes();
+        if raw_path.contains(&b'\\') {
             return Err(Error::new(ErrorKind::InvalidData, "invalid tarball path"));
         }
         let mut rel = stripped(&entry.path()?)?;
-        if kind.is_dir() {
+        // node-tar header.js recognizes legacy directory headers by the
+        // trailing slash even when the type flag says regular file.
+        let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
+        if directory || legacy_dir {
             // npm's filter admits files and creates their parents on demand.
             continue;
         }
@@ -357,17 +390,26 @@ fn visit_archive(
         }
         ensure_dirs(dest, rel.parent().unwrap(), &mut dirs, &mut buffer)?;
         let path = destination(dest, &rel, &mut buffer);
-        // Only replace files created by this archive, never a pre-existing
-        // filesystem entry. Recreate so the last entry determines the mode.
-        if !files.insert(rel) {
-            fs::remove_file(path)?;
-        }
+        let duplicate = !files.insert(rel);
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o666 | (entry.header().mode()? & 0o111));
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            // node-tar truncates a previously extracted, singly linked file
+            // for a regular entry, retaining its mode. Reproduce that mode
+            // while still replacing the file with create_new below.
+            let mut bits = entry.header().mode()?;
+            if duplicate && kind.is_file() && !matches!(mode, ArchiveMode::Checkout) {
+                let previous = path.symlink_metadata()?;
+                if previous.is_file() && previous.nlink() == 1 {
+                    bits = previous.mode();
+                }
+            }
+            options.mode(0o666 | (bits & 0o111));
+        }
+        if duplicate {
+            fs::remove_file(path)?;
         }
         let mut file = options.open(path)?;
         let expected = entry.size();
@@ -395,6 +437,22 @@ fn visit_archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_reserved_member_characters_match_node_tar() {
+        assert_eq!(
+            windows_member("guide|<>?é"),
+            "guide\u{f07c}\u{f03c}\u{f03e}\u{f03f}é"
+        );
+        assert_eq!(windows_member("plain.js"), "plain.js");
+        assert!(stripped(Path::new("package/docs/a:b")).is_err());
+        #[cfg(windows)]
+        assert_eq!(
+            stripped(Path::new("package/docs|api/name?.txt")).unwrap(),
+            Path::new("docs\u{f07c}api/name\u{f03f}.txt")
+        );
+    }
+
     #[test]
     fn gzip_trailer_errors_are_distinct_from_tar_errors() {
         use flate2::{Compression, write::GzEncoder};

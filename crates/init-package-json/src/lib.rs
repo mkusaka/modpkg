@@ -18,17 +18,25 @@ fn setting<'a>(cfg: &'a Config, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty() && (key != "private" || explicit(&dashed)))
 }
 
-fn js_files(dir: &Path) -> Vec<String> {
+fn entry_names(dir: &Path) -> Vec<String> {
     let mut files: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    files.sort_unstable();
+    files
+}
+
+fn first_bin(dir: &Path) -> Option<String> {
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|s| s.ends_with(".js"))
-        .collect();
-    files.sort();
-    files
+        .min()
 }
 
 // The upstream defaults use JavaScript's logical OR for manifest fields.
@@ -68,39 +76,39 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     if pkg["description"].is_null() {
         pkg["description"] = "".into();
     }
-    if pkg["main"].is_null() {
-        let files = js_files(dir);
+    // default-input.js uses readdir names for both fields, without stat calls.
+    let files = entry_names(dir);
+    if missing_default(&pkg["main"]) {
         let main = ["index.js", "main.js", &format!("{basename}.js")]
             .into_iter()
             .find(|candidate| files.iter().any(|s| s == candidate))
             .map(str::to_owned)
-            .or_else(|| files.first().cloned())
+            .or_else(|| files.iter().find(|s| s.ends_with(".js")).cloned())
             .unwrap_or_else(|| "index.js".into());
         pkg["main"] = main.into();
     }
     if pkg["bin"].is_null()
         && !dir.join("bin").is_symlink()
-        && let Some(bin) = js_files(&dir.join("bin")).first()
+        && let Some(bin) = first_bin(&dir.join("bin"))
     {
         let command = name.rsplit('/').next().unwrap_or(&name);
         pkg["bin"] = json!({(command):format!("bin/{bin}")});
     }
-    if pkg["directories"].is_null() {
-        let mut directories = json!({});
-        for key in ["example", "test", "doc", "lib", "man"] {
-            for suffix in ["", "s"] {
-                if suffix == "s" && matches!(key, "man" | "lib") {
-                    continue;
-                }
-                let entry = format!("{key}{suffix}");
-                if dir.join(&entry).is_dir() {
-                    directories[key] = entry.into()
-                }
-            }
-        }
-        if directories.as_object().is_some_and(|o| !o.is_empty()) {
-            pkg["directories"] = directories
-        }
+    // A plural match replaces its singular predecessor without moving the key.
+    let mut directories = serde_json::Map::new();
+    for entry in files {
+        let key = match entry.as_str() {
+            "doc" | "docs" => "doc",
+            "example" | "examples" => "example",
+            "lib" => "lib",
+            "man" => "man",
+            "test" | "tests" => "test",
+            _ => continue,
+        };
+        directories.insert(key.to_owned(), entry.into());
+    }
+    if !directories.is_empty() {
+        pkg["directories"] = Value::Object(directories);
     }
     if pkg["scripts"].is_null() {
         let mut command = "echo \"Error: no test specified\" && exit 1";

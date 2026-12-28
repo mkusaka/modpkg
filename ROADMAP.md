@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Dependency flags on 49e0c9a3](https://github.com/mkusaka/modpkg/actions/runs/52326319189/job/161833672634)
+matched the pinned Arborist on 400 five-node graphs. All eight omit sets
+were evaluated at each node (16,000 decisions). The same job compared
+88 offline trees including the public and hidden lockfiles.
+[The Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52324051265)
+and [platform checks](https://github.com/mkusaka/modpkg/actions/runs/52324051306)
+passed on 14adb229. These runs do not verify subsequent changes.
+The Windows lifecycle test on 49e0c9a3 compared the expanded temporary
+directory to an 8.3 spelling of the same path. Resolve both operands
+before computing the member path and retain the exact event assertions.
+
 [Foreground comparisons on 339ea574](https://github.com/mkusaka/modpkg/actions/runs/52323325324/job/161823338563)
 passed all five tests with local archives. The selected workspace cases
 compared ci and install with a member alone, a member plus the root and

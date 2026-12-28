@@ -172,8 +172,40 @@ fn decorate_actual(
     }
 }
 
+// On Linux realpath probes every ancestor of every installed package.
+// Ask the kernel to check the whole path in one walk. This does not
+// authorize a target or cache an earlier lookup. Links, non-directory
+// entries and any unsupported or failed lookup still go through realpath.
+fn resolve_directory(path: &Path) -> io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{openat2, Mode, OFlags, ResolveFlags, CWD};
+        // Path::components normalizes /./ and repeated separators. Inspect
+        // the original bytes before reusing an exact native spelling.
+        if path.is_absolute()
+            && path
+                .as_os_str()
+                .as_encoded_bytes()
+                .split(|&byte| byte == b'/')
+                .skip(1)
+                .all(|part| !part.is_empty() && part != b"." && part != b"..")
+            && openat2(
+                CWD,
+                path,
+                OFlags::PATH | OFlags::DIRECTORY,
+                Mode::empty(),
+                ResolveFlags::NO_SYMLINKS,
+            )
+            .is_ok()
+        {
+            return Ok(path.to_owned());
+        }
+    }
+    path.canonicalize()
+}
+
 fn children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
-    let path = match dir.canonicalize() {
+    let path = match resolve_directory(dir) {
         Ok(path) => path,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         Err(err) => return Err(io_error(err)),
@@ -232,13 +264,18 @@ impl Node {
 }
 
 fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>, Error> {
-    let mut packages = Vec::new();
-    for entry in children(root, dir, files)? {
-        if entry
-            .file_name()
+    let mut packages = children(root, dir, files)?;
+    let scoped = |path: &Path| {
+        path.file_name()
             .is_some_and(|s| s.to_string_lossy().starts_with('@'))
-            && !entry.is_file()
-        {
+    };
+    let Some(first) = packages.iter().position(|entry| scoped(entry)) else {
+        return Ok(packages);
+    };
+    // Keep the sorted prefix and expand scopes in place, in the same
+    // lexical order as an ordinary package at that position.
+    for entry in packages.split_off(first) {
+        if scoped(&entry) && !entry.is_file() {
             packages.extend(children(root, &entry, files)?);
         } else {
             packages.push(entry);
@@ -368,7 +405,7 @@ impl Arborist {
         let mut scratch = ManifestScratch::default();
         while let Some(path) = queue.pop() {
             let location = relative(root, &path)?;
-            let actual = match path.canonicalize() {
+            let actual = match resolve_directory(&path) {
                 Ok(real) => real,
                 Err(err) => {
                     let mut node = Node::new(&location, json!({}))?;
@@ -559,8 +596,18 @@ impl Arborist {
                 _ => None,
             };
             let boundary = shared.as_deref().unwrap_or(root);
-            let packages = module_children(boundary, &modules, files)?;
-            queue.extend(packages.into_iter().rev());
+            let mut packages = module_children(boundary, &modules, files)?;
+            if target.is_empty() {
+                // Direct entries are known from validated directory reads.
+                // Never reserve from manifest estimates or count link targets.
+                inventory.nodes.reserve(packages.len());
+            }
+            if queue.is_empty() && packages.len() > queue.capacity() {
+                packages.reverse();
+                queue = packages;
+            } else {
+                queue.extend(packages.into_iter().rev());
+            }
         }
         if extension.is_some() {
             for node in inventory.nodes.values_mut() {
@@ -674,6 +721,72 @@ impl Tree {
 #[cfg(test)]
 mod manifest_reads {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolved_directories_match_realpath_across_live_replacements() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let modules = root.join("node_modules");
+        let package = modules.join("a");
+        fs::create_dir_all(&package).unwrap();
+        let check = |path: &Path| {
+            let resolved = resolve_directory(path).map_err(|err| err.kind());
+            let real = path.canonicalize().map_err(|err| err.kind());
+            assert_eq!(
+                resolved.as_ref().map(|p| p.as_os_str()),
+                real.as_ref().map(|p| p.as_os_str()),
+                "{path:?}"
+            );
+        };
+        check(&package);
+        check(&root.join("node_modules//a"));
+        check(&root.join("node_modules/./a/"));
+        check(&root.join("node_modules/a/.."));
+        check(Path::new("."));
+        check(&modules.join("missing"));
+        fs::write(modules.join("file"), "").unwrap();
+        check(&modules.join("file"));
+        fs::rename(&modules, root.join("saved")).unwrap();
+        symlink("saved", &modules).unwrap();
+        check(&modules);
+        check(&package);
+        fs::remove_dir(root.join("saved/a")).unwrap();
+        symlink("../missing", root.join("saved/a")).unwrap();
+        check(&package);
+        fs::remove_file(&modules).unwrap();
+        symlink("node_modules", &modules).unwrap();
+        check(&package);
+    }
+
+    #[test]
+    fn actual_queue_preserves_sorted_children_and_scope_expansion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let names = [
+            "0-first",
+            "@one/a",
+            "@one/b",
+            "@two/c",
+            "last",
+            "outer",
+            "outer/node_modules/child",
+            "z",
+        ];
+        for name in names.iter().rev() {
+            let folder = root.join("node_modules").join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("package.json"), "{}").unwrap();
+        }
+        let tree = Arborist::new(root).load_actual().unwrap();
+        let locations: Vec<_> = tree.inventory.iter().map(|(key, _)| key).collect();
+        let mut expected = vec![String::new()];
+        expected.extend(names.map(|name| format!("node_modules/{name}")));
+        assert_eq!(locations, expected);
+    }
 
     #[test]
     fn scans_reuse_storage_without_reusing_input_or_errors() {

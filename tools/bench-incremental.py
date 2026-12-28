@@ -49,12 +49,14 @@ class Listener(ThreadingHTTPServer):
 
 
 @contextmanager
-def registry(names, size, asset="asset.bin"):
+def registry(names, size, asset="asset.bin", *, commands=False):
     with Listener(("127.0.0.1", 0), Registry) as server:
         origin = f"http://127.0.0.1:{server.server_port}/"
         server.payloads = {}
         for name in names:
             manifest = {"name": name, "version": "1.0.0"}
+            if commands:
+                manifest["scripts"] = {"test": 'node -e "process.exit(91)"', "lint": "eslint ."}
             buf = io.BytesIO()
             with tarfile.open(mode="w:gz", fileobj=buf) as tgz:
                 for file, data in [("package.json", json.dumps(manifest).encode()),
@@ -152,13 +154,15 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
         path.write_bytes(body)
 
 
-def run(args, *, nested=False, scoped=False, aliases=False):
+def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
-    if nested:
+    if nested and not last_child:
         names[-1] = "@fixture/" + names[-1]
     development = ["only-development", "other-development"] if nested else ["only-development"]
+    if last_child:
+        development = ["only-development"]
     if scoped:
         development = ["@fixture/" + name for name in development]
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
@@ -177,7 +181,8 @@ def run(args, *, nested=False, scoped=False, aliases=False):
             section = "devDependencies" if name in development else "dependencies"
             manifest[section][name] = f"npm:{targets[name]}@^1.0.0"
 
-    with tempfile.TemporaryDirectory() as tmp, registry(targets.values(), args.bytes, asset) as (server, url):
+    with tempfile.TemporaryDirectory() as tmp, registry(
+            targets.values(), args.bytes, asset, commands=commands) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -297,10 +302,35 @@ def run(args, *, nested=False, scoped=False, aliases=False):
                         diff = sorted(k for k in trees["npm"].keys() | trees[label].keys()
                                       if trees["npm"].get(k) != trees[label].get(k))
                         raise RuntimeError(f"{label} {phase}: output differs at {diff[:8]}")
+        if commands:
+            for (label, phase), samples in records.items():
+                if phase in ("omit-one", "restore-one"):
+                    print("Non-install scripts", label, phase, json.dumps(samples), file=sys.stderr)
+            return
         if scoped:
             for (label, phase), samples in records.items():
                 if phase in ("omit-one", "restore-one"):
                     print("Scoped edits", label, phase, json.dumps(samples), file=sys.stderr)
+        if last_child:
+            # npm retains even an empty scope after omitting its last child.
+            # The checks above compare its inode, full trees and both locks
+            # before and after restoration, including the single-worker path.
+            print("Last-child omission and restoration retained the scope", file=sys.stderr)
+            # A first install with --omit=dev has no scope at all. Remove
+            # only the empty directory to reproduce that state offline.
+            for label in tools:
+                root = work / label
+                invoke(label, "install", "--offline", "--omit=dev")
+                (root / "node_modules" / "@fixture").rmdir()
+                before = observed(root, names, asset)
+                invoke(label, "install", "--offline", "--include=dev")
+                after = observed(root, names, asset)
+                if before[:-2] != after[:-2] or server.connections != connections:
+                    raise RuntimeError(f"{label}: scope creation changed another file or used the network")
+                if snapshot(root) != snapshot(npm):
+                    raise RuntimeError(f"{label}: creating a new scope differs from npm")
+            print("Scope creation matched npm with all production identities retained", file=sys.stderr)
+            return
         # Keep these mutation checks out of the timed samples. A matching
         # package.json is not proof that its archive payload remains safe.
         target = native / "node_modules" / names[0] / asset
@@ -462,4 +492,6 @@ if __name__ == "__main__":
     # Additional untimed assertions for nested payloads and semver declarations.
     run(args, nested=True)
     run(args, nested=True, scoped=True)
+    run(args, nested=True, scoped=True, last_child=True)
+    run(args, nested=True, commands=True)
     run(args, aliases=True)

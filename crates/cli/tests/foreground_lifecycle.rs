@@ -421,7 +421,7 @@ fn workspace_selection_scopes_owner_hooks_and_separately_approved_dependencies()
 const path = require('node:path')
 const e = process.env
 const base = fs.realpathSync.native(e.INIT_CWD)
-const member = path.relative(base, process.cwd()).split(path.sep).join('/')
+const member = path.relative(base, fs.realpathSync.native(process.cwd())).split(path.sep).join('/')
 const row = [e.npm_lifecycle_event, e.npm_package_name, member, e.npm_command]
 fs.appendFileSync(path.join(e.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
 "#,
@@ -499,5 +499,59 @@ fs.appendFileSync(path.join(e.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
                 assert_eq!(actual, replay(npm()), "{action} {flags:?}");
             }
         }
+    }
+}
+
+// npm/cli workspaces/arborist/lib/arborist/build-ideal-tree.js #add
+// rebases a file spec against the workspace, but not its resolved URL.
+#[test]
+fn workspace_archive_add_and_clean_install_use_distinct_path_bases() {
+    let source = tempfile::tempdir().unwrap();
+    let manifest = json!({"name":"sample","version":"1.2.3"});
+    fs::write(source.path().join("package.json"), manifest.to_string()).unwrap();
+    let bytes = pack(source.path());
+    let exercise = |client: &dyn Fn() -> Command| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app =
+            json!({"name":"app","version":"1.0.0","private":true,"workspaces":["packages/*"]});
+        fs::write(root.join("package.json"), app.to_string()).unwrap();
+        fs::write(root.join("sample.tgz"), &bytes).unwrap();
+        for name in ["alpha", "beta"] {
+            let dir = root.join("packages").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let member = json!({"name":name,"version":"1.0.0"});
+            let text = serde_json::to_string_pretty(&member).unwrap();
+            fs::write(dir.join("package.json"), format!("{text}\n")).unwrap();
+        }
+        let read = |name: &str| fs::read(root.join(name)).unwrap();
+        let beta = read("packages/beta/package.json");
+        let mut snapshots = Vec::new();
+        for args in [
+            &["install", "./sample.tgz", "-w", "alpha", "--ignore-scripts"][..],
+            &["ci", "-w", "alpha", "--ignore-scripts"],
+        ] {
+            run(root, client(), args);
+            let member = read("packages/alpha/package.json");
+            let pkg: Value = serde_json::from_slice(&member).unwrap();
+            assert_eq!(pkg["dependencies"]["sample"], "file:../../sample.tgz");
+            assert_eq!(read("packages/beta/package.json"), beta);
+            assert!(!root.join("node_modules/beta").exists());
+            let public = read("package-lock.json");
+            let hidden = read("node_modules/.package-lock.json");
+            for lock in [&public, &hidden] {
+                let value: Value = serde_json::from_slice(lock).unwrap();
+                let sample = &value["packages"]["node_modules/sample"];
+                assert_eq!(sample["resolved"], "file:sample.tgz");
+            }
+            let installed = read("node_modules/sample/package.json");
+            snapshots.push((member, public, hidden, installed));
+        }
+        assert_eq!(snapshots[0], snapshots[1]);
+        snapshots
+    };
+    let actual = exercise(&native);
+    if let Some(npm) = oracle() {
+        assert_eq!(actual, exercise(&npm));
     }
 }

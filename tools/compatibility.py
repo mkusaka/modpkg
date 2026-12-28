@@ -1296,6 +1296,48 @@ def command_aliases(root):
           f"{ambiguous} ambiguous)", flush=True)
 
 
+def init_config_paths(root):
+    """Compare layered init defaults, stdout and exact manifest bytes without a registry."""
+    root.mkdir()
+    home = root.parent / "init-home"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    (root / "start").write_text("init-version=1.2.3\ninit-license=ISC\ninit-type=module\n")
+    (root / "stop").write_text("init-license=MIT\ninit-version=2.0.0\n")
+    for name in ("tests", "test", "examples", "lib", "man", "doc"):
+        (root / name).mkdir()
+    (root / "docs").touch()
+    (root / "main.js").touch()
+    manifest = root / "package.json"
+    existing = b'{"directories":{"custom":"src"},"main":""}'
+    for rc, args, version, source in (
+        ("", ["init", "--loglevel", "error"], "2.0.0", None),
+        ("init-version=3.0.0\n", ["create", "--silent"], "3.0.0", None),
+        ("init-version=3.0.0\n", ["innit", "--init-version=4.0.0", "-q"], "4.0.0", existing),
+    ):
+        (root / ".npmrc").write_text(rc)
+        results = []
+        for command in (oracle, [binary]):
+            manifest.unlink(missing_ok=True)
+            if source:
+                manifest.write_bytes(source)
+            argv = [*command, "--userconfig", "stop", *args, "-y", "--globalconfig=start"]
+            out = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=20)
+            assert out.returncode == 0 and manifest.exists(), (args, out)
+            data = manifest.read_bytes()
+            package = json.loads(data)
+            assert package["version"] == version, (args, package)
+            assert package["main"] == "main.js", (args, package)
+            assert list(package["directories"].values()) == ["docs", "examples", "lib", "man", "tests"]
+            assert package["license"] == "MIT" and package["type"] == "module", (args, package)
+            assert not (root / "node_modules").exists() and not (root / "package-lock.json").exists()
+            results.append((data, out.stdout, out.stderr))
+        assert results[0] == results[1], (args, results)
+    print("Matched layered init defaults, previews and package.json bytes")
+
+
 def lifecycle_config_paths(root):
     """Resolve CLI config operands from cwd, independently of the target package."""
     app = root / "app"
@@ -2030,6 +2072,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
     lifecycle_omit_options(Path(alias_root) / "omit-hooks")
+    init_config_paths(Path(alias_root) / "init-config")
     lifecycle_config_paths(Path(alias_root) / "config-hooks")
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:

@@ -71,11 +71,13 @@ fn create_link(target: &Path, dest: &Path, replace: bool) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-pub fn link_gently(_pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::Result<bool> {
+pub fn link_gently(pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::Result<bool> {
     let target = target
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid shim target"))?;
-    install_shims(&super::get_paths::shims(dest), target, force)?;
+    let source = dest.parent().expect("bin target").join(target);
+    let launchers = node_shim::for_source(pkg, &source, target);
+    install_scripts(&super::get_paths::shims(dest), target, force, launchers)?;
     Ok(true)
 }
 
@@ -106,8 +108,18 @@ fn inspect_shim(
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()> {
+    install_scripts(files, target, force, scripts(target))
+}
+
+#[cfg(any(windows, test))]
+fn install_scripts(
+    files: &[PathBuf],
+    target: &str,
+    force: bool,
+    launchers: [String; 3],
+) -> io::Result<()> {
     use std::io::Write;
     if !target
         .chars()
@@ -122,7 +134,7 @@ fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()>
     // regular files matching our exact launcher for this package and script.
     let mut pending = Vec::new();
     let legacy = (!force).then(|| legacy_scripts(target));
-    for (i, (file, script)) in files.iter().zip(scripts(target)).enumerate() {
+    for (i, (file, script)) in files.iter().zip(launchers).enumerate() {
         if let Some(old) = &legacy {
             match shim_matches(file, [&script, &old[i]])? {
                 Some(true) => continue,
@@ -157,7 +169,7 @@ fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()>
 
 #[cfg(any(windows, test))]
 mod node_shim;
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use node_shim::scripts;
 
 // Recognize previously installed mod launchers for the exact same owner.
@@ -200,7 +212,8 @@ fn owned_bins(path: &Path, pkg: &serde_json::Value, top: bool) -> io::Result<Vec
         }
         #[cfg(windows)]
         if let Some(target) = target.to_str() {
-            let scripts = scripts(target).into_iter().zip(legacy_scripts(target));
+            let launchers = node_shim::for_source(path, &dir.join(target), target);
+            let scripts = launchers.into_iter().zip(legacy_scripts(target));
             for (file, (new, old)) in super::get_paths::shims(&dest).into_iter().zip(scripts) {
                 if shim_matches(&file, [&new, &old])? == Some(true) {
                     paths.push(file);

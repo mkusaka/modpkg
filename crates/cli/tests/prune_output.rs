@@ -24,6 +24,8 @@ fn fixture() -> tempfile::TempDir {
 fn prune(root: &Path, flags: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(root)
+        .env_remove("NPM_CONFIG_FUND")
+        .env_remove("npm_config_fund")
         .args(["prune", "--offline", "--no-audit"])
         .args(flags)
         .output()
@@ -44,6 +46,8 @@ fn prune_reports_removed_package_identity_before_and_after_retirement() {
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let output = Command::new("node")
             .current_dir(root)
+            .env_remove("NPM_CONFIG_FUND")
+            .env_remove("npm_config_fund")
             .env("npm_config_cache", root.join("cache"))
             .env("npm_config_update_notifier", "false")
             .arg(oracle)

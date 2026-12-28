@@ -1,5 +1,7 @@
 //! Optional installed manuals, following npm/cli lib/commands/help.js.
 //! Never consult a project's man directory, shell or viewer configuration.
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -209,6 +211,28 @@ fn spawn_error(err: std::io::Error) -> String {
     error(Some(code), String::new())
 }
 
+#[cfg(unix)]
+fn signal_name(signal: i32) -> Option<&'static str> {
+    Some(match signal {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGTRAP => "SIGTRAP",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGUSR1 => "SIGUSR1",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGUSR2 => "SIGUSR2",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGALRM => "SIGALRM",
+        libc::SIGTERM => "SIGTERM",
+        _ => return None,
+    })
+}
+
 pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<bool, String> {
     let Some(root) = root() else { return Ok(false) };
     let list = pages(&root);
@@ -223,6 +247,24 @@ pub(super) fn show(topic: &str, section: Option<u8>, viewer: &str) -> Result<boo
         }
     } else {
         let status = page.command(viewer)?.status().map_err(spawn_error)?;
+        #[cfg(unix)]
+        if let Some(signal) = status.signal().and_then(signal_name) {
+            // Report the selected manual, never a viewer expression or
+            // user-supplied shell text. Keep each log field on one line.
+            let command = if viewer == "woman" {
+                "emacsclient".to_owned()
+            } else {
+                let path = page.path.to_string_lossy();
+                if path.contains(char::is_control) {
+                    "man".to_owned()
+                } else {
+                    format!("man {path}")
+                }
+            };
+            return Err(format!(
+                "command failed\nsignal {signal}\ncommand {command}"
+            ));
+        }
         if !status.success() {
             return Err(error(status.code(), "command failed".into()));
         }

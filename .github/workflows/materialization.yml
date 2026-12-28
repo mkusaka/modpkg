@@ -69,7 +69,7 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify missing, present and linked child directories
-        run: cargo test --locked -p modpkg-arborist --lib 'load_actual::leaf_directories'
+        run: cargo test --locked -p modpkg-arborist --lib 'load_actual::'
       - name: Sample concurrent registry snapshots before extraction
         run: |
           python3 tools/bench-buffering.py target/release/mod | tee "$RUNNER_TEMP/buffers.jsonl"

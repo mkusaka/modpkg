@@ -64,22 +64,21 @@ fn scoped_defaults_and_detected_files() {
         fs::write(root.join(file), "").unwrap()
     }
     fs::write(root.join(".npmrc"),"init-author-name=Test Author\ninit-author-email=dev@example.invalid\ninit-license=MIT\ninit-version=1.1.1\n").unwrap();
-    assert_eq!(
-        init(
-            &root,
-            &[
-                "-y",
-                "--silent",
-                "--scope=demo",
-                "--init-type",
-                "module",
-                "--init-private",
-                "--init-version=2.0.0"
-            ],
-            true
-        ),
-        ""
+    let output = init(
+        &root,
+        &[
+            "-y",
+            "--silent",
+            "--scope=demo",
+            "--init-type",
+            "module",
+            "--init-private",
+            "--init-version=2.0.0",
+        ],
+        true,
     );
+    assert!(output.starts_with("Wrote to "));
+    assert!(output.ends_with("}\n\n\n"));
     let data = read(&root);
     assert_eq!(data["name"], "@demo/test-project");
     assert_eq!(data["license"], "MIT");
@@ -446,4 +445,64 @@ fn init_private_operands_and_workspace_config() {
             assert_eq!(actual, run(npm, "npm"), "{flags:?}");
         }
     }
+}
+
+#[test]
+fn init_uses_explicit_config_paths_and_cli_template_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("demo");
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("start"),
+        "init-version=1.2.3\ninit-license=ISC\ninit-type=module\n",
+    )
+    .unwrap();
+    fs::write(root.join("test"), "init-license=MIT\ninit-version=2.0.0\n").unwrap();
+    fs::write(root.join(".npmrc"), "init-version=3.0.0\n").unwrap();
+    let output = init(
+        &root,
+        &[
+            "-y",
+            "--globalconfig=start",
+            "--userconfig",
+            "test",
+            "--init-version=4.0.0",
+            "--loglevel",
+            "error",
+        ],
+        true,
+    );
+    let package = read(&root);
+    assert_eq!(package["type"], "module");
+    assert_eq!(package["license"], "MIT");
+    assert_eq!(package["version"], "4.0.0");
+    assert!(output.starts_with("Wrote to "));
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+#[test]
+fn init_replaces_directory_defaults_in_readdir_order_only_on_a_match() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","directories":{"custom":"src"},"main":""}"#,
+    )
+    .unwrap();
+    fs::write(root.join("main.js"), "").unwrap();
+    init(root, &["-y"], true);
+    assert_eq!(read(root)["directories"]["custom"], "src");
+    assert_eq!(read(root)["main"], "main.js");
+
+    for dir in ["tests", "test", "examples", "lib", "man", "doc"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("docs"), "").unwrap();
+    init(root, &["-y"], true);
+    let directories = &read(root)["directories"];
+    assert_eq!(
+        directories.to_string(),
+        r#"{"doc":"docs","example":"examples","lib":"lib","man":"man","test":"tests"}"#
+    );
 }

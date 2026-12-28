@@ -171,7 +171,11 @@ impl ExitHandler {
                 error_message::separate_code(code)
                     || (*code == "EUSAGE" && summary.contains("\n\nUsage:\n"))
             });
-            if coded.is_some() || deprecated || message.starts_with("Missing script: ") {
+            if coded.is_some()
+                || deprecated
+                || message.starts_with("Missing script: ")
+                || message.starts_with("command failed\nsignal ")
+            {
                 let text = if let Some((code, summary)) = coded {
                     eprintln!("mod error code {code}");
                     if code == "EUSAGE" {

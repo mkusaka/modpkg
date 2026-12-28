@@ -76,6 +76,8 @@ def run(binary, oracle):
                 counts = syscalls["parse_summary"](summary.read_text())
                 record.update(path_calls=counts["calls"], errors=counts["errors"],
                               metadata=syscalls["metadata_count"](counts, "calls"),
+                              openat2=counts["syscalls"].get("openat2", {}).get("calls", 0),
+                              openat2_errors=counts["syscalls"].get("openat2", {}).get("errors", 0),
                               readlinks=sum(counts["syscalls"].get(call, {}).get("calls", 0)
                                             for call in ("readlink", "readlinkat")))
             print(json.dumps(record))

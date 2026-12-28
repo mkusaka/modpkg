@@ -1079,3 +1079,57 @@ fn current_global_parent_refreshes_each_requested_slot_once() {
         check(Some(Path::new(&oracle)));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn current_global_parent_refreshes_a_removed_project_executable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let target = modules(root).join("local-example");
+    let executable = prefix.join("bin/probe");
+    let manifest = json!({
+        "name":"local-example","version":"1.0.0","bin":{"probe":"bin.js"}
+    });
+    let exercise = |oracle: Option<&Path>| {
+        write_package(root, &manifest);
+        fs::create_dir_all(modules(root)).unwrap();
+        let mut reports = Vec::new();
+        for (index, dry) in [true, false, true, false, true, false, false]
+            .into_iter()
+            .enumerate()
+        {
+            if index == 4 {
+                fs::remove_file(&executable).unwrap();
+            }
+            let mut args = vec!["install", "--json", "--offline"];
+            if dry {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &json!([]), &args, true, oracle);
+            assert!(out.status.success(), "{index}: {out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(target.is_symlink(), index != 0);
+            assert_eq!(executable.is_symlink(), !matches!(index, 0 | 4));
+            reports.push((
+                report,
+                out.stderr,
+                fs::read_link(&target).ok(),
+                fs::read_link(&executable).ok(),
+            ));
+        }
+        assert_eq!(target.canonicalize().unwrap(), root.canonicalize().unwrap());
+        let source = root.join("bin.js").canonicalize().unwrap();
+        assert_eq!(executable.canonicalize().unwrap(), source);
+        reports
+    };
+    let actual = exercise(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        fs::remove_dir_all(&prefix).unwrap();
+        fs::remove_file(root.join("bin.js")).unwrap();
+        let expected = exercise(Some(Path::new(&oracle)));
+        for (index, pair) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(pair.0, pair.1, "global link step {index}");
+        }
+    }
+}

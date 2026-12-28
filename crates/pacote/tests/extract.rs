@@ -44,16 +44,76 @@ fn global_pax_and_normalized_duplicate_files() {
             0o644,
             b"last",
         ),
+        ("package/dist/plain", EntryType::Regular, 0o644, b"old"),
+        ("package/dist/plain", EntryType::Regular, 0o755, b"new"),
+        ("package/dist/control", EntryType::Regular, 0o755, b""),
     ]);
     extract(&data, d.path()).unwrap();
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
     let file = d.path().join("dist/cjs/index.js");
     assert_eq!(fs::read(&file).unwrap(), b"last");
+    let plain = d.path().join("dist/plain");
+    assert_eq!(fs::read(&plain).unwrap(), b"new");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o111, 0);
+        let mode = |file: &std::path::Path| file.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&file), mode(&d.path().join("dist/control")));
+        assert_eq!(mode(&plain) & 0o111, 0);
+        let cache = modpkg_pacote::extracted::ExtractionCache::default();
+        let pin = modpkg_ssri::from_data(&data, "sha512").unwrap().to_string();
+        for _ in 0..2 {
+            let staged = tempfile::tempdir().unwrap();
+            cache.extract(&pin, &data, staged.path()).unwrap();
+            for name in ["dist/cjs/index.js", "dist/plain"] {
+                let original = d.path().join(name);
+                let copy = staged.path().join(name);
+                assert_eq!(mode(&copy), mode(&original));
+                assert_eq!(fs::read(copy).unwrap(), fs::read(original).unwrap());
+            }
+        }
     }
+}
+
+#[test]
+fn legacy_directory_headers_do_not_create_files_or_hide_children() {
+    use EntryType::Regular;
+    let d = tempfile::tempdir().unwrap();
+    let data = archive(&[
+        ("package/", Regular, 0o755, b""),
+        ("package/unused/", Regular, 0o755, b""),
+        ("package/dist/", Regular, 0o755, b""),
+        ("package/dist/tool.js", Regular, 0o644, b"tool"),
+        ("package/dist/", Regular, 0o755, b""),
+        ("package/empty", Regular, 0o644, b""),
+    ]);
+    extract(&data, d.path()).unwrap();
+    assert!(!d.path().join("unused").exists());
+    assert!(d.path().join("empty").is_file());
+    assert_eq!(fs::read(d.path().join("dist/tool.js")).unwrap(), b"tool");
+
+    let invalid = archive(&[("package/../unused/", Regular, 0o755, b"")]);
+    assert!(extract(&invalid, d.path()).is_err());
+}
+
+#[test]
+fn empty_gnu_dump_markers_are_filtered_but_contiguous_files_are_extracted() {
+    let dest = tempfile::tempdir().unwrap();
+    let dump = EntryType::new(b'D');
+    let contiguous = EntryType::new(b'7');
+    let data = archive(&[
+        ("package/unused", dump, 0o755, b""),
+        ("package/docs", dump, 0o755, b""),
+        ("package/docs/guide", contiguous, 0o644, b"guide"),
+    ]);
+    extract(&data, dest.path()).unwrap();
+    assert!(!dest.path().join("unused").exists());
+    assert_eq!(fs::read(dest.path().join("docs/guide")).unwrap(), b"guide");
+
+    let metadata = archive(&[("package/docs", dump, 0o755, b"metadata")]);
+    assert!(extract(&metadata, dest.path()).is_err());
+    let invalid = archive(&[("package/../docs", dump, 0o755, b"")]);
+    assert!(extract(&invalid, dest.path()).is_err());
 }
 
 #[test]

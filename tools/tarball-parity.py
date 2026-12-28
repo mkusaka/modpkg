@@ -16,16 +16,38 @@ CORRUPT_GZIP = b"\x1f\x8b\x08" + bytes(20)
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 
 
-def archive(fmt, compressed, *, special=False):
+LAUNCHER = (
+    b"#!/usr/bin/env node\r\n"
+    b"const path = require('node:path')\r\n"
+    b"const real = require('node:fs').realpathSync.native\r\n"
+    b"const file = path.relative(real(process.cwd()), real(process.argv[1]))\r\n"
+    b"console.log(JSON.stringify([file.split(path.sep).join('/'),"
+    b" process.execArgv, ...process.argv.slice(2)]))\r\n"
+    b"process.exitCode = 23\r\n"
+)
+
+
+def isolated_env(root):
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT", "COMSPEC", "TEMP", "TMP")
+           if k in os.environ}
+    env.update(HOME=str(root), USERPROFILE=str(root), LANG="C.UTF-8")
+    return env
+
+
+def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsole.log('sample')\n"):
     files = [
         ("package.json", b'{"name":"sample","version":"1.0.0","bin":{"sample":"lib/cli.js"}}', 0o644),
-        ("lib/cli.js", b"#!/usr/bin/env node\nconsole.log('sample')\n", 0o644),
+        ("lib/cli.js", cli, 0o644),
         ("lib/empty", b"", 0o600),
         ("lib/binary", bytes(range(256)), 0o444),
         ("lib/hello world", b"line\r\n", 0o755),
         ("lib/public", b"public", 0o775),
         ("lib/repeated", b"first version", 0o644),
         ("lib/repeated", b"last", 0o644),
+        ("lib/executable-first", b"first", 0o755),
+        ("lib/executable-first", b"last", 0o644),
+        ("lib/executable-last", b"first", 0o644),
+        ("lib/executable-last", b"last", 0o755),
         ("lib/block-boundary", bytes(range(256)) * 2, 0o644),
         ("lib/over-boundary", bytes(range(256)) * 2 + b"!", 0o644),
         ("src/.gitignore", b"renamed", 0o644),
@@ -35,6 +57,8 @@ def archive(fmt, compressed, *, special=False):
         ("second/.npmignore", b"native", 0o644),
         ("docs/café.txt", "text 日本語".encode(), 0o644),
     ]
+    if os.name == "nt":
+        files.append(("docs|api/guide<>?.txt", b"Windows filename", 0o644))
     if fmt != tarfile.USTAR_FORMAT:
         files.append(("lib/" + "nested/" * 18 + "index.js", b"module.exports=1", 0o640))
     buf = io.BytesIO()
@@ -54,6 +78,20 @@ def archive(fmt, compressed, *, special=False):
             entry.linkname = target
             tar.addfile(entry)
         if special:
+            # Legacy tar writers used a regular type flag with a trailing slash.
+            for name in ("legacy-unused/", "legacy/", "legacy/probe", "legacy/"):
+                entry = tarfile.TarInfo("package/" + name)
+                entry.type = tarfile.REGTYPE
+                data = b"" if name.endswith("/") else b"legacy member"
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
+            # node-tar treats D as GNUDumpDir and 7 as ContiguousFile.
+            for name, kind, data in (("gnu-unused", b"D", b""), ("gnu", b"D", b""),
+                                     ("gnu/guide", b"7", b"contiguous member")):
+                entry = tarfile.TarInfo("package/" + name)
+                entry.type = kind
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
             for name, kind in (("pipe", tarfile.FIFOTYPE), ("lib/public", tarfile.CHRTYPE),
                                ("devices/disk", tarfile.BLKTYPE)):
                 entry = tarfile.TarInfo("package/" + name)
@@ -62,7 +100,7 @@ def archive(fmt, compressed, *, special=False):
     return buf.getvalue()
 
 
-def install(root, command, payload, mask, filename, *, invalid=False):
+def install(root, command, payload, mask, filename, *, invalid=False, bin_links=True):
     root.mkdir()
     (root / filename).write_bytes(payload)
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:" + filename}}
@@ -73,11 +111,10 @@ def install(root, command, payload, mask, filename, *, invalid=False):
             "packages": {"": manifest, "node_modules/sample": dep}}
     (root / "package.json").write_text(json.dumps(manifest))
     (root / "package-lock.json").write_text(json.dumps(lock))
-    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT", "COMSPEC", "TEMP", "TMP")
-           if k in os.environ}
-    env.update(HOME=str(root), USERPROFILE=str(root), LANG="C.UTF-8")
+    env = isolated_env(root)
+    options = [] if bin_links else ["--no-bin-links"]
     result = subprocess.run(
-        [*command, "ci", "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
+        [*command, "ci", *options, "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
          "--cache", str(root / "cache")], env=env, cwd=root, check=not invalid, umask=mask,
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE if invalid else None, timeout=40)
     base = root / "node_modules/sample"
@@ -87,14 +124,37 @@ def install(root, command, payload, mask, filename, *, invalid=False):
         if (root / "package-lock.json").read_bytes() != json.dumps(lock).encode():
             raise AssertionError("ci modified the lock after a rejected archive")
         return result.returncode
-    if (base / "lib/repeated").read_bytes() != b"last":
-        raise AssertionError("duplicate file did not keep final bytes")
+    for name in ("repeated", "executable-first", "executable-last"):
+        path = base / "lib" / name
+        if path.read_bytes() != b"last":
+            raise AssertionError(f"duplicate {path} did not keep final bytes")
+        if os.name != "nt":
+            expected = (0o777 if name == "executable-first" else 0o666) & ~mask
+            mode = path.stat().st_mode & 0o777
+            if mode != expected:
+                raise AssertionError((root.name, name, oct(mask), oct(mode), oct(expected)))
+    if os.name == "nt":
+        # npm's bundled node-tar winchars.js maps individual characters.
+        encoded = base / "docs\uf07capi/guide\uf03c\uf03e\uf03f.txt"
+        if encoded.read_bytes() != b"Windows filename":
+            raise AssertionError(f"Incorrect Windows archive filename at {encoded}")
     if any(os.path.lexists(base / name) for name in ("alias", "hard")):
         raise AssertionError("archive links must be omitted")
     for folder, content in (("src", b"renamed"), ("first", b"native"), ("second", b"native")):
         if (base / folder / ".npmignore").read_bytes() != content:
             raise AssertionError(f"Wrong ignore file in {folder}")
     bins = root / "node_modules/.bin"
+    if not bin_links:
+        if os.path.lexists(bins):
+            raise AssertionError(f"Unexpected {bins} with --no-bin-links")
+        target = base / "lib/cli.js"
+        # pacote's FileFetcher applies execute bits after extraction.
+        # Only bin-links should convert CRLF in the hashbang.
+        if target.read_bytes() != LAUNCHER:
+            raise AssertionError(f"{target}: disabled bin linking changed the archived bytes")
+        if os.name != "nt" and (target.stat().st_mode & 0o111) != 0o111:
+            raise AssertionError(f"{target}: local archive lost executable bits")
+        return snapshot(root)
     for suffix in ("", ".cmd", ".ps1") if os.name == "nt" else ("",):
         if not (bins / ("sample" + suffix)).is_file():
             raise AssertionError(f"Missing sample{suffix}")
@@ -117,9 +177,7 @@ def reject_install(root, command, route):
     (root / "sample.tgz").write_bytes(CORRUPT_GZIP)
     manifest = json.dumps(project).encode()
     (root / "package.json").write_bytes(manifest)
-    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT", "COMSPEC", "TEMP", "TMP")
-           if k in os.environ}
-    env.update(HOME=str(root), USERPROFILE=str(root), LANG="C.UTF-8")
+    env = isolated_env(root)
     result = subprocess.run([*command, *args], cwd=root, env=env, capture_output=True, timeout=40)
     if result.returncode <= 0 or b"Z_DATA_ERROR" not in result.stderr:
         raise AssertionError((route, command, result.returncode, result.stderr))
@@ -131,8 +189,71 @@ def reject_install(root, command, route):
     return result.returncode
 
 
+def exercise_launchers(root, source=LAUNCHER, flags=()):
+    """Only execute our generated probe, never a downloaded package bin."""
+    target = root / "node_modules/sample/lib/cli.js"
+    if target.read_bytes() != source.replace(b"\r\n", b"\n", 1):
+        raise AssertionError(f"{target}: expected only the shebang to lose CRLF")
+    launcher = root / "node_modules/.bin/sample"
+    env = isolated_env(root)
+    if os.name == "nt":
+        for suffix in ("", ".cmd", ".ps1"):
+            if launcher.with_suffix(suffix).is_symlink():
+                raise AssertionError(f"Expected a regular Windows shim for sample{suffix}")
+        git = Path(os.environ["ProgramFiles"]) / "Git"
+        env["PATH"] += os.pathsep + str(git / "usr/bin")
+        commands = [
+            [env["COMSPEC"], "/d", "/c", r"node_modules\.bin\sample.cmd"],
+            ["pwsh.exe", "-NoProfile", "-NonInteractive", "-File", str(launcher.with_suffix(".ps1"))],
+            [str(git / "bin/bash.exe"), "--noprofile", "--norc", "node_modules/.bin/sample"],
+        ]
+    else:
+        if not launcher.is_symlink() or launcher.resolve() != target.resolve():
+            raise AssertionError(f"Expected a symlink to {target}")
+        if not target.stat().st_mode & 0o100:
+            raise AssertionError(f"{target}: bin archived as 0644 did not gain owner execute permission")
+        commands = [[str(launcher)]]
+    args = ["two words", "--literal", "name=value"]
+    expected = ["node_modules/sample/lib/cli.js", list(flags), *args]
+    for cmd in commands:
+        result = subprocess.run([*cmd, *args], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=20)
+        if result.returncode != 23 or result.stderr or json.loads(result.stdout) != expected:
+            raise AssertionError((cmd, result.returncode, result.stdout, result.stderr))
+        print(root.name, Path(cmd[0]).name, "resolved installed bin, preserved argv and exit 23")
+
+
 def replay(mod, npm):
     mask = -1 if os.name == "nt" else 0o022
+    probe = archive(tarfile.USTAR_FORMAT, True, cli=LAUNCHER)
+    for links in (True, False):
+        with tempfile.TemporaryDirectory(prefix="modpkg launcher ") as tmp:
+            probe_mask = mask if links or os.name == "nt" else 0o077
+            ref = install(Path(tmp) / "npm", npm, probe, probe_mask, "sample.tgz", bin_links=links)
+            actual = install(Path(tmp) / "mod", mod, probe, probe_mask, "sample.tgz", bin_links=links)
+            if actual != ref:
+                raise AssertionError(("launcher tree", links, [k for k in ref.keys() | actual.keys()
+                                                               if ref.get(k) != actual.get(k)]))
+            if links:
+                for name in ("npm", "mod"):
+                    exercise_launchers(Path(tmp) / name)
+            else:
+                print("--no-bin-links preserved archive bytes, matched modes, absent shims and hidden lock")
+    if os.name == "nt":
+        for header, flags in (
+            (b"env -S node ", ["--enable-source-maps", "--trace-warnings"]),
+            (b"env\t-S\t node\t", ["--trace-deprecation"]),
+        ):
+            source = LAUNCHER.replace(b"env node", header + " ".join(flags).encode(), 1)
+            flagged = archive(tarfile.USTAR_FORMAT, True, cli=source)
+            with tempfile.TemporaryDirectory(prefix="modpkg flagged ") as tmp:
+                ref = install(Path(tmp) / "npm", npm, flagged, mask, "sample.tgz")
+                actual = install(Path(tmp) / "mod", mod, flagged, mask, "sample.tgz")
+                if actual != ref:
+                    raise AssertionError(("flagged bin", [k for k in ref.keys() | actual.keys()
+                                                         if ref.get(k) != actual.get(k)]))
+                for name in ("npm", "mod"):
+                    exercise_launchers(Path(tmp) / name, source, flags)
     valid = archive(tarfile.USTAR_FORMAT, True)
     # A gzip member can end in a tar header or part-way through file data.
     raw = archive(tarfile.USTAR_FORMAT, False)
@@ -156,6 +277,10 @@ def replay(mod, npm):
                 base = Path(tmp) / name / "node_modules/sample"
                 assert not any(os.path.lexists(base / entry) for entry in ("pipe", "devices"))
                 assert (base / "lib/public").read_bytes() == b"public"
+                assert not os.path.lexists(base / "legacy-unused")
+                assert (base / "legacy/probe").read_bytes() == b"legacy member"
+                assert not os.path.lexists(base / "gnu-unused")
+                assert (base / "gnu/guide").read_bytes() == b"contiguous member"
             print(filename, "compression sniffing and filtered devices match including hidden lock")
     damaged = bytearray(members)
     damaged[-8] ^= 1

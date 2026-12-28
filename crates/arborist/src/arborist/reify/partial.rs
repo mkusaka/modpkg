@@ -66,7 +66,9 @@ fn top_level(name: &str) -> bool {
 }
 
 // A retained scope is a structural directory, never an installation target.
-// Reject redirects, empty scopes and unaccounted children before comparison.
+// The live tree can contain an empty scope left behind by npm after an
+// omission. Track it by its bare name, which is never a valid package
+// name. The staged tree must contain only nonempty, planned scopes.
 fn installed_packages(
     current: &Path,
     mut installed: Option<&mut BTreeMap<PathBuf, Stamp>>,
@@ -90,7 +92,8 @@ fn installed_packages(
         }
         let children = names(&path)?;
         if children.is_empty() {
-            return None;
+            installed.as_ref()?;
+            entries.insert(name.clone());
         }
         // Only existing live parents are retained. Staging parents are
         // temporary and may have a different umask.
@@ -149,9 +152,25 @@ fn direct_request(node: &Node, request: &str, version: &str, base: &Path) -> boo
 }
 
 fn plain(pkg: &Value) -> bool {
+    // The partial path requires --ignore-scripts and registry archives.
+    // Keep all rebuild queues ineligible, but a test or lint command in
+    // the verified manifest does not participate in reification.
+    let scripts = &pkg["scripts"];
+    if !scripts.is_null()
+        && !scripts.as_object().is_some_and(|commands| {
+            commands.iter().all(|(event, command)| {
+                command.is_string()
+                    && !matches!(
+                        event.as_str(),
+                        "preinstall" | "install" | "postinstall" | "prepare"
+                    )
+            })
+        })
+    {
+        return false;
+    }
     [
         "bin",
-        "scripts",
         "dependencies",
         "optionalDependencies",
         "peerDependencies",
@@ -210,25 +229,81 @@ enum Edit {
     Retire,
 }
 
-// Leave scope creation and removal to ordinary whole-tree staging. Every
-// edited parent must contain a verified sibling throughout publication.
-fn retained_scopes<'a>(
+// npm keeps a scope directory when its last child is omitted. Reuse
+// only scopes observed and stamped under the live modules directory.
+// A real parent is evidenced by a verified child (including a retiring
+// one) or by an empty directory receiving a planned addition.
+// All other edited scopes must be absent and contain only additions.
+fn new_scopes<'a>(
     edits: &BTreeMap<String, Edit>,
     present: impl Iterator<Item = &'a str>,
-) -> bool {
+    unclaimed: &BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
     let mut required: BTreeSet<_> = edits
         .keys()
         .filter_map(|name| name.split_once('/').map(|(scope, _)| scope))
         .collect();
-    if required.is_empty() {
-        return true;
-    }
-    for name in present.filter(|name| !edits.contains_key(*name)) {
-        if let Some((scope, _)) = name.split_once('/') {
-            required.remove(scope);
+    if !required.is_empty() {
+        for name in present {
+            if let Some((scope, _)) = name.split_once('/') {
+                required.remove(scope);
+            }
         }
     }
-    required.is_empty()
+    // Every unclaimed entry must be exactly one of the empty scopes.
+    // No unplanned package, directory or empty scope may be retained.
+    for entry in unclaimed {
+        if !required.remove(entry.as_str()) {
+            return None;
+        }
+    }
+    for (name, edit) in edits {
+        if *edit == Edit::Retire
+            && name
+                .split_once('/')
+                .is_some_and(|(scope, _)| required.contains(scope))
+        {
+            return None;
+        }
+    }
+    Some(required.into_iter().map(str::to_owned).collect())
+}
+
+// Move a new scope once instead of resolving a new parent between child
+// renames. Recheck the exact pinned membership at commit and rollback.
+// A foreign child must never be carried back into disposable staging.
+fn scope_intact(parent: &fs::File, children: &BTreeMap<String, fs::File>) -> bool {
+    let Ok(fd) = rustix::fs::openat(
+        parent,
+        ".",
+        OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) else {
+        return false;
+    };
+    let Ok(dir) = rustix::fs::Dir::new(fd) else {
+        return false;
+    };
+    let mut count = 0;
+    for entry in dir {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let Ok(name) = entry.file_name().to_str() else {
+            return false;
+        };
+        if name == "." || name == ".." {
+            continue;
+        }
+        if !children
+            .get(name)
+            .is_some_and(|child| same_entry(parent, name, child))
+        {
+            return false;
+        }
+        count += 1;
+    }
+    count == children.len()
 }
 
 struct Scope {
@@ -269,6 +344,7 @@ fn pin_scopes<'a>(
 }
 
 pub(super) struct Plan {
+    create: BTreeSet<String>,
     edits: BTreeMap<String, Edit>,
     stamps: BTreeMap<PathBuf, Stamp>,
 }
@@ -359,12 +435,14 @@ impl Plan {
                 }
             }
         }
-        if edits.is_empty() || !entries.is_empty() || retained.len() <= removed {
+        if edits.is_empty() || retained.len() <= removed {
             return None;
         }
-        if !retained_scopes(&edits, retained.iter().map(|(node, _)| node.name.as_str())) {
-            return None;
-        }
+        let create = new_scopes(
+            &edits,
+            retained.iter().map(|(node, _)| node.name.as_str()),
+            &entries,
+        )?;
         let old: Value = serde_json::from_slice(&fs::read(hidden).ok()?).ok()?;
         if old != tree.hidden_lockfile_for(flags, &previous).ok()? {
             return None;
@@ -385,7 +463,11 @@ impl Plan {
                 return None;
             }
         }
-        Some(Self { edits, stamps })
+        Some(Self {
+            create,
+            edits,
+            stamps,
+        })
     }
 
     pub(super) fn retains(&self, location: &str) -> bool {
@@ -430,7 +512,36 @@ impl Plan {
             .tempdir_in(current.parent().ok_or_else(stale)?)
             .map_err(io_error)?;
         let backup = directory(saved.path())?;
-        let scopes = pin_scopes(&self.edits, &live, &source, &backup)?;
+        let mut edits = self.edits;
+        let mut fresh = BTreeMap::new();
+        for scope in self.create {
+            let parent = pin(&source, &scope, true)?;
+            let mut children = BTreeMap::new();
+            for (name, edit) in &edits {
+                if let Some((prefix, leaf)) = name.split_once('/') {
+                    if prefix == scope {
+                        if *edit != Edit::Add {
+                            return Err(stale());
+                        }
+                        children.insert(leaf.to_owned(), pin(&parent, leaf, true)?);
+                    }
+                }
+            }
+            if children.is_empty() || !scope_intact(&parent, &children) {
+                return Err(stale());
+            }
+            for leaf in children.keys() {
+                edits.remove(&format!("{scope}/{leaf}"));
+            }
+            edits.insert(scope.clone(), Edit::Add);
+            fresh.insert(scope, (parent, children));
+        }
+        let scopes = pin_scopes(&edits, &live, &source, &backup)?;
+        let complete = |dir: &fs::File, name: &str| {
+            fresh.get(name).is_none_or(|(parent, children)| {
+                same_entry(dir, name, parent) && scope_intact(parent, children)
+            })
+        };
         let anchored = |scope: Option<(&str, &Scope)>| {
             scope.is_none_or(|(name, parent)| {
                 same_entry(&live, name, &parent.live)
@@ -448,8 +559,7 @@ impl Plan {
         };
         // Pin every source before the first rename, including staged
         // additions and any existing dev packages about to be retired.
-        let packages = self
-            .edits
+        let packages = edits
             .iter()
             .map(|(name, &edit)| {
                 let (leaf, from, to, anchor) = match name.split_once('/') {
@@ -485,13 +595,17 @@ impl Plan {
         let mut committed = false;
         let result = (|| {
             for (index, &(name, from, to, anchor, ref package)) in packages.iter().enumerate() {
-                if !anchored(anchor) || !same_entry(from, name, package) {
+                if !anchored(anchor) || !same_entry(from, name, package) || !complete(from, name) {
                     return Err(stale());
                 }
                 renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
                 moved = index + 1;
             }
-            if !intact() || !same_entry(&live, LOCK, &prior) || !same_entry(&backup, LOCK, &next) {
+            if !intact()
+                || !fresh.keys().all(|name| complete(&live, name))
+                || !same_entry(&live, LOCK, &prior)
+                || !same_entry(&backup, LOCK, &next)
+            {
                 return Err(stale());
             }
             exchange().map_err(|e| io_error(e.into()))?;
@@ -508,6 +622,7 @@ impl Plan {
             for &(name, from, to, anchor, ref package) in packages[..moved].iter().rev() {
                 if !anchored(anchor)
                     || !same_entry(to, name, package)
+                    || !complete(to, name)
                     || renameat_with(to, name, from, name, exclusive).is_err()
                 {
                     package_error = true;
@@ -517,9 +632,10 @@ impl Plan {
                 return Err(Error::new(
                     "EREIFYROLLBACK",
                     format!(
-                    "Failed to restore incremental installation. Recovery directory: {}. Cause: {}",
-                    saved.keep().display(), cause
-                ),
+                        "Failed to restore incremental installation. Recovery directory: {}. Cause: {}",
+                        saved.keep().display(),
+                        cause
+                    ),
                 ));
             }
             return Err(cause);
@@ -550,6 +666,29 @@ mod tests {
             let mut pkg = expected.clone();
             pkg[field] = value;
             assert!(!retained_manifest(&node, &pkg), "{pkg}");
+        }
+    }
+
+    #[test]
+    fn verified_command_metadata_cannot_enable_rebuild_hooks() {
+        let mut pkg = serde_json::json!({
+            "name": "tool",
+            "version": "1.0.0",
+            "scripts": {"test": "node test.js", "lint": "eslint ."}
+        });
+        let node = Node::new("node_modules/tool", pkg.clone()).unwrap();
+        assert!(retained_manifest(&node, &pkg));
+        for event in ["preinstall", "install", "postinstall", "prepare"] {
+            let mut hook = pkg.clone();
+            hook["scripts"][event] = "node hook.js".into();
+            assert!(!retained_manifest(&node, &hook));
+        }
+        pkg["hasInstallScript"] = true.into();
+        assert!(!retained_manifest(&node, &pkg));
+        pkg["hasInstallScript"] = Value::Null;
+        for malformed in [serde_json::json!({"test": true}), serde_json::json!([])] {
+            pkg["scripts"] = malformed;
+            assert!(!retained_manifest(&node, &pkg));
         }
     }
 
@@ -599,6 +738,7 @@ mod tests {
         fs::create_dir(&package).unwrap();
         fs::write(package.join("asset"), "payload").unwrap();
         let plan = Plan {
+            create: BTreeSet::new(),
             edits: BTreeMap::from([(
                 "development".to_owned(),
                 if adding { Edit::Add } else { Edit::Retire },
@@ -664,16 +804,177 @@ mod tests {
     }
 
     #[test]
-    fn every_edited_scope_needs_its_own_untouched_sibling() {
+    fn every_edited_scope_needs_its_own_verified_parent() {
         let edits = BTreeMap::from([
             ("@one/old".into(), Edit::Retire),
             ("@two/new".into(), Edit::Add),
             ("plain".into(), Edit::Add),
         ]);
-        let check = |names: &[&str]| retained_scopes(&edits, names.iter().copied());
-        assert!(!check(&["@one/old", "@two/stable"]));
-        assert!(!check(&["@one/stable", "@two-extra/stable"]));
-        assert!(check(&["@one/stable", "@two/stable"]));
+        let check = |names: &[&str], unclaimed: &[&str]| {
+            let entries = unclaimed.iter().map(|s| (*s).to_owned()).collect();
+            new_scopes(&edits, names.iter().copied(), &entries).is_some_and(|s| s.is_empty())
+        };
+        assert!(!check(&["@one/old"], &[]));
+        assert!(!check(&["@one/stable", "@two-extra/stable"], &[]));
+        assert!(check(&["@one/stable", "@two/stable"], &[]));
+        assert!(check(&["@one/old", "@two/stable"], &[]));
+        assert!(check(&["@one/old"], &["@two"]));
+        assert!(!check(&["@one/old"], &["@two", "@unrelated"]));
+        assert!(!check(&["@one/old"], &["@two/unknown"]));
+        assert!(!check(&["@one/old"], &["@two", "extra"]));
+    }
+
+    fn new_scope_plan() -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {
+        let (root, current, staged, mut plan) = fixture(true);
+        let parent = staged.join("@fresh");
+        fs::create_dir(&parent).unwrap();
+        fs::rename(staged.join("development"), parent.join("one")).unwrap();
+        fs::create_dir(parent.join("two")).unwrap();
+        plan.edits = BTreeMap::from([
+            ("@fresh/one".to_owned(), Edit::Add),
+            ("@fresh/two".to_owned(), Edit::Add),
+        ]);
+        plan.create = new_scopes(&plan.edits, ["stable"].into_iter(), &BTreeSet::new()).unwrap();
+        assert_eq!(plan.create, BTreeSet::from(["@fresh".to_owned()]));
+        (root, current, staged, plan)
+    }
+
+    #[test]
+    fn new_scope_moves_as_one_unit_and_rolls_back_with_its_children() {
+        for interrupt in [true, false] {
+            let (_root, current, staged, plan) = new_scope_plan();
+            let source = staged.join("@fresh");
+            let live = current.join("@fresh");
+            let parent = source.metadata().unwrap().ino();
+            let result = plan.publish(&current, &staged, || {
+                assert_eq!(live.metadata().unwrap().ino(), parent);
+                assert!(live.join("one/asset").is_file());
+                assert!(live.join("two").is_dir());
+                if interrupt {
+                    return Err(Error::new("EINTR", "interrupted"));
+                }
+                Ok(())
+            });
+            if interrupt {
+                assert_eq!(result.unwrap_err().code, "EINTR");
+                assert_eq!(source.metadata().unwrap().ino(), parent);
+                assert!(!live.exists());
+                assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+            } else {
+                result.unwrap();
+                assert_eq!(live.metadata().unwrap().ino(), parent);
+                assert!(!source.exists());
+                assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"next");
+            }
+        }
+    }
+
+    #[test]
+    fn new_scope_does_not_replace_a_colliding_parent() {
+        let (_root, current, staged, mut plan) = new_scope_plan();
+        let existing = current.join("@fresh");
+        fs::create_dir(&existing).unwrap();
+        fs::write(existing.join("owner"), "unrelated").unwrap();
+        // Simulate a collision after the final stale-plan check.
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
+        let result = plan.publish(&current, &staged, || panic!("overwrote a scope"));
+        assert!(result.is_err());
+        assert_eq!(fs::read(existing.join("owner")).unwrap(), b"unrelated");
+        assert!(staged.join("@fresh/one/asset").is_file());
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+    }
+
+    #[test]
+    fn new_scope_rejects_foreign_children_before_commit_and_during_rollback() {
+        for early in [true, false] {
+            let (_root, current, staged, plan) = new_scope_plan();
+            let path = if early { &staged } else { &current }.join("@fresh/extra");
+            if early {
+                fs::write(&path, "unrelated").unwrap();
+            }
+            let result = plan.publish(&current, &staged, || {
+                assert!(!early);
+                fs::write(&path, "unrelated").unwrap();
+                Err(Error::new("EINTR", "interrupted"))
+            });
+            let expected = if early { "ESTALE" } else { "EREIFYROLLBACK" };
+            assert_eq!(result.unwrap_err().code, expected);
+            assert_eq!(fs::read(path).unwrap(), b"unrelated");
+            assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+        }
+    }
+
+    #[test]
+    fn empty_scope_survives_last_child_omission_restore_and_rollback() {
+        for adding in [false, true] {
+            for interrupt in [false, true] {
+                let (_root, current, staged, mut plan) = fixture(adding);
+                let live = current.join("@fixture");
+                let source = staged.join("@fixture");
+                fs::create_dir(&live).unwrap();
+                let origin = if adding {
+                    fs::create_dir(&source).unwrap();
+                    &staged
+                } else {
+                    &current
+                };
+                let child = "@fixture/development";
+                fs::rename(origin.join("development"), origin.join(child)).unwrap();
+                plan.edits = BTreeMap::from([(
+                    child.to_owned(),
+                    if adding { Edit::Add } else { Edit::Retire },
+                )]);
+                for path in [&current, &live] {
+                    plan.stamps.insert(path.clone(), stamp(path).unwrap());
+                }
+                let parent = live.metadata().unwrap().ino();
+                let original = origin.join(child).metadata().unwrap().ino();
+                let result = plan.publish(&current, &staged, || {
+                    assert_eq!(current.join(child).is_dir(), adding);
+                    assert_eq!(live.metadata().unwrap().ino(), parent);
+                    if interrupt {
+                        return Err(Error::new("EINTR", "interrupted"));
+                    }
+                    Ok(())
+                });
+                if interrupt {
+                    assert_eq!(result.unwrap_err().code, "EINTR");
+                    assert_eq!(origin.join(child).metadata().unwrap().ino(), original);
+                    assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+                } else {
+                    result.unwrap();
+                    assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"next");
+                }
+                assert_eq!(live.metadata().unwrap().ino(), parent);
+                assert_eq!(current.join(child).is_dir(), adding != interrupt);
+            }
+        }
+    }
+
+    #[test]
+    fn redirected_empty_scope_cannot_receive_a_restored_child() {
+        use std::os::unix::fs::symlink;
+
+        let (root, current, staged, mut plan) = fixture(true);
+        let live = current.join("@fixture");
+        let outside = root.path().join("outside");
+        let child = "@fixture/development";
+        fs::create_dir(&live).unwrap();
+        fs::create_dir(staged.join("@fixture")).unwrap();
+        fs::rename(staged.join("development"), staged.join(child)).unwrap();
+        plan.edits = BTreeMap::from([(child.to_owned(), Edit::Add)]);
+        for path in [&current, &live] {
+            plan.stamps.insert(path.clone(), stamp(path).unwrap());
+        }
+        fs::rename(&live, &outside).unwrap();
+        symlink(&outside, &live).unwrap();
+        let result = plan.publish(&current, &staged, || panic!("followed a redirect"));
+        assert_eq!(result.unwrap_err().code, "ESTALE");
+        assert!(names(&outside).unwrap().is_empty());
+        assert!(staged.join(child).join("asset").is_file());
+        assert_eq!(fs::read(current.join(LOCK)).unwrap(), b"previous");
+        assert_eq!(fs::read(staged.join(LOCK)).unwrap(), b"next");
     }
 
     #[test]
@@ -996,6 +1297,12 @@ mod tests {
             BTreeSet::from(["@scope/pkg".to_owned()])
         );
         assert!(stamps.contains_key(&scope));
+        fs::remove_dir(scope.join("pkg")).unwrap();
+        assert_eq!(
+            installed_packages(root.path(), Some(&mut stamps)).unwrap(),
+            BTreeSet::from(["@scope".to_owned()])
+        );
+        assert!(installed_packages(root.path(), None).is_none());
         let external = tempfile::tempdir().unwrap();
         fs::create_dir(external.path().join("pkg")).unwrap();
         fs::remove_dir_all(&scope).unwrap();

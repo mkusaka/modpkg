@@ -88,7 +88,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-005 | Overlapping fetch and extraction | [Private buffering](#in-flight-registry-archives-perf-005) and [failed batches](#release-rollback-and-retry-accounting-perf-005-and-perf-008) covered integrity, cancellation and retry. |
 | PERF-006 | Request coalescing | [Mixed SRI requests](../ROADMAP.md#perf-006-experiment) fell from four to two. Independent registry and credential policies still apply. |
 | PERF-007 | Reusable connections | [One and two TLS origins](#tls-and-scoped-registry-pools) used one connection per origin in serial mode and zero during offline replay. |
-| PERF-008 | Restricted partial publication | [Direct edits](#incremental-dependency-edits-perf-008) can retain verified siblings on Linux. Scope creation, last-child removal and nested dependency changes use whole-tree staging. |
+| PERF-008 | Restricted partial publication | [Direct edits](#incremental-dependency-edits-perf-008) can retain verified siblings on Linux. Flat edits can create new scopes. Nested dependency changes use whole-tree staging. |
 
 ### PERF-P1
 
@@ -886,6 +886,12 @@ development dependencies can be omitted in the same transaction. Both
 directions share the same edit budget. Direct declarations may use exact versions or
 satisfying semver ranges. Every existing package must pass
 registry checks, archive integrity, file comparison and mode checks.
+A package can declare non-install commands such as test or lint.
+The script map must contain only strings and must not declare preinstall,
+install, postinstall or prepare. Packages with install markers or
+malformed command metadata still require full staging. An offline
+comparison checks file identity, complete trees and both locks while
+omitting and restoring development packages with test and lint scripts.
 Unsupported inputs continue through normal staging. The transaction
 pins the old and new lock files and each changed package before performing
 exclusive directory moves and a hidden lock exchange. The
@@ -940,8 +946,19 @@ The default and serial clients returned `EINTEGRITY` without changing
 either lock, any installed file, or the retained file identities. After
 restoring the verified bytes both clients completed the edit offline and
 matched npm. [Scoped sibling coverage](https://github.com/mkusaka/modpkg/actions/runs/52262968324/job/161621110418)
-adds a retained package under a real scope directory. A redirected scope,
-a new scope or one without a retained sibling requires ordinary staging.
+adds a retained package under a real scope directory. A redirected scope requires
+ordinary staging. For a previously absent scope, publication pins all
+planned children and moves the directory once without replacing an
+existing entry. The reifier checks the membership through the pinned
+directory before publication, before exchanging locks and before
+rollback. Unexpected children prevent retirement into disposable staging. For a dev-only scope, npm keeps the
+empty parent directory after omitting its last child. The reifier can
+now retain that parent and restore its child on a later install. An
+empty scope must be a real, correctly permissioned directory receiving
+an explicit addition. Unclaimed empty scopes and unexpected entries
+invalidate the plan. The offline last-child replay compares the scope
+inode, retained file identities, both locks and complete installed tree
+on omission and restoration.
 
 [The two-edit replay](https://github.com/mkusaka/modpkg/actions/runs/52263582837/job/161623136239)
 removed and restored two dev packages together on ext4 and XFS. The
@@ -1366,6 +1383,16 @@ calls. The jobs ran on separate hosted runners with other changes between
 revisions, so their timing differences cannot isolate this edit. The
 3053d48b run above reproduced every listed candidate syscall count.
 
+The next Linux inventory change checks an absolute, normalized directory
+path in a single kernel walk using `openat2` with `RESOLVE_NO_SYMLINKS`.
+An unsupported syscall, a link anywhere in the path, or an error still
+uses realpath. The project boundary and approved external directories
+are checked after resolution in either case. Linux traces now include
+`openat2` and `openat2_errors` alongside the readlink counts. The two
+open counters are part of the pathname total and excluded from the
+metadata subtotal. Failed probes may reflect unsupported kernels or
+links, so compare successful calls as well as total calls.
+
 ### Ordered inventory groups (PERF-011 and PERF-012)
 
 ```sh
@@ -1544,6 +1571,14 @@ uses a same-length edit of the public lock. Every case retained exactly
 The difference is 2,000 allocations, 998 reallocations and 143,434
 requested bytes per scan. These counters do not measure elapsed time
 or resident memory.
+
+[The next replay on 14adb229](https://github.com/mkusaka/modpkg/actions/runs/52324051297/job/161825816102)
+used the existing child path to filter hidden names. It reused the logical
+location when the canonical path was byte-for-byte identical, after the
+normal authorization checks. The same three scans each saved another
+2,000 allocations and 26,780 requested bytes with no change to retained
+bytes or reallocation counts. Fresh and stale scans requested 5,316,332
+bytes each. The matching-reference scan requested 4,363,473.
 
 ### Lock parsing and validated reuse (PERF-013 and PERF-015)
 

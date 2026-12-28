@@ -2,13 +2,76 @@
 //! Copyright (c) npm, Inc. and Contributors. See LICENSE.cmd-shim.
 //! Keep shell LF and batch CRLF explicit across checkout platforms.
 
+use std::path::Path;
+
+pub(super) fn for_source(package: &Path, source: &Path, target: &str) -> [String; 3] {
+    let args = node_args(package, source).unwrap_or_default();
+    render(target, &args)
+}
+
+// cmd-shim/lib/index.js forwards interpreter arguments to each shell.
+// Only emit known literal switches. Do not interpolate arbitrary source text.
+fn node_args(package: &Path, source: &Path) -> Option<String> {
+    use std::io::{BufRead, BufReader, Read};
+    let source = source.canonicalize().ok()?;
+    if !source.starts_with(package.canonicalize().ok()?) || !source.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(source).ok()?;
+    let mut line = String::new();
+    if BufReader::new(file).take(2048).read_line(&mut line).ok()? == 2048 {
+        return None;
+    }
+    let line = line
+        .trim_end_matches(['\n', '\r'])
+        .strip_prefix("#!")?
+        .trim_start();
+    // cmd-shim allows horizontal whitespace between env, -S and node.
+    // Preserve the exact separators between switches in the emitted bytes.
+    fn word(line: &str) -> Option<(&str, &str)> {
+        line.trim_start_matches([' ', '\t']).split_once([' ', '\t'])
+    }
+    let (mut program, mut rest) = word(line)?;
+    if program == "/usr/bin/env" {
+        (program, rest) = word(rest)?;
+        if program == "-S" {
+            (program, rest) = word(rest)?;
+        }
+    }
+    if program != "node" {
+        return None;
+    }
+    let args = rest.trim_matches([' ', '\t']);
+    if args.split([' ', '\t']).all(|arg| {
+        matches!(
+            arg,
+            "" | "--enable-source-maps" | "--trace-warnings" | "--trace-deprecation"
+        )
+    }) {
+        Some(args.to_owned())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
 pub(super) fn scripts(target: &str) -> [String; 3] {
+    render(target, "")
+}
+
+fn render(target: &str, args: &str) -> [String; 3] {
     let posix = target.replace('\\', "/");
     let windows = target.replace('/', "\\");
     [
-        SHELL.replace("NODE_BIN_SCRIPT", &posix),
-        BATCH.replace("NODE_BIN_SCRIPT", &windows),
-        POWERSHELL.replace("NODE_BIN_SCRIPT", &posix),
+        SHELL
+            .replace("NODE_ARGS", args)
+            .replace("NODE_BIN_SCRIPT", &posix),
+        BATCH
+            .replace("NODE_ARGS", args)
+            .replace("NODE_BIN_SCRIPT", &windows),
+        POWERSHELL
+            .replace("NODE_ARGS", args)
+            .replace("NODE_BIN_SCRIPT", &posix),
     ]
 }
 
@@ -46,7 +109,7 @@ const SHELL: &str = concat!(
     "  fi\n",
     "fi\n",
     "\n",
-    "exec \"$PROG_EXE\"  \"$basedir_win/NODE_BIN_SCRIPT\" \"$@\"\n",
+    "exec \"$PROG_EXE\" NODE_ARGS \"$basedir_win/NODE_BIN_SCRIPT\" \"$@\"\n",
 );
 
 const BATCH: &str = concat!(
@@ -66,7 +129,7 @@ const BATCH: &str = concat!(
     ")\r\n",
     "\r\n",
     "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ",
-    "set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\"  \"%dp0%\\NODE_BIN_SCRIPT\" %*\r\n",
+    "set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\" NODE_ARGS \"%dp0%\\NODE_BIN_SCRIPT\" %*\r\n",
 );
 
 const POWERSHELL: &str = concat!(
@@ -83,17 +146,17 @@ const POWERSHELL: &str = concat!(
     "if (Test-Path \"$basedir/node$exe\") {\n",
     "  # Support pipeline input\n",
     "  if ($MyInvocation.ExpectingInput) {\n",
-    "    $input | & \"$basedir/node$exe\"  \"$basedir/NODE_BIN_SCRIPT\" $args\n",
+    "    $input | & \"$basedir/node$exe\" NODE_ARGS \"$basedir/NODE_BIN_SCRIPT\" $args\n",
     "  } else {\n",
-    "    & \"$basedir/node$exe\"  \"$basedir/NODE_BIN_SCRIPT\" $args\n",
+    "    & \"$basedir/node$exe\" NODE_ARGS \"$basedir/NODE_BIN_SCRIPT\" $args\n",
     "  }\n",
     "  $ret=$LASTEXITCODE\n",
     "} else {\n",
     "  # Support pipeline input\n",
     "  if ($MyInvocation.ExpectingInput) {\n",
-    "    $input | & \"node$exe\"  \"$basedir/NODE_BIN_SCRIPT\" $args\n",
+    "    $input | & \"node$exe\" NODE_ARGS \"$basedir/NODE_BIN_SCRIPT\" $args\n",
     "  } else {\n",
-    "    & \"node$exe\"  \"$basedir/NODE_BIN_SCRIPT\" $args\n",
+    "    & \"node$exe\" NODE_ARGS \"$basedir/NODE_BIN_SCRIPT\" $args\n",
     "  }\n",
     "  $ret=$LASTEXITCODE\n",
     "}\n",
@@ -105,6 +168,53 @@ const POWERSHELL: &str = concat!(
 #[cfg(test)]
 mod tests {
     use super::scripts;
+
+    #[test]
+    fn pass_only_known_node_switches_to_all_three_shells() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("tool.js");
+        let switches = "--enable-source-maps --trace-warnings";
+        let target = "../tool/NODE_ARGS.js";
+        let program = format!("#!/usr/bin/env -S node {switches}\r\nconsole.log(1)");
+        std::fs::write(&source, program).unwrap();
+        let [sh, cmd, ps1] = super::for_source(root.path(), &source, target);
+        assert!(sh.contains(&format!(
+            "\"$PROG_EXE\" {switches} \"$basedir_win/{target}\""
+        )));
+        assert!(cmd.contains(&format!(
+            "\"%_prog%\" {switches} \"%dp0%\\..\\tool\\NODE_ARGS.js\""
+        )));
+        assert_eq!(ps1.matches(switches).count(), 4);
+        for first in ["node --trace-warnings --unknown", "other --trace-warnings"] {
+            std::fs::write(&source, format!("#!/usr/bin/env {first}\n")).unwrap();
+            assert_eq!(
+                super::for_source(root.path(), &source, target),
+                scripts(target)
+            );
+        }
+    }
+
+    #[test]
+    fn node_switches_preserve_separators_and_require_exact_program_names() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("tool.js");
+        let flags = "--trace-deprecation\t--enable-source-maps";
+        for line in [
+            "node\t",
+            "/usr/bin/env   node\t",
+            "/usr/bin/env\t-S\t node  ",
+        ] {
+            std::fs::write(&source, format!("#!{line}{flags}\r\n")).unwrap();
+            assert_eq!(
+                super::node_args(root.path(), &source).as_deref(),
+                Some(flags)
+            );
+        }
+        for line in ["node2 ", "/usr/bin/env-S node ", "/usr/bin/env -Snode "] {
+            std::fs::write(&source, format!("#!{line}{flags}\n")).unwrap();
+            assert!(super::node_args(root.path(), &source).is_none());
+        }
+    }
 
     fn only_entry_name_changes(index: usize) {
         let npm = &scripts("../npm/bin/npm-cli.js")[index];

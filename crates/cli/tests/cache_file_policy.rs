@@ -12,6 +12,7 @@ const KEY: &str = "pacote:tarball:file:local.tgz";
 fn add(root: &Path, policy: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mod"))
         .env_clear()
+        .env("TMPDIR", root)
         .current_dir(root)
         .env("HOME", root)
         .env("USERPROFILE", root)

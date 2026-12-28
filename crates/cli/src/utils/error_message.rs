@@ -73,6 +73,7 @@ pub fn separate_code(code: &str) -> bool {
         "EUNKNOWNCONFIG"
             | "ENOWORKSPACES"
             | "EPKGGLOBAL"
+            | "EINVALIDCIDR"
             | "EINVALIDSYNTAX"
             | "EOVERRIDEVALUE"
             | "ENOAPPEND"
@@ -83,6 +84,12 @@ pub fn separate_code(code: &str) -> bool {
 }
 
 pub fn describe(message: &str) -> (&str, String) {
+    if let Some((signal, command)) = message
+        .strip_prefix("command failed\nsignal ")
+        .and_then(|rest| rest.split_once("\ncommand "))
+    {
+        return ("command failed", format!("{signal}\n{command}"));
+    }
     if let Some((_, _, summary)) = missing_file(message) {
         return (
             summary,
