@@ -8,6 +8,9 @@ use serde_json::Value;
 /// Application-supplied CI identity. A publisher is bound to one package
 /// and one explicitly selected registry for the lifetime of the operation.
 pub trait PublishSource {
+    /// Inspect local configuration only. Never contact the issuer or registry.
+    fn preview(&self, _registry:&str) {}
+
     fn identity(&self) -> Identity<'_>;
     fn publisher<'a>(
         &'a self,

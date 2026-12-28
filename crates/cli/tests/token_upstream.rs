@@ -184,3 +184,12 @@ fn unknown_token_does_not_echo_the_argument() {
     assert!(error.contains("Unknown token id"));
     assert!(!error.contains("0xnotreal"));
 }
+
+#[test]
+fn revoke_by_value_uses_only_the_record_key_on_the_wire() {
+    assert_eq!(run(&["rm", "npm_fixture1"], true, 1), "Removed 1 token\n");
+    assert!(run(&["rm", "npm_fixture1", "abcd123"], false, 0).contains("duplicate token id"));
+    let error = run(&["rm", "0xnotreal"], false, 0);
+    assert!(error.contains("Unknown token id"));
+    assert!(!error.contains("0xnotreal"));
+}

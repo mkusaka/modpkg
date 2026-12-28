@@ -36,6 +36,30 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     execute_with_source(args, json, stage, None)
 }
 
+fn preview_identity(source:Option<&dyn PublishSource>, registry:&str, config:&modpkg_config::Config) {
+    if let Some(source) = source {
+        source.preview(registry);
+        return;
+    }
+    if registry.trim_end_matches('/') != modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/') {
+        return;
+    }
+    // Preview only needs to know whether the credential fields are set.
+    // Keep these placeholders out of the upload path.
+    let read = |key:&str| {
+        if key == "ACTIONS_ID_TOKEN_REQUEST_URL" {
+            std::env::var(key).ok()
+        } else {
+            std::env::var_os(key).filter(|v| !v.is_empty()).map(|_| "present".to_owned())
+        }
+    };
+    if let Some(ci)=modpkg_config::oidc::ci::Ci::detect(
+        read, modpkg_npm_registry_fetch::oidc::Npm::new(config.get("loglevel"))
+    ) {
+        ci.preview(registry);
+    }
+}
+
 fn execute_with_source(
     args: &[String],
     json: bool,
@@ -369,6 +393,7 @@ fn execute_with_source(
     let source = source.or_else(|| ci.as_ref().map(|value| value as &dyn PublishSource));
     // An identity belongs to one HTTPS publication. Never exchange during
     // previews, for archives, or for the separate scoped-credential mode.
+    let preview_source = source;
     let source = source.filter(|_| {
         upload.is_some_and(|(url, _)| url.starts_with("https://"))
             && opts.registry_scope.is_none()
@@ -485,6 +510,9 @@ fn execute_with_source(
                 .unwrap_or_else(|| {
                     config.registry_for(data.contents["name"].as_str().unwrap_or_default())
                 });
+            if preview && root.is_dir() && opts.registry_scope.is_none() {
+                preview_identity(preview_source,raw,&config);
+            }
             let origin = url::Url::parse(raw)
                 .ok()
                 .filter(|url| matches!(url.scheme(), "http" | "https"))

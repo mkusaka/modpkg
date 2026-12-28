@@ -53,7 +53,9 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
             if ids.iter().any(|id| {
                 id.is_empty()
                     || id.len() > 128
-                    || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                    || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                    || (!id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                        && cfg.source("registry") != Some(modpkg_config::Source::Cli))
             }) {
                 return Err(
                     "Unknown token id. Supply the public ID shown by mod token list.".into(),
@@ -114,7 +116,11 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         {
             return Err("invalid token listing".into());
         }
-        return revoke_ids(&cfg, &keys, ids, json);
+        let resolved = ids
+            .iter()
+            .map(|id| resolve_record(id, &entries, &keys))
+            .collect::<Result<Vec<_>, _>>()?;
+        return revoke_ids(&cfg, &keys, &resolved, json);
     }
     let mut rows = vec![];
     for entry in &entries {
@@ -183,6 +189,23 @@ pub(super) fn unknown(word: &str, suffix: &str) -> String {
     format!("{public} {suffix}")
 }
 
+// npm accepts a token value as well as a key prefix. Match it locally and
+// send only the record key. Never place the supplied value in a request URL.
+fn resolve_record(id: &str, entries: &[Value], keys: &[&str]) -> Result<String, String> {
+    let mut matching = entries.iter().filter(|e| e["token"].as_str() == Some(id));
+    let Some(record) = matching.next() else {
+        return Ok(id.to_owned());
+    };
+    if id.len() < 6 || matching.next().is_some() || keys.iter().any(|key| key.starts_with(id)) {
+        return Err("Ambiguous token value".into());
+    }
+    let key = record["key"].as_str().ok_or("Invalid token id")?;
+    if key.contains(id) || public_id(key, keys).is_none() {
+        return Err("Invalid token id".into());
+    }
+    Ok(key.to_owned())
+}
+
 fn revoke_ids(
     cfg: &modpkg_config::Config,
     keys: &[&str],
@@ -190,7 +213,7 @@ fn revoke_ids(
     json: bool,
 ) -> Result<(), String> {
     // Resolve the entire batch before sending any destructive request.
-    // Only public key prefixes are accepted, never the credential value.
+    // Value selectors have already been translated to record keys.
     let mut selected = HashSet::new();
     let mut targets = vec![];
     let mut output = vec![];

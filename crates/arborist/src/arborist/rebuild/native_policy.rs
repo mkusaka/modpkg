@@ -253,6 +253,73 @@ fn unreviewed_native_with_invalid_extracted_manifest() {
     assert!(error.message.contains(command), "{error}");
 }
 
+// npm/cli rebuild.js:1039, approved. The upstream run-script mock records
+// only events. Run the strict build queue against the freshly extracted files,
+// then verify that the real transaction still rejects the damaged manifest.
+#[test]
+fn approved_unreadable_native_queues_install_without_execution() {
+    let temp = locked_project();
+    let root = temp.path();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let arb = Arborist::new(root)
+        .with_script_policy(json!({"dep":true}))
+        .with_script_options(Default::default(), Some(root.join("must-not-run")), false);
+    let options = ReifyOptions {
+        strict_allow_scripts: true,
+        ..Default::default()
+    };
+    let tree = arb.frozen_tree_with_options(options).unwrap();
+    let mut events = None;
+    let error = arb
+        .reify_with_options(options, |node, dest| {
+            assert_eq!(node.location, "node_modules/dep");
+            fs::write(dest.join("binding.gyp"), "{}").unwrap();
+            fs::write(dest.join("package.json"), "{").unwrap();
+            let review = tree.review_native_install(&arb, node, dest).unwrap();
+            assert!(events.replace(review).is_none());
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(events.unwrap(), ["install"]);
+    assert_eq!(error.code, "EJSONPARSE");
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+    assert!(!root.join("node_modules/dep").exists());
+    assert!(!root.join("node_modules/.package-lock.json").exists());
+}
+
+#[test]
+fn review_policy_alone_cannot_queue_an_unreadable_native_install() {
+    for allowed in [None, Some(false)] {
+        let temp = locked_project();
+        let root = temp.path();
+        let mut arb = Arborist::new(root).with_strict_script_review_policy(json!({"dep":true}));
+        if let Some(allowed) = allowed {
+            arb = arb.with_script_policy(json!({"dep":allowed}));
+        }
+        let options = ReifyOptions {
+            strict_allow_scripts: true,
+            ..Default::default()
+        };
+        let tree = arb.frozen_tree_with_options(options).unwrap();
+        let mut called = false;
+        let error = arb
+            .reify_with_options(options, |node, dest| {
+                fs::write(dest.join("binding.gyp"), "{}").unwrap();
+                fs::write(dest.join("package.json"), "{").unwrap();
+                assert!(tree
+                    .review_native_install(&arb, node, dest)
+                    .unwrap()
+                    .is_empty());
+                called = true;
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(called);
+        assert_eq!(error.code, "EJSONPARSE");
+        assert!(!root.join("node_modules/dep").exists());
+    }
+}
+
 // A fresh malformed extraction has no validated package identity to reuse.
 // Neither an allow nor a deny decision can make it safe to publish.
 #[test]

@@ -7,6 +7,9 @@ use serde_json::Value;
 use url::Url;
 
 pub trait Transport {
+    /// Validate a prepared request without performing I/O or reading a credential.
+    fn check_issuer(&self, _url:&Url) -> Result<(), Failure> { Ok(()) }
+
     fn github(&self, url: &Url, authorization: &str) -> Option<Value>;
     fn exchange(&self, url: &Url, identity: &str) -> Result<Value, Failure>;
     fn visibility(&self, registry: &Url, package: &str) -> Result<bool, VisibilityError>;
@@ -27,6 +30,34 @@ pub struct Ci<T> {
 }
 
 impl<T: Transport> Ci<T> {
+    fn github_url(&self, raw:&str, audience:&str) -> Option<Url> {
+        let mut url = match Url::parse(raw) {
+            Ok(url)
+                if url.scheme() == "https"
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+                    && !url.query_pairs().any(|(k, _)| k == "audience") =>
+            {
+                url
+            }
+            _ => {
+                self.transport.log("verbose", "Failure with message: Invalid URL");
+                return None;
+            }
+        };
+        url.query_pairs_mut().append_pair("audience", audience);
+        if let Err(error) = self.transport.check_issuer(&url) {
+            let message = match error {
+                Failure::Unknown => "Failure with message: Unknown error",
+                Failure::Rejected => "Failure with message: Invalid URL",
+            };
+            self.transport.log("verbose",message);
+            return None;
+        }
+        Some(url)
+    }
+
     pub fn detect(get: impl Fn(&str) -> Option<String>, transport: T) -> Option<Self> {
         let read = |key| get(key).filter(|value| !value.is_empty());
         let github = read("GITHUB_ACTIONS").is_some();
@@ -80,6 +111,22 @@ struct Scoped<'a, T> {
 }
 
 impl<T: Transport> PublishSource for Ci<T> {
+    fn preview(&self, registry:&str) {
+        let Some(registry) = Url::parse(registry).ok().filter(|url| url.scheme() == "https"
+            && url.username().is_empty() && url.password().is_none() && url.query().is_none()
+            && url.fragment().is_none() && url.path() == "/") else {
+            self.transport.log("verbose", "Skipping unsupported registry in dry run");
+            return;
+        };
+        if let Some((raw,_))=&self.github {
+            let Some(host)=registry.host_str() else { return; };
+            if self.github_url(raw, &format!("npm:{host}")).is_none() {
+                return;
+            }
+        }
+        self.transport.log("verbose", "Checked local OIDC configuration without requesting a token (dry-run)");
+    }
+
     fn identity(&self) -> Identity<'_> {
         Identity {
             provider: self.provider,
@@ -144,22 +191,7 @@ fn token(body: &Value, key: &str) -> Option<String> {
 impl<T: Transport> Publisher for Scoped<'_, T> {
     fn request(&self, audience: &str) -> Option<String> {
         let (raw, auth) = self.ci.github.as_ref()?;
-        let mut url = match Url::parse(raw) {
-            Ok(url)
-                if url.scheme() == "https"
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none()
-                    && !url.query_pairs().any(|(k, _)| k == "audience") =>
-            {
-                url
-            }
-            _ => {
-                self.verbose("Failure with message: Invalid URL");
-                return None;
-            }
-        };
-        url.query_pairs_mut().append_pair("audience", audience);
+        let url = self.ci.github_url(raw, audience)?;
         let Some(body) = self.ci.transport.github(&url, auth) else {
             self.verbose("Failed to fetch id_token from GitHub: received an invalid response");
             return None;

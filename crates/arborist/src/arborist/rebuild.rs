@@ -65,6 +65,9 @@ type RemovalHook<'a> = dyn Fn(&str, &str) -> Option<String> + 'a;
 
 #[derive(Default)]
 struct Dispatch<'a> {
+    // Record approved events without invoking a script, linking bins, or
+    // reporting a completed lifecycle operation.
+    review_events: Option<&'a mut Vec<String>>,
     global: Option<&'a GlobalBins>,
     direct: bool,
     handle_optional: bool,
@@ -460,38 +463,74 @@ impl Tree {
             && crate::install_scripts::omitted_decision(policy, name).is_some()
     }
 
-    // An unreadable manifest cannot authorize a build. For a known registry
-    // dependency we can still report a missing review before rolling back.
+    // An unreadable manifest cannot authorize a build. For known registry
+    // nodes, preserve strict native review and its normal diagnostics while
+    // the caller rolls back the failed extraction.
     pub(super) fn native_review_error(
         &self,
         arb: &Arborist,
         node: &crate::Node,
         path: &Path,
     ) -> Option<Error> {
+        self.review_native_install(arb, node, path).err()
+    }
+
+    fn review_native_install(
+        &self,
+        arb: &Arborist,
+        node: &crate::Node,
+        path: &Path,
+    ) -> Result<Vec<String>, Error> {
         let meta = &node.package;
-        let resolved = meta["resolved"].as_str()?;
-        let (name, version) = crate::script_allowed::version_from_tgz(resolved)?;
+        let Some((name, version)) = meta["resolved"]
+            .as_str()
+            .and_then(crate::script_allowed::version_from_tgz)
+        else {
+            return Ok(Vec::new());
+        };
         if node.registry_names.as_slice() != [name.as_str()]
             || node.package_name() != name
             || node.version.as_deref() != Some(version)
             || meta["gypfile"] == false
-            || !path.join("binding.gyp").symlink_metadata().ok()?.is_file()
+            || !path
+                .join("binding.gyp")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
         {
-            return None;
+            return Ok(Vec::new());
         }
-        let policy = arb
-            .strict_review_policy
-            .as_ref()
-            .or(arb.script_policy.as_ref())
-            .unwrap_or(&self.root()?.package["allowScripts"]);
-        if is_script_allowed(policy, resolved, true).is_some() {
-            return None;
-        }
-        let mut names = Vec::new();
-        let source = crate::script_allowed::PolicySource::from_node(meta);
-        add_suggestion(&mut names, &source);
-        let entry = format!("  {name}@{version} (install: node-gyp rebuild)");
-        Some(strict_error(arb, &[entry], &names))
+        // No executable script, bin, or directory declaration can come from
+        // this payload. Only infer a native install from the regular file.
+        let task = Task {
+            location: node.location.clone(),
+            path: path.to_owned(),
+            manifest: serde_json::json!({"name":name,"version":version}),
+            metadata: meta.clone(),
+            flags: Flags::default(),
+            link: false,
+        };
+        let root = self
+            .root()
+            .ok_or_else(|| Error::new("ENOENT", "Missing root"))?;
+        let options = ReifyOptions {
+            strict_allow_scripts: true,
+            no_bin_links: true,
+            ..Default::default()
+        };
+        let mut events = Vec::new();
+        let dispatch = Dispatch {
+            review_events: Some(&mut events),
+            ..Default::default()
+        };
+        self.run_build_queues(
+            arb,
+            vec![task],
+            options,
+            &root.package["allowScripts"],
+            None,
+            dispatch,
+        )?;
+        Ok(events)
     }
 
     pub(super) fn build_queues(
@@ -524,10 +563,12 @@ impl Tree {
         options: ReifyOptions,
         policy: &Value,
         cleanup: Option<(&mut IndexSet<String>, &mut Value)>,
-        dispatch: Dispatch<'_>,
+        mut dispatch: Dispatch<'_>,
     ) -> Result<RebuildReport, Error> {
         // npm skips rebuild entirely when neither scripts nor bins are enabled.
-        let build = if options.ignore_scripts && options.no_bin_links {
+        let build = if dispatch.review_events.is_some()
+            || (options.ignore_scripts && options.no_bin_links)
+        {
             None
         } else {
             crate::timing::start("build")
@@ -717,7 +758,8 @@ impl Tree {
                         continue;
                     }
                     if event == "bin" {
-                        if options.no_bin_links
+                        if dispatch.review_events.is_some()
+                            || options.no_bin_links
                             || task.location.is_empty()
                             || task.link && task.flags.extraneous && top.is_none()
                             || task.manifest["bin"].is_null()
@@ -733,6 +775,10 @@ impl Tree {
                         };
                         report.linked.extend(linked.map_err(io_error)?);
                     } else if *run && task.has_script(event) {
+                        if let Some(events) = dispatch.review_events.as_deref_mut() {
+                            events.push(event.to_owned());
+                            continue;
+                        }
                         let _timer = begin(if task.link && build.is_some() {
                             self.inventory
                                 .get(&task.location)
@@ -1231,6 +1277,7 @@ impl Arborist {
             &project.package["allowScripts"]
         };
         let dispatch = Dispatch {
+            review_events: None,
             global: global.as_ref(),
             direct: true,
             handle_optional: selection.handle_optional,

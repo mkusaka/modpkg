@@ -81,7 +81,7 @@ def exercise(binary, test, case, root, server):
         token = "existing-fallback" if case.startswith("fallback-") else "fixture-exchange"
         operations.append(("@npmcli/test-package", token))
     server.valid = True
-    methods = () if case == "dry-run" else ("GET", "POST" if case == "stage" else "PUT")
+    methods = () if case.startswith("dry-run") else ("GET", "POST" if case == "stage" else "PUT")
     server.expected = [(verb, name, token) for name, token in operations for verb in methods]
     env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_userconfig=str(user),
                npm_config_globalconfig=str(root / "global.npmrc"), npm_config_update_notifier="false",
@@ -94,7 +94,7 @@ def exercise(binary, test, case, root, server):
     for name, token in operations:
         assert "+ " + name + "@1.0.0" in result.stdout, result.stdout
         assert token not in result.stderr + result.stdout
-    if case == "dry-run":
+    if case.startswith("dry-run"):
         assert "(dry-run)" in result.stderr, result.stderr
     if case == "missing":
         assert "+ workspace-b@" not in result.stdout

@@ -879,6 +879,56 @@ def unknown_cli_options(root, oracle, binary):
     assert not failures, failures
 
 
+def command_aliases(root):
+    """Verify executable routing against npm's own command and prefix resolver."""
+    cmd_list = Path(oracle[1]).parents[1] / "lib/utils/cmd-list.js"
+    script = """
+        const {commands, aliases, deref} = require(process.argv[1])
+        const names = new Set()
+        for (const key of [...commands, ...Object.keys(aliases)]) {
+          for (let i = 1; i <= key.length; ++i) {
+            const prefix = key.slice(0, i)
+            names.add(prefix)
+            names.add(prefix.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()))
+          }
+        }
+        const cases = [...names].map(name => [name, deref(name) ?? null])
+        console.log(JSON.stringify({commands, aliases, cases}))
+    """
+    data = json.loads(subprocess.check_output(["node", "-e", script, str(cmd_list)],
+                                              text=True, timeout=15))
+    (root / "package.json").write_text('{"name":"command-aliases","private":true}')
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               npm_config_registry="http://127.0.0.1:1/", npm_config_cache=str(root / ".cache"))
+
+    def usage(name):
+        proc = subprocess.run([binary, name, "--usage"], cwd=root, env=env,
+                              capture_output=True, text=True, timeout=10)
+        return proc.returncode, proc.stdout, proc.stderr
+
+    canonical = {name: usage(name) for name in data["commands"]}
+    for name, (code, out, err) in canonical.items():
+        assert code == 0 and "mod " + name in out, (name, code, out, err)
+    differences = []
+    ambiguous = 0
+    for name, expected in data["cases"]:
+        if name in canonical:
+            assert expected == name, (name, expected)
+            continue
+        actual = usage(name)
+        if expected is None:
+            ambiguous += 1
+            if actual[0] != 1 or not actual[1].startswith(f'Unknown command: "{name}"'):
+                differences.append((name, None, actual))
+        elif actual != canonical[expected]:
+            differences.append((name, expected, actual, canonical[expected]))
+    assert not differences, differences
+    print(f"Matched npm routing for {len(data['cases'])} spellings "
+          f"({len(canonical)} commands, {len(data['aliases'])} aliases, "
+          f"{ambiguous} ambiguous)", flush=True)
+
+
 def npx_boundaries():
     """Capture only the pinned npx argument rewrite, before npm dispatch."""
     fixture = Path(__file__).resolve().parents[1] / "crates/cli/tests/fixtures/npx-boundaries.json"
@@ -908,6 +958,8 @@ def npx_boundaries():
 
 
 npx_boundaries()
+with tempfile.TemporaryDirectory() as alias_root:
+    command_aliases(Path(alias_root))
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

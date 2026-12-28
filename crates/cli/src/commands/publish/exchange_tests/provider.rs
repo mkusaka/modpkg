@@ -31,6 +31,17 @@ impl Fixture<'_> {
 }
 
 impl Transport for Fixture<'_> {
+    fn check_issuer(&self,url:&Url)->Result<(),Failure> {
+        if matches!(self.case, "fallback-unknown" | "dry-run") {
+            assert_eq!(url.as_str(),"https://issuer.invalid/id?audience=npm%3A127.0.0.1");
+            self.events.borrow_mut().push("validate");
+        }
+        if self.case == "fallback-unknown" {
+            return Err(Failure::Unknown);
+        }
+        Ok(())
+    }
+
     fn github(&self, url: &Url, authorization: &str) -> Option<Value> {
         assert_eq!(
             url.as_str(),
@@ -118,7 +129,7 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
             "NPM_ID_TOKEN" if matches!(case, "gitlab" | "gitlab-public" | "circle") => {
                 Some(identity)
             }
-            "ACTIONS_ID_TOKEN_REQUEST_URL" if case == "fallback-url" => Some("//github.com"),
+            "ACTIONS_ID_TOKEN_REQUEST_URL" if matches!(case, "fallback-url" | "dry-run-url") => Some("//github.com"),
             "ACTIONS_ID_TOKEN_REQUEST_URL" if case != "fallback-github" => {
                 Some("https://issuer.invalid/id")
             }
@@ -133,7 +144,7 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
         "--registry".into(),
         registry.clone(),
     ];
-    if case == "dry-run" {
+    if case.starts_with("dry-run") {
         args.push("--dry-run".into());
     }
     if case == "explicit-false" {
@@ -155,7 +166,8 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
         execute_with_source(&args, false, case == "stage", source).unwrap();
     }
     let expected: &[&str] = match case {
-        "dry-run" | "fallback-local" | "fallback-github" | "fallback-gitlab"
+        "dry-run" | "fallback-unknown" => &["validate"],
+        "dry-run-url" | "fallback-local" | "fallback-github" | "fallback-gitlab"
         | "fallback-circle" | "fallback-url" => &[],
         "fallback-status" | "fallback-value" => &["issuer"],
         "circle" | "gitlab" | "gitlab-public" => &["exchange"],
@@ -371,6 +383,20 @@ fn dry_run_keeps_identity_and_registry_offline() {
     exercise(
         "dry_run_keeps_identity_and_registry_offline",
         "dry-run",
-        None,
+        Some("verbose oidc Checked local OIDC configuration without requesting a token (dry-run)"),
     );
+}
+
+// publish.js:1276. A provider may fail to construct the request without
+// reporting any diagnostic text. Keep the existing fallback credential.
+#[test]
+fn unknown_issuer_failure_keeps_fallback() {
+    exercise("unknown_issuer_failure_keeps_fallback","fallback-unknown",
+        Some("verbose oidc Failure with message: Unknown error"));
+}
+
+#[test]
+fn preview_reports_malformed_issuer_without_exchange() {
+    exercise("preview_reports_malformed_issuer_without_exchange","dry-run-url",
+        Some("verbose oidc Failure with message: Invalid URL"));
 }
