@@ -25,6 +25,23 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628466)
+matched 87 projects in each of three modes against npm 12.2.3. All
+2,880,906 entries, 261 public locks and 256 hidden locks matched. Five
+production installs had no hidden lock with either CLI. The per-project
+records also matched [fb0f1f28](https://github.com/mkusaka/modpkg/actions/runs/52380620074).
+[macOS on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628071/job/162040404044)
+matched nine installs and 82,572 entries. Windows was cancelled.
+
+[Workspace checks on 6966687c](https://github.com/mkusaka/modpkg/actions/runs/52387671153)
+matched the two nested explicit init cases and 206 offline installations.
+[Archive checks on 5bcfe79a](https://github.com/mkusaka/modpkg/actions/runs/52388417460/job/162046474632)
+matched 12 USTAR, GNU and PAX comparisons across two umasks with plain
+and gzip input. The 19 malformed samples returned matching exit codes
+and preserved public locks. The [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52388417329/job/162046474395)
+passed 80 tests. That run excluded the standalone isolated key and sibling
+suites, now selected separately in the same job.
+
 The [command job on ab9aceb](https://github.com/mkusaka/modpkg/actions/runs/52388247160/job/162045945078)
 failed an assertion about the working directory of a prefixed executable.
 The pinned CLI runs scripts under the project and exec commands under

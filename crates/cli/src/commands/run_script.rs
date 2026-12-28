@@ -775,6 +775,16 @@ fn run_at(
                 .get("npm_config_local_prefix")
                 .map(Path::new)
                 .unwrap_or(root);
+            // The implicit restart invokes a second npm CLI for start.
+            // nopt consumes its first all-dash separator (two or more
+            // dashes), leaving later separators as literal child arguments.
+            let mut start_args = opts.args;
+            if let Some(index) = start_args
+                .iter()
+                .position(|arg| arg.len() >= 2 && arg.bytes().all(|b| b == b'-'))
+            {
+                start_args.remove(index);
+            }
             for command in ["stop", "start"] {
                 let mut nested = flags.clone();
                 let (ignore, optional) = flags
@@ -794,7 +804,11 @@ fn run_at(
                 }
                 manifest.normalize()?;
                 nested.env.insert("npm_command".into(), command.into());
-                let forwarded = if command == "start" { args } else { &[] };
+                let forwarded = if command == "start" {
+                    start_args.as_slice()
+                } else {
+                    &[]
+                };
                 // Each command has its own notice history in npm.
                 let mut child_notice = run_notices(flags.config);
                 let failure = run_at(

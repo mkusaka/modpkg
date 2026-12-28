@@ -23,6 +23,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: workspace-lifecycle-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   offline-install:
     runs-on: ubuntu-latest
@@ -37,19 +40,26 @@ jobs:
         with:
           node-version: '24.24.0'
       - run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      # Include the CLI in each package selection to reuse its dependency features.
+      # Keep the pinned oracle scoped to the foreground hook comparison.
       - run: cargo test --locked -p modpkg-cli --no-fail-fast --test workspace_bin_lifecycle --test ci_archives
       - name: Compare approved foreground hook queues and shared bin ownership
+        if: ${{ !cancelled() }}
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test foreground_lifecycle
       - name: Check local source review for hoisted and linked installs
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-arborist --test rebuild_strategy_ports
-      - run: cargo test --locked -p modpkg-pacote --lib -- gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors
+        run: cargo test --locked -p modpkg-cli -p modpkg-arborist --test rebuild_strategy_ports
+      - name: Check bounded archive decoding and extraction
         if: ${{ !cancelled() }}
+        run: |
+          cargo test --locked -p modpkg-cli -p modpkg-pacote --lib -- \
+            gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors \
+            ignore_rename_keeps old_gnu_path gnu_metadata concatenated_members archive_destinations nested_paths_still_normalize
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-pacote --test remote
+        run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test remote
       - name: Compare invalid archives and complete USTAR, GNU and PAX installs
         if: ${{ !cancelled() }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

@@ -321,3 +321,48 @@ fn optional_and_required_workspace_paths_have_distinct_proxy_identities() {
     assert_eq!(plan.links[&format!("{via}/kit")], "ws/kit");
     assert!(!plan.links.contains_key(&format!("{consumer}/kit")));
 }
+
+// npm/cli 7acc3775 isolated-reifier.js builds proxies before filtering the
+// store. Omission removes via, but its edge to kit still affects consumer.
+#[test]
+fn omitted_transitive_workspace_cycle_preserves_the_consumer_key() {
+    for (optional_peer, key) in [
+        (false, "5UGBCe34oMSo79mhzq8VwA"),
+        (true, "gfq9Gbp8TWpczje17_yoIQ"),
+    ] {
+        let mut consumer = reg("consumer", json!({}));
+        consumer["optionalDependencies"] = json!({"via":"1"});
+        let mut via = reg("via", json!({}));
+        via["peerDependencies"] = json!({"kit":"*"});
+        if optional_peer {
+            via["peerDependenciesMeta"] = json!({"kit":{"optional":true}});
+        }
+        let tree = load(json!({
+            "":{"name":"proj","version":"1.0.0","dependencies":{"consumer":"1"},"workspaces":["ws/*"]},
+            "node_modules/consumer":consumer,
+            "node_modules/via":via,
+            "node_modules/kit":{"link":true,"resolved":"ws/kit"},
+            "ws/kit":{"name":"kit","version":"1.0.0","dependencies":{"consumer":"1"}}
+        }));
+        let folder = format!("node_modules/.store/consumer@1.0.0-{key}/node_modules");
+        let target = format!("{folder}/consumer");
+        let full = tree
+            .isolated_tree(Flags::default(), &Default::default())
+            .unwrap();
+        assert_eq!(full.links["node_modules/consumer"], target);
+        assert!(full.links.contains_key(&format!("{folder}/via")));
+        let omit = Flags {
+            optional: true,
+            ..Default::default()
+        };
+        let inert = ["node_modules/via".to_owned()].into_iter().collect();
+        for excluded in [Default::default(), inert] {
+            let plan = tree.isolated_tree(omit, &excluded).unwrap();
+            assert_eq!(plan.packages.len(), 1);
+            assert_eq!(plan.packages[&target], "node_modules/consumer");
+            assert_eq!(plan.links.len(), 2);
+            assert_eq!(plan.links["node_modules/consumer"], target);
+            assert_eq!(plan.links["ws/kit/node_modules/consumer"], target);
+        }
+    }
+}

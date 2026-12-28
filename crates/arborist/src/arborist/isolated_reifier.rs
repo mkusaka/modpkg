@@ -501,8 +501,11 @@ impl Tree {
                 let Some(dep) = self.inventory.get(target) else {
                     return Err(Error::new("EMISSINGTARGET", target));
                 };
+                // An omitted store node still counts already planned workspaces
+                // in its key, even when one closes a cycle. Never discover a
+                // new local directory while walking identities alone.
                 if dep.inert()
-                    || (!materialize && dep.is_top())
+                    || (!materialize && dep.is_top() && !plan.workspaces.contains(target))
                     || (!omitted && inert.contains(target))
                     || self.is_archive_member(dep)
                     || (meta_only && dep.is_top())

@@ -1562,3 +1562,53 @@ fn prefixed_run_resolves_sibling_filters_from_invocation_before_forwarding() {
         );
     }
 }
+
+// npm/cli@7acc3775 lib/commands/run.js and node_modules/nopt/lib/nopt-lib.js.
+// Only the default restart goes through a second argument parser.
+#[test]
+fn implicit_restart_consumes_one_nested_start_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("probe.cjs"),
+        "console.log(process.env.npm_lifecycle_event, JSON.stringify(process.argv.slice(2)))",
+    )
+    .unwrap();
+    let mut pkg = serde_json::json!({"scripts": {
+        "stop": "node probe.cjs",
+        "prestart": "node probe.cjs",
+        "start": "node probe.cjs",
+        "poststart": "node probe.cjs"
+    }});
+    for separator in ["--", "---"] {
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let run = || {
+            let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .args(["run", "restart", "--silent", "--offline", "--"])
+                .args(["before", separator, "--ignore-scripts", "two words", "--"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            String::from_utf8(result.stdout).unwrap()
+        };
+        assert_eq!(
+            run().lines().collect::<Vec<_>>(),
+            [
+                "stop []",
+                "prestart []",
+                r#"start ["before","--ignore-scripts","two words","--"]"#,
+                "poststart []",
+            ]
+        );
+        pkg["scripts"]["restart"] = "node probe.cjs".into();
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        assert_eq!(
+            run().trim(),
+            format!(r#"restart ["before","{separator}","--ignore-scripts","two words","--"]"#)
+        );
+        pkg["scripts"].as_object_mut().unwrap().remove("restart");
+    }
+}

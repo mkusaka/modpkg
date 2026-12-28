@@ -100,6 +100,15 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
                 entry.type = kind
                 entry.size = len(data)
                 tar.addfile(entry, io.BytesIO(data))
+            # After pacote renames .gitignore, node-tar keeps whichever
+            # appeared first, the file or a directory containing a file.
+            for name, data in (("file-first/.gitignore", b"first"),
+                               ("file-first/.npmignore/deep/file", b"skip" * 150),
+                               ("dir-first/.npmignore/child", b"child"),
+                               ("dir-first/.gitignore", b"skip")):
+                entry = tarfile.TarInfo("package/" + name)
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
             # strip: 1 leaves no filename. node-tar keeps the extraction root.
             for name, data in (("README", b"a" * 513), ("NOTICE", b"after")):
                 entry = tarfile.TarInfo(name)
@@ -344,6 +353,8 @@ def replay(mod, npm):
                 assert not any(os.path.lexists(base / entry) for entry in ("pipe", "devices"))
                 assert (base / "lib/public").read_bytes() == b"public"
                 assert not any(os.path.lexists(base / entry) for entry in ("README", "NOTICE"))
+                assert (base / "file-first/.npmignore").read_bytes() == b"first"
+                assert (base / "dir-first/.npmignore/child").read_bytes() == b"child"
                 assert not os.path.lexists(base / "legacy-unused")
                 assert (base / "legacy/probe").read_bytes() == b"legacy member"
                 assert not os.path.lexists(base / "gnu-unused")

@@ -434,8 +434,34 @@ fn visit_archive(
                 continue;
             }
         }
+        // npm/cli 7acc3775, node-tar unpack.js: mkdir over a file and
+        // rmdir on a nonempty parent warn and skip that member. Only
+        // skip conflicts established by this archive, never arbitrary
+        // filesystem errors. Apply the rule after pacote's ignore rename.
+        let parent = rel.parent().unwrap();
+        if !mode.is_checkout()
+            && (dirs.contains(&rel)
+                || parent
+                    .ancestors()
+                    .take_while(|p| !p.as_os_str().is_empty() && !dirs.contains(*p))
+                    .any(|p| files.contains(p)))
+        {
+            if io::copy(&mut entry, &mut io::sink())? != entry.size() {
+                return Err(Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "truncated conflicting archive member",
+                ));
+            }
+            continue;
+        }
         if let ArchiveMode::Compare(strict) = mode {
             extracted::compare_file(dest, &rel, &mut entry, strict, &mut buffer)?;
+            for dir in parent.ancestors() {
+                if dir.as_os_str().is_empty() || dirs.contains(dir) {
+                    break;
+                }
+                dirs.insert(dir.to_owned());
+            }
             if !files.insert(rel) {
                 return Err(Error::other("duplicate archive entry"));
             }
@@ -456,7 +482,7 @@ fn visit_archive(
                 .checked_sub(entry.size())
                 .ok_or_else(|| Error::other("extraction cache size limit exceeded"))?;
         }
-        ensure_dirs(dest, rel.parent().unwrap(), &mut dirs, &mut buffer)?;
+        ensure_dirs(dest, parent, &mut dirs, &mut buffer)?;
         let path = destination(dest, &rel, &mut buffer);
         let duplicate = !files.insert(rel);
         let mut options = fs::OpenOptions::new();
@@ -590,6 +616,38 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let err = extract(&data, other.path()).unwrap_err();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+    }
+
+    #[test]
+    fn ignore_rename_keeps_the_first_file_or_implicit_directory() {
+        let mut archive = tar::Builder::new(Vec::new());
+        for (name, payload) in [
+            ("package/a/.gitignore", "first"),
+            ("package/a/.npmignore/deep/file", "skip"),
+            ("package/b/.npmignore/child", "child"),
+            ("package/b/.gitignore", "skip"),
+            ("package/next", "next"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, name, payload.as_bytes())
+                .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive.into_inner().unwrap();
+        let files = extract_files(&bytes, dir.path()).unwrap();
+        assert_eq!(files.len(), 3);
+        for (name, expected) in [
+            ("a/.npmignore", "first"),
+            ("b/.npmignore/child", "child"),
+            ("next", "next"),
+        ] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), expected);
+        }
+        let compared = extract_with_mode(&bytes, dir.path(), ArchiveMode::Compare(false)).unwrap();
+        assert_eq!(compared, files);
     }
 
     #[test]
