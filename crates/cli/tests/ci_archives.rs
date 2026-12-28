@@ -3,6 +3,11 @@ use serde_json::{Value, json};
 use std::{fs, process::Command};
 
 fn reject(data: &[u8], expected: &str, code: i32) -> Value {
+    let summary = "TAR_BAD_ARCHIVE: Unrecognized archive format";
+    reject_with_summary(data, expected, code, summary)
+}
+
+fn reject_with_summary(data: &[u8], expected: &str, code: i32, summary: &str) -> Value {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let app = json!({"name":"app","version":"1.0.0","dependencies":{"sample":"file:sample.tgz"}});
@@ -36,7 +41,6 @@ fn reject(data: &[u8], expected: &str, code: i32) -> Value {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["error"]["code"], expected, "{report}");
     if expected == "TAR_BAD_ARCHIVE" {
-        let summary = "TAR_BAD_ARCHIVE: Unrecognized archive format";
         assert_eq!(report["error"]["summary"], summary);
         assert_eq!(report["error"]["detail"], "");
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -98,4 +102,20 @@ fn gzip_header_errors_preserve_the_zlib_cause() {
         assert_eq!(report["error"]["detail"], cause);
         assert_eq!(report["error"]["summary"], format!("zlib: {cause}"));
     }
+}
+
+// npm/cli 7acc3775 node-tar parse.js MAYBEEND. A valid V7 header
+// declares 1025 bytes, but only 16 bytes of the first block arrive.
+#[test]
+fn truncated_body_has_tar_status_and_preserves_the_lock() {
+    let mut archive = [0_u8; 512 + 16];
+    let path = b"package/package.json";
+    archive[..path.len()].copy_from_slice(path);
+    archive[100..108].copy_from_slice(b"0000644\0");
+    archive[124..136].copy_from_slice(b"00000002001\0");
+    archive[148..156].fill(b' ');
+    let sum: u32 = archive[..512].iter().copied().map(u32::from).sum();
+    archive[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let summary = "TAR_BAD_ARCHIVE: Truncated input (needed 1536 more bytes, only 16 available)";
+    reject_with_summary(&archive, "TAR_BAD_ARCHIVE", 1, summary);
 }

@@ -142,10 +142,7 @@ impl ExitHandler {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
                 _ if non_directory_path(message).is_some() => non_directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
-                Some(("ETAR", reason)) if reason.starts_with("Truncated input (needed ") => {
-                Some(("TAR_BAD_ARCHIVE", "", None))
-            }
-            Some(("Z_BUF_ERROR", _)) => -5,
+                Some(("Z_BUF_ERROR", _)) => -5,
                 _ => owner_failure(message).map_or(1, |(code, _, _)| code),
             }
         } else {
@@ -258,6 +255,9 @@ impl ExitHandler {
         ];
         let archive = match message.split_once(": ") {
             Some(("ETAR", "unrecognized archive")) => Some(("TAR_BAD_ARCHIVE", "", None)),
+            Some(("ETAR", reason)) if reason.starts_with("Truncated input (needed ") => {
+                Some(("TAR_BAD_ARCHIVE", "", None))
+            }
             Some(("Z_BUF_ERROR", _)) => Some(("Z_BUF_ERROR", "unexpected end of file", Some(-5))),
             Some(("Z_DATA_ERROR", detail)) if GZIP_DATA_ERRORS.contains(&detail) => {
                 Some(("Z_DATA_ERROR", detail, Some(-3)))
