@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace comparison on 9f82c7c3](https://github.com/mkusaka/modpkg/actions/runs/52299761497/job/161743448643)
+passed all 193 Rust tests and 76 full comparisons, including the test
+for preserving an explicit dependency on an unselected workspace. The
+new omission combinations are separate from that result.
+[Command comparisons on 3efe2343](https://github.com/mkusaka/modpkg/actions/runs/52299311527/job/161742259100)
+verified the global missing manifest diagnostic with plain, JSON and
+silent JSON output.
+
 [Workspace checks on 3efe2343](https://github.com/mkusaka/modpkg/actions/runs/52299311939/job/161741929510)
 passed 192 Rust tests and all 76 installation comparisons. The two
 scoped replays matched all 88 entries each, including exact symlink text

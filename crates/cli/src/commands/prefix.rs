@@ -64,6 +64,10 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             "--no-force" => Some(("force", false)),
             "--strict-npmrc" => Some(("strict-npmrc", true)),
             "--no-strict-npmrc" => Some(("strict-npmrc", false)),
+            "--color" => Some(("color", true)),
+            "--no-color" => Some(("color", false)),
+            "--include-workspace-root" => Some(("include-workspace-root", true)),
+            "--no-include-workspace-root" => Some(("include-workspace-root", false)),
             "--json" => Some(("json", true)),
             "--no-json" => Some(("json", false)),
             "--workspaces" => Some(("workspaces", true)),
@@ -71,10 +75,17 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             _ => None,
         };
         if let Some((name, positive)) = switch {
+            let color = key == "--color";
             let operand = inline.or_else(|| {
-                it.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                    .map(String::as_str)
+                it.next_if(|next| {
+                    matches!(next.as_str(), "true" | "false") || (color && *next == "always")
+                })
+                .map(String::as_str)
             });
+            if color && operand == Some("always") {
+                cli.insert(name.to_owned(), "always".into());
+                continue;
+            }
             let value = match operand {
                 None | Some("true") => positive,
                 Some("false") => !positive,

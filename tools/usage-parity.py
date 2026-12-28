@@ -58,6 +58,19 @@ def check(binary, oracle, root):
                 raise AssertionError((args, expected, actual))
     print("Matched 9 local commands with bin, script, lock and peer options")
 
+    for command in ("root", "prefix"):
+        for args in (["--color", "always", command],
+                     [command, "--color=always", "--include-workspace-root"],
+                     ["--no-color", command, "--include-workspace-root", "false"],
+                     [command, "--color", "false", "--no-include-workspace-root"]):
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr
+            actual = native.returncode, native.stdout, native.stderr
+            if actual != expected or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
+    print("Matched 8 root and prefix display options")
+
     for parts in (["root"], ["prefix"], ["pkg", "get", "name"]):
         for args in (["-f", *parts], [*parts, "--force", "true"], ["--force", *parts, "--no-force"],
                      [*parts, "--force", "--silent"], [*parts, "--force", "--loglevel=error"]):

@@ -225,3 +225,22 @@ fn pkg_keeps_cache_and_registry_values_out_of_field_selection() {
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "foo");
     }
 }
+
+#[test]
+fn path_reports_accept_display_options_without_adding_color_codes() {
+    for command in ["prefix", "root"] {
+        for args in [
+            ["--color", "always", command],
+            [command, "--no-color", "--include-workspace-root"],
+            [command, "--color=true", "--no-include-workspace-root"],
+        ] {
+            let out = run("", &args);
+            assert!(out.status.success(), "{out:?}");
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(!text.contains('\x1b'));
+            let path = std::path::Path::new(text.trim_end());
+            assert!(path.is_absolute());
+            assert_eq!(path.ends_with("node_modules"), command == "root");
+        }
+    }
+}

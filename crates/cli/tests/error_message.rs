@@ -151,3 +151,17 @@ fn clean_log() {
         assert_eq!(terminal(safe), safe);
     }
 }
+
+#[test]
+fn missing_manifest_keeps_syscall_path_and_summary_separate() {
+    let path = "demo's project/package.json";
+    let message = error_message::missing_manifest(std::path::Path::new(path));
+    let (syscall, filename, summary) = error_message::missing_file(&message).unwrap();
+    assert_eq!(syscall, "open");
+    assert_eq!(filename, path);
+    assert_eq!(
+        summary,
+        "Could not read package.json: Error: ENOENT: no such file or directory, open 'demo's project/package.json'"
+    );
+    assert_eq!(describe(&message).0, summary);
+}

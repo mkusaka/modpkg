@@ -158,15 +158,16 @@ python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compa
 ```
 
 The workspace flags test seeds a loopback registry with synthetic packages,
-then stops it before running 76 offline comparisons. It checks full installed
+then stops it before running 88 offline comparisons. It checks full installed
 trees and the public and hidden lockfiles for hoisted and linked installs,
 omission policies, manifest edits and repeated installs.
 
-Six cases use `--install-strategy=linked --workspace=beta` with and without
-`--include-workspace-root`. They cover fresh `ci`, fresh `install` and
-`install` on an existing tree. Without the root, a fresh install creates
-links for the selected member and leaves out the root's links to shared
-store packages. The hidden lock describes the full ideal layout even when
+Eighteen cases use `--install-strategy=linked --workspace=beta` with and
+without `--include-workspace-root`. Fresh `ci` and `install` each run with
+default dependencies and with each of `dev`, `optional` and `peer` omitted
+in turn. Two more runs reuse an existing tree. Without the root, a fresh
+install creates links for the selected member and leaves out the root's
+links to shared store packages. The hidden lock describes the full ideal layout even when
 only one member is installed. The replay checks that matching root links
 survive. Two more linked comparisons use `--workspaces=false` to check
 that fresh installs leave out both members and keep the root dependencies.

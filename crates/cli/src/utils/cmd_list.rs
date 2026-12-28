@@ -1277,7 +1277,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     if let Some(index) = leading_color
         && !read
         && !inspect
-        && !matches!(family, Some("search" | "pkg"))
+        && !matches!(family, Some("search" | "pkg" | "root" | "prefix"))
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));

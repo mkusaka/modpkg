@@ -275,7 +275,10 @@ def main():
         cases += [[linked, *options] for options in cases]
         # Scope the physical linked diff while retaining npm's full ideal
         # graph in the public lockfile. Check both root-inclusion policies.
-        cases += [[linked, "--workspace=beta", *extra] for extra in ([], ["--include-workspace-root"])]
+        for extra in ([], ["--include-workspace-root"]):
+            selected = [linked, "--workspace=beta", *extra]
+            cases.append(selected)
+            cases.extend([*selected, f"--omit={kind}"] for kind in FLAGS[:3])
         cases.append([linked, "--workspaces=false"])
         for action in ("ci", "install"):
             for options in cases:
