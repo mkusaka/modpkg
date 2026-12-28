@@ -417,17 +417,12 @@ def optional_workspace_links(base, commands):
         print("optional workspace", action, legacy, omit, tree["summary"](a), flush=True)
 
 
-def optional_workspace_directory(base, commands):
-    # npm/cli 7acc3775 isolated-reifier.js: local is an fsChild in the
-    # isolated tree, but an optional store edge has no physical target.
-    project = {"name": "proj", "version": VERSION, "workspaces": ["ws/*"], "dependencies": {"app": "*"}}
-    app = {"name": "app", "version": VERSION, "optionalDependencies": {"kit": "file:../../local"}}
-    kit = {"name": "kit", "version": VERSION}
+def compare_local_directories(base, commands, manifests, group, check):
     for omit in (False, True):
-        flags = ["--omit=optional"] if omit else []
-        roots = [base / "optional-directory" / str(omit) / label / "proj" for label in ("npm", "mod")]
+        flags = [f"--omit={group}"] if omit else []
+        roots = [base / f"{group}-directory" / str(omit) / label / "proj" for label in ("npm", "mod")]
         for root in roots:
-            for folder, manifest in (("", project), ("ws/app", app), ("local", kit)):
+            for folder, manifest in manifests.items():
                 path = root / folder
                 path.mkdir(parents=True)
                 (path / "package.json").write_text(json.dumps(manifest) + "\n")
@@ -446,21 +441,78 @@ def optional_workspace_directory(base, commands):
                     raise AssertionError((command, flags, "ci changed the public lock"))
                 public = json.loads(lock.read_bytes())["packages"]
                 hidden = json.loads((root / tree["HIDDEN"]).read_bytes())["packages"]
-                if (public.get("local") != {**kit, "optional": True}
-                        or public.get("node_modules/kit") != {"resolved": "local", "link": True}
-                        or hidden.get("local") != kit or set(hidden) != {"local", "ws/app", "node_modules/app"}):
-                    raise AssertionError((command, action, flags, "local directory metadata", public, hidden))
                 entries = tree["snapshot"](root)
+                expected = check(public, hidden, omit)
                 links = {slot for slot in entries if (root / slot).is_symlink()}
-                if links != {"node_modules/app"} or (root / "node_modules/app").resolve(strict=True) != root / "ws/app":
-                    raise AssertionError((command, action, flags, "local directory links", links))
+                if links != expected.keys():
+                    raise AssertionError((command, action, flags, "local directory links", links, expected))
+                for slot, target in expected.items():
+                    if (root / slot).resolve(strict=True) != root / target:
+                        raise AssertionError((command, action, flags, slot, target))
                 snapshots.append(entries)
             a, b = snapshots
             changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
             if changes:
                 locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
-                raise AssertionError(("optional directory", action, flags, locks, changes[:12]))
-            print("optional directory", action, flags, tree["summary"](a), flush=True)
+                raise AssertionError((group + " directory", action, flags, locks, changes[:12]))
+            print(group + " directory", action, flags, tree["summary"](a), flush=True)
+
+
+def optional_workspace_directory(base, commands):
+    # npm/cli 7acc3775 isolated-reifier.js: local is an fsChild in the
+    # isolated tree, but an optional store edge has no physical target.
+    project = {"name": "proj", "version": VERSION, "workspaces": ["ws/*"], "dependencies": {"app": "*"}}
+    app = {"name": "app", "version": VERSION, "optionalDependencies": {"kit": "file:../../local"}}
+    kit = {"name": "kit", "version": VERSION}
+
+    def check(public, hidden, omit):
+        if (public.get("local") != {**kit, "optional": True}
+                or public.get("node_modules/kit") != {"resolved": "local", "link": True}
+                or hidden.get("local") != kit or set(hidden) != {"local", "ws/app", "node_modules/app"}):
+            raise AssertionError(("optional directory metadata", omit, public, hidden))
+        return {"node_modules/app": "ws/app"}
+
+    compare_local_directories(base, commands, {"": project, "ws/app": app, "local": kit}, "optional", check)
+
+
+def linked_directory_aliases(base, commands):
+    # npm/cli 7acc3775 createIsolatedTree and #saveLinkedHiddenLockfile.
+    # The logical alias is only present in the public lock. A retained link
+    # takes the manifest name and is placed under the requesting owner.
+    cases = [
+        ("", "tool", "tool", False),
+        ("", "test-kit", "test-source", True),
+        ("ws/app", "lib", "lib-source", False),
+        ("ws/app", "helper", "helper", True),
+    ]
+    manifests = {
+        "": {"name": "proj", "version": VERSION, "workspaces": ["ws/*"], "dependencies": {"app": "*"}},
+        "ws/app": {"name": "app", "version": VERSION},
+    }
+    for owner, name, folder, dev in cases:
+        field = "devDependencies" if dev else "dependencies"
+        spec = ("file:../../" if owner else "file:") + folder
+        manifests[owner].setdefault(field, {})["alias-" + name] = spec
+        manifests[folder] = {"name": name, "version": VERSION}
+
+    def check(public, hidden, omit):
+        expected = {"node_modules/app": "ws/app"}
+        for owner, name, folder, dev in cases:
+            alias = f"node_modules/alias-{name}"
+            target = {**manifests[folder], **({"dev": True} if dev else {})}
+            if public.get(alias) != {"resolved": folder, "link": True} or public.get(folder) != target:
+                raise AssertionError(("public alias", omit, alias, public))
+            physical = {"version": VERSION} if name == folder else manifests[folder]
+            if hidden.get(folder) != physical:
+                raise AssertionError(("hidden alias target", omit, folder, hidden))
+            if not (omit and dev):
+                expected[(Path(owner) / "node_modules" / name).as_posix()] = folder
+        actual = {slot: row["resolved"] for slot, row in hidden.items() if row.get("link")}
+        if actual != expected:
+            raise AssertionError(("hidden alias links", omit, expected, actual))
+        return expected
+
+    compare_local_directories(base, commands, manifests, "dev", check)
 
 
 def workspace_cycle(base, commands, server):
@@ -555,6 +607,7 @@ def main():
             commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
             optional_workspace_links(Path(tmp), commands)
             optional_workspace_directory(Path(tmp), commands)
+            linked_directory_aliases(Path(tmp), commands)
             blocked_hooks(Path(tmp), commands)
             approved_hooks(Path(tmp), commands)
             external_no_bins(Path(tmp), commands)

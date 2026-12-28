@@ -680,3 +680,49 @@ fn parseable_scripts_trim_ecmascript_whitespace_at_block_edges() {
         "build:echo hello  \n other:echo test^E\n"
     );
 }
+
+// npm/cli test/lib/commands/run.js workspace listings and lib/utils/format.js.
+#[test]
+fn script_listings_format_workspace_names_and_serialized_json() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"name":"root","workspaces":["packages/*"]}));
+    let member = root.join("packages/a");
+    let scripts = json!({
+        "hi\u{7f}": "echo test\u{85} \u{7}\r\nx",
+        "more": "echo https://user:example@example.org/repo"
+    });
+    manifest(&member, json!({"name":"a\u{85}x","scripts":scripts}));
+    let expected = json!({
+        "hi^?": "echo test^E \u{7}\r\nx",
+        "more": "echo https://user:***@example.org/repo"
+    });
+    let workspace = json!({"a^Ex":expected});
+    assert_eq!(
+        output(root, &["run", "--workspaces", "--json"]),
+        format!("{workspace:#}\n")
+    );
+    assert_eq!(
+        output(root, &["run", "--workspaces", "--parseable"]),
+        "a^Ex:hi^?:echo test^E ^G\nx\na^Ex:more:echo https://user:***@example.org/repo\n"
+    );
+    manifest(root, json!({"name":"root","scripts":scripts}));
+    assert_eq!(output(root, &["run", "--json"]), format!("{expected:#}\n"));
+    manifest(root, json!({"scripts":{"0":"a\u{7f}","2":"b\u{85}"}}));
+    assert_eq!(
+        output(root, &["run", "--json"]),
+        "[\n  \"a^?\",\n  null,\n  \"b^E\"\n]\n"
+    );
+}
+
+// Keep the caret representation of STRING TERMINATOR parseable even
+// when the next character is the closing JSON quote.
+#[test]
+fn script_json_escapes_the_caret_backslash() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"scripts":{"build":"echo\u{9c}"}}));
+    let out = output(root, &["run", "--json"]);
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value["build"], "echo^\\");
+}

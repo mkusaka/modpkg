@@ -180,7 +180,8 @@ fn bundle_false_is_handled_after_resolving_the_legacy_key() {
     let selected =
         PackageJson::prepare_with_steps(root, root, Some(&steps), |_, _| unreachable!()).unwrap();
     assert_eq!(selected.content, pkg.content);
-    pkg.normalize_steps(&[modifier], Some(&mut changes)).unwrap();
+    pkg.normalize_steps(&[modifier], Some(&mut changes))
+        .unwrap();
     assert_eq!(pkg.content["bundleDependencies"], false);
     assert!(changes.is_empty());
     pkg.normalize_steps(&["bundleDependencies", modifier], Some(&mut changes))
@@ -518,6 +519,55 @@ fn skipping_steps() {
     let mut expected = pkg;
     expected["types"] = "./custom-path.d.ts".into();
     assert_eq!(run(&["fillTypes"]), expected);
+}
+
+// npm/package-json v8.0.0 lib/normalize.js syncSteps, extending
+// test/prepare.js's explicit step selection to the field fixes.
+#[test]
+fn individual_fixes_leave_unselected_fields_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let initial = json!({
+        "name":" test ", "version":"v1.2.3", "repository":"npm/cli",
+        "dependencies":["npm@1.0.0"], "scripts":{"test":false}
+    });
+    write(root, "package.json", &initial.to_string());
+    for (step, field, value) in [
+        ("fixName", "name", json!("test")),
+        ("fixNameField", "name", json!("test")),
+        ("fixVersionField", "version", json!("1.2.3")),
+        (
+            "fixRepositoryField",
+            "repository",
+            json!({"type":"git","url":"git+https://github.com/npm/cli.git"}),
+        ),
+        ("fixDependencies", "dependencies", json!({"npm":"1.0.0"})),
+    ] {
+        let mut expected = initial.clone();
+        expected[field] = value;
+        let steps = [step];
+        let no_warn = |_: &str, _: String| unreachable!();
+        let result = PackageJson::prepare_with_steps(root, root, Some(&steps), no_warn);
+        assert_eq!(result.unwrap().content, expected, "{step}");
+    }
+
+    let mut pkg = PackageJson::load(root).unwrap();
+    let mut changes = Vec::new();
+    let steps = ["_id", "fixVersionField", "fixNameField"];
+    pkg.normalize_steps(&steps, Some(&mut changes)).unwrap();
+    assert_eq!(pkg.content["_id"], " test @v1.2.3");
+    assert_eq!(
+        changes,
+        [
+            r#"Whitespace was trimmed from "name""#,
+            r#""version" was cleaned and set to "1.2.3""#,
+            r#""_id" was set to  test @v1.2.3"#,
+        ]
+    );
+    pkg.content["name"] = "   ".into();
+    pkg.normalize_steps(&["_attributes", "_id", "fixName"], None)
+        .unwrap();
+    assert!(pkg.content.get("_id").is_none());
 }
 
 #[test]

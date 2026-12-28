@@ -2368,6 +2368,33 @@ and its GitHub plugin. Median peak RSS fell from 35,888 to 33,324 KiB and
 34,928 to 32,428 KiB respectively. Median time moved in opposite directions,
 from 1,057 to 1,813 ms and 1,682 to 1,383 ms. Timing remains inconclusive.
 
+### PERF-021 release replay on 9802b809
+
+[Release I/O profiles](https://github.com/mkusaka/modpkg/actions/runs/52396470189)
+ran npm 12.2.3 and mod on lowdb (6a6a4398) and checkout (f548e57e).
+Each condition used one warmup and three timed pairs with scripts disabled.
+Seeded runs were offline. The empty-cache runs included network time.
+Tree and public and hidden lock digests matched for each comparison.
+Only Windows checkout used a 300 s per-command timeout for both clients.
+All others used 180 s. Times are independent medians. RSS is the median
+paired difference in peak memory (mod minus npm). These measurements
+apply to these hosted runners and revisions only.
+
+| OS | Project | Cache | npm ms | mod ms | RSS delta MiB | Entries |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Windows | typicode/lowdb | seeded | 6935 | 508 | -163 | 826 |
+| Windows | typicode/lowdb | empty | 8584 | 676 | -142 | 826 |
+| Windows | actions/checkout | seeded | 94204 | 9049 | -327 | 16818 |
+| Windows | actions/checkout | empty | 103624 | 11751 | -295 | 16818 |
+| macOS | typicode/lowdb | seeded | 1081 | 447 | -183 | 818 |
+| macOS | typicode/lowdb | empty | 1560 | 485 | -152 | 818 |
+| macOS | actions/checkout | seeded | 4057 | 2033 | -458 | 16741 |
+| macOS | actions/checkout | empty | 5201 | 2786 | -362 | 16741 |
+| Linux | typicode/lowdb | seeded | 543 | 166 | -187 | 819 |
+| Linux | typicode/lowdb | empty | 831 | 284 | -154 | 819 |
+| Linux | actions/checkout | seeded | 1871 | 346 | -428 | 16734 |
+| Linux | actions/checkout | empty | 3078 | 1743 | -325 | 16734 |
+
 ### PERF-015 through PERF-021
 
 [The 55686f0 allocation run](https://github.com/mkusaka/modpkg/actions/runs/52239730880/job/161546232112)

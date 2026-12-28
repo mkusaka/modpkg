@@ -500,7 +500,7 @@ pub(super) fn run_selected(
             if parseable {
                 let prefix = workspace
                     .as_ref()
-                    .map(|s| format!("{s}:"))
+                    .map(|s| format!("{}:", listing_text(s)))
                     .unwrap_or_default();
                 // npm trims the joined block once per package, not each line.
                 // ECMAScript trim includes BOM but excludes NEXT LINE.
@@ -591,9 +591,22 @@ pub(super) fn run_selected(
         exit = code;
     }
     if json && pos.is_empty() && !flags.silent {
-        println!("{:#}", modpkg_cli::display::keyed_json(aggregate));
+        let output = modpkg_cli::display::keyed_json(aggregate);
+        println!("{}", listing_json(&format!("{output:#}")));
     }
     Ok(exit)
+}
+
+// display.js formats the serialized JSON, so C0 escapes survive while DEL
+// and C1 still get caret notation. Keep U+009C's caret backslash JSON-safe.
+fn listing_json(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains('\u{9c}') {
+        let escaped = text.replace('\u{9c}', "^\\\\");
+        return crate::utils::error_message::terminal(&escaped)
+            .into_owned()
+            .into();
+    }
+    crate::utils::error_message::terminal(text)
 }
 
 // display.js merges a single object into an array if it owns index zero.
@@ -602,7 +615,7 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
     use modpkg_cli::display::array_index;
     use std::io::{BufWriter, Write};
     if !scripts.contains_key("0") {
-        println!("{:#}", Value::Object(scripts));
+        println!("{}", listing_json(&format!("{:#}", Value::Object(scripts))));
         return Ok(());
     }
     let invalid = || "Invalid array length".to_owned();
@@ -642,7 +655,11 @@ fn print_scripts(scripts: serde_json::Map<String, Value>) -> Result<(), String> 
             let value = values
                 .next_if(|(key, _)| *key == i)
                 .map_or(&Value::Null, |(_, value)| value);
-            write!(out, "\n  {value}")?;
+            if value.is_null() {
+                write!(out, "\n  null")?;
+            } else {
+                write!(out, "\n  {}", listing_json(&value.to_string()))?;
+            }
         }
         if length != 0 {
             writeln!(out)?;

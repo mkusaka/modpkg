@@ -465,11 +465,24 @@ impl PackageJson {
         mut changes: Option<&mut Vec<String>>,
     ) -> Result<(), String> {
         let has = |name: &str| steps.contains(&name);
-        if has("normalizeData") {
-            if !self.content.is_object() {
-                return Err("Can not normalize without content".into());
-            }
+        if !self.content.is_object() {
+            return Err("Can not normalize without content".into());
+        }
+        // syncSteps captures pkgId before fixing the fields, then checks
+        // whether the resulting name and version are still present.
+        let id = if has("_id") {
+            self.content["name"]
+                .as_str()
+                .zip(self.content["version"].as_str())
+                .map(|(name, version)| format!("{name}@{version}"))
+        } else {
+            None
+        };
+        let full = has("normalizeData");
+        if full || has("fixName") || has("fixNameField") {
             fix_name(&mut self.content, false, false, changes.as_deref_mut())?;
+        }
+        if full || has("fixVersionField") {
             fix_version(&mut self.content, false, changes.as_deref_mut())?;
         }
         let data = self
@@ -486,16 +499,12 @@ impl PackageJson {
                 }
             });
         }
-        if has("_id")
-            && let (Some(name), Some(version)) = (
-                data.get("name").and_then(Value::as_str),
-                data.get("version").and_then(Value::as_str),
-            )
-            && !name.is_empty()
-            && !version.is_empty()
+        if let Some(id) = id
+            && data.get("name").is_some_and(present)
+            && data.get("version").is_some_and(present)
         {
-            change!(changes, r#""_id" was set to {name}@{version}"#);
-            data.insert("_id".into(), format!("{name}@{version}").into());
+            change!(changes, r#""_id" was set to {id}"#);
+            data.insert("_id".into(), id.into());
         }
         if has("bundledDependencies")
             && let Some(value) = data.shift_remove("bundledDependencies")
@@ -554,11 +563,15 @@ impl PackageJson {
             );
             data.insert("funding".into(), json!({"url":url}));
         }
-        if has("normalizeData") {
+        if full || has("fixRepositoryField") {
             repository(&mut self.content, changes.as_deref_mut());
+        }
+        if full || has("fixDependencies") {
             let fields = self.content.as_object_mut().unwrap();
             dependencies(fields, changes.as_deref_mut());
-            normalize_data::normalize_data(fields, changes.as_deref_mut());
+            if full {
+                normalize_data::normalize_data(fields, changes.as_deref_mut());
+            }
         }
         if has("bin") || has("binDir") || has("binRefs") {
             let root = self.filename.parent().filter(|_| has("binDir"));

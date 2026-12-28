@@ -51,6 +51,8 @@ jobs:
   filesystems:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,31 +126,36 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
+      # Retain the CLI feature set so the three probes reuse the release
+      # dependencies. Build before timing and run each probe separately.
+      - name: Build lock, inventory and snapshot probes
+        run: |
+          cargo build --locked --release -p modpkg-cli -p modpkg-arborist -p modpkg-cacache \
+            --example lock-profile --example inventory-alloc --example snapshot-io
       - name: Measure release lock parsing, reuse and same-size invalidation
         run: |
-          cargo build --locked --release -p modpkg-arborist --example lock-profile
           for version in 2 3; do
             /usr/bin/time -f "lock_profile_v=$version peak_kib=%M" \
               target/release/examples/lock-profile "$version"
           done
       - name: Measure changed and unchanged npm lock rendering
-        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --render
+        run: target/release/examples/inventory-alloc --render
       - name: Measure fresh, byte-identical and stale lock allocations
         shell: bash
         run: |
           set -euo pipefail
-          cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --actual | tee "$RUNNER_TEMP/actual.jsonl"
+          target/release/examples/inventory-alloc --actual | tee "$RUNNER_TEMP/actual.jsonl"
           python3 tools/check-perf-probes.py actual "$RUNNER_TEMP/actual.jsonl"
       - name: Check allocation counts for retained hoist locations
         shell: bash
         run: |
           set -euo pipefail
-          cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --retained-locations | tee "$RUNNER_TEMP/locations.jsonl"
+          target/release/examples/inventory-alloc --retained-locations | tee "$RUNNER_TEMP/locations.jsonl"
           python3 tools/check-perf-probes.py locations "$RUNNER_TEMP/locations.jsonl"
       - name: Measure flat and nested archive extraction allocations
-        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
+        run: target/release/examples/inventory-alloc --extract
       - name: Measure valid and stale installed lock cache allocations
-        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --hidden
+        run: target/release/examples/inventory-alloc --hidden
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
       - name: Measure temporary writes for a compressed file above the extraction cache budget
@@ -162,7 +169,7 @@ jobs:
       - name: Check queued registry identities after a denied download
         run: cargo test --release --locked -p modpkg-pacote --lib verified_waiters -- --nocapture
       - name: Compare Linux snapshot copy calls and verified bytes
-        run: cargo run --release --locked -p modpkg-cacache --example snapshot-io
+        run: target/release/examples/snapshot-io
       - name: Compare declared and unknown archive length allocation
         shell: bash
         run: |

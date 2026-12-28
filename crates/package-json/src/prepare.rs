@@ -346,7 +346,13 @@ impl PackageJson {
             }
         }
         if let Some(steps) = steps {
-            let selected: Vec<_> = SYNC.iter().copied().filter(|s| steps.contains(s)).collect();
+            // Explicit steps can select individual sync fixes outside
+            // prepare's defaults. Bin handling stays in the filesystem pass.
+            let selected: Vec<_> = steps
+                .iter()
+                .copied()
+                .filter(|s| !matches!(*s, "bin" | "binDir" | "binRefs"))
+                .collect();
             if !selected.is_empty() {
                 pkg.normalize_steps(&selected, None)?;
             }
