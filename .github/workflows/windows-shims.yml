@@ -1,0 +1,35 @@
+name: Windows launcher parity
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-shims.yml'
+      - 'crates/cli/tests/windows_shims.rs'
+      - 'tools/smoke-windows-shims.cjs'
+      - 'tools/smoke-npm.sh'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install the pinned npm reference
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Test executable wrappers in all five shells
+        run: cargo test --locked -p modpkg-cli --test windows_shims
+      - name: Smoke-test the locally packed CLI
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash tools/smoke-npm.sh "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

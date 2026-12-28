@@ -132,14 +132,9 @@ impl RegistryCache<'_> {
         warn: impl FnOnce(&str, &str),
         consume: impl FnOnce(&Path, &[String]) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.with_verified_command(
-            packages,
-            fetch,
-            materialize,
-            ask,
-            warn,
-            |dir, names, _| consume(dir, names),
-        )
+        self.with_verified_command(packages, fetch, materialize, ask, warn, |dir, names, _| {
+            consume(dir, names)
+        })
     }
 
     /// A verified cache hit can supply the original Arborist alias order

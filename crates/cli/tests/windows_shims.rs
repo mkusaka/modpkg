@@ -186,6 +186,16 @@ fn exercise(shell: Interpreter, program: &Path) {
             for line in log.lines() {
                 assert!(line.starts_with("mod notice run"), "{program:?} {line:?}");
             }
+        } else if args.first() == Some(&"exec") && !args.contains(&"--silent") {
+            let log = std::str::from_utf8(&output.stderr).unwrap();
+            assert_eq!(
+                log.lines().collect::<Vec<_>>(),
+                [
+                    "mod notice run test@1.0.0 npx",
+                    r#"mod notice run ^"test^" a=1,b=2,c=3"#
+                ],
+                "{program:?} {args:?}"
+            );
         } else {
             assert!(output.stderr.is_empty(), "{program:?} {args:?} {output:?}");
         }
@@ -234,6 +244,8 @@ fn exercise(shell: Interpreter, program: &Path) {
     assert_eq!(run(&["test", "--", csv], false), csv);
     assert_eq!(run(&["test", "--silent", "--", csv], false), csv);
     assert_eq!(run(&["exec", "--offline", "--", ".", csv], false), csv);
+    let silent = ["exec", "--silent", "--offline", "--", ".", csv];
+    assert_eq!(run(&silent, false), csv);
     // Bash also supports absolute paths. On Windows shells, verify that
     // entering the extensionless command finds the same installed launcher.
     assert_eq!(run(&["help"], true), help);

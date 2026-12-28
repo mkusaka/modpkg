@@ -554,6 +554,7 @@ def registry_exec(root, registry):
         (["--", "exec-alias@1.0.0"], forwarded),
     ]
     results = {}
+    snapshots = {}
     for label, command in (("npm", oracle), ("mod", [binary])):
         home = root / label
         cwd = home / "project"
@@ -594,12 +595,25 @@ def registry_exec(root, registry):
                 assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
                 fetched = f"/{name}.tgz" in Registry.requests[start:]
                 results[label].append((name, json.loads(proc.stdout), proc.stderr, fetched))
+            cache = home / "cache/_npx"
+            snapshots[label, bool(extra)] = {
+                path.relative_to(cache).as_posix(): path.read_bytes()
+                for pattern in ("*/package.json", "*/package-lock.json", "*/node_modules/.package-lock.json")
+                for path in cache.glob(pattern)
+            }
             if extra:
                 assert not Registry.requests[before:], Registry.requests[before:]
             else:
                 for name in ("exec-tool", "exec-pair", "exec-alias"):
                     assert f"/{name}.tgz" in Registry.requests[before:], Registry.requests[before:]
     differences = [(a, b) for a, b in zip(results["npm"], results["mod"], strict=True) if a != b]
+    for replay in (False, True):
+        expected = snapshots["npm", replay]
+        actual = snapshots["mod", replay]
+        assert expected, replay
+        for key in sorted(set(expected) | set(actual)):
+            if expected.get(key) != actual.get(key):
+                differences.append((replay, key, expected.get(key), actual.get(key)))
     assert not differences, differences
 
 

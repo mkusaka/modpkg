@@ -30,7 +30,9 @@ const cases = [
   [['test', '--silent', '--', ...argv], JSON.stringify(argv), 0],
   [['test', '--silent', '--', 'a=1,b=2,c=3'], '["a=1,b=2,c=3"]', 0],
   [['test', '--silent', '--', '--prefix', 'two words', '--usage'], '["--prefix","two words","--usage"]', 0],
-  [['exec', '--offline', '--cache=cache', '--', './tool', 'a=1,b=2,c=3'], '["a=1,b=2,c=3"]', 0],
+  [['exec', '--offline', '--cache=cache', '--', './tool', 'a=1,b=2,c=3'], '["a=1,b=2,c=3"]', 0,
+    'mod notice run modpkg-smoke@1.2.3 npx\nmod notice run ^"local-tool^" a=1,b=2,c=3'],
+  [['exec', '--silent', '--offline', '--cache=cache', '--', './tool', 'a=1,b=2,c=3'], '["a=1,b=2,c=3"]', 0],
   [['run', 'fail', '--silent'], '', 17],
 ]
 
@@ -61,7 +63,7 @@ for (const shell of ['cmd.exe', 'powershell.exe', 'pwsh.exe']) {
   assert.equal(first.toLowerCase(), resolve(direct).toLowerCase(), shell)
 
   for (const entry of [shim, direct]) {
-    for (const [args, stdout, status] of cases) {
+    for (const [args, stdout, status, stderr = ''] of cases) {
       // All inputs are fixed literals. No user path enters the shell command.
       const words = args.map(arg => '"' + arg + '"').join(' ')
       const result = run(cmd
@@ -70,7 +72,7 @@ for (const shell of ['cmd.exe', 'powershell.exe', 'pwsh.exe']) {
       const context = shell + ' ' + entry + ' ' + args.join(' ')
       assert.equal(result.status, status, context + '\n' + result.stderr)
       assert.equal(result.stdout.trim(), stdout, context)
-      assert.equal(result.stderr.trim(), '', context)
+      assert.equal(result.stderr.trim().replaceAll('\r\n', '\n'), stderr, context)
     }
   }
 }
