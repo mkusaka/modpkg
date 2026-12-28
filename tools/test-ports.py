@@ -207,6 +207,8 @@ def dynamic_mappings(inventory):
             validate_target(group["crate"], case["rust"])
             for target in case.get("also", []):
                 validate_target(group["crate"], target)
+        if "matrix" in group and group.get("reviewedCases") != len(cases):
+            raise ValueError(f"Update reviewedCases for {key} to {len(cases)}")
         expected = group.get("expectedCases")
         if expected is not None and (type(expected) is not int or expected < len(cases)):
             raise ValueError(f"Invalid dynamic case count: {key}")

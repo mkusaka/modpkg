@@ -85,13 +85,24 @@ fn snapshot(
         "",
         0,
         &[
-            "bundled", "dev", "missing", "optMissing", "optional", "overlap", "prod",
+            "bundled",
+            "dev",
+            "missing",
+            "optMissing",
+            "optional",
+            "overlap",
+            "prod",
         ],
         None,
     );
     row(PROD, 1, &["meta", "peer"], Some("prod"));
     row(FOO, 0, &["meta"], None);
-    row("node_modules/bundled", bundled_in, &["meta"], Some("bundled"));
+    row(
+        "node_modules/bundled",
+        bundled_in,
+        &["meta"],
+        Some("bundled"),
+    );
     row("node_modules/dev", 1, &[], Some("dev"));
     row("node_modules/optional", 1, &[], Some("opt"));
     row("node_modules/peer", 1, &[], Some("peer"));

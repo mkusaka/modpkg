@@ -444,7 +444,9 @@ impl Arborist {
                 let explicit = !directory
                     && update_names.contains(&name)
                     && (selected
-                        || self.named_update && !edge.peer()
+                        || self.named_update
+                            && (!edge.peer()
+                                || !peer_only && tree.named_peer_leaf(&edge, lock))
                         || (peer_only
                             && self.overlays.is_empty()
                             && edge.kind == crate::EdgeType::PeerOptional
@@ -863,6 +865,37 @@ impl Tree {
             self.inventory.nodes[&loc].failed_optional = true;
         }
         Ok(())
+    }
+
+    // #queueNamedUpdates and #problemEdges include peer requests. A
+    // provider owned exclusively by one mandatory peer has no ordinary
+    // edge to trigger the update. Refresh it on the consumer's normal
+    // visit, not on the preparatory peer pass or after a fresh placement.
+    fn named_peer_leaf(&self, edge: &Edge, lock: Option<&Tree>) -> bool {
+        let Some(to) = edge.to.as_deref() else {
+            return false;
+        };
+        let Some(locked) = lock.and_then(|tree| tree.inventory.get(to)) else {
+            return false;
+        };
+        let node = &self.inventory.nodes[to];
+        edge.kind == crate::EdgeType::Peer
+            && edge.override_key.is_none()
+            && edge.raw_spec == edge.spec
+            && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
+            && node.version.is_some()
+            && node.package == locked.package
+            && node.edges_in == locked.edges_in
+            && (node.package["resolved"].is_null()
+                || node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://")))
+            && node.name == node.package_name()
+            && node.target.is_none()
+            && node.package["inBundle"] != true
+            && node.edges_in.len() == 1
+            && node.edges_out.is_empty()
+            && self.edge_valid(edge)
     }
 
     fn has_pending_request(&self, peer: &Edge) -> bool {

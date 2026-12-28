@@ -52,19 +52,43 @@ pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
     Ok(entries)
 }
 
+fn latest(cache: &Path, index: &str, key: &str) -> Result<Option<Value>> {
+    let path = bucket(cache, index, key)?;
+    Ok(existing_entries(&path)?
+        .into_iter()
+        .rev()
+        .find(|e| e["key"] == key))
+}
+
 pub fn find(cache: &Path, key: &str) -> Result<Option<Value>> {
     for index in ["mod-index-v1", "index-v5"] {
-        let path = bucket(cache, index, key)?;
-        if let Some(item) = existing_entries(&path)?
-            .into_iter()
-            .rev()
-            .find(|e| e["key"] == key)
-        {
+        if let Some(item) = latest(cache, index, key)? {
             return Ok(item["integrity"].is_string().then_some(item));
         }
     }
     Ok(None)
 }
+
+/// Read an HTTP cache entry, including npm's index when npm's cache
+/// maintenance removed content referenced only by mod's private index.
+/// A tombstone, rejected metadata, or corrupt content is authoritative.
+pub fn read_http(cache: &Path, url: &str, accept: impl Fn(&Value) -> bool) -> Result<Vec<u8>> {
+    let key = format!("{HTTP_KEY}{url}");
+    for index in ["mod-index-v1", "index-v5"] {
+        let Some(item) = latest(cache, index, &key)? else {
+            continue;
+        };
+        if !item["integrity"].is_string() || !accept(&item["metadata"]) {
+            break;
+        }
+        match read_entry(cache, &item) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            result => return result,
+        }
+    }
+    Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"))
+}
+
 pub fn get(cache: &Path, key: &str) -> Result<Vec<u8>> {
     let item = find(cache, key)?.ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
     read_entry(cache, &item)

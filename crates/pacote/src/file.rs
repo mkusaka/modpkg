@@ -193,6 +193,17 @@ pub struct FileOptions<'a> {
     pub default_integrity_algorithm: Option<&'a str>,
 }
 
+/// Archive operations observed during one local open. A cache hit always
+/// denotes verified bytes. Invalid cache entries are never sent to tar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileEvent {
+    CacheHit,
+    CorruptCache,
+    ReadSource,
+    InvalidPin,
+    ChecksumMismatch,
+}
+
 impl FileFetcher {
     pub const TYPES: [&'static str; 1] = ["file"];
 
@@ -219,8 +230,22 @@ impl FileFetcher {
         cache: &Path,
         options: &FileOptions<'_>,
     ) -> Result<Self, String> {
+        Self::open_observed(root, raw, cache, options, |_, _| {})
+    }
+
+    /// The observer receives the validated project-relative file spec.
+    /// No user callback runs while holding an in-flight download lock.
+    pub fn open_observed(
+        root: &Path,
+        raw: &str,
+        cache: &Path,
+        options: &FileOptions<'_>,
+        mut observe: impl FnMut(&str, FileEvent),
+    ) -> Result<Self, String> {
         let cache = crate::fetcher::cache_path(cache);
-        Self::open_with_reader(root, raw, &cache, options, None, |path| fs::read(path))
+        Self::open_with_reader(root, raw, &cache, options, None, &mut observe, |path| {
+            fs::read(path)
+        })
     }
 
     /// Open with npm-compatible checksum details on failure. For incomplete
@@ -233,9 +258,15 @@ impl FileFetcher {
     ) -> Result<Self, FileFetchError> {
         let cache = crate::fetcher::cache_path(cache);
         let mut checksum = None;
-        Self::open_with_reader(root, raw, &cache, options, Some(&mut checksum), |path| {
-            fs::read(path)
-        })
+        Self::open_with_reader(
+            root,
+            raw,
+            &cache,
+            options,
+            Some(&mut checksum),
+            &mut |_, _| {},
+            |path| fs::read(path),
+        )
         .map_err(|message| FileFetchError { message, checksum })
     }
 
@@ -245,6 +276,7 @@ impl FileFetcher {
         cache: &Path,
         options: &FileOptions<'_>,
         report: Option<&mut Option<Box<ChecksumError>>>,
+        observe: &mut dyn FnMut(&str, FileEvent),
         read: impl FnOnce(&Path) -> io::Result<Vec<u8>>,
     ) -> Result<Self, String> {
         let (path, from) = local_path(root, raw).map_err(|e| {
@@ -263,6 +295,7 @@ impl FileFetcher {
             let pin = match Integrity::parse(sri) {
                 Ok(pin) => pin,
                 Err(error) => {
+                    observe(&from, FileEvent::InvalidPin);
                     if let Some(output) = report
                         && let Ok(data) = read(&path)
                     {
@@ -271,20 +304,37 @@ impl FileFetcher {
                     return Err(error.to_string());
                 }
             };
+            let mut reason = None;
+            let mut mismatch = false;
             let data = super::cached_by_digest(
                 &pin,
                 cache,
                 false,
-                || read(&path),
+                |kind| {
+                    reason = Some(kind);
+                    read(&path)
+                },
                 |bytes| {
+                    mismatch = true;
                     if let Some(output) = report {
                         *output = ChecksumError::describe(sri, bytes).map(Box::new);
                     }
                 },
-            )
-            .map_err(|e| e.to_string())?;
-            (data, pin)
+            );
+            if let Some(reason) = reason {
+                if reason == ErrorKind::InvalidData {
+                    observe(&from, FileEvent::CorruptCache);
+                }
+                observe(&from, FileEvent::ReadSource);
+                if mismatch {
+                    observe(&from, FileEvent::ChecksumMismatch);
+                }
+            } else if data.is_ok() {
+                observe(&from, FileEvent::CacheHit);
+            }
+            (data.map_err(|e| e.to_string())?, pin)
         } else {
+            observe(&from, FileEvent::ReadSource);
             let data = read(&path).map_err(|e| e.to_string())?;
             let digest = from_data(
                 &data,
@@ -480,6 +530,7 @@ mod tests {
                 &cache,
                 &FileOptions::default(),
                 None,
+                &mut |_, _| {},
                 |path| {
                     fs::read(path)?;
                     Err(Error::other("failed at end of archive"))

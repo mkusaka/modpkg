@@ -56,14 +56,14 @@ fn cached_tarball(
     fetch: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     let key = Integrity::parse(sri)?;
-    cached_by_digest(&key, cache, offline, fetch, |_| {})
+    cached_by_digest(&key, cache, offline, |_| fetch(), |_| {})
 }
 
 fn cached_by_digest(
     key: &Integrity,
     cache: &Path,
     offline: bool,
-    fetch: impl FnOnce() -> io::Result<Vec<u8>>,
+    fetch: impl FnOnce(ErrorKind) -> io::Result<Vec<u8>>,
     on_mismatch: impl FnOnce(&[u8]),
 ) -> io::Result<Vec<u8>> {
     match modpkg_cacache::read(cache, key) {
@@ -77,12 +77,12 @@ fn cached_by_digest(
     let download = inflight::Download::new(cache, key);
     let _guard = download.lock.lock().unwrap_or_else(|e| e.into_inner());
     // The owner may have completed between the initial miss and lookup.
-    match modpkg_cacache::read(cache, key) {
+    let reason = match modpkg_cacache::read(cache, key) {
         Ok(data) => return Ok(data),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => {}
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => e.kind(),
         Err(e) => return Err(e),
-    }
-    let data = fetch()?;
+    };
+    let data = fetch(reason)?;
     if let Err(error) = modpkg_cacache::write(cache, key, &data) {
         if error.kind() == ErrorKind::InvalidData {
             on_mismatch(&data);

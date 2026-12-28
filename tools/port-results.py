@@ -25,6 +25,8 @@ def results(log):
 
 def status(tests, crate, selector):
     path, name = selector.split("::", maxsplit=1)
+    if path.startswith("../"):
+        _, crate, path = path.split("/", 2)
     if ":" in path:
         crate, path = path.split(":", maxsplit=1)
     if name.startswith("compile_fail:"):
@@ -45,6 +47,8 @@ def status(tests, crate, selector):
     # The CLI library mounts src/utils/error_report.rs as error_report.
     if crate == "cli" and module[:2] == ("utils", "error_report"):
         module = module[1:]
+    if crate == "cli" and path == "src/commands/ci/registry_resolved.rs":
+        module = ("commands", "ci", "registry_tests")
     if module and not full.startswith("::".join(module) + "::"):
         return "module mismatch"
     return "passed"
@@ -63,10 +67,21 @@ def report(tests, label, groups):
                 observed = False
         if observed:
             passed += count
-    print(f"{label}: {passed}/{total} mapped sites matched passing test names on {sys.platform}")
+    print(f"{label}: {passed}/{total} mapped entries matched passing test names on {sys.platform}")
     for row in sorted(missing):
         print(json.dumps([label, *row]))
     return passed, total
+
+
+def dynamic_targets(groups):
+    # Matrix expansion lives in test-ports.py. Its pinned-source check
+    # validates reviewedCases and every target against the actual fixtures.
+    for group in groups:
+        if "matrix" in group:
+            yield group["crate"], [group["rust"], *group.get("also", [])], group["reviewedCases"]
+        else:
+            for case in group["cases"]:
+                yield group["crate"], [case["rust"], *case.get("also", [])], 1
 
 
 def main(path):
@@ -76,6 +91,8 @@ def main(path):
         for ledger in sorted(HERE.glob("test-ports*.json"))
         for crate, _, _, _, target in json.loads(ledger.read_text(encoding="utf-8"))
     ))
+    dynamic = json.loads((HERE / "dynamic-ports.json").read_text(encoding="utf-8"))
+    report(tests, "Dynamic", dynamic_targets(dynamic))
     report(tests, "Parent call", (
         (suite["crate"], group["rust"], len(group["calls"]))
         for suite in json.loads((HERE / "suite-ports.json").read_text(encoding="utf-8"))

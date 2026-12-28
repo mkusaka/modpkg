@@ -227,3 +227,91 @@ fn file_commands() {
     assert!(bad.is_err());
     assert!(buf.is_empty());
 }
+
+// npm/pacote test/fetcher.js:217,250,349,375, partial. Verification
+// precedes extraction, so a corrupt hit cannot emit tar or zlib events.
+#[test]
+fn verbose_file_events_follow_verified_cache_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let bytes = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    let name = "fixtures/abbrev-1.1.1.tgz";
+    let spec = format!("file:{name}");
+    let label = spec.replace('/', std::path::MAIN_SEPARATOR_STR);
+    fs::create_dir(root.join("fixtures")).unwrap();
+    fs::write(root.join(name), bytes).unwrap();
+    let digest = modpkg_ssri::from_data(bytes, "sha512").unwrap();
+    let sri = digest.to_string();
+    let invoke = |verbose: bool, integrity: &str, dest: &str| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_modpkg-pacote"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root)
+            .args(["extract", &spec, dest, "--cache=cache", "--offline"])
+            .arg(format!("--integrity={integrity}"));
+        if verbose {
+            cmd.arg("--loglevel=verbose");
+        }
+        cmd.output().unwrap()
+    };
+    let first = invoke(false, &sri, "first");
+    assert!(first.status.success(), "{first:?}");
+    assert!(first.stderr.is_empty());
+    let hit = invoke(true, &sri, "hit");
+    assert!(hit.status.success(), "{hit:?}");
+    assert_eq!(first.stdout, hit.stdout);
+    assert_eq!(
+        String::from_utf8(hit.stderr).unwrap().trim(),
+        format!("http cache {label} (cache hit)")
+    );
+
+    let hex = digest.hex_digest();
+    let entry = root
+        .join("cache/content-v2/sha512")
+        .join(&hex[..2])
+        .join(&hex[2..4])
+        .join(&hex[4..]);
+    let mut bad = bytes.to_vec();
+    bad.extend_from_slice(b"wrong content");
+    fs::write(&entry, bad).unwrap();
+    let refresh = invoke(true, &sri, "refresh");
+    assert!(refresh.status.success(), "{refresh:?}");
+    assert_eq!(refresh.stdout, first.stdout);
+    let logs = String::from_utf8(refresh.stderr).unwrap();
+    assert_eq!(
+        logs.lines().collect::<Vec<_>>(),
+        [
+            format!("warn tarball cached data for {label} failed verification. Refreshing cache."),
+            format!("verbose tarball reading {label}"),
+        ]
+    );
+    assert_eq!(fs::read(entry).unwrap(), bytes);
+    assert!(root.join("refresh/package.json").is_file());
+
+    let wrong = modpkg_ssri::from_data(b"wrong", "sha512")
+        .unwrap()
+        .to_string();
+    for (pin, expected) in [
+        (
+            "sha512-0",
+            vec![format!("warn tarball invalid integrity for {label}")],
+        ),
+        (
+            wrong.as_str(),
+            vec![
+                format!("verbose tarball reading {label}"),
+                format!("warn tarball checksum failed for {label}"),
+            ],
+        ),
+    ] {
+        let failure = invoke(true, pin, "rejected");
+        assert!(!failure.status.success());
+        assert!(failure.stdout.is_empty());
+        assert!(!root.join("rejected").exists());
+        let logs = String::from_utf8(failure.stderr).unwrap();
+        let mut lines = logs.lines().collect::<Vec<_>>();
+        assert!(lines.pop().unwrap().starts_with("EINTEGRITY"));
+        assert_eq!(lines, expected);
+    }
+}

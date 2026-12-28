@@ -27,6 +27,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ### Verification after the workspace and placement changes
 
+At 2cf8d54, [Linux](https://github.com/mkusaka/modpkg/actions/runs/52194964955/job/161403173987)
+and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52194964955/job/161403173957)
+passed 3,947 and 3,825 tests respectively. Linux compared four workspace
+hook outputs with and without ignore-scripts, including argument forwarding.
+All three smoke comparisons passed with shared archives. The separate
+[87-project comparison](https://github.com/mkusaka/modpkg/actions/runs/52194965005)
+matched 261 installations. The macOS Rust job was cancelled.
+
 [Windows at 58fd5fe](https://github.com/mkusaka/modpkg/actions/runs/52193371280/job/161398089630)
 passed all 3,824 Nextest cases with zero skips, Clippy, doctests and the
 packaged launcher checks. The separate format job reported two files.
@@ -462,7 +470,9 @@ results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures
 and git. This leaves 174 calls with all targets observed on Windows.
 CI runs `python3 tools/port-results.py target/port-nextest.log` after Nextest.
-It reports literal sites and parent calls separately. It only counts a group
+It reports literal sites, dynamic cases and parent calls separately.
+The inventory job validates each matrix's reviewed case count against
+the pinned input. A shared Rust test can exercise several inputs. It only counts a group
 when all targets match unique passing names for that crate and test binary.
 Module mismatches, unobserved tests, ambiguous names and compile-fail doctests
 are listed separately. The log does not show which assertions ran inside a test.

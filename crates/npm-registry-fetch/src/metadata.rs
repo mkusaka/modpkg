@@ -162,19 +162,19 @@ fn index_path(url: &str, c: &Config) -> std::io::Result<std::path::PathBuf> {
     Ok(c.cache().join("mod-packuments-v1").join(key))
 }
 fn read_packument(path: &Path, url: &str, c: &Config) -> std::io::Result<Value> {
-    let hash = match std::fs::read_to_string(path) {
-        Ok(hash) => hash,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            use modpkg_cacache::entry_index::{HTTP_KEY, find, read_entry};
-            let item = find(&c.cache(), &format!("{HTTP_KEY}{url}"))?
-                .filter(|item| public_record(&item["metadata"], url))
-                .ok_or(e)?;
-            return Ok(serde_json::from_slice(&read_entry(&c.cache(), &item)?)?);
+    use std::io::ErrorKind;
+    let cache = c.cache();
+    // npm can retain a different public response for the URL in index-v5
+    // while pruning content referenced only by mod-packuments-v1.
+    let bytes = match std::fs::read_to_string(path)
+        .and_then(|hash| modpkg_cacache::read(&cache, &Integrity::parse(&hash)?))
+    {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            modpkg_cacache::entry_index::read_http(&cache, url, |meta| public_record(meta, url))?
         }
         Err(e) => return Err(e),
     };
-    let key = Integrity::parse(&hash)?;
-    let bytes = modpkg_cacache::read(&c.cache(), &key)?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 #[cfg(test)]
@@ -400,6 +400,68 @@ mod tests {
         assert!(packument(url, &private).is_err());
         fs::write(path, "corrupt").unwrap();
         assert!(packument(url, &c).unwrap_err().contains("EINTEGRITY"));
+    }
+
+    #[test]
+    fn offline_npm_index_after_private_content_is_pruned() {
+        use modpkg_cacache::{PutOptions, entry_index, put, remove_content};
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().display().to_string();
+        let env = BTreeMap::from([
+            ("HOME".into(), home.clone()),
+            ("PREFIX".into(), home.clone()),
+            ("npm_config_cache".into(), home),
+            ("npm_config_offline".into(), "true".into()),
+        ]);
+        let c = Config::load_from(temp.path(), &env, &BTreeMap::new(), None).unwrap();
+        let url = "https://registry.example/pkg";
+        let path = index_path(url, &c).unwrap();
+        let cache = c.cache();
+        let key = format!("{}{url}", entry_index::HTTP_KEY);
+        let private = br#"{"name":"pkg","dist-tags":{"latest":"1.0.0"}}"#;
+        let npm = br#"{"name":"pkg","dist-tags":{"latest":"2.0.0"}}"#;
+        cache_packument(&path, private, &c, None, None).unwrap();
+        index_packument(url, &c).unwrap();
+        let old = Integrity::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        let publish = |policy| {
+            let options = PutOptions {
+                metadata: Some(json!({
+                    "url":url, "status":200, "reqHeaders":{"accept":"application/json"},
+                    "resHeaders":{"cache-control":policy}
+                })),
+                ..Default::default()
+            };
+            put(&cache, &key, npm, options).unwrap();
+        };
+        publish("public");
+        let pointer = entry_index::bucket_path(&cache, &key).unwrap();
+        let index = fs::read(&pointer).unwrap();
+        assert_eq!(packument(url, &c).unwrap()["dist-tags"]["latest"], "1.0.0");
+
+        let record = entry_index::info(&cache, &key).unwrap().unwrap();
+        assert_eq!(record["integrity"], old.to_string());
+        let content = Path::new(record["path"].as_str().unwrap());
+        fs::write(content, b"broken").unwrap();
+        assert!(packument(url, &c).unwrap_err().contains("EINTEGRITY"));
+
+        // A dangling private pointer is not an integrity failure. Both
+        // private indexes point at the same object removed by maintenance.
+        assert!(remove_content(&cache, &old).unwrap());
+        assert_eq!(packument(url, &c).unwrap()["dist-tags"]["latest"], "2.0.0");
+        assert_eq!(fs::read(&pointer).unwrap(), index);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(packument(url, &c).unwrap()["dist-tags"]["latest"], "2.0.0");
+
+        // Malformed pointers remain fatal even with a usable npm response.
+        fs::write(&path, "broken").unwrap();
+        assert!(packument(url, &c).unwrap_err().contains("EINTEGRITY"));
+        fs::remove_file(path).unwrap();
+        publish("private");
+        assert!(packument(url, &c).unwrap_err().contains("ENOTCACHED"));
+        publish("public");
+        entry_index::delete(&cache, &key, false).unwrap();
+        assert!(packument(url, &c).unwrap_err().contains("ENOTCACHED"));
     }
 
     #[test]

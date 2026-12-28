@@ -26,6 +26,7 @@ class PortResults(unittest.TestCase):
             ("src/commands/view.rs::local", "module mismatch"),
             ("tests/view.rs::fields", "unobserved"),
             ("arborist:tests/graph.rs::same", "ambiguous"),
+            ("../arborist/tests/graph.rs::same", "ambiguous"),
             ("src/lib.rs::compile_fail:sample", "doctest"),
         ]:
             with self.subTest(selector=selector):
@@ -38,6 +39,17 @@ class PortResults(unittest.TestCase):
         ]
         with redirect_stdout(StringIO()):
             self.assertEqual(module["report"](self.tests, "calls", groups), (2, 5))
+
+    def test_matrices_require_secondary_tests_and_exclude_pending_cases(self):
+        target = "src/commands/view.rs::fields"
+        groups = [
+            {"crate": "cli", "cases": [{"rust": target}], "expectedCases": 4},
+            {"crate": "cli", "matrix": "sample", "rust": target, "reviewedCases": 5,
+             "also": ["tests/nonexistent.rs::other"]},
+        ]
+        with redirect_stdout(StringIO()):
+            cases = module["dynamic_targets"](groups)
+            self.assertEqual(module["report"](self.tests, "dynamic", cases), (1, 6))
 
     def test_fail_closed_on_partial_logs(self):
         for text in ("", LOG.replace("4 passed", "3 passed"), LOG.replace("PASS", "SKIP", 1)):

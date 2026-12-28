@@ -2,7 +2,7 @@
 //! Render values separately from binary stdout so a tarball is never decorated.
 use crate::{
     fetcher::{FetchSource, Fetcher},
-    file::{FileFetcher, FileOptions},
+    file::{FileEvent, FileFetcher, FileOptions},
     registry::RegistryFetcher,
 };
 use modpkg_config::Config;
@@ -201,6 +201,31 @@ fn save(target: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn verbose_file_event(source: &str, event: FileEvent) {
+    // A file name may contain newlines or terminal control characters.
+    let mut label = String::with_capacity(source.len());
+    for c in source.chars() {
+        if c.is_control() {
+            label.extend(c.escape_default());
+        } else if c == '/' {
+            label.push(std::path::MAIN_SEPARATOR);
+        } else {
+            label.push(c);
+        }
+    }
+    let source = label;
+    let message = match event {
+        FileEvent::CacheHit => format!("http cache {source} (cache hit)"),
+        FileEvent::CorruptCache => {
+            format!("warn tarball cached data for {source} failed verification. Refreshing cache.")
+        }
+        FileEvent::ReadSource => format!("verbose tarball reading {source}"),
+        FileEvent::InvalidPin => format!("warn tarball invalid integrity for {source}"),
+        FileEvent::ChecksumMismatch => format!("warn tarball checksum failed for {source}"),
+    };
+    let _ = writeln!(std::io::stderr().lock(), "{message}");
+}
+
 pub fn fetch(
     root: &Path,
     conf: &Value,
@@ -216,6 +241,7 @@ pub fn fetch(
                 key.as_str(),
                 "_" | "cache"
                     | "long"
+                    | "loglevel"
                     | "json"
                     | "allowFile"
                     | "allowRegistry"
@@ -231,6 +257,10 @@ pub fn fetch(
         })
     }) {
         return Err(format!("ENOTSUP: unsupported option {key}"));
+    }
+    let verbose = conf.get("loglevel").is_some();
+    if verbose && conf["loglevel"] != "verbose" {
+        return Err("ENOTSUP: expected --loglevel=verbose".to_owned());
     }
     let mut cli = BTreeMap::new();
     let base = if cache.ends_with("_cacache") {
@@ -267,7 +297,7 @@ pub fn fetch(
     match Fetcher::get_with_policy(&input, &config, Some(true))? {
         Fetcher::File(package) => {
             FileFetcher::check_type(package)?;
-            let mut source = FileFetcher::open_with_options(
+            let mut source = FileFetcher::open_observed(
                 root,
                 &package.raw_spec,
                 &root.join(cache),
@@ -275,6 +305,11 @@ pub fn fetch(
                     integrity,
                     full_read_json: conf["fullReadJson"] == true,
                     ..Default::default()
+                },
+                |source, event| {
+                    if verbose {
+                        verbose_file_event(source, event);
+                    }
                 },
             )?;
             execute(&mut source, root, command, tag, None, stdout)

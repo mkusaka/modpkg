@@ -262,7 +262,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::operators"
+    "rust": "tests/functions.rs::operators",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -271,7 +272,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::equality"
+    "rust": "tests/functions.rs::equality",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -280,7 +282,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -289,7 +292,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -298,7 +302,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -307,7 +312,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -316,7 +322,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -325,7 +332,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -334,7 +342,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -343,7 +352,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -352,7 +362,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -361,7 +372,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -370,7 +382,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -379,7 +392,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -388,7 +402,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -397,7 +412,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/functions.rs::comparisons_and_predicates"
+    "rust": "tests/functions.rs::comparisons_and_predicates",
+    "reviewedCases": 37
   },
   {
     "crate": "arborist",
@@ -423,7 +439,8 @@
     "expression": "`${c0} ${c1} ${expect}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparator-intersection",
-    "rust": "tests/upstream.rs::comparator_intersection"
+    "rust": "tests/upstream.rs::comparator_intersection",
+    "reviewedCases": 34
   },
   {
     "crate": "node-semver",
@@ -432,7 +449,8 @@
     "expression": "`${r0} <~> ${r1}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "range-intersection",
-    "rust": "tests/upstream.rs::range_intersection"
+    "rust": "tests/upstream.rs::range_intersection",
+    "reviewedCases": 54
   },
   {
     "crate": "node-semver",
@@ -444,7 +462,8 @@
     "rust": "tests/upstream.rs::intersects_in_both_directions_and_modes",
     "also": [
       "tests/ranges.rs::intersects_with_comparator_and_range_objects"
-    ]
+    ],
+    "reviewedCases": 34
   },
   {
     "crate": "node-semver",
@@ -456,7 +475,8 @@
     "rust": "tests/upstream.rs::intersects_in_both_directions_and_modes",
     "also": [
       "tests/ranges.rs::intersects_with_comparator_and_range_objects"
-    ]
+    ],
+    "reviewedCases": 54
   },
   {
     "crate": "cli",
@@ -465,7 +485,8 @@
     "expression": "",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "matrix": "reify-output",
-    "rust": "tests/reify_output.rs::packages_changed_snapshots"
+    "rust": "tests/reify_output.rs::packages_changed_snapshots",
+    "reviewedCases": 164
   },
   {
     "crate": "arborist",
@@ -3798,7 +3819,8 @@
     "expression": "`${v0} ${v1}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparisons",
-    "rust": "tests/upstream.rs::comparisons"
+    "rust": "tests/upstream.rs::comparisons",
+    "reviewedCases": 31
   },
   {
     "crate": "node-semver",
@@ -3807,7 +3829,8 @@
     "expression": "`${v0} ${v1} ${loose}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "equality",
-    "rust": "tests/upstream.rs::comparisons"
+    "rust": "tests/upstream.rs::comparisons",
+    "reviewedCases": 37
   },
   {
     "crate": "node-semver",
@@ -3816,7 +3839,8 @@
     "expression": "`${JSON.stringify(input)} ${JSON.stringify(opts)}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparator-normalization",
-    "rust": "tests/integration.rs::comparator_normalization"
+    "rust": "tests/integration.rs::comparator_normalization",
+    "reviewedCases": 576
   },
   {
     "crate": "node-semver",
@@ -3870,7 +3894,8 @@
     "expression": "`${JSON.stringify(input)} ${JSON.stringify(opts)}`",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "comparator-normalization",
-    "rust": "tests/integration.rs::malformed_boundaries"
+    "rust": "tests/integration.rs::malformed_boundaries",
+    "reviewedCases": 24
   },
   {
     "crate": "node-semver",
@@ -3912,7 +3937,8 @@
     "expression": "v",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "valid-versions",
-    "rust": "tests/raw_semver.rs::valid_versions"
+    "rust": "tests/raw_semver.rs::valid_versions",
+    "reviewedCases": 22
   },
   {
     "crate": "node-semver",
@@ -3921,7 +3947,8 @@
     "expression": "`${version} ${inc} ${id || ''}`.trim()",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "increments",
-    "rust": "tests/raw_semver.rs::incrementing"
+    "rust": "tests/raw_semver.rs::incrementing",
+    "reviewedCases": 133
   },
   {
     "crate": "bin-links",
@@ -4552,7 +4579,8 @@
     "expression": "desc",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "matrix": "can-place-dep",
-    "rust": "tests/can_place_group.rs::placement_matrix"
+    "rust": "tests/can_place_group.rs::placement_matrix",
+    "reviewedCases": 50
   },
   {
     "crate": "libnpmexec",
@@ -5682,7 +5710,8 @@
     "expression": "f",
     "revision": "10745038c12c6f98e0079b3f28365f28bf74f8e2",
     "matrix": "semver-map",
-    "rust": "tests/map.rs::tests_cover_published_files"
+    "rust": "tests/map.rs::tests_cover_published_files",
+    "reviewedCases": 51
   },
   {
     "crate": "git",
