@@ -663,3 +663,30 @@ fn scoped_json_report() {
         ]
     );
 }
+
+#[test]
+fn separated_pack_flags_and_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    fs::write(
+        cwd.join("package.json"),
+        r#"{"name":"test-package","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let destination = cwd.join("dist");
+    fs::create_dir(&destination).unwrap();
+    for dry in ["true", "false"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(cwd)
+            .args(["--pack-destination", "dist", "--dry-run", dry, "pack"])
+            .args(["--json", "true", "--ignore-scripts", "true"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let filename = "test-package-1.0.0.tgz";
+        assert_eq!(report["test-package"]["filename"], filename);
+        assert_eq!(destination.join(filename).exists(), dry == "false");
+        assert!(!cwd.join(filename).exists());
+    }
+}

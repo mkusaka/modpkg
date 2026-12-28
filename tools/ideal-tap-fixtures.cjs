@@ -53,6 +53,11 @@ const branches = [
   'stack-utils', 'tcompare', 'to-regex-range', 'trivial-deferred',
   'ts-node', 'typedarray-to-buffer', 'vlq', 'which',
   'wrappy', 'write-file-atomic', 'yapool', 'yn',
+  'arrify', 'auto-bind', 'ci-info', 'cli-cursor',
+  'is-ci', 'js-tokens', 'lodash.throttle', 'loose-envify',
+  'mimic-fn', 'object-assign', 'onetime', 'prop-types',
+  'react-is', 'restore-cursor', 'scheduler', 'signal-exit',
+  'yoga-layout-prebuilt',
 ]
 for (const name of branches) {
   const pack = json('registry-mocks/content/' + name + '.json')
@@ -61,6 +66,29 @@ for (const name of branches) {
 // Also include the newest stable 8.x ts-node release. Its latest tag
 // moved to 9.x while tap still required the previous major.
 versions['ts-node'].push('8.10.2')
+// The React 15 production branch is absent from the flow lock. Include
+// latest plus the newest compatible old line where a parent needs one.
+const react15 = {
+  'create-react-class': null,
+  fbjs: '0.8.17',
+  'core-js': '1.2.7',
+  'isomorphic-fetch': '2.2.1',
+  promise: '7.3.1',
+  setimmediate: null,
+  'ua-parser-js': null,
+  'node-fetch': '1.7.3',
+  'whatwg-fetch': null,
+  asap: null,
+  encoding: null,
+  'is-stream': '1.1.0',
+  'iconv-lite': null,
+  'safer-buffer': null,
+}
+for (const [name, compatible] of Object.entries(react15)) {
+  const pack = json('registry-mocks/content/' + name + '.json')
+  const latest = pack['dist-tags'].latest
+  versions[name] = compatible ? [compatible, latest] : [latest]
+}
 const registry = {}
 for (const [name, pins] of Object.entries(versions)) {
   const pack = json('registry-mocks/content/' + name + '.json')
@@ -148,12 +176,25 @@ function project (name, titles, keep) {
 const collision = project('tap-react15-collision', [
   'tap vs react15 > build ideal tree with tap collision',
 ], (_, name) => Object.hasOwn(versions, name))
+// Every production edge of the collision fixture must survive projection.
+// Keep the development graph partial until all hoisting competitors exist.
+const full = expected('tap vs react15 > build ideal tree with tap collision')
+const queue = [full]
+for (const node of queue) {
+  queue.push(...Object.values(node.children || {}))
+  if (node.dev || node.isProjectRoot) continue
+  const projected = collision.snapshots[0].children[node.name]
+  if (projected?.location !== node.location ||
+      JSON.stringify(projected.edgesOut) !== JSON.stringify(node.edgesOut)) {
+    throw new Error('Missing production branch: ' + node.location)
+  }
+}
 const flow = project('tap-and-flow', [
   'update tap and flow > update everything',
   'update tap and flow > update ink',
 ], (parent, name) => {
   if (parent === 'tap' && ['ink', 'react-reconciler'].includes(name)) return false
-  return name !== 'treport' && Object.hasOwn(versions, name)
+  return name !== 'treport' && !Object.hasOwn(react15, name) && Object.hasOwn(versions, name)
 })
 flow.lock = flowLock
 for (const [name, pkg] of Object.entries(flow.lock.dependencies)) {

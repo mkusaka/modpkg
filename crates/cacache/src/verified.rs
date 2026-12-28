@@ -14,6 +14,8 @@ const MEMORY_LIMIT: usize = 4 * 1024 * 1024;
 
 pub struct VerifiedContent {
     storage: SpooledData,
+    #[cfg(test)]
+    cache_reflink: Option<bool>,
     hash: Hash,
     size: u64,
 }
@@ -33,6 +35,8 @@ impl VerifiedContent {
         spool.rewind()?;
         Ok(Self {
             storage: spool.into_inner(),
+            #[cfg(test)]
+            cache_reflink: None,
             hash: verified.verified.expect("checked integrity"),
             size: verified.size,
         })
@@ -44,6 +48,15 @@ impl VerifiedContent {
     pub fn digest(&self) -> &Hash {
         &self.hash
     }
+    /// Restart a whole-content operation after a caller inspected the
+    /// stream. This only seeks within the private verified snapshot.
+    pub fn rewind(&mut self) -> io::Result<()> {
+        match &mut self.storage {
+            SpooledData::InMemory(cursor) => cursor.rewind(),
+            SpooledData::OnDisk(file) => file.rewind(),
+        }
+    }
+
     pub fn as_slice(&self) -> Option<&[u8]> {
         match &self.storage {
             SpooledData::InMemory(cursor) => Some(cursor.get_ref()),
@@ -170,6 +183,8 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
             hash.check_data(&bytes)?;
             Ok(VerifiedContent {
                 storage: SpooledData::InMemory(Cursor::new(bytes)),
+                #[cfg(test)]
+                cache_reflink: None,
                 size,
                 hash: hash.clone(),
             })
@@ -178,7 +193,8 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
             // alternatives. Another candidate may not occupy this slot.
             let exact = Integrity::parse(&hash.to_string())?;
             let mut snapshot = tempfile::tempfile()?;
-            if clone_snapshot(&file, &snapshot) {
+            let cloned = clone_snapshot(&file, &snapshot);
+            if cloned {
                 // Verify the clone itself. A cache file may change even while
                 // open, so extraction must never return to the source handle.
                 snapshot.rewind()?;
@@ -194,6 +210,8 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
             snapshot.rewind()?;
             Ok(VerifiedContent {
                 storage: SpooledData::OnDisk(snapshot),
+                #[cfg(test)]
+                cache_reflink: Some(cloned),
                 hash: hash.clone(),
                 size,
             })
@@ -222,5 +240,66 @@ mod tests {
         std::fs::write(path, vec![0x42; bytes.len()]).unwrap();
         assert_eq!(snapshot.into_bytes().unwrap(), bytes);
         assert!(read_verified(cache.path(), &pin).is_err());
+    }
+
+    #[test]
+    fn measure_verified_snapshot_and_isolation() {
+        use std::{
+            io::{SeekFrom, Write},
+            time::Instant,
+        };
+
+        let cache = tempfile::tempdir().unwrap();
+        let size = MEMORY_LIMIT + 4096;
+        let original = vec![0x57; size];
+        let hash = modpkg_ssri::from_data(&original, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        crate::write(cache.path(), &pin, &original).unwrap();
+        let path = content_path(cache.path(), &hash);
+        let mut source = File::options().write(true).open(&path).unwrap();
+        source.sync_all().unwrap();
+
+        let mut hits = 0;
+        let mut elapsed = Vec::new();
+        for trial in 0..7 {
+            // Time the same lookup, snapshot and full verification used by
+            // installs. Record the actual clone result, not filesystem type.
+            let start = Instant::now();
+            let snapshot = read_verified(cache.path(), &pin).unwrap();
+            elapsed.push(start.elapsed().as_nanos());
+            hits += usize::from(snapshot.cache_reflink.expect("disk cache read"));
+            assert!(snapshot.as_slice().is_none());
+            assert_eq!(snapshot.size(), size as u64);
+            assert_eq!(snapshot.digest(), &hash);
+
+            // Overwrite the original inode without changing its size. Move
+            // through the file, including the first and last byte.
+            let offset = (trial * (size - 1) / 6) as u64;
+            source.seek(SeekFrom::Start(offset)).unwrap();
+            source.write_all(&[0x58]).unwrap();
+            assert_eq!(snapshot.into_bytes().unwrap(), original);
+            if trial == 6 {
+                let Err(error) = read_verified(cache.path(), &pin) else {
+                    panic!("accepted modified snapshot source");
+                };
+                assert_eq!(error.kind(), ErrorKind::InvalidData);
+            }
+            source.seek(SeekFrom::Start(offset)).unwrap();
+            source.write_all(&[0x57]).unwrap();
+            source.sync_data().unwrap();
+        }
+
+        elapsed.sort_unstable();
+        println!(
+            "verified_snapshot bytes={size} trials=7 reflinks={hits} streamed={} median_ns={}",
+            7 - hits,
+            elapsed[3]
+        );
+        match std::env::var("MODPKG_EXPECT_MATERIALIZATION").as_deref() {
+            Ok("reflink") => assert_eq!(hits, 7),
+            Ok("copy") => assert_eq!(hits, 0),
+            Ok(_) => panic!("unknown materialization expectation"),
+            Err(_) => {}
+        }
     }
 }

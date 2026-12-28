@@ -16,7 +16,7 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
                 force = true;
                 false
             }
-            "--no-force" | "--force=false" => {
+            "--no-force" | "--no-force=true" | "--force=false" => {
                 force = false;
                 false
             }

@@ -249,8 +249,24 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
     }
-    let json = args.iter().any(|s| s == "--json");
-    args.retain(|s| s != "--json");
+    let json = if matches!(args[0].as_str(), "pack" | "view" | "cache") {
+        args.retain(|arg| {
+            !matches!(
+                arg.as_str(),
+                "--json"
+                    | "--json=true"
+                    | "--json=false"
+                    | "--no-json"
+                    | "--no-json=true"
+                    | "--no-json=false"
+            )
+        });
+        exit.json
+    } else {
+        let json = args.iter().any(|s| s == "--json");
+        args.retain(|s| s != "--json");
+        json
+    };
     match args.as_slice() {
         [a, rest @ ..]
             if matches!(

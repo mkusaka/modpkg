@@ -290,6 +290,8 @@ fn takes_value(arg: &str) -> bool {
                 | "--viewer"
                 | "--expect-result-count"
                 | "--location"
+                | "--pack-destination"
+                | "--global-ignore-file"
         )
 }
 
@@ -513,6 +515,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut usage_only = None;
     let mut leading_install = None;
     let mut leading_location = None;
+    let mut leading_pack = None;
     let mut leading_color = None;
     let mut selectors_only = true;
     let mut long_only = true;
@@ -561,6 +564,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             // Values can themselves be commands (e.g. --package run x).
             // Consume the pair before looking up aliases or exec's child boundary.
             "--package" | "--call" | "-c" | "--expect-result-count" => i += 2,
+            "--pack-destination" | "--global-ignore-file" => {
+                leading_pack.get_or_insert(i);
+                i += 2;
+            }
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
@@ -603,6 +610,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
+    if let Some(index) = leading_pack
+        && family != Some("pack")
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_location
         && !matches!(family, Some("config" | "get" | "set" | "pkg"))
     {
@@ -640,6 +652,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let run = matches!(family, Some("run" | "test" | "start" | "stop" | "restart"));
     let install = installation(family);
     let pkg = family == Some("pkg");
+    let package = matches!(family, Some("pack" | "view" | "cache"));
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
     let selectors = selectors_only && inspect;
@@ -651,6 +664,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         && !run
         && !install
         && !pkg
+        && !package
         && !selectors
         && let Some(value) = first_value.filter(|&value| value < i)
     {
@@ -745,7 +759,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 args.drain(range);
             }
         }
-        if run || install || pkg || inspect {
+        if run || install || pkg || inspect || package {
             project_options(args, run, inspect);
         }
         if command == "pkg" {

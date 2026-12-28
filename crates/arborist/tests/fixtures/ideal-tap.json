@@ -47,6 +47,7 @@
               "own-or-env": "^1.0.1",
               "react": "^16.12.0",
               "rimraf": "^2.7.1",
+              "signal-exit": "^3.0.0",
               "source-map-support": "^0.5.16",
               "stack-utils": "^1.0.2",
               "tcompare": "^3.0.0",
@@ -85,6 +86,7 @@
               "own-or-env": "^1.0.1",
               "react": "^16.12.0",
               "rimraf": "^2.7.1",
+              "signal-exit": "^3.0.0",
               "source-map-support": "^0.5.16",
               "stack-utils": "^1.0.2",
               "tcompare": "^3.0.0",
@@ -123,6 +125,7 @@
               "own-or-env": "^1.0.1",
               "react": "^16.12.0",
               "rimraf": "^2.7.1",
+              "signal-exit": "^3.0.0",
               "source-map-support": "^0.5.16",
               "stack-utils": "^1.0.2",
               "tcompare": "^3.0.0",
@@ -148,19 +151,36 @@
             "name": "react",
             "version": "15.7.0",
             "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
-            "integrity": "sha512-5/MMRYmpmM0sMTHGLossnJCrmXQIiJilD6y3YN3TzAwGFj6zdnMtFv6xmi65PHKRV+pehIHpT7oy67Sr6s9AHA=="
+            "integrity": "sha512-5/MMRYmpmM0sMTHGLossnJCrmXQIiJilD6y3YN3TzAwGFj6zdnMtFv6xmi65PHKRV+pehIHpT7oy67Sr6s9AHA==",
+            "dependencies": {
+              "create-react-class": "^15.6.0",
+              "fbjs": "^0.8.9",
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.0",
+              "prop-types": "^15.5.10"
+            }
           },
           "16.12.0": {
             "name": "react",
             "version": "16.12.0",
             "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
-            "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA=="
+            "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1",
+              "prop-types": "^15.6.2"
+            }
           },
           "16.14.0": {
             "name": "react",
             "version": "16.14.0",
             "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
-            "integrity": "sha512-0X2CImDkJGApiAlcf0ODKIneSwBPhqJawOa5wCtKbu7ZECrmS26NvtSILynQ66cgkT/RJ4LidJOc3bUESwmU8g=="
+            "integrity": "sha512-0X2CImDkJGApiAlcf0ODKIneSwBPhqJawOa5wCtKbu7ZECrmS26NvtSILynQ66cgkT/RJ4LidJOc3bUESwmU8g==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1",
+              "prop-types": "^15.6.2"
+            }
           }
         }
       },
@@ -176,7 +196,16 @@
             "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
             "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
             "dependencies": {
-              "react-reconciler": "^0.24.0"
+              "arrify": "^2.0.1",
+              "auto-bind": "^3.0.0",
+              "cli-cursor": "^3.1.0",
+              "is-ci": "^2.0.0",
+              "lodash.throttle": "^4.1.1",
+              "prop-types": "^15.6.2",
+              "react-reconciler": "^0.24.0",
+              "scheduler": "^0.18.0",
+              "signal-exit": "^3.0.2",
+              "yoga-layout-prebuilt": "^1.9.3"
             },
             "peerDependencies": {
               "react": ">=16.8.0"
@@ -188,7 +217,16 @@
             "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
             "integrity": "sha512-s7lJuQDJEdjqtaIWhp3KYHl6WV3J04U9zoQ6wVc+Xoa06XM27SXUY57qC5DO46xkF0CfgXMKkKNcgvSu/SAEpA==",
             "dependencies": {
-              "react-reconciler": "^0.24.0"
+              "arrify": "^2.0.1",
+              "auto-bind": "^4.0.0",
+              "cli-cursor": "^3.1.0",
+              "is-ci": "^2.0.0",
+              "lodash.throttle": "^4.1.1",
+              "prop-types": "^15.6.2",
+              "react-reconciler": "^0.24.0",
+              "scheduler": "^0.18.0",
+              "signal-exit": "^3.0.2",
+              "yoga-layout-prebuilt": "^1.9.3"
             },
             "peerDependencies": {
               "react": ">=16.8.0"
@@ -208,6 +246,12 @@
             "version": "0.24.0",
             "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
             "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1",
+              "prop-types": "^15.6.2",
+              "scheduler": "^0.18.0"
+            },
             "peerDependencies": {
               "react": "^16.0.0"
             }
@@ -596,13 +640,19 @@
           "1.5.6": {
             "name": "foreground-child",
             "version": "1.5.6",
-            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz"
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
+            "dependencies": {
+              "signal-exit": "^3.0.0"
+            }
           },
           "2.0.0": {
             "name": "foreground-child",
             "version": "2.0.0",
             "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-2.0.0.tgz",
-            "integrity": "sha512-dCIq9FpEcyQyXKCkyzmlPTFNgrCzPudOe+mhvJU5zAtlBnGVy2yKxtfsxK2tQBThwq225jcvBjpw1Gr40uzZCA=="
+            "integrity": "sha512-dCIq9FpEcyQyXKCkyzmlPTFNgrCzPudOe+mhvJU5zAtlBnGVy2yKxtfsxK2tQBThwq225jcvBjpw1Gr40uzZCA==",
+            "dependencies": {
+              "signal-exit": "^3.0.2"
+            }
           }
         }
       },
@@ -1279,6 +1329,7 @@
             "dependencies": {
               "imurmurhash": "^0.1.4",
               "is-typedarray": "^1.0.0",
+              "signal-exit": "^3.0.2",
               "typedarray-to-buffer": "^3.1.5"
             }
           },
@@ -1290,6 +1341,7 @@
             "dependencies": {
               "imurmurhash": "^0.1.4",
               "is-typedarray": "^1.0.0",
+              "signal-exit": "^3.0.2",
               "typedarray-to-buffer": "^3.1.5"
             }
           }
@@ -1323,6 +1375,574 @@
             "version": "4.0.0",
             "resolved": "https://registry.npmjs.org/yn/-/yn-4.0.0.tgz",
             "integrity": "sha512-huWiiCS4TxKc4SfgmTwW1K7JmXPPAmuXWYy4j9qjQo4+27Kni8mGhAAi1cloRWmBe2EqcLgt3IGqQoRL/MtPgg=="
+          }
+        }
+      },
+      "arrify": {
+        "tags": {
+          "latest": "2.0.1"
+        },
+        "versions": {
+          "2.0.1": {
+            "name": "arrify",
+            "version": "2.0.1",
+            "resolved": "https://registry.npmjs.org/arrify/-/arrify-2.0.1.tgz",
+            "integrity": "sha512-3duEwti880xqi4eAMN8AyR4a0ByT90zoYdLlevfrvU43vb0YZwZVfxOgxWrLXXXpyugL0hNZc9G6BiB5B3nUug=="
+          }
+        }
+      },
+      "auto-bind": {
+        "tags": {
+          "latest": "4.0.0"
+        },
+        "versions": {
+          "3.0.0": {
+            "name": "auto-bind",
+            "version": "3.0.0",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-3.0.0.tgz",
+            "integrity": "sha512-v0A231a/lfOo6kxQtmEkdBfTApvC21aJYukA8pkKnoTvVqh3Wmm7/Rwy4GBCHTTHVoLVA5qsBDDvf1XY1nIV2g=="
+          },
+          "4.0.0": {
+            "name": "auto-bind",
+            "version": "4.0.0",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-4.0.0.tgz",
+            "integrity": "sha512-Hdw8qdNiqdJ8LqT0iK0sVzkFbzg6fhnQqqfWhBDxcHZvU75+B+ayzTy8x+k5Ix0Y92XOhOUlx74ps+bA6BeYMQ=="
+          }
+        }
+      },
+      "ci-info": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "ci-info",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-2.0.0.tgz",
+            "integrity": "sha512-5tK7EtrZ0N+OLFMthtqOj4fI2Jeb88C4CAZPu25LDVUgXJ0A3Js4PMGqrn0JU1W0Mh1/Z8wZzYPxqUrXeBboCQ=="
+          }
+        }
+      },
+      "cli-cursor": {
+        "tags": {
+          "latest": "3.1.0"
+        },
+        "versions": {
+          "3.1.0": {
+            "name": "cli-cursor",
+            "version": "3.1.0",
+            "resolved": "https://registry.npmjs.org/cli-cursor/-/cli-cursor-3.1.0.tgz",
+            "integrity": "sha512-I/zHAwsKf9FqGoXM4WWRACob9+SNukZTd94DWF57E4toouRulbCxcUh6RKUEOQlYTHJnzkPMySvPNaaSLNfLZw==",
+            "dependencies": {
+              "restore-cursor": "^3.1.0"
+            }
+          }
+        }
+      },
+      "is-ci": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "is-ci",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/is-ci/-/is-ci-2.0.0.tgz",
+            "integrity": "sha512-YfJT7rkpQB0updsdHLGWrvhBJfcfzNNawYDNIyQXJz0IViGf75O8EBPKSdvw2rF+LGCsX4FZ8tcr3b19LcZq4w==",
+            "dependencies": {
+              "ci-info": "^2.0.0"
+            }
+          }
+        }
+      },
+      "js-tokens": {
+        "tags": {
+          "latest": "6.0.0"
+        },
+        "versions": {
+          "4.0.0": {
+            "name": "js-tokens",
+            "version": "4.0.0",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+            "integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ=="
+          },
+          "6.0.0": {
+            "name": "js-tokens",
+            "version": "6.0.0",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-6.0.0.tgz",
+            "integrity": "sha512-QJUTLeNZNFl/w4MmhHztb1I1UzV42KV/L/zNwNVGlCNc+zl8g01Nve0hPDGU+j2N7ctFZdLot49lUSi78L7WGg=="
+          }
+        }
+      },
+      "lodash.throttle": {
+        "tags": {
+          "latest": "4.1.1"
+        },
+        "versions": {
+          "4.1.1": {
+            "name": "lodash.throttle",
+            "version": "4.1.1",
+            "resolved": "https://registry.npmjs.org/lodash.throttle/-/lodash.throttle-4.1.1.tgz"
+          }
+        }
+      },
+      "loose-envify": {
+        "tags": {
+          "latest": "1.4.0"
+        },
+        "versions": {
+          "1.4.0": {
+            "name": "loose-envify",
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
+            "integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+            "dependencies": {
+              "js-tokens": "^3.0.0 || ^4.0.0"
+            }
+          }
+        }
+      },
+      "mimic-fn": {
+        "tags": {
+          "latest": "3.1.0"
+        },
+        "versions": {
+          "2.1.0": {
+            "name": "mimic-fn",
+            "version": "2.1.0",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+            "integrity": "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg=="
+          },
+          "3.1.0": {
+            "name": "mimic-fn",
+            "version": "3.1.0",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-3.1.0.tgz",
+            "integrity": "sha512-Ysbi9uYW9hFyfrThdDEQuykN4Ey6BuwPD2kpI5ES/nFTDn/98yxYNLZJcgUAKPT/mcrLLKaGzJR9YVxJrIdASQ=="
+          }
+        }
+      },
+      "object-assign": {
+        "tags": {
+          "latest": "4.1.1"
+        },
+        "versions": {
+          "4.1.1": {
+            "name": "object-assign",
+            "version": "4.1.1",
+            "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz"
+          }
+        }
+      },
+      "onetime": {
+        "tags": {
+          "latest": "5.1.2"
+        },
+        "versions": {
+          "5.1.0": {
+            "name": "onetime",
+            "version": "5.1.0",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.0.tgz",
+            "integrity": "sha512-5NcSkPHhwTVFIQN+TUqXoS5+dlElHXdpAWu9I0HP20YOtIi+aZ0Ct82jdlILDxjLEAWwvm+qj1m6aEtsDVmm6Q==",
+            "dependencies": {
+              "mimic-fn": "^2.1.0"
+            }
+          },
+          "5.1.2": {
+            "name": "onetime",
+            "version": "5.1.2",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
+            "integrity": "sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==",
+            "dependencies": {
+              "mimic-fn": "^2.1.0"
+            }
+          }
+        }
+      },
+      "prop-types": {
+        "tags": {
+          "latest": "15.7.2",
+          "dev": "15.5.0-alpha.0",
+          "next": "15.5.7-alpha.1"
+        },
+        "versions": {
+          "15.7.2": {
+            "name": "prop-types",
+            "version": "15.7.2",
+            "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.7.2.tgz",
+            "integrity": "sha512-8QQikdH7//R2vurIJSutZ1smHYTcLpRWEOlHnzcWHmBYrOGUysKwSsrC89BCiFj3CbrfJ/nXFdJepOVrY1GCHQ==",
+            "dependencies": {
+              "loose-envify": "^1.4.0",
+              "object-assign": "^4.1.1",
+              "react-is": "^16.8.1"
+            }
+          }
+        }
+      },
+      "react-is": {
+        "tags": {
+          "latest": "16.13.1",
+          "next": "17.0.0-rc.3",
+          "experimental": "0.0.0-experimental-4ead6b530"
+        },
+        "versions": {
+          "16.12.0": {
+            "name": "react-is",
+            "version": "16.12.0",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.12.0.tgz",
+            "integrity": "sha512-rPCkf/mWBtKc97aLL9/txD8DZdemK0vkA3JMLShjlJB3Pj3s+lpf1KaBzMfQrAmhMQB0n1cU/SUGgKKBCe837Q=="
+          },
+          "16.13.1": {
+            "name": "react-is",
+            "version": "16.13.1",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
+            "integrity": "sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ=="
+          }
+        }
+      },
+      "restore-cursor": {
+        "tags": {
+          "latest": "3.1.0"
+        },
+        "versions": {
+          "3.1.0": {
+            "name": "restore-cursor",
+            "version": "3.1.0",
+            "resolved": "https://registry.npmjs.org/restore-cursor/-/restore-cursor-3.1.0.tgz",
+            "integrity": "sha512-l+sSefzHpj5qimhFSE5a8nufZYAM3sBSVMAPtYkmC+4EH2anSGaEMXSD0izRQbu9nfyQ9y5JrVmp7E8oZrUjvA==",
+            "dependencies": {
+              "onetime": "^5.1.0",
+              "signal-exit": "^3.0.2"
+            }
+          }
+        }
+      },
+      "scheduler": {
+        "tags": {
+          "latest": "0.20.1",
+          "next": "0.0.0-8e5adfbd7",
+          "experimental": "0.0.0-experimental-4ead6b530"
+        },
+        "versions": {
+          "0.18.0": {
+            "name": "scheduler",
+            "version": "0.18.0",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+            "integrity": "sha512-agTSHR1Nbfi6ulI0kYNK0203joW2Y5W4po4l+v03tOoiJKpTBbxpNhWDvqc/4IcOw+KLmSiQLTasZ4cab2/UWQ==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1"
+            }
+          },
+          "0.20.1": {
+            "name": "scheduler",
+            "version": "0.20.1",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.20.1.tgz",
+            "integrity": "sha512-LKTe+2xNJBNxu/QhHvDR14wUXHRQbVY5ZOYpOGWRzhydZUqrLb2JBvLPY7cAqFmqrWuDED0Mjk7013SZiOz6Bw==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1"
+            }
+          }
+        }
+      },
+      "signal-exit": {
+        "tags": {
+          "latest": "3.0.3",
+          "next": "3.0.1"
+        },
+        "versions": {
+          "3.0.2": {
+            "name": "signal-exit",
+            "version": "3.0.2",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.2.tgz"
+          },
+          "3.0.3": {
+            "name": "signal-exit",
+            "version": "3.0.3",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.3.tgz",
+            "integrity": "sha512-VUJ49FC8U1OxwZLxIbTTrDvLnf/6TDgxZcK8wxR8zs13xpx7xbG60ndBlhNrFi2EMuFRoeDoJO7wthSLq42EjA=="
+          }
+        }
+      },
+      "yoga-layout-prebuilt": {
+        "tags": {
+          "latest": "1.10.0"
+        },
+        "versions": {
+          "1.9.3": {
+            "name": "yoga-layout-prebuilt",
+            "version": "1.9.3",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.9.3.tgz",
+            "integrity": "sha512-9SNQpwuEh2NucU83i2KMZnONVudZ86YNcFk9tq74YaqrQfgJWO3yB9uzH1tAg8iqh5c9F5j0wuyJ2z72wcum2w=="
+          },
+          "1.10.0": {
+            "name": "yoga-layout-prebuilt",
+            "version": "1.10.0",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.10.0.tgz",
+            "integrity": "sha512-YnOmtSbv4MTf7RGJMK0FvZ+KD8OEe/J5BNnR0GHhD8J/XcG/Qvxgszm0Un6FTHWW4uHlTgP0IztiXQnGyIR45g=="
+          }
+        }
+      },
+      "create-react-class": {
+        "tags": {
+          "latest": "15.7.0",
+          "dev": "15.5.0",
+          "15-next": "15.6.0-rc.0"
+        },
+        "versions": {
+          "15.7.0": {
+            "name": "create-react-class",
+            "version": "15.7.0",
+            "resolved": "https://registry.npmjs.org/create-react-class/-/create-react-class-15.7.0.tgz",
+            "integrity": "sha512-QZv4sFWG9S5RUvkTYWbflxeZX+JG7Cz0Tn33rQBJ+WFQTqTfUTjMjiv9tnfXazjsO5r0KhPs+AqCjyrQX6h2ng==",
+            "dependencies": {
+              "loose-envify": "^1.3.1",
+              "object-assign": "^4.1.1"
+            }
+          }
+        }
+      },
+      "fbjs": {
+        "tags": {
+          "latest": "3.0.0",
+          "next": "0.9.0-alpha.2"
+        },
+        "versions": {
+          "0.8.17": {
+            "name": "fbjs",
+            "version": "0.8.17",
+            "resolved": "https://registry.npmjs.org/fbjs/-/fbjs-0.8.17.tgz",
+            "dependencies": {
+              "core-js": "^1.0.0",
+              "isomorphic-fetch": "^2.1.1",
+              "loose-envify": "^1.0.0",
+              "object-assign": "^4.1.0",
+              "promise": "^7.1.1",
+              "setimmediate": "^1.0.5",
+              "ua-parser-js": "^0.7.18"
+            }
+          },
+          "3.0.0": {
+            "name": "fbjs",
+            "version": "3.0.0",
+            "resolved": "https://registry.npmjs.org/fbjs/-/fbjs-3.0.0.tgz",
+            "integrity": "sha512-dJd4PiDOFuhe7vk4F80Mba83Vr2QuK86FoxtgPmzBqEJahncp+13YCmfoa53KHCo6OnlXLG7eeMWPfB5CrpVKg==",
+            "dependencies": {
+              "loose-envify": "^1.0.0",
+              "object-assign": "^4.1.0",
+              "promise": "^7.1.1",
+              "setimmediate": "^1.0.5",
+              "ua-parser-js": "^0.7.18"
+            }
+          }
+        }
+      },
+      "core-js": {
+        "tags": {
+          "latest": "3.6.5",
+          "alpha": "3.0.0-alpha.4",
+          "beta": "3.0.0-beta.20"
+        },
+        "versions": {
+          "1.2.7": {
+            "name": "core-js",
+            "version": "1.2.7",
+            "resolved": "https://registry.npmjs.org/core-js/-/core-js-1.2.7.tgz"
+          },
+          "3.6.5": {
+            "name": "core-js",
+            "version": "3.6.5",
+            "resolved": "https://registry.npmjs.org/core-js/-/core-js-3.6.5.tgz",
+            "integrity": "sha512-vZVEEwZoIsI+vPEuoF9Iqf5H7/M3eeQqWlQnYa8FSKKePuYTf5MWnxb5SDAzCa60b3JBRS5g9b+Dq7b1y/RCrA=="
+          }
+        }
+      },
+      "isomorphic-fetch": {
+        "tags": {
+          "latest": "3.0.0"
+        },
+        "versions": {
+          "2.2.1": {
+            "name": "isomorphic-fetch",
+            "version": "2.2.1",
+            "resolved": "https://registry.npmjs.org/isomorphic-fetch/-/isomorphic-fetch-2.2.1.tgz",
+            "dependencies": {
+              "node-fetch": "^1.0.1",
+              "whatwg-fetch": ">=0.10.0"
+            }
+          },
+          "3.0.0": {
+            "name": "isomorphic-fetch",
+            "version": "3.0.0",
+            "resolved": "https://registry.npmjs.org/isomorphic-fetch/-/isomorphic-fetch-3.0.0.tgz",
+            "integrity": "sha512-qvUtwJ3j6qwsF3jLxkZ72qCgjMysPzDfeV240JHiGZsANBYd+EEuu35v7dfrJ9Up0Ak07D7GGSkGhCHTqg/5wA==",
+            "dependencies": {
+              "node-fetch": "^2.6.1",
+              "whatwg-fetch": "^3.4.1"
+            }
+          }
+        }
+      },
+      "promise": {
+        "tags": {
+          "latest": "8.1.0"
+        },
+        "versions": {
+          "7.3.1": {
+            "name": "promise",
+            "version": "7.3.1",
+            "resolved": "https://registry.npmjs.org/promise/-/promise-7.3.1.tgz",
+            "integrity": "sha512-nolQXZ/4L+bP/UGlkfaIujX9BKxGwmQ9OT4mOt5yvy8iK1h3wqTEJCijzGANTCCl9nWjY41juyAn2K3Q1hLLTg==",
+            "dependencies": {
+              "asap": "~2.0.3"
+            }
+          },
+          "8.1.0": {
+            "name": "promise",
+            "version": "8.1.0",
+            "resolved": "https://registry.npmjs.org/promise/-/promise-8.1.0.tgz",
+            "integrity": "sha512-W04AqnILOL/sPRXziNicCjSNRruLAuIHEOVBazepu0545DDNGYHz7ar9ZgZ1fMU8/MA4mVxp5rkBWRi6OXIy3Q==",
+            "dependencies": {
+              "asap": "~2.0.6"
+            }
+          }
+        }
+      },
+      "setimmediate": {
+        "tags": {
+          "latest": "1.0.5"
+        },
+        "versions": {
+          "1.0.5": {
+            "name": "setimmediate",
+            "version": "1.0.5",
+            "resolved": "https://registry.npmjs.org/setimmediate/-/setimmediate-1.0.5.tgz"
+          }
+        }
+      },
+      "ua-parser-js": {
+        "tags": {
+          "latest": "0.7.22"
+        },
+        "versions": {
+          "0.7.22": {
+            "name": "ua-parser-js",
+            "version": "0.7.22",
+            "resolved": "https://registry.npmjs.org/ua-parser-js/-/ua-parser-js-0.7.22.tgz",
+            "integrity": "sha512-YUxzMjJ5T71w6a8WWVcMGM6YWOTX27rCoIQgLXiWaxqXSx9D7DNjiGWn1aJIRSQ5qr0xuhra77bSIh6voR/46Q=="
+          }
+        }
+      },
+      "node-fetch": {
+        "tags": {
+          "latest": "2.6.1",
+          "next": "3.0.0-beta.9"
+        },
+        "versions": {
+          "1.7.3": {
+            "name": "node-fetch",
+            "version": "1.7.3",
+            "resolved": "https://registry.npmjs.org/node-fetch/-/node-fetch-1.7.3.tgz",
+            "integrity": "sha512-NhZ4CsKx7cYm2vSrBAr2PvFOe6sWDf0UYLRqA6svUYg7+/TSfVAu49jYC4BvQ4Sms9SZgdqGBgroqfDhJdTyKQ==",
+            "dependencies": {
+              "encoding": "^0.1.11",
+              "is-stream": "^1.0.1"
+            }
+          },
+          "2.6.1": {
+            "name": "node-fetch",
+            "version": "2.6.1",
+            "resolved": "https://registry.npmjs.org/node-fetch/-/node-fetch-2.6.1.tgz",
+            "integrity": "sha512-V4aYg89jEoVRxRb2fJdAg8FHvI7cEyYdVAh94HH0UIK8oJxUfkjlDQN9RbMx+bEjP7+ggMiFRprSti032Oipxw=="
+          }
+        }
+      },
+      "whatwg-fetch": {
+        "tags": {
+          "latest": "3.4.1"
+        },
+        "versions": {
+          "3.4.1": {
+            "name": "whatwg-fetch",
+            "version": "3.4.1",
+            "resolved": "https://registry.npmjs.org/whatwg-fetch/-/whatwg-fetch-3.4.1.tgz",
+            "integrity": "sha512-sofZVzE1wKwO+EYPbWfiwzaKovWiZXf4coEzjGP9b2GBVgQRLQUZ2QcuPpQExGDAW5GItpEm6Tl4OU5mywnAoQ=="
+          }
+        }
+      },
+      "asap": {
+        "tags": {
+          "latest": "2.0.6"
+        },
+        "versions": {
+          "2.0.6": {
+            "name": "asap",
+            "version": "2.0.6",
+            "resolved": "https://registry.npmjs.org/asap/-/asap-2.0.6.tgz"
+          }
+        }
+      },
+      "encoding": {
+        "tags": {
+          "latest": "0.1.13"
+        },
+        "versions": {
+          "0.1.13": {
+            "name": "encoding",
+            "version": "0.1.13",
+            "resolved": "https://registry.npmjs.org/encoding/-/encoding-0.1.13.tgz",
+            "integrity": "sha512-ETBauow1T35Y/WZMkio9jiM0Z5xjHHmJ4XmjZOq1l/dXz3lr2sRn87nJy20RupqSh1F2m3HHPSp8ShIPQJrJ3A==",
+            "dependencies": {
+              "iconv-lite": "^0.6.2"
+            }
+          }
+        }
+      },
+      "is-stream": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "1.1.0": {
+            "name": "is-stream",
+            "version": "1.1.0",
+            "resolved": "https://registry.npmjs.org/is-stream/-/is-stream-1.1.0.tgz"
+          },
+          "2.0.0": {
+            "name": "is-stream",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/is-stream/-/is-stream-2.0.0.tgz",
+            "integrity": "sha512-XCoy+WlUr7d1+Z8GgSuXmpuUFC9fOhRXglJMx+dwLKTkL44Cjd4W1Z5P+BQZpr+cR93aGP4S/s7Ftw6Nd/kiEw=="
+          }
+        }
+      },
+      "iconv-lite": {
+        "tags": {
+          "latest": "0.6.2",
+          "bleeding": "0.4.0-pre3"
+        },
+        "versions": {
+          "0.6.2": {
+            "name": "iconv-lite",
+            "version": "0.6.2",
+            "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.6.2.tgz",
+            "integrity": "sha512-2y91h5OpQlolefMPmUlivelittSWy0rP+oYVpn6A7GwVHNE8AWzoYOBNmlwks3LobaJxgHCYZAnyNo2GgpNRNQ==",
+            "dependencies": {
+              "safer-buffer": ">= 2.1.2 < 3.0.0"
+            }
+          }
+        }
+      },
+      "safer-buffer": {
+        "tags": {
+          "latest": "2.1.2"
+        },
+        "versions": {
+          "2.1.2": {
+            "name": "safer-buffer",
+            "version": "2.1.2",
+            "resolved": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
+            "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg=="
           }
         }
       }
@@ -1376,6 +1996,37 @@
             "resolved": "https://registry.npmjs.org/arg/-/arg-4.1.3.tgz",
             "version": "4.1.3"
           },
+          "arrify": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "arrify",
+                "spec": "^2.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/arrify",
+            "name": "arrify",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/arrify",
+            "resolved": "https://registry.npmjs.org/arrify/-/arrify-2.0.1.tgz",
+            "version": "2.0.1"
+          },
+          "asap": {
+            "edgesIn": [
+              {
+                "from": "node_modules/promise",
+                "name": "asap",
+                "spec": "~2.0.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/asap",
+            "name": "asap",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/asap",
+            "resolved": "https://registry.npmjs.org/asap/-/asap-2.0.6.tgz",
+            "version": "2.0.6"
+          },
           "async-hook-domain": {
             "dev": true,
             "edgesIn": [
@@ -1399,6 +2050,22 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/async-hook-domain",
             "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
             "version": "1.1.3"
+          },
+          "auto-bind": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "auto-bind",
+                "spec": "^4.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/auto-bind",
+            "name": "auto-bind",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/auto-bind",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-4.0.0.tgz",
+            "version": "4.0.0"
           },
           "balanced-match": {
             "dev": true,
@@ -1594,6 +2261,46 @@
             "resolved": "https://registry.npmjs.org/chokidar/-/chokidar-3.4.3.tgz",
             "version": "3.4.3"
           },
+          "ci-info": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/is-ci",
+                "name": "ci-info",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/ci-info",
+            "name": "ci-info",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/ci-info",
+            "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "cli-cursor": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "cli-cursor",
+                "spec": "^3.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "restore-cursor": {
+                "name": "restore-cursor",
+                "spec": "^3.1.0",
+                "to": "node_modules/restore-cursor",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/cli-cursor",
+            "name": "cli-cursor",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/cli-cursor",
+            "resolved": "https://registry.npmjs.org/cli-cursor/-/cli-cursor-3.1.0.tgz",
+            "version": "3.1.0"
+          },
           "color-support": {
             "dev": true,
             "edgesIn": [
@@ -1625,6 +2332,50 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/concat-map",
             "resolved": "https://registry.npmjs.org/concat-map/-/concat-map-0.0.1.tgz",
             "version": "0.0.1"
+          },
+          "core-js": {
+            "edgesIn": [
+              {
+                "from": "node_modules/fbjs",
+                "name": "core-js",
+                "spec": "^1.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/core-js",
+            "name": "core-js",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/core-js",
+            "resolved": "https://registry.npmjs.org/core-js/-/core-js-1.2.7.tgz",
+            "version": "1.2.7"
+          },
+          "create-react-class": {
+            "edgesIn": [
+              {
+                "from": "node_modules/react",
+                "name": "create-react-class",
+                "spec": "^15.6.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.3.1",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/create-react-class",
+            "name": "create-react-class",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/create-react-class",
+            "resolved": "https://registry.npmjs.org/create-react-class/-/create-react-class-15.7.0.tgz",
+            "version": "15.7.0"
           },
           "diff": {
             "dev": true,
@@ -1664,6 +2415,29 @@
             "resolved": "https://registry.npmjs.org/diff-frag/-/diff-frag-1.0.1.tgz",
             "version": "1.0.1"
           },
+          "encoding": {
+            "edgesIn": [
+              {
+                "from": "node_modules/node-fetch",
+                "name": "encoding",
+                "spec": "^0.1.11",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "iconv-lite": {
+                "name": "iconv-lite",
+                "spec": "^0.6.2",
+                "to": "node_modules/iconv-lite",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/encoding",
+            "name": "encoding",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/encoding",
+            "resolved": "https://registry.npmjs.org/encoding/-/encoding-0.1.13.tgz",
+            "version": "0.1.13"
+          },
           "esm": {
             "dev": true,
             "edgesIn": [
@@ -1679,6 +2453,65 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/esm",
             "resolved": "https://registry.npmjs.org/esm/-/esm-3.2.25.tgz",
             "version": "3.2.25"
+          },
+          "fbjs": {
+            "edgesIn": [
+              {
+                "from": "node_modules/react",
+                "name": "fbjs",
+                "spec": "^0.8.9",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "core-js": {
+                "name": "core-js",
+                "spec": "^1.0.0",
+                "to": "node_modules/core-js",
+                "type": "prod"
+              },
+              "isomorphic-fetch": {
+                "name": "isomorphic-fetch",
+                "spec": "^2.1.1",
+                "to": "node_modules/isomorphic-fetch",
+                "type": "prod"
+              },
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.0.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.0",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "promise": {
+                "name": "promise",
+                "spec": "^7.1.1",
+                "to": "node_modules/promise",
+                "type": "prod"
+              },
+              "setimmediate": {
+                "name": "setimmediate",
+                "spec": "^1.0.5",
+                "to": "node_modules/setimmediate",
+                "type": "prod"
+              },
+              "ua-parser-js": {
+                "name": "ua-parser-js",
+                "spec": "^0.7.18",
+                "to": "node_modules/ua-parser-js",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/fbjs",
+            "name": "fbjs",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/fbjs",
+            "resolved": "https://registry.npmjs.org/fbjs/-/fbjs-0.8.17.tgz",
+            "version": "0.8.17"
           },
           "fill-range": {
             "dev": true,
@@ -1782,6 +2615,14 @@
                 "type": "prod"
               }
             ],
+            "edgesOut": {
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              }
+            },
             "location": "node_modules/foreground-child",
             "name": "foreground-child",
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/foreground-child",
@@ -1920,6 +2761,29 @@
             "resolved": "https://registry.npmjs.org/glob-parent/-/glob-parent-5.1.1.tgz",
             "version": "5.1.1"
           },
+          "iconv-lite": {
+            "edgesIn": [
+              {
+                "from": "node_modules/encoding",
+                "name": "iconv-lite",
+                "spec": "^0.6.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "safer-buffer": {
+                "name": "safer-buffer",
+                "spec": ">= 2.1.2 < 3.0.0",
+                "to": "node_modules/safer-buffer",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/iconv-lite",
+            "name": "iconv-lite",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/iconv-lite",
+            "resolved": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.6.2.tgz",
+            "version": "0.6.2"
+          },
           "imurmurhash": {
             "dev": true,
             "edgesIn": [
@@ -2006,6 +2870,30 @@
             "resolved": "https://registry.npmjs.org/is-binary-path/-/is-binary-path-2.1.0.tgz",
             "version": "2.1.0"
           },
+          "is-ci": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "is-ci",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "ci-info": {
+                "name": "ci-info",
+                "spec": "^2.0.0",
+                "to": "node_modules/ci-info",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/is-ci",
+            "name": "is-ci",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/is-ci",
+            "resolved": "https://registry.npmjs.org/is-ci/-/is-ci-2.0.0.tgz",
+            "version": "2.0.0"
+          },
           "is-extglob": {
             "dev": true,
             "edgesIn": [
@@ -2068,6 +2956,21 @@
             "resolved": "https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz",
             "version": "7.0.0"
           },
+          "is-stream": {
+            "edgesIn": [
+              {
+                "from": "node_modules/node-fetch",
+                "name": "is-stream",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/is-stream",
+            "name": "is-stream",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/is-stream",
+            "resolved": "https://registry.npmjs.org/is-stream/-/is-stream-1.1.0.tgz",
+            "version": "1.1.0"
+          },
           "is-typedarray": {
             "dev": true,
             "edgesIn": [
@@ -2112,6 +3015,35 @@
             "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
             "version": "2.0.0"
           },
+          "isomorphic-fetch": {
+            "edgesIn": [
+              {
+                "from": "node_modules/fbjs",
+                "name": "isomorphic-fetch",
+                "spec": "^2.1.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "node-fetch": {
+                "name": "node-fetch",
+                "spec": "^1.0.1",
+                "to": "node_modules/node-fetch",
+                "type": "prod"
+              },
+              "whatwg-fetch": {
+                "name": "whatwg-fetch",
+                "spec": ">=0.10.0",
+                "to": "node_modules/whatwg-fetch",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/isomorphic-fetch",
+            "name": "isomorphic-fetch",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/isomorphic-fetch",
+            "resolved": "https://registry.npmjs.org/isomorphic-fetch/-/isomorphic-fetch-2.2.1.tgz",
+            "version": "2.2.1"
+          },
           "jackspeak": {
             "dev": true,
             "edgesIn": [
@@ -2126,6 +3058,96 @@
             "name": "jackspeak",
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/jackspeak",
             "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
+            "version": "1.4.0"
+          },
+          "js-tokens": {
+            "edgesIn": [
+              {
+                "from": "node_modules/loose-envify",
+                "name": "js-tokens",
+                "spec": "^3.0.0 || ^4.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/js-tokens",
+            "name": "js-tokens",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/js-tokens",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+            "version": "4.0.0"
+          },
+          "lodash.throttle": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "lodash.throttle",
+                "spec": "^4.1.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/lodash.throttle",
+            "name": "lodash.throttle",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/lodash.throttle",
+            "resolved": "https://registry.npmjs.org/lodash.throttle/-/lodash.throttle-4.1.1.tgz",
+            "version": "4.1.1"
+          },
+          "loose-envify": {
+            "edgesIn": [
+              {
+                "from": "node_modules/create-react-class",
+                "name": "loose-envify",
+                "spec": "^1.3.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/fbjs",
+                "name": "loose-envify",
+                "spec": "^1.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/prop-types",
+                "name": "loose-envify",
+                "spec": "^1.4.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/scheduler",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react-reconciler",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "js-tokens": {
+                "name": "js-tokens",
+                "spec": "^3.0.0 || ^4.0.0",
+                "to": "node_modules/js-tokens",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/loose-envify",
+            "name": "loose-envify",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/loose-envify",
+            "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
             "version": "1.4.0"
           },
           "make-error": {
@@ -2143,6 +3165,22 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/make-error",
             "resolved": "https://registry.npmjs.org/make-error/-/make-error-1.3.6.tgz",
             "version": "1.3.6"
+          },
+          "mimic-fn": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/onetime",
+                "name": "mimic-fn",
+                "spec": "^2.1.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/mimic-fn",
+            "name": "mimic-fn",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/mimic-fn",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+            "version": "2.1.0"
           },
           "minimatch": {
             "dev": true,
@@ -2167,6 +3205,35 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/minimatch",
             "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.0.4.tgz",
             "version": "3.0.4"
+          },
+          "node-fetch": {
+            "edgesIn": [
+              {
+                "from": "node_modules/isomorphic-fetch",
+                "name": "node-fetch",
+                "spec": "^1.0.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "encoding": {
+                "name": "encoding",
+                "spec": "^0.1.11",
+                "to": "node_modules/encoding",
+                "type": "prod"
+              },
+              "is-stream": {
+                "name": "is-stream",
+                "spec": "^1.0.1",
+                "to": "node_modules/is-stream",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/node-fetch",
+            "name": "node-fetch",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/node-fetch",
+            "resolved": "https://registry.npmjs.org/node-fetch/-/node-fetch-1.7.3.tgz",
+            "version": "1.7.3"
           },
           "node-modules-regexp": {
             "dev": true,
@@ -2206,6 +3273,57 @@
             "resolved": "https://registry.npmjs.org/normalize-path/-/normalize-path-3.0.0.tgz",
             "version": "3.0.0"
           },
+          "object-assign": {
+            "edgesIn": [
+              {
+                "from": "node_modules/create-react-class",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/fbjs",
+                "name": "object-assign",
+                "spec": "^4.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/prop-types",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "object-assign",
+                "spec": "^4.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/scheduler",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react-reconciler",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/object-assign",
+            "name": "object-assign",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/object-assign",
+            "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
+            "version": "4.1.1"
+          },
           "once": {
             "dev": true,
             "edgesIn": [
@@ -2235,6 +3353,30 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/once",
             "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
             "version": "1.4.0"
+          },
+          "onetime": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/restore-cursor",
+                "name": "onetime",
+                "spec": "^5.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "mimic-fn": {
+                "name": "mimic-fn",
+                "spec": "^2.1.0",
+                "to": "node_modules/mimic-fn",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/onetime",
+            "name": "onetime",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/onetime",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
+            "version": "5.1.2"
           },
           "opener": {
             "dev": true,
@@ -2360,6 +3502,82 @@
             "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
             "version": "3.0.2"
           },
+          "promise": {
+            "edgesIn": [
+              {
+                "from": "node_modules/fbjs",
+                "name": "promise",
+                "spec": "^7.1.1",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "asap": {
+                "name": "asap",
+                "spec": "~2.0.3",
+                "to": "node_modules/asap",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/promise",
+            "name": "promise",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/promise",
+            "resolved": "https://registry.npmjs.org/promise/-/promise-7.3.1.tgz",
+            "version": "7.3.1"
+          },
+          "prop-types": {
+            "edgesIn": [
+              {
+                "from": "node_modules/react",
+                "name": "prop-types",
+                "spec": "^15.5.10",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react-reconciler",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.4.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "react-is": {
+                "name": "react-is",
+                "spec": "^16.8.1",
+                "to": "node_modules/react-is",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/prop-types",
+            "name": "prop-types",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/prop-types",
+            "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.7.2.tgz",
+            "version": "15.7.2"
+          },
           "react": {
             "edgesIn": [
               {
@@ -2369,11 +3587,58 @@
                 "type": "prod"
               }
             ],
+            "edgesOut": {
+              "create-react-class": {
+                "name": "create-react-class",
+                "spec": "^15.6.0",
+                "to": "node_modules/create-react-class",
+                "type": "prod"
+              },
+              "fbjs": {
+                "name": "fbjs",
+                "spec": "^0.8.9",
+                "to": "node_modules/fbjs",
+                "type": "prod"
+              },
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.0",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.5.10",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              }
+            },
             "location": "node_modules/react",
             "name": "react",
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/react",
             "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
             "version": "15.7.0"
+          },
+          "react-is": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "react-is",
+                "spec": "^16.8.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/react-is",
+            "name": "react-is",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/react-is",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
+            "version": "16.13.1"
           },
           "readdirp": {
             "dev": true,
@@ -2399,6 +3664,36 @@
             "resolved": "https://registry.npmjs.org/readdirp/-/readdirp-3.5.0.tgz",
             "version": "3.5.0"
           },
+          "restore-cursor": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/cli-cursor",
+                "name": "restore-cursor",
+                "spec": "^3.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "onetime": {
+                "name": "onetime",
+                "spec": "^5.1.0",
+                "to": "node_modules/onetime",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/restore-cursor",
+            "name": "restore-cursor",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/restore-cursor",
+            "resolved": "https://registry.npmjs.org/restore-cursor/-/restore-cursor-3.1.0.tgz",
+            "version": "3.1.0"
+          },
           "rimraf": {
             "dev": true,
             "edgesIn": [
@@ -2422,6 +3717,112 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/rimraf",
             "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
             "version": "2.7.1"
+          },
+          "safer-buffer": {
+            "edgesIn": [
+              {
+                "from": "node_modules/iconv-lite",
+                "name": "safer-buffer",
+                "spec": ">= 2.1.2 < 3.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/safer-buffer",
+            "name": "safer-buffer",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/safer-buffer",
+            "resolved": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
+            "version": "2.1.2"
+          },
+          "scheduler": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/react-reconciler",
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/scheduler",
+            "name": "scheduler",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/scheduler",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+            "version": "0.18.0"
+          },
+          "setimmediate": {
+            "edgesIn": [
+              {
+                "from": "node_modules/fbjs",
+                "name": "setimmediate",
+                "spec": "^1.0.5",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/setimmediate",
+            "name": "setimmediate",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/setimmediate",
+            "resolved": "https://registry.npmjs.org/setimmediate/-/setimmediate-1.0.5.tgz",
+            "version": "1.0.5"
+          },
+          "signal-exit": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/foreground-child",
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/restore-cursor",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/signal-exit",
+            "name": "signal-exit",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/signal-exit",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.3.tgz",
+            "version": "3.0.3"
           },
           "source-map-support": {
             "dev": true,
@@ -2494,6 +3895,42 @@
                   }
                 ],
                 "edgesOut": {
+                  "arrify": {
+                    "name": "arrify",
+                    "spec": "^2.0.1",
+                    "to": "node_modules/arrify",
+                    "type": "prod"
+                  },
+                  "auto-bind": {
+                    "name": "auto-bind",
+                    "spec": "^4.0.0",
+                    "to": "node_modules/auto-bind",
+                    "type": "prod"
+                  },
+                  "cli-cursor": {
+                    "name": "cli-cursor",
+                    "spec": "^3.1.0",
+                    "to": "node_modules/cli-cursor",
+                    "type": "prod"
+                  },
+                  "is-ci": {
+                    "name": "is-ci",
+                    "spec": "^2.0.0",
+                    "to": "node_modules/is-ci",
+                    "type": "prod"
+                  },
+                  "lodash.throttle": {
+                    "name": "lodash.throttle",
+                    "spec": "^4.1.1",
+                    "to": "node_modules/lodash.throttle",
+                    "type": "prod"
+                  },
+                  "prop-types": {
+                    "name": "prop-types",
+                    "spec": "^15.6.2",
+                    "to": "node_modules/prop-types",
+                    "type": "prod"
+                  },
                   "react": {
                     "name": "react",
                     "spec": ">=16.8.0",
@@ -2504,6 +3941,24 @@
                     "name": "react-reconciler",
                     "spec": "^0.24.0",
                     "to": "node_modules/tap/node_modules/react-reconciler",
+                    "type": "prod"
+                  },
+                  "scheduler": {
+                    "name": "scheduler",
+                    "spec": "^0.18.0",
+                    "to": "node_modules/scheduler",
+                    "type": "prod"
+                  },
+                  "signal-exit": {
+                    "name": "signal-exit",
+                    "spec": "^3.0.2",
+                    "to": "node_modules/signal-exit",
+                    "type": "prod"
+                  },
+                  "yoga-layout-prebuilt": {
+                    "name": "yoga-layout-prebuilt",
+                    "spec": "^1.9.3",
+                    "to": "node_modules/yoga-layout-prebuilt",
                     "type": "prod"
                   }
                 },
@@ -2541,6 +3996,26 @@
                     "type": "peer"
                   }
                 ],
+                "edgesOut": {
+                  "loose-envify": {
+                    "name": "loose-envify",
+                    "spec": "^1.1.0",
+                    "to": "node_modules/loose-envify",
+                    "type": "prod"
+                  },
+                  "object-assign": {
+                    "name": "object-assign",
+                    "spec": "^4.1.1",
+                    "to": "node_modules/object-assign",
+                    "type": "prod"
+                  },
+                  "prop-types": {
+                    "name": "prop-types",
+                    "spec": "^15.6.2",
+                    "to": "node_modules/prop-types",
+                    "type": "prod"
+                  }
+                },
                 "location": "node_modules/tap/node_modules/react",
                 "name": "react",
                 "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/tap/node_modules/react",
@@ -2558,11 +4033,35 @@
                   }
                 ],
                 "edgesOut": {
+                  "loose-envify": {
+                    "name": "loose-envify",
+                    "spec": "^1.1.0",
+                    "to": "node_modules/loose-envify",
+                    "type": "prod"
+                  },
+                  "object-assign": {
+                    "name": "object-assign",
+                    "spec": "^4.1.1",
+                    "to": "node_modules/object-assign",
+                    "type": "prod"
+                  },
+                  "prop-types": {
+                    "name": "prop-types",
+                    "spec": "^15.6.2",
+                    "to": "node_modules/prop-types",
+                    "type": "prod"
+                  },
                   "react": {
                     "name": "react",
                     "spec": "^16.0.0",
                     "to": "node_modules/tap/node_modules/react",
                     "type": "peer"
+                  },
+                  "scheduler": {
+                    "name": "scheduler",
+                    "spec": "^0.18.0",
+                    "to": "node_modules/scheduler",
+                    "type": "prod"
                   }
                 },
                 "location": "node_modules/tap/node_modules/react-reconciler",
@@ -2736,6 +4235,12 @@
                 "name": "rimraf",
                 "spec": "^2.7.1",
                 "to": "node_modules/rimraf",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "to": "node_modules/signal-exit",
                 "type": "prod"
               },
               "source-map-support": {
@@ -2935,6 +4440,21 @@
             "resolved": "https://registry.npmjs.org/typedarray-to-buffer/-/typedarray-to-buffer-3.1.5.tgz",
             "version": "3.1.5"
           },
+          "ua-parser-js": {
+            "edgesIn": [
+              {
+                "from": "node_modules/fbjs",
+                "name": "ua-parser-js",
+                "spec": "^0.7.18",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/ua-parser-js",
+            "name": "ua-parser-js",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/ua-parser-js",
+            "resolved": "https://registry.npmjs.org/ua-parser-js/-/ua-parser-js-0.7.22.tgz",
+            "version": "0.7.22"
+          },
           "vlq": {
             "dev": true,
             "edgesIn": [
@@ -2950,6 +4470,21 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/vlq",
             "resolved": "https://registry.npmjs.org/vlq/-/vlq-0.2.3.tgz",
             "version": "0.2.3"
+          },
+          "whatwg-fetch": {
+            "edgesIn": [
+              {
+                "from": "node_modules/isomorphic-fetch",
+                "name": "whatwg-fetch",
+                "spec": ">=0.10.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/whatwg-fetch",
+            "name": "whatwg-fetch",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/whatwg-fetch",
+            "resolved": "https://registry.npmjs.org/whatwg-fetch/-/whatwg-fetch-3.4.1.tgz",
+            "version": "3.4.1"
           },
           "which": {
             "dev": true,
@@ -3020,6 +4555,12 @@
                 "to": "node_modules/is-typedarray",
                 "type": "prod"
               },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              },
               "typedarray-to-buffer": {
                 "name": "typedarray-to-buffer",
                 "spec": "^3.1.5",
@@ -3064,6 +4605,22 @@
             "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/yn",
             "resolved": "https://registry.npmjs.org/yn/-/yn-3.1.1.tgz",
             "version": "3.1.1"
+          },
+          "yoga-layout-prebuilt": {
+            "dev": true,
+            "edgesIn": [
+              {
+                "from": "node_modules/tap/node_modules/ink",
+                "name": "yoga-layout-prebuilt",
+                "spec": "^1.9.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/yoga-layout-prebuilt",
+            "name": "yoga-layout-prebuilt",
+            "path": "{CWD}/test/fixtures/tap-react15-collision/node_modules/yoga-layout-prebuilt",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.10.0.tgz",
+            "version": "1.10.0"
           }
         },
         "edgesOut": {
@@ -3136,6 +4693,7 @@
               "own-or-env": "^1.0.1",
               "react": "^16.12.0",
               "rimraf": "^2.7.1",
+              "signal-exit": "^3.0.0",
               "source-map-support": "^0.5.16",
               "stack-utils": "^1.0.2",
               "tcompare": "^3.0.0",
@@ -3172,6 +4730,7 @@
               "own-or-env": "^1.0.1",
               "react": "^16.12.0",
               "rimraf": "^2.7.1",
+              "signal-exit": "^3.0.0",
               "source-map-support": "^0.5.16",
               "stack-utils": "^1.0.2",
               "tcompare": "^3.0.0",
@@ -3208,6 +4767,7 @@
               "own-or-env": "^1.0.1",
               "react": "^16.12.0",
               "rimraf": "^2.7.1",
+              "signal-exit": "^3.0.0",
               "source-map-support": "^0.5.16",
               "stack-utils": "^1.0.2",
               "tcompare": "^3.0.0",
@@ -3232,19 +4792,34 @@
             "name": "react",
             "version": "15.7.0",
             "resolved": "https://registry.npmjs.org/react/-/react-15.7.0.tgz",
-            "integrity": "sha512-5/MMRYmpmM0sMTHGLossnJCrmXQIiJilD6y3YN3TzAwGFj6zdnMtFv6xmi65PHKRV+pehIHpT7oy67Sr6s9AHA=="
+            "integrity": "sha512-5/MMRYmpmM0sMTHGLossnJCrmXQIiJilD6y3YN3TzAwGFj6zdnMtFv6xmi65PHKRV+pehIHpT7oy67Sr6s9AHA==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.0",
+              "prop-types": "^15.5.10"
+            }
           },
           "16.12.0": {
             "name": "react",
             "version": "16.12.0",
             "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
-            "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA=="
+            "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1",
+              "prop-types": "^15.6.2"
+            }
           },
           "16.14.0": {
             "name": "react",
             "version": "16.14.0",
             "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
-            "integrity": "sha512-0X2CImDkJGApiAlcf0ODKIneSwBPhqJawOa5wCtKbu7ZECrmS26NvtSILynQ66cgkT/RJ4LidJOc3bUESwmU8g=="
+            "integrity": "sha512-0X2CImDkJGApiAlcf0ODKIneSwBPhqJawOa5wCtKbu7ZECrmS26NvtSILynQ66cgkT/RJ4LidJOc3bUESwmU8g==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1",
+              "prop-types": "^15.6.2"
+            }
           }
         }
       },
@@ -3260,7 +4835,16 @@
             "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
             "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
             "dependencies": {
-              "react-reconciler": "^0.24.0"
+              "arrify": "^2.0.1",
+              "auto-bind": "^3.0.0",
+              "cli-cursor": "^3.1.0",
+              "is-ci": "^2.0.0",
+              "lodash.throttle": "^4.1.1",
+              "prop-types": "^15.6.2",
+              "react-reconciler": "^0.24.0",
+              "scheduler": "^0.18.0",
+              "signal-exit": "^3.0.2",
+              "yoga-layout-prebuilt": "^1.9.3"
             },
             "peerDependencies": {
               "react": ">=16.8.0"
@@ -3272,7 +4856,16 @@
             "resolved": "https://registry.npmjs.org/ink/-/ink-2.7.1.tgz",
             "integrity": "sha512-s7lJuQDJEdjqtaIWhp3KYHl6WV3J04U9zoQ6wVc+Xoa06XM27SXUY57qC5DO46xkF0CfgXMKkKNcgvSu/SAEpA==",
             "dependencies": {
-              "react-reconciler": "^0.24.0"
+              "arrify": "^2.0.1",
+              "auto-bind": "^4.0.0",
+              "cli-cursor": "^3.1.0",
+              "is-ci": "^2.0.0",
+              "lodash.throttle": "^4.1.1",
+              "prop-types": "^15.6.2",
+              "react-reconciler": "^0.24.0",
+              "scheduler": "^0.18.0",
+              "signal-exit": "^3.0.2",
+              "yoga-layout-prebuilt": "^1.9.3"
             },
             "peerDependencies": {
               "react": ">=16.8.0"
@@ -3292,6 +4885,12 @@
             "version": "0.24.0",
             "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
             "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1",
+              "prop-types": "^15.6.2",
+              "scheduler": "^0.18.0"
+            },
             "peerDependencies": {
               "react": "^16.0.0"
             }
@@ -3661,13 +5260,19 @@
           "1.5.6": {
             "name": "foreground-child",
             "version": "1.5.6",
-            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz"
+            "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
+            "dependencies": {
+              "signal-exit": "^3.0.0"
+            }
           },
           "2.0.0": {
             "name": "foreground-child",
             "version": "2.0.0",
             "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-2.0.0.tgz",
-            "integrity": "sha512-dCIq9FpEcyQyXKCkyzmlPTFNgrCzPudOe+mhvJU5zAtlBnGVy2yKxtfsxK2tQBThwq225jcvBjpw1Gr40uzZCA=="
+            "integrity": "sha512-dCIq9FpEcyQyXKCkyzmlPTFNgrCzPudOe+mhvJU5zAtlBnGVy2yKxtfsxK2tQBThwq225jcvBjpw1Gr40uzZCA==",
+            "dependencies": {
+              "signal-exit": "^3.0.2"
+            }
           }
         }
       },
@@ -4344,6 +5949,7 @@
             "dependencies": {
               "imurmurhash": "^0.1.4",
               "is-typedarray": "^1.0.0",
+              "signal-exit": "^3.0.2",
               "typedarray-to-buffer": "^3.1.5"
             }
           },
@@ -4355,6 +5961,7 @@
             "dependencies": {
               "imurmurhash": "^0.1.4",
               "is-typedarray": "^1.0.0",
+              "signal-exit": "^3.0.2",
               "typedarray-to-buffer": "^3.1.5"
             }
           }
@@ -4388,6 +5995,311 @@
             "version": "4.0.0",
             "resolved": "https://registry.npmjs.org/yn/-/yn-4.0.0.tgz",
             "integrity": "sha512-huWiiCS4TxKc4SfgmTwW1K7JmXPPAmuXWYy4j9qjQo4+27Kni8mGhAAi1cloRWmBe2EqcLgt3IGqQoRL/MtPgg=="
+          }
+        }
+      },
+      "arrify": {
+        "tags": {
+          "latest": "2.0.1"
+        },
+        "versions": {
+          "2.0.1": {
+            "name": "arrify",
+            "version": "2.0.1",
+            "resolved": "https://registry.npmjs.org/arrify/-/arrify-2.0.1.tgz",
+            "integrity": "sha512-3duEwti880xqi4eAMN8AyR4a0ByT90zoYdLlevfrvU43vb0YZwZVfxOgxWrLXXXpyugL0hNZc9G6BiB5B3nUug=="
+          }
+        }
+      },
+      "auto-bind": {
+        "tags": {
+          "latest": "4.0.0"
+        },
+        "versions": {
+          "3.0.0": {
+            "name": "auto-bind",
+            "version": "3.0.0",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-3.0.0.tgz",
+            "integrity": "sha512-v0A231a/lfOo6kxQtmEkdBfTApvC21aJYukA8pkKnoTvVqh3Wmm7/Rwy4GBCHTTHVoLVA5qsBDDvf1XY1nIV2g=="
+          },
+          "4.0.0": {
+            "name": "auto-bind",
+            "version": "4.0.0",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-4.0.0.tgz",
+            "integrity": "sha512-Hdw8qdNiqdJ8LqT0iK0sVzkFbzg6fhnQqqfWhBDxcHZvU75+B+ayzTy8x+k5Ix0Y92XOhOUlx74ps+bA6BeYMQ=="
+          }
+        }
+      },
+      "ci-info": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "ci-info",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-2.0.0.tgz",
+            "integrity": "sha512-5tK7EtrZ0N+OLFMthtqOj4fI2Jeb88C4CAZPu25LDVUgXJ0A3Js4PMGqrn0JU1W0Mh1/Z8wZzYPxqUrXeBboCQ=="
+          }
+        }
+      },
+      "cli-cursor": {
+        "tags": {
+          "latest": "3.1.0"
+        },
+        "versions": {
+          "3.1.0": {
+            "name": "cli-cursor",
+            "version": "3.1.0",
+            "resolved": "https://registry.npmjs.org/cli-cursor/-/cli-cursor-3.1.0.tgz",
+            "integrity": "sha512-I/zHAwsKf9FqGoXM4WWRACob9+SNukZTd94DWF57E4toouRulbCxcUh6RKUEOQlYTHJnzkPMySvPNaaSLNfLZw==",
+            "dependencies": {
+              "restore-cursor": "^3.1.0"
+            }
+          }
+        }
+      },
+      "is-ci": {
+        "tags": {
+          "latest": "2.0.0"
+        },
+        "versions": {
+          "2.0.0": {
+            "name": "is-ci",
+            "version": "2.0.0",
+            "resolved": "https://registry.npmjs.org/is-ci/-/is-ci-2.0.0.tgz",
+            "integrity": "sha512-YfJT7rkpQB0updsdHLGWrvhBJfcfzNNawYDNIyQXJz0IViGf75O8EBPKSdvw2rF+LGCsX4FZ8tcr3b19LcZq4w==",
+            "dependencies": {
+              "ci-info": "^2.0.0"
+            }
+          }
+        }
+      },
+      "js-tokens": {
+        "tags": {
+          "latest": "6.0.0"
+        },
+        "versions": {
+          "4.0.0": {
+            "name": "js-tokens",
+            "version": "4.0.0",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+            "integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ=="
+          },
+          "6.0.0": {
+            "name": "js-tokens",
+            "version": "6.0.0",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-6.0.0.tgz",
+            "integrity": "sha512-QJUTLeNZNFl/w4MmhHztb1I1UzV42KV/L/zNwNVGlCNc+zl8g01Nve0hPDGU+j2N7ctFZdLot49lUSi78L7WGg=="
+          }
+        }
+      },
+      "lodash.throttle": {
+        "tags": {
+          "latest": "4.1.1"
+        },
+        "versions": {
+          "4.1.1": {
+            "name": "lodash.throttle",
+            "version": "4.1.1",
+            "resolved": "https://registry.npmjs.org/lodash.throttle/-/lodash.throttle-4.1.1.tgz"
+          }
+        }
+      },
+      "loose-envify": {
+        "tags": {
+          "latest": "1.4.0"
+        },
+        "versions": {
+          "1.4.0": {
+            "name": "loose-envify",
+            "version": "1.4.0",
+            "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
+            "integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+            "dependencies": {
+              "js-tokens": "^3.0.0 || ^4.0.0"
+            }
+          }
+        }
+      },
+      "mimic-fn": {
+        "tags": {
+          "latest": "3.1.0"
+        },
+        "versions": {
+          "2.1.0": {
+            "name": "mimic-fn",
+            "version": "2.1.0",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+            "integrity": "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg=="
+          },
+          "3.1.0": {
+            "name": "mimic-fn",
+            "version": "3.1.0",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-3.1.0.tgz",
+            "integrity": "sha512-Ysbi9uYW9hFyfrThdDEQuykN4Ey6BuwPD2kpI5ES/nFTDn/98yxYNLZJcgUAKPT/mcrLLKaGzJR9YVxJrIdASQ=="
+          }
+        }
+      },
+      "object-assign": {
+        "tags": {
+          "latest": "4.1.1"
+        },
+        "versions": {
+          "4.1.1": {
+            "name": "object-assign",
+            "version": "4.1.1",
+            "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz"
+          }
+        }
+      },
+      "onetime": {
+        "tags": {
+          "latest": "5.1.2"
+        },
+        "versions": {
+          "5.1.0": {
+            "name": "onetime",
+            "version": "5.1.0",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.0.tgz",
+            "integrity": "sha512-5NcSkPHhwTVFIQN+TUqXoS5+dlElHXdpAWu9I0HP20YOtIi+aZ0Ct82jdlILDxjLEAWwvm+qj1m6aEtsDVmm6Q==",
+            "dependencies": {
+              "mimic-fn": "^2.1.0"
+            }
+          },
+          "5.1.2": {
+            "name": "onetime",
+            "version": "5.1.2",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
+            "integrity": "sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==",
+            "dependencies": {
+              "mimic-fn": "^2.1.0"
+            }
+          }
+        }
+      },
+      "prop-types": {
+        "tags": {
+          "latest": "15.7.2",
+          "dev": "15.5.0-alpha.0",
+          "next": "15.5.7-alpha.1"
+        },
+        "versions": {
+          "15.7.2": {
+            "name": "prop-types",
+            "version": "15.7.2",
+            "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.7.2.tgz",
+            "integrity": "sha512-8QQikdH7//R2vurIJSutZ1smHYTcLpRWEOlHnzcWHmBYrOGUysKwSsrC89BCiFj3CbrfJ/nXFdJepOVrY1GCHQ==",
+            "dependencies": {
+              "loose-envify": "^1.4.0",
+              "object-assign": "^4.1.1",
+              "react-is": "^16.8.1"
+            }
+          }
+        }
+      },
+      "react-is": {
+        "tags": {
+          "latest": "16.13.1",
+          "next": "17.0.0-rc.3",
+          "experimental": "0.0.0-experimental-4ead6b530"
+        },
+        "versions": {
+          "16.12.0": {
+            "name": "react-is",
+            "version": "16.12.0",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.12.0.tgz",
+            "integrity": "sha512-rPCkf/mWBtKc97aLL9/txD8DZdemK0vkA3JMLShjlJB3Pj3s+lpf1KaBzMfQrAmhMQB0n1cU/SUGgKKBCe837Q=="
+          },
+          "16.13.1": {
+            "name": "react-is",
+            "version": "16.13.1",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
+            "integrity": "sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ=="
+          }
+        }
+      },
+      "restore-cursor": {
+        "tags": {
+          "latest": "3.1.0"
+        },
+        "versions": {
+          "3.1.0": {
+            "name": "restore-cursor",
+            "version": "3.1.0",
+            "resolved": "https://registry.npmjs.org/restore-cursor/-/restore-cursor-3.1.0.tgz",
+            "integrity": "sha512-l+sSefzHpj5qimhFSE5a8nufZYAM3sBSVMAPtYkmC+4EH2anSGaEMXSD0izRQbu9nfyQ9y5JrVmp7E8oZrUjvA==",
+            "dependencies": {
+              "onetime": "^5.1.0",
+              "signal-exit": "^3.0.2"
+            }
+          }
+        }
+      },
+      "scheduler": {
+        "tags": {
+          "latest": "0.20.1",
+          "next": "0.0.0-8e5adfbd7",
+          "experimental": "0.0.0-experimental-4ead6b530"
+        },
+        "versions": {
+          "0.18.0": {
+            "name": "scheduler",
+            "version": "0.18.0",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+            "integrity": "sha512-agTSHR1Nbfi6ulI0kYNK0203joW2Y5W4po4l+v03tOoiJKpTBbxpNhWDvqc/4IcOw+KLmSiQLTasZ4cab2/UWQ==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1"
+            }
+          },
+          "0.20.1": {
+            "name": "scheduler",
+            "version": "0.20.1",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.20.1.tgz",
+            "integrity": "sha512-LKTe+2xNJBNxu/QhHvDR14wUXHRQbVY5ZOYpOGWRzhydZUqrLb2JBvLPY7cAqFmqrWuDED0Mjk7013SZiOz6Bw==",
+            "dependencies": {
+              "loose-envify": "^1.1.0",
+              "object-assign": "^4.1.1"
+            }
+          }
+        }
+      },
+      "signal-exit": {
+        "tags": {
+          "latest": "3.0.3",
+          "next": "3.0.1"
+        },
+        "versions": {
+          "3.0.2": {
+            "name": "signal-exit",
+            "version": "3.0.2",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.2.tgz"
+          },
+          "3.0.3": {
+            "name": "signal-exit",
+            "version": "3.0.3",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.3.tgz",
+            "integrity": "sha512-VUJ49FC8U1OxwZLxIbTTrDvLnf/6TDgxZcK8wxR8zs13xpx7xbG60ndBlhNrFi2EMuFRoeDoJO7wthSLq42EjA=="
+          }
+        }
+      },
+      "yoga-layout-prebuilt": {
+        "tags": {
+          "latest": "1.10.0"
+        },
+        "versions": {
+          "1.9.3": {
+            "name": "yoga-layout-prebuilt",
+            "version": "1.9.3",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.9.3.tgz",
+            "integrity": "sha512-9SNQpwuEh2NucU83i2KMZnONVudZ86YNcFk9tq74YaqrQfgJWO3yB9uzH1tAg8iqh5c9F5j0wuyJ2z72wcum2w=="
+          },
+          "1.10.0": {
+            "name": "yoga-layout-prebuilt",
+            "version": "1.10.0",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.10.0.tgz",
+            "integrity": "sha512-YnOmtSbv4MTf7RGJMK0FvZ+KD8OEe/J5BNnR0GHhD8J/XcG/Qvxgszm0Un6FTHWW4uHlTgP0IztiXQnGyIR45g=="
           }
         }
       }
@@ -4439,6 +6351,21 @@
             "resolved": "https://registry.npmjs.org/arg/-/arg-4.1.3.tgz",
             "version": "4.1.3"
           },
+          "arrify": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "arrify",
+                "spec": "^2.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/arrify",
+            "name": "arrify",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/arrify",
+            "resolved": "https://registry.npmjs.org/arrify/-/arrify-2.0.1.tgz",
+            "version": "2.0.1"
+          },
           "async-hook-domain": {
             "edgesIn": [
               {
@@ -4461,6 +6388,21 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/async-hook-domain",
             "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
             "version": "1.1.3"
+          },
+          "auto-bind": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "auto-bind",
+                "spec": "^4.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/auto-bind",
+            "name": "auto-bind",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/auto-bind",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-4.0.0.tgz",
+            "version": "4.0.0"
           },
           "balanced-match": {
             "edgesIn": [
@@ -4647,6 +6589,44 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/chokidar",
             "resolved": "https://registry.npmjs.org/chokidar/-/chokidar-3.4.3.tgz",
             "version": "3.4.3"
+          },
+          "ci-info": {
+            "edgesIn": [
+              {
+                "from": "node_modules/is-ci",
+                "name": "ci-info",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/ci-info",
+            "name": "ci-info",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/ci-info",
+            "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "cli-cursor": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "cli-cursor",
+                "spec": "^3.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "restore-cursor": {
+                "name": "restore-cursor",
+                "spec": "^3.1.0",
+                "to": "node_modules/restore-cursor",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/cli-cursor",
+            "name": "cli-cursor",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/cli-cursor",
+            "resolved": "https://registry.npmjs.org/cli-cursor/-/cli-cursor-3.1.0.tgz",
+            "version": "3.1.0"
           },
           "color-support": {
             "edgesIn": [
@@ -4838,6 +6818,14 @@
                 "type": "prod"
               }
             ],
+            "edgesOut": {
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              }
+            },
             "location": "node_modules/foreground-child",
             "name": "foreground-child",
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/foreground-child",
@@ -5040,6 +7028,42 @@
               }
             ],
             "edgesOut": {
+              "arrify": {
+                "name": "arrify",
+                "spec": "^2.0.1",
+                "to": "node_modules/arrify",
+                "type": "prod"
+              },
+              "auto-bind": {
+                "name": "auto-bind",
+                "spec": "^4.0.0",
+                "to": "node_modules/auto-bind",
+                "type": "prod"
+              },
+              "cli-cursor": {
+                "name": "cli-cursor",
+                "spec": "^3.1.0",
+                "to": "node_modules/cli-cursor",
+                "type": "prod"
+              },
+              "is-ci": {
+                "name": "is-ci",
+                "spec": "^2.0.0",
+                "to": "node_modules/is-ci",
+                "type": "prod"
+              },
+              "lodash.throttle": {
+                "name": "lodash.throttle",
+                "spec": "^4.1.1",
+                "to": "node_modules/lodash.throttle",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              },
               "react": {
                 "name": "react",
                 "spec": ">=16.8.0",
@@ -5050,6 +7074,24 @@
                 "name": "react-reconciler",
                 "spec": "^0.24.0",
                 "to": "node_modules/react-reconciler",
+                "type": "prod"
+              },
+              "scheduler": {
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "to": "node_modules/scheduler",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              },
+              "yoga-layout-prebuilt": {
+                "name": "yoga-layout-prebuilt",
+                "spec": "^1.9.3",
+                "to": "node_modules/yoga-layout-prebuilt",
                 "type": "prod"
               }
             },
@@ -5081,6 +7123,29 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/is-binary-path",
             "resolved": "https://registry.npmjs.org/is-binary-path/-/is-binary-path-2.1.0.tgz",
             "version": "2.1.0"
+          },
+          "is-ci": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "is-ci",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "ci-info": {
+                "name": "ci-info",
+                "spec": "^2.0.0",
+                "to": "node_modules/ci-info",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/is-ci",
+            "name": "is-ci",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/is-ci",
+            "resolved": "https://registry.npmjs.org/is-ci/-/is-ci-2.0.0.tgz",
+            "version": "2.0.0"
           },
           "is-extglob": {
             "edgesIn": [
@@ -5198,6 +7263,77 @@
             "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
             "version": "1.4.0"
           },
+          "js-tokens": {
+            "edgesIn": [
+              {
+                "from": "node_modules/loose-envify",
+                "name": "js-tokens",
+                "spec": "^3.0.0 || ^4.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/js-tokens",
+            "name": "js-tokens",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/js-tokens",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+            "version": "4.0.0"
+          },
+          "lodash.throttle": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "lodash.throttle",
+                "spec": "^4.1.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/lodash.throttle",
+            "name": "lodash.throttle",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/lodash.throttle",
+            "resolved": "https://registry.npmjs.org/lodash.throttle/-/lodash.throttle-4.1.1.tgz",
+            "version": "4.1.1"
+          },
+          "loose-envify": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "loose-envify",
+                "spec": "^1.4.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/scheduler",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "js-tokens": {
+                "name": "js-tokens",
+                "spec": "^3.0.0 || ^4.0.0",
+                "to": "node_modules/js-tokens",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/loose-envify",
+            "name": "loose-envify",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/loose-envify",
+            "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
+            "version": "1.4.0"
+          },
           "make-error": {
             "edgesIn": [
               {
@@ -5212,6 +7348,21 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/make-error",
             "resolved": "https://registry.npmjs.org/make-error/-/make-error-1.3.6.tgz",
             "version": "1.3.6"
+          },
+          "mimic-fn": {
+            "edgesIn": [
+              {
+                "from": "node_modules/onetime",
+                "name": "mimic-fn",
+                "spec": "^2.1.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/mimic-fn",
+            "name": "mimic-fn",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/mimic-fn",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+            "version": "2.1.0"
           },
           "minimatch": {
             "edgesIn": [
@@ -5272,6 +7423,39 @@
             "resolved": "https://registry.npmjs.org/normalize-path/-/normalize-path-3.0.0.tgz",
             "version": "3.0.0"
           },
+          "object-assign": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/scheduler",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/object-assign",
+            "name": "object-assign",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/object-assign",
+            "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
+            "version": "4.1.1"
+          },
           "once": {
             "edgesIn": [
               {
@@ -5300,6 +7484,29 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/once",
             "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
             "version": "1.4.0"
+          },
+          "onetime": {
+            "edgesIn": [
+              {
+                "from": "node_modules/restore-cursor",
+                "name": "onetime",
+                "spec": "^5.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "mimic-fn": {
+                "name": "mimic-fn",
+                "spec": "^2.1.0",
+                "to": "node_modules/mimic-fn",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/onetime",
+            "name": "onetime",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/onetime",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.2.tgz",
+            "version": "5.1.2"
           },
           "opener": {
             "edgesIn": [
@@ -5419,6 +7626,53 @@
             "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
             "version": "3.0.2"
           },
+          "prop-types": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.4.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "react-is": {
+                "name": "react-is",
+                "spec": "^16.8.1",
+                "to": "node_modules/react-is",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/prop-types",
+            "name": "prop-types",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/prop-types",
+            "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.7.2.tgz",
+            "version": "15.7.2"
+          },
           "react": {
             "edgesIn": [
               {
@@ -5440,11 +7694,46 @@
                 "type": "prod"
               }
             ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              }
+            },
             "location": "node_modules/react",
             "name": "react",
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react",
             "resolved": "https://registry.npmjs.org/react/-/react-16.14.0.tgz",
             "version": "16.14.0"
+          },
+          "react-is": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "react-is",
+                "spec": "^16.8.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/react-is",
+            "name": "react-is",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react-is",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.13.1.tgz",
+            "version": "16.13.1"
           },
           "react-reconciler": {
             "edgesIn": [
@@ -5456,11 +7745,35 @@
               }
             ],
             "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              },
               "react": {
                 "name": "react",
                 "spec": "^16.0.0",
                 "to": "node_modules/react",
                 "type": "peer"
+              },
+              "scheduler": {
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "to": "node_modules/scheduler",
+                "type": "prod"
               }
             },
             "location": "node_modules/react-reconciler",
@@ -5492,6 +7805,35 @@
             "resolved": "https://registry.npmjs.org/readdirp/-/readdirp-3.5.0.tgz",
             "version": "3.5.0"
           },
+          "restore-cursor": {
+            "edgesIn": [
+              {
+                "from": "node_modules/cli-cursor",
+                "name": "restore-cursor",
+                "spec": "^3.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "onetime": {
+                "name": "onetime",
+                "spec": "^5.1.0",
+                "to": "node_modules/onetime",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/restore-cursor",
+            "name": "restore-cursor",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/restore-cursor",
+            "resolved": "https://registry.npmjs.org/restore-cursor/-/restore-cursor-3.1.0.tgz",
+            "version": "3.1.0"
+          },
           "rimraf": {
             "edgesIn": [
               {
@@ -5514,6 +7856,80 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/rimraf",
             "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
             "version": "2.7.1"
+          },
+          "scheduler": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/scheduler",
+            "name": "scheduler",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/scheduler",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+            "version": "0.18.0"
+          },
+          "signal-exit": {
+            "edgesIn": [
+              {
+                "from": "node_modules/foreground-child",
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/ink",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/restore-cursor",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/tap",
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/signal-exit",
+            "name": "signal-exit",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/signal-exit",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.3.tgz",
+            "version": "3.0.3"
           },
           "source-map-support": {
             "edgesIn": [
@@ -5693,6 +8109,12 @@
                 "name": "rimraf",
                 "spec": "^2.7.1",
                 "to": "node_modules/rimraf",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "to": "node_modules/signal-exit",
                 "type": "prod"
               },
               "source-map-support": {
@@ -5962,6 +8384,12 @@
                 "to": "node_modules/is-typedarray",
                 "type": "prod"
               },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              },
               "typedarray-to-buffer": {
                 "name": "typedarray-to-buffer",
                 "spec": "^3.1.5",
@@ -6004,6 +8432,21 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/yn",
             "resolved": "https://registry.npmjs.org/yn/-/yn-3.1.1.tgz",
             "version": "3.1.1"
+          },
+          "yoga-layout-prebuilt": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "yoga-layout-prebuilt",
+                "spec": "^1.9.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/yoga-layout-prebuilt",
+            "name": "yoga-layout-prebuilt",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/yoga-layout-prebuilt",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.10.0.tgz",
+            "version": "1.10.0"
           }
         },
         "edgesOut": {
@@ -6084,6 +8527,21 @@
             "resolved": "https://registry.npmjs.org/arg/-/arg-4.1.2.tgz",
             "version": "4.1.2"
           },
+          "arrify": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "arrify",
+                "spec": "^2.0.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/arrify",
+            "name": "arrify",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/arrify",
+            "resolved": "https://registry.npmjs.org/arrify/-/arrify-2.0.1.tgz",
+            "version": "2.0.1"
+          },
           "async-hook-domain": {
             "edgesIn": [
               {
@@ -6106,6 +8564,21 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/async-hook-domain",
             "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
             "version": "1.1.3"
+          },
+          "auto-bind": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "auto-bind",
+                "spec": "^4.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/auto-bind",
+            "name": "auto-bind",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/auto-bind",
+            "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-4.0.0.tgz",
+            "version": "4.0.0"
           },
           "balanced-match": {
             "edgesIn": [
@@ -6292,6 +8765,44 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/chokidar",
             "resolved": "https://registry.npmjs.org/chokidar/-/chokidar-3.3.1.tgz",
             "version": "3.3.1"
+          },
+          "ci-info": {
+            "edgesIn": [
+              {
+                "from": "node_modules/is-ci",
+                "name": "ci-info",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/ci-info",
+            "name": "ci-info",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/ci-info",
+            "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-2.0.0.tgz",
+            "version": "2.0.0"
+          },
+          "cli-cursor": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "cli-cursor",
+                "spec": "^3.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "restore-cursor": {
+                "name": "restore-cursor",
+                "spec": "^3.1.0",
+                "to": "node_modules/restore-cursor",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/cli-cursor",
+            "name": "cli-cursor",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/cli-cursor",
+            "resolved": "https://registry.npmjs.org/cli-cursor/-/cli-cursor-3.1.0.tgz",
+            "version": "3.1.0"
           },
           "color-support": {
             "edgesIn": [
@@ -6483,6 +8994,14 @@
                 "type": "prod"
               }
             ],
+            "edgesOut": {
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              }
+            },
             "location": "node_modules/foreground-child",
             "name": "foreground-child",
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/foreground-child",
@@ -6685,6 +9204,42 @@
               }
             ],
             "edgesOut": {
+              "arrify": {
+                "name": "arrify",
+                "spec": "^2.0.1",
+                "to": "node_modules/arrify",
+                "type": "prod"
+              },
+              "auto-bind": {
+                "name": "auto-bind",
+                "spec": "^4.0.0",
+                "to": "node_modules/auto-bind",
+                "type": "prod"
+              },
+              "cli-cursor": {
+                "name": "cli-cursor",
+                "spec": "^3.1.0",
+                "to": "node_modules/cli-cursor",
+                "type": "prod"
+              },
+              "is-ci": {
+                "name": "is-ci",
+                "spec": "^2.0.0",
+                "to": "node_modules/is-ci",
+                "type": "prod"
+              },
+              "lodash.throttle": {
+                "name": "lodash.throttle",
+                "spec": "^4.1.1",
+                "to": "node_modules/lodash.throttle",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              },
               "react": {
                 "name": "react",
                 "spec": ">=16.8.0",
@@ -6695,6 +9250,24 @@
                 "name": "react-reconciler",
                 "spec": "^0.24.0",
                 "to": "node_modules/react-reconciler",
+                "type": "prod"
+              },
+              "scheduler": {
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "to": "node_modules/scheduler",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              },
+              "yoga-layout-prebuilt": {
+                "name": "yoga-layout-prebuilt",
+                "spec": "^1.9.3",
+                "to": "node_modules/yoga-layout-prebuilt",
                 "type": "prod"
               }
             },
@@ -6726,6 +9299,29 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/is-binary-path",
             "resolved": "https://registry.npmjs.org/is-binary-path/-/is-binary-path-2.1.0.tgz",
             "version": "2.1.0"
+          },
+          "is-ci": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "is-ci",
+                "spec": "^2.0.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "ci-info": {
+                "name": "ci-info",
+                "spec": "^2.0.0",
+                "to": "node_modules/ci-info",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/is-ci",
+            "name": "is-ci",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/is-ci",
+            "resolved": "https://registry.npmjs.org/is-ci/-/is-ci-2.0.0.tgz",
+            "version": "2.0.0"
           },
           "is-extglob": {
             "edgesIn": [
@@ -6843,6 +9439,77 @@
             "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
             "version": "1.4.0"
           },
+          "js-tokens": {
+            "edgesIn": [
+              {
+                "from": "node_modules/loose-envify",
+                "name": "js-tokens",
+                "spec": "^3.0.0 || ^4.0.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/js-tokens",
+            "name": "js-tokens",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/js-tokens",
+            "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+            "version": "4.0.0"
+          },
+          "lodash.throttle": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "lodash.throttle",
+                "spec": "^4.1.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/lodash.throttle",
+            "name": "lodash.throttle",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/lodash.throttle",
+            "resolved": "https://registry.npmjs.org/lodash.throttle/-/lodash.throttle-4.1.1.tgz",
+            "version": "4.1.1"
+          },
+          "loose-envify": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "loose-envify",
+                "spec": "^1.4.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/scheduler",
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "js-tokens": {
+                "name": "js-tokens",
+                "spec": "^3.0.0 || ^4.0.0",
+                "to": "node_modules/js-tokens",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/loose-envify",
+            "name": "loose-envify",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/loose-envify",
+            "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
+            "version": "1.4.0"
+          },
           "make-error": {
             "edgesIn": [
               {
@@ -6857,6 +9524,21 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/make-error",
             "resolved": "https://registry.npmjs.org/make-error/-/make-error-1.3.5.tgz",
             "version": "1.3.5"
+          },
+          "mimic-fn": {
+            "edgesIn": [
+              {
+                "from": "node_modules/onetime",
+                "name": "mimic-fn",
+                "spec": "^2.1.0",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/mimic-fn",
+            "name": "mimic-fn",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/mimic-fn",
+            "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+            "version": "2.1.0"
           },
           "minimatch": {
             "edgesIn": [
@@ -6917,6 +9599,39 @@
             "resolved": "https://registry.npmjs.org/normalize-path/-/normalize-path-3.0.0.tgz",
             "version": "3.0.0"
           },
+          "object-assign": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/scheduler",
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/object-assign",
+            "name": "object-assign",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/object-assign",
+            "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
+            "version": "4.1.1"
+          },
           "once": {
             "edgesIn": [
               {
@@ -6945,6 +9660,29 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/once",
             "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
             "version": "1.4.0"
+          },
+          "onetime": {
+            "edgesIn": [
+              {
+                "from": "node_modules/restore-cursor",
+                "name": "onetime",
+                "spec": "^5.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "mimic-fn": {
+                "name": "mimic-fn",
+                "spec": "^2.1.0",
+                "to": "node_modules/mimic-fn",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/onetime",
+            "name": "onetime",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/onetime",
+            "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.0.tgz",
+            "version": "5.1.0"
           },
           "opener": {
             "edgesIn": [
@@ -7064,6 +9802,53 @@
             "resolved": "https://registry.npmjs.org/pirates/-/pirates-3.0.2.tgz",
             "version": "3.0.2"
           },
+          "prop-types": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.4.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "react-is": {
+                "name": "react-is",
+                "spec": "^16.8.1",
+                "to": "node_modules/react-is",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/prop-types",
+            "name": "prop-types",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/prop-types",
+            "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.7.2.tgz",
+            "version": "15.7.2"
+          },
           "react": {
             "edgesIn": [
               {
@@ -7085,10 +9870,45 @@
                 "type": "prod"
               }
             ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              }
+            },
             "location": "node_modules/react",
             "name": "react",
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react",
             "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
+            "version": "16.12.0"
+          },
+          "react-is": {
+            "edgesIn": [
+              {
+                "from": "node_modules/prop-types",
+                "name": "react-is",
+                "spec": "^16.8.1",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/react-is",
+            "name": "react-is",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/react-is",
+            "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.12.0.tgz",
             "version": "16.12.0"
           },
           "react-reconciler": {
@@ -7101,11 +9921,35 @@
               }
             ],
             "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              },
+              "prop-types": {
+                "name": "prop-types",
+                "spec": "^15.6.2",
+                "to": "node_modules/prop-types",
+                "type": "prod"
+              },
               "react": {
                 "name": "react",
                 "spec": "^16.0.0",
                 "to": "node_modules/react",
                 "type": "peer"
+              },
+              "scheduler": {
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "to": "node_modules/scheduler",
+                "type": "prod"
               }
             },
             "location": "node_modules/react-reconciler",
@@ -7137,6 +9981,35 @@
             "resolved": "https://registry.npmjs.org/readdirp/-/readdirp-3.3.0.tgz",
             "version": "3.3.0"
           },
+          "restore-cursor": {
+            "edgesIn": [
+              {
+                "from": "node_modules/cli-cursor",
+                "name": "restore-cursor",
+                "spec": "^3.1.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "onetime": {
+                "name": "onetime",
+                "spec": "^5.1.0",
+                "to": "node_modules/onetime",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/restore-cursor",
+            "name": "restore-cursor",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/restore-cursor",
+            "resolved": "https://registry.npmjs.org/restore-cursor/-/restore-cursor-3.1.0.tgz",
+            "version": "3.1.0"
+          },
           "rimraf": {
             "edgesIn": [
               {
@@ -7159,6 +10032,74 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/rimraf",
             "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
             "version": "2.7.1"
+          },
+          "scheduler": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/react-reconciler",
+                "name": "scheduler",
+                "spec": "^0.18.0",
+                "type": "prod"
+              }
+            ],
+            "edgesOut": {
+              "loose-envify": {
+                "name": "loose-envify",
+                "spec": "^1.1.0",
+                "to": "node_modules/loose-envify",
+                "type": "prod"
+              },
+              "object-assign": {
+                "name": "object-assign",
+                "spec": "^4.1.1",
+                "to": "node_modules/object-assign",
+                "type": "prod"
+              }
+            },
+            "location": "node_modules/scheduler",
+            "name": "scheduler",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/scheduler",
+            "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+            "version": "0.18.0"
+          },
+          "signal-exit": {
+            "edgesIn": [
+              {
+                "from": "node_modules/foreground-child",
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/ink",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/restore-cursor",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              },
+              {
+                "from": "node_modules/write-file-atomic",
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/signal-exit",
+            "name": "signal-exit",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/signal-exit",
+            "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.2.tgz",
+            "version": "3.0.2"
           },
           "source-map-support": {
             "edgesIn": [
@@ -7211,6 +10152,322 @@
             "version": "1.0.2"
           },
           "tap": {
+            "children": {
+              "arrify": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "location": "node_modules/tap/node_modules/arrify",
+                "name": "arrify",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/arrify",
+                "version": "2.0.1"
+              },
+              "auto-bind": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "location": "node_modules/tap/node_modules/auto-bind",
+                "name": "auto-bind",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/auto-bind",
+                "version": "3.0.0"
+              },
+              "ci-info": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/is-ci",
+                    "name": "ci-info",
+                    "spec": "^2.0.0",
+                    "type": "prod"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/ci-info",
+                "name": "ci-info",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/ci-info",
+                "version": "2.0.0"
+              },
+              "cli-cursor": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "edgesOut": {
+                  "restore-cursor": {
+                    "name": "restore-cursor",
+                    "spec": "^3.1.0",
+                    "to": "node_modules/tap/node_modules/restore-cursor",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/cli-cursor",
+                "name": "cli-cursor",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/cli-cursor",
+                "version": "3.1.0"
+              },
+              "is-ci": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "edgesOut": {
+                  "ci-info": {
+                    "name": "ci-info",
+                    "spec": "^2.0.0",
+                    "to": "node_modules/tap/node_modules/ci-info",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/is-ci",
+                "name": "is-ci",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/is-ci",
+                "version": "2.0.0"
+              },
+              "js-tokens": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/loose-envify",
+                    "name": "js-tokens",
+                    "spec": "^3.0.0 || ^4.0.0",
+                    "type": "prod"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/js-tokens",
+                "name": "js-tokens",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/js-tokens",
+                "version": "4.0.0"
+              },
+              "lodash.throttle": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "location": "node_modules/tap/node_modules/lodash.throttle",
+                "name": "lodash.throttle",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/lodash.throttle",
+                "version": "4.1.1"
+              },
+              "loose-envify": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/prop-types",
+                    "name": "loose-envify",
+                    "spec": "^1.4.0",
+                    "type": "prod"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/scheduler",
+                    "name": "loose-envify",
+                    "spec": "^1.1.0",
+                    "type": "prod"
+                  }
+                ],
+                "edgesOut": {
+                  "js-tokens": {
+                    "name": "js-tokens",
+                    "spec": "^3.0.0 || ^4.0.0",
+                    "to": "node_modules/tap/node_modules/js-tokens",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/loose-envify",
+                "name": "loose-envify",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/loose-envify",
+                "version": "1.4.0"
+              },
+              "mimic-fn": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/onetime",
+                    "name": "mimic-fn",
+                    "spec": "^2.1.0",
+                    "type": "prod"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/mimic-fn",
+                "name": "mimic-fn",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/mimic-fn",
+                "version": "2.1.0"
+              },
+              "object-assign": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/prop-types",
+                    "name": "object-assign",
+                    "spec": "^4.1.1",
+                    "type": "prod"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/scheduler",
+                    "name": "object-assign",
+                    "spec": "^4.1.1",
+                    "type": "prod"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/object-assign",
+                "name": "object-assign",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/object-assign",
+                "version": "4.1.1"
+              },
+              "onetime": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/restore-cursor",
+                    "name": "onetime",
+                    "spec": "^5.1.0",
+                    "type": "prod"
+                  }
+                ],
+                "edgesOut": {
+                  "mimic-fn": {
+                    "name": "mimic-fn",
+                    "spec": "^2.1.0",
+                    "to": "node_modules/tap/node_modules/mimic-fn",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/onetime",
+                "name": "onetime",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/onetime",
+                "version": "5.1.0"
+              },
+              "prop-types": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "edgesOut": {
+                  "loose-envify": {
+                    "name": "loose-envify",
+                    "spec": "^1.4.0",
+                    "to": "node_modules/tap/node_modules/loose-envify",
+                    "type": "prod"
+                  },
+                  "object-assign": {
+                    "name": "object-assign",
+                    "spec": "^4.1.1",
+                    "to": "node_modules/tap/node_modules/object-assign",
+                    "type": "prod"
+                  },
+                  "react-is": {
+                    "name": "react-is",
+                    "spec": "^16.8.1",
+                    "to": "node_modules/tap/node_modules/react-is",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/prop-types",
+                "name": "prop-types",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/prop-types",
+                "version": "15.7.2"
+              },
+              "react-is": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/prop-types",
+                    "name": "react-is",
+                    "spec": "^16.8.1",
+                    "type": "prod"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/react-is",
+                "name": "react-is",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/react-is",
+                "version": "16.12.0"
+              },
+              "restore-cursor": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap/node_modules/cli-cursor",
+                    "name": "restore-cursor",
+                    "spec": "^3.1.0",
+                    "type": "prod"
+                  }
+                ],
+                "edgesOut": {
+                  "onetime": {
+                    "name": "onetime",
+                    "spec": "^5.1.0",
+                    "to": "node_modules/tap/node_modules/onetime",
+                    "type": "prod"
+                  },
+                  "signal-exit": {
+                    "name": "signal-exit",
+                    "spec": "^3.0.2",
+                    "to": "node_modules/tap/node_modules/signal-exit",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/restore-cursor",
+                "name": "restore-cursor",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/restore-cursor",
+                "version": "3.1.0"
+              },
+              "scheduler": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "edgesOut": {
+                  "loose-envify": {
+                    "name": "loose-envify",
+                    "spec": "^1.1.0",
+                    "to": "node_modules/tap/node_modules/loose-envify",
+                    "type": "prod"
+                  },
+                  "object-assign": {
+                    "name": "object-assign",
+                    "spec": "^4.1.1",
+                    "to": "node_modules/tap/node_modules/object-assign",
+                    "type": "prod"
+                  }
+                },
+                "location": "node_modules/tap/node_modules/scheduler",
+                "name": "scheduler",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/scheduler",
+                "version": "0.18.0"
+              },
+              "signal-exit": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [
+                  {
+                    "from": "node_modules/tap",
+                    "name": "signal-exit",
+                    "spec": "^3.0.0",
+                    "type": "prod"
+                  },
+                  {
+                    "from": "node_modules/tap/node_modules/restore-cursor",
+                    "name": "signal-exit",
+                    "spec": "^3.0.2",
+                    "type": "prod"
+                  }
+                ],
+                "location": "node_modules/tap/node_modules/signal-exit",
+                "name": "signal-exit",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/signal-exit",
+                "version": "3.0.2"
+              },
+              "yoga-layout-prebuilt": {
+                "bundled": true,
+                "bundler": "node_modules/tap",
+                "edgesIn": [],
+                "location": "node_modules/tap/node_modules/yoga-layout-prebuilt",
+                "name": "yoga-layout-prebuilt",
+                "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/tap/node_modules/yoga-layout-prebuilt",
+                "version": "1.9.3"
+              }
+            },
             "edgesIn": [
               {
                 "from": "",
@@ -7338,6 +10595,12 @@
                 "name": "rimraf",
                 "spec": "^2.7.1",
                 "to": "node_modules/rimraf",
+                "type": "prod"
+              },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.0",
+                "to": "node_modules/tap/node_modules/signal-exit",
                 "type": "prod"
               },
               "source-map-support": {
@@ -7607,6 +10870,12 @@
                 "to": "node_modules/is-typedarray",
                 "type": "prod"
               },
+              "signal-exit": {
+                "name": "signal-exit",
+                "spec": "^3.0.2",
+                "to": "node_modules/signal-exit",
+                "type": "prod"
+              },
               "typedarray-to-buffer": {
                 "name": "typedarray-to-buffer",
                 "spec": "^3.1.5",
@@ -7649,6 +10918,21 @@
             "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/yn",
             "resolved": "https://registry.npmjs.org/yn/-/yn-3.1.1.tgz",
             "version": "3.1.1"
+          },
+          "yoga-layout-prebuilt": {
+            "edgesIn": [
+              {
+                "from": "node_modules/ink",
+                "name": "yoga-layout-prebuilt",
+                "spec": "^1.9.3",
+                "type": "prod"
+              }
+            ],
+            "location": "node_modules/yoga-layout-prebuilt",
+            "name": "yoga-layout-prebuilt",
+            "path": "{CWD}/test/fixtures/tap-and-flow/node_modules/yoga-layout-prebuilt",
+            "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.9.3.tgz",
+            "version": "1.9.3"
           }
         },
         "edgesOut": {
@@ -7704,6 +10988,11 @@
           "resolved": "https://registry.npmjs.org/arg/-/arg-4.1.2.tgz",
           "integrity": "sha512-+ytCkGcBtHZ3V2r2Z06AncYO8jz46UEamcspGoU8lHcEbpn6J77QK0vdWvChsclg/tM5XIJC5tnjmPp7Eq6Obg=="
         },
+        "arrify": {
+          "version": "2.0.1",
+          "resolved": "https://registry.npmjs.org/arrify/-/arrify-2.0.1.tgz",
+          "integrity": "sha512-3duEwti880xqi4eAMN8AyR4a0ByT90zoYdLlevfrvU43vb0YZwZVfxOgxWrLXXXpyugL0hNZc9G6BiB5B3nUug=="
+        },
         "async-hook-domain": {
           "version": "1.1.3",
           "resolved": "https://registry.npmjs.org/async-hook-domain/-/async-hook-domain-1.1.3.tgz",
@@ -7711,6 +11000,11 @@
           "requires": {
             "source-map-support": "^0.5.11"
           }
+        },
+        "auto-bind": {
+          "version": "3.0.0",
+          "resolved": "https://registry.npmjs.org/auto-bind/-/auto-bind-3.0.0.tgz",
+          "integrity": "sha512-v0A231a/lfOo6kxQtmEkdBfTApvC21aJYukA8pkKnoTvVqh3Wmm7/Rwy4GBCHTTHVoLVA5qsBDDvf1XY1nIV2g=="
         },
         "balanced-match": {
           "version": "1.0.0",
@@ -7766,6 +11060,19 @@
             "is-glob": "~4.0.1",
             "normalize-path": "~3.0.0",
             "readdirp": "~3.3.0"
+          }
+        },
+        "ci-info": {
+          "version": "2.0.0",
+          "resolved": "https://registry.npmjs.org/ci-info/-/ci-info-2.0.0.tgz",
+          "integrity": "sha512-5tK7EtrZ0N+OLFMthtqOj4fI2Jeb88C4CAZPu25LDVUgXJ0A3Js4PMGqrn0JU1W0Mh1/Z8wZzYPxqUrXeBboCQ=="
+        },
+        "cli-cursor": {
+          "version": "3.1.0",
+          "resolved": "https://registry.npmjs.org/cli-cursor/-/cli-cursor-3.1.0.tgz",
+          "integrity": "sha512-I/zHAwsKf9FqGoXM4WWRACob9+SNukZTd94DWF57E4toouRulbCxcUh6RKUEOQlYTHJnzkPMySvPNaaSLNfLZw==",
+          "requires": {
+            "restore-cursor": "^3.1.0"
           }
         },
         "color-support": {
@@ -7824,7 +11131,10 @@
         "foreground-child": {
           "version": "1.5.6",
           "resolved": "https://registry.npmjs.org/foreground-child/-/foreground-child-1.5.6.tgz",
-          "integrity": "sha1-T9ca0t/elnibmApcCilZN8svXOk="
+          "integrity": "sha1-T9ca0t/elnibmApcCilZN8svXOk=",
+          "requires": {
+            "signal-exit": "^3.0.0"
+          }
         },
         "fs-exists-cached": {
           "version": "1.0.0",
@@ -7886,7 +11196,16 @@
           "resolved": "https://registry.npmjs.org/ink/-/ink-2.6.0.tgz",
           "integrity": "sha512-nD/wlSuB6WnFsFB0nUcOJdy28YvvDer3eo+gezjvZqojGA4Rx5sQpacvN//Aai83DRgwrRTyKBl5aciOcfP3zQ==",
           "requires": {
-            "react-reconciler": "^0.24.0"
+            "arrify": "^2.0.1",
+            "auto-bind": "^3.0.0",
+            "cli-cursor": "^3.1.0",
+            "is-ci": "^2.0.0",
+            "lodash.throttle": "^4.1.1",
+            "prop-types": "^15.6.2",
+            "react-reconciler": "^0.24.0",
+            "scheduler": "^0.18.0",
+            "signal-exit": "^3.0.2",
+            "yoga-layout-prebuilt": "^1.9.3"
           }
         },
         "is-binary-path": {
@@ -7895,6 +11214,14 @@
           "integrity": "sha512-ZMERYes6pDydyuGidse7OsHxtbI7WVeUEozgR/g7rd0xUimYNlvZRE/K2MgZTjWy725IfelLeVcEM97mmtRGXw==",
           "requires": {
             "binary-extensions": "^2.0.0"
+          }
+        },
+        "is-ci": {
+          "version": "2.0.0",
+          "resolved": "https://registry.npmjs.org/is-ci/-/is-ci-2.0.0.tgz",
+          "integrity": "sha512-YfJT7rkpQB0updsdHLGWrvhBJfcfzNNawYDNIyQXJz0IViGf75O8EBPKSdvw2rF+LGCsX4FZ8tcr3b19LcZq4w==",
+          "requires": {
+            "ci-info": "^2.0.0"
           }
         },
         "is-extglob": {
@@ -7930,10 +11257,33 @@
           "resolved": "https://registry.npmjs.org/jackspeak/-/jackspeak-1.4.0.tgz",
           "integrity": "sha512-VDcSunT+wcccoG46FtzuBAyQKlzhHjli4q31e1fIHGOsRspqNUFjVzGb+7eIFDlTvqLygxapDHPHS0ouT2o/tw=="
         },
+        "js-tokens": {
+          "version": "4.0.0",
+          "resolved": "https://registry.npmjs.org/js-tokens/-/js-tokens-4.0.0.tgz",
+          "integrity": "sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ=="
+        },
+        "lodash.throttle": {
+          "version": "4.1.1",
+          "resolved": "https://registry.npmjs.org/lodash.throttle/-/lodash.throttle-4.1.1.tgz",
+          "integrity": "sha1-wj6RtxAkKscMN/HhzaknTMOb8vQ="
+        },
+        "loose-envify": {
+          "version": "1.4.0",
+          "resolved": "https://registry.npmjs.org/loose-envify/-/loose-envify-1.4.0.tgz",
+          "integrity": "sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==",
+          "requires": {
+            "js-tokens": "^3.0.0 || ^4.0.0"
+          }
+        },
         "make-error": {
           "version": "1.3.5",
           "resolved": "https://registry.npmjs.org/make-error/-/make-error-1.3.5.tgz",
           "integrity": "sha512-c3sIjNUow0+8swNwVpqoH4YCShKNFkMaw6oH1mNS2haDZQqkeZFlHS3dhoeEbKKmJB4vXpJucU6oH75aDYeE9g=="
+        },
+        "mimic-fn": {
+          "version": "2.1.0",
+          "resolved": "https://registry.npmjs.org/mimic-fn/-/mimic-fn-2.1.0.tgz",
+          "integrity": "sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg=="
         },
         "minimatch": {
           "version": "3.0.4",
@@ -7953,12 +11303,25 @@
           "resolved": "https://registry.npmjs.org/normalize-path/-/normalize-path-3.0.0.tgz",
           "integrity": "sha512-6eZs5Ls3WtCisHWp9S2GUy8dqkpGi4BVSz3GaqiE6ezub0512ESztXUwUB6C6IKbQkY2Pnb/mD4WYojCRwcwLA=="
         },
+        "object-assign": {
+          "version": "4.1.1",
+          "resolved": "https://registry.npmjs.org/object-assign/-/object-assign-4.1.1.tgz",
+          "integrity": "sha1-IQmtx5ZYh8/AXLvUQsrIv7s2CGM="
+        },
         "once": {
           "version": "1.4.0",
           "resolved": "https://registry.npmjs.org/once/-/once-1.4.0.tgz",
           "integrity": "sha1-WDsap3WWHUsROsF9nFC6753Xa9E=",
           "requires": {
             "wrappy": "1"
+          }
+        },
+        "onetime": {
+          "version": "5.1.0",
+          "resolved": "https://registry.npmjs.org/onetime/-/onetime-5.1.0.tgz",
+          "integrity": "sha512-5NcSkPHhwTVFIQN+TUqXoS5+dlElHXdpAWu9I0HP20YOtIi+aZ0Ct82jdlILDxjLEAWwvm+qj1m6aEtsDVmm6Q==",
+          "requires": {
+            "mimic-fn": "^2.1.0"
           }
         },
         "opener": {
@@ -7997,15 +11360,41 @@
             "node-modules-regexp": "^1.0.0"
           }
         },
+        "prop-types": {
+          "version": "15.7.2",
+          "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.7.2.tgz",
+          "integrity": "sha512-8QQikdH7//R2vurIJSutZ1smHYTcLpRWEOlHnzcWHmBYrOGUysKwSsrC89BCiFj3CbrfJ/nXFdJepOVrY1GCHQ==",
+          "requires": {
+            "loose-envify": "^1.4.0",
+            "object-assign": "^4.1.1",
+            "react-is": "^16.8.1"
+          }
+        },
         "react": {
           "version": "16.12.0",
           "resolved": "https://registry.npmjs.org/react/-/react-16.12.0.tgz",
-          "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA=="
+          "integrity": "sha512-fglqy3k5E+81pA8s+7K0/T3DBCF0ZDOher1elBFzF7O6arXJgzyu/FW+COxFvAWXJoJN9KIZbT2LXlukwphYTA==",
+          "requires": {
+            "loose-envify": "^1.1.0",
+            "object-assign": "^4.1.1",
+            "prop-types": "^15.6.2"
+          }
+        },
+        "react-is": {
+          "version": "16.12.0",
+          "resolved": "https://registry.npmjs.org/react-is/-/react-is-16.12.0.tgz",
+          "integrity": "sha512-rPCkf/mWBtKc97aLL9/txD8DZdemK0vkA3JMLShjlJB3Pj3s+lpf1KaBzMfQrAmhMQB0n1cU/SUGgKKBCe837Q=="
         },
         "react-reconciler": {
           "version": "0.24.0",
           "resolved": "https://registry.npmjs.org/react-reconciler/-/react-reconciler-0.24.0.tgz",
-          "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw=="
+          "integrity": "sha512-gAGnwWkf+NOTig9oOowqid9O0HjTDC+XVGBCAmJYYJ2A2cN/O4gDdIuuUQjv8A4v6GDwVfJkagpBBLW5OW9HSw==",
+          "requires": {
+            "loose-envify": "^1.1.0",
+            "object-assign": "^4.1.1",
+            "prop-types": "^15.6.2",
+            "scheduler": "^0.18.0"
+          }
         },
         "readdirp": {
           "version": "3.3.0",
@@ -8015,6 +11404,15 @@
             "picomatch": "^2.0.7"
           }
         },
+        "restore-cursor": {
+          "version": "3.1.0",
+          "resolved": "https://registry.npmjs.org/restore-cursor/-/restore-cursor-3.1.0.tgz",
+          "integrity": "sha512-l+sSefzHpj5qimhFSE5a8nufZYAM3sBSVMAPtYkmC+4EH2anSGaEMXSD0izRQbu9nfyQ9y5JrVmp7E8oZrUjvA==",
+          "requires": {
+            "onetime": "^5.1.0",
+            "signal-exit": "^3.0.2"
+          }
+        },
         "rimraf": {
           "version": "2.7.1",
           "resolved": "https://registry.npmjs.org/rimraf/-/rimraf-2.7.1.tgz",
@@ -8022,6 +11420,20 @@
           "requires": {
             "glob": "^7.1.3"
           }
+        },
+        "scheduler": {
+          "version": "0.18.0",
+          "resolved": "https://registry.npmjs.org/scheduler/-/scheduler-0.18.0.tgz",
+          "integrity": "sha512-agTSHR1Nbfi6ulI0kYNK0203joW2Y5W4po4l+v03tOoiJKpTBbxpNhWDvqc/4IcOw+KLmSiQLTasZ4cab2/UWQ==",
+          "requires": {
+            "loose-envify": "^1.1.0",
+            "object-assign": "^4.1.1"
+          }
+        },
+        "signal-exit": {
+          "version": "3.0.2",
+          "resolved": "https://registry.npmjs.org/signal-exit/-/signal-exit-3.0.2.tgz",
+          "integrity": "sha1-tf3AjxKH6hF4Yo5BXiUTK3NkbG0="
         },
         "source-map-support": {
           "version": "0.5.16",
@@ -8061,6 +11473,7 @@
             "own-or-env": "^1.0.1",
             "react": "^16.12.0",
             "rimraf": "^2.7.1",
+            "signal-exit": "^3.0.0",
             "source-map-support": "^0.5.16",
             "stack-utils": "^1.0.2",
             "tcompare": "^3.0.0",
@@ -8137,6 +11550,7 @@
           "requires": {
             "imurmurhash": "^0.1.4",
             "is-typedarray": "^1.0.0",
+            "signal-exit": "^3.0.2",
             "typedarray-to-buffer": "^3.1.5"
           }
         },
@@ -8149,6 +11563,11 @@
           "version": "3.1.1",
           "resolved": "https://registry.npmjs.org/yn/-/yn-3.1.1.tgz",
           "integrity": "sha512-Ux4ygGWsu2c7isFWe8Yu1YluJmqVhxqK2cLXNQA5AcC3QfbGNpM7fu0Y8b/z16pXLnFxZYvWhd3fhBY9DLmC6Q=="
+        },
+        "yoga-layout-prebuilt": {
+          "version": "1.9.3",
+          "resolved": "https://registry.npmjs.org/yoga-layout-prebuilt/-/yoga-layout-prebuilt-1.9.3.tgz",
+          "integrity": "sha512-9SNQpwuEh2NucU83i2KMZnONVudZ86YNcFk9tq74YaqrQfgJWO3yB9uzH1tAg8iqh5c9F5j0wuyJ2z72wcum2w=="
         }
       }
     }

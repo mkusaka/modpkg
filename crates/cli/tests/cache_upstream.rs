@@ -517,3 +517,26 @@ fn cache_ls_does_not_confuse_scoped_tarballs_with_bare_packages() {
     assert_eq!(list("@team/foo@^2"), format!("{key}\n"));
     assert_eq!(list("foo"), format!("{bare}\n"));
 }
+
+#[test]
+fn separated_false_never_forces_cache_cleanup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache/_cacache");
+    fs::create_dir_all(&cache).unwrap();
+    let marker = cache.join("retained");
+    fs::write(&marker, "existing data").unwrap();
+    for flags in [
+        &["--force", "false"][..],
+        &["-f", "false"],
+        &["--force", "--no-force", "true"],
+    ] {
+        let out = command(tmp.path())
+            .args(["cache", "clean"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--force"));
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "existing data");
+    }
+}

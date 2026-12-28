@@ -124,7 +124,7 @@ fn materialize(input: &mut File, output: &mut File) -> io::Result<Materializatio
 /// Consume a verified snapshot without allocating the entire tarball. Keep
 /// small repeated archives eligible for the existing extraction cache.
 pub fn extract_verified(
-    content: modpkg_cacache::VerifiedContent,
+    mut content: modpkg_cacache::VerifiedContent,
     pin: &str,
     dest: &Path,
     cache: Option<&ExtractionCache>,
@@ -142,6 +142,7 @@ pub fn extract_verified(
         ));
     }
     use io::{BufRead, BufReader};
+    content.rewind()?;
     let mut reader = BufReader::new(content);
     let prefix = reader.fill_buf()?;
     if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar") {
@@ -154,11 +155,15 @@ pub fn extract_verified(
 
 /// Require all regular files in the package to match the verified archive.
 /// Nested dependencies, generated files and links force a clean installation.
-pub fn matches_verified(content: modpkg_cacache::VerifiedContent, dest: &Path) -> io::Result<bool> {
+pub fn matches_verified(
+    mut content: modpkg_cacache::VerifiedContent,
+    dest: &Path,
+) -> io::Result<bool> {
     use io::{BufRead, BufReader};
     if !dest.symlink_metadata()?.is_dir() {
         return Ok(false);
     }
+    content.rewind()?;
     let mut reader = BufReader::new(content);
     let prefix = reader.fill_buf()?;
     let mut files = if !prefix.starts_with(&[0x1f, 0x8b]) && prefix.get(257..262) == Some(b"ustar")
@@ -274,6 +279,27 @@ mod tests {
             Ok("copy") => assert_eq!(hits, 0),
             Ok(_) => panic!("unknown materialization expectation"),
             Err(_) => {}
+        }
+    }
+
+    #[test]
+    fn materialized_files_survive_source_rewrites_and_truncation() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let target = root.path().join("target");
+        for size in [0, 4095, 4097, 65547] {
+            let original = vec![0x57; size];
+            fs::write(&source, &original).unwrap();
+            let mut input = File::open(&source).unwrap();
+            let mut output = File::create_new(&target).unwrap();
+            materialize(&mut input, &mut output).unwrap();
+            drop(output);
+            drop(input);
+            fs::write(&source, b"replacement").unwrap();
+            assert_eq!(fs::read(&target).unwrap(), original);
+            fs::remove_file(&source).unwrap();
+            assert_eq!(fs::read(&target).unwrap(), original);
+            fs::remove_file(&target).unwrap();
         }
     }
 

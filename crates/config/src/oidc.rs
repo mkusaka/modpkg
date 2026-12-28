@@ -1,6 +1,6 @@
 //! Temporary registry-scoped overrides from npm/cli lib/utils/oidc.js.
 //! The caller supplies identity and exchange transports. No token is saved.
-use crate::{Config, Source, nerf_dart};
+use crate::{Config, Source};
 use serde_json::{Map, Value};
 use std::{cell::RefCell, rc::Rc};
 
@@ -19,6 +19,7 @@ struct Active {
 #[derive(Default)]
 pub struct Exchange(Option<Active>);
 
+#[derive(Clone, Copy)]
 pub enum Provider {
     Unsupported,
     Gitlab,
@@ -70,9 +71,17 @@ impl Exchange {
         exchange: impl FnOnce(&str) -> Result<Option<String>, std::io::Error>,
     ) -> bool {
         self.clear(config, opts);
-        let Ok(scope) = nerf_dart(registry) else {
+        let Ok(registry) = url::Url::parse(registry) else {
             return false;
         };
+        if !matches!(registry.scheme(), "https" | "http")
+            || registry.host_str().is_none()
+            || !registry.username().is_empty()
+            || registry.password().is_some()
+        {
+            return false;
+        }
+        let scope = &registry[url::Position::BeforeHost..url::Position::AfterPath];
         let id = match (identity.provider, identity.token.filter(|s| !s.is_empty())) {
             (Provider::Unsupported, _) => None,
             (_, Some(token)) => Some(token.to_owned()),
@@ -81,9 +90,7 @@ impl Exchange {
                     request_permitted: true,
                 },
                 None,
-            ) => url::Url::parse(registry)
-                .ok()
-                .and_then(|url| request(&format!("npm:{}", url.host_str()?))),
+            ) => request(&format!("npm:{}", registry.host_str().unwrap())),
             _ => None,
         };
         let Some(id) = id.filter(|s| !s.is_empty()) else {
@@ -95,7 +102,7 @@ impl Exchange {
         if token.is_empty() {
             return false;
         }
-        let key = format!("{scope}:_authToken");
+        let key = format!("//{scope}:_authToken");
         let previous_cli = config
             .borrow_mut()
             .layers
@@ -129,6 +136,8 @@ impl Drop for Exchange {
         }
     }
 }
+
+pub mod publish;
 
 #[cfg(test)]
 mod tests;

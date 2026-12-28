@@ -76,6 +76,12 @@ fn named_updates_keep_shared_providers_and_their_legacy_pins() {
 
     let typed_consumers = ["typedarray-to-buffer", "write-file-atomic"];
     let map_consumers = ["async-hook-domain", "tap", "ts-node"];
+    let signal_consumers = [
+        "foreground-child",
+        "ink",
+        "restore-cursor",
+        "write-file-atomic",
+    ];
     for (name, version, consumers) in [
         ("glob", "7.1.6", ["rimraf", "tap"].as_slice()),
         ("once", "1.4.0", &["glob", "inflight"]),
@@ -87,6 +93,10 @@ fn named_updates_keep_shared_providers_and_their_legacy_pins() {
         ("picomatch", "2.1.1", &["anymatch", "readdirp"]),
         ("normalize-path", "3.0.0", &["anymatch", "chokidar"]),
         ("is-glob", "4.0.1", &["chokidar", "glob-parent"]),
+        ("signal-exit", "3.0.2", &signal_consumers),
+        ("onetime", "5.1.0", &["restore-cursor"]),
+        ("react-is", "16.12.0", &["prop-types"]),
+        ("yoga-layout-prebuilt", "1.9.3", &["ink"]),
     ] {
         let location = format!("node_modules/{name}");
         let provider = preview.inventory.get(&location).unwrap();
@@ -108,4 +118,35 @@ fn named_updates_keep_shared_providers_and_their_legacy_pins() {
     let ink = "node_modules/ink";
     assert_eq!(prior.inventory.get(ink).unwrap().version(), "2.6.0");
     assert_eq!(preview.inventory.get(ink).unwrap().version(), "2.7.1");
+    let binding = "node_modules/auto-bind";
+    assert_eq!(prior.inventory.get(binding).unwrap().version(), "3.0.0");
+    assert_eq!(preview.inventory.get(binding).unwrap().version(), "4.0.0");
+}
+
+#[test]
+fn nested_react_does_not_change_the_production_dependency_graph() {
+    let data = fixture();
+    let case = &data["collision"];
+    let root = case["root"].clone();
+    let build = |manifest| {
+        let registry = &case["metadata"];
+        Arborist::build_ideal_tree(manifest, |edge| Ok(fetch(registry, edge))).unwrap()
+    };
+    let full = build(root.clone());
+    let flags = full.calc_dep_flags(Default::default());
+    let mut production = root;
+    let manifest = production.as_object_mut().unwrap();
+    manifest.shift_remove("devDependencies");
+    let reduced = build(production);
+    assert_eq!(reduced.inventory.iter().len(), 21);
+    assert_eq!(flags.values().filter(|f| !f.dev).count(), 21);
+    for (location, node) in reduced.inventory.iter() {
+        assert!(!flags[location].dev, "{location}");
+        if location.is_empty() {
+            continue;
+        }
+        let provider = full.inventory.get(location).unwrap();
+        assert_eq!(provider.version(), node.version(), "{location}");
+        assert_eq!(provider.edges_out, node.edges_out, "{location}");
+    }
 }

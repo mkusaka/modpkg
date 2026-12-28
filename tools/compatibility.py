@@ -255,6 +255,17 @@ def exercise(root, command, url):
     result = [run("pkg", "get", *fields) for fields in
               [[], ["version"], ["--json", "dependencies.demo"], ["--json", "absent"],
                ["--loglevel", "silent", "name"], ["-s", "version"]]]
+    for args in (["view", "demo", "version", "--json", "false"],
+                 ["--json", "true", "show", "demo", "version"],
+                 ["info", "demo", "version", "--json", "--no-json"]):
+        output = run(*args, "--cache", str(root / "view-cache"))
+        result.append(json.loads(output) if args[0] == "--json" else output)
+    cache = root / "test-cache"
+    marker = cache / "_cacache" / "marker"
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b"retained")
+    run("cache", "clean", "--force", "false", "--cache", str(cache), ok=False)
+    assert marker.read_bytes() == b"retained"
     for args in (["config", "get", "json", "--json", "--no-json"],
                  ["--json", "false", "config", "get", "json"],
                  ["--location", "project", "config", "get", "location"],
@@ -898,9 +909,14 @@ def pack(root, command):
     (root / "package.json").write_bytes(b'{"name":"@team/test","version":"1.0.0","bin":"bin.js"}\n')
     for path in ["README.md", "bin.js", "lib/test.js", "a" * 104 + ".txt", "\u65e5\u672c\u8a9e.txt", "file10.js", "file2.js"]:
         (root / path).write_bytes(b"hello\n")
+    preview = subprocess.check_output(command + ["--pack-destination", ".", "--dry-run", "true",
+                                                "pack", "--json", "true", "--ignore-scripts", "true"],
+                                     cwd=root, timeout=30)
+    assert not list(root.glob("*.tgz"))
     output = subprocess.check_output(command + ["pack", "--json", "--ignore-scripts"],
                                      cwd=root, timeout=30)
     report = json.loads(output)
+    assert json.loads(preview) == report
     assert list(report) == ["@team/test"]
     info = report["@team/test"]
     assert info["filename"] == "team-test-1.0.0.tgz"

@@ -535,7 +535,11 @@ Independent destination files use Linux FICLONE when available and ordinary
 copies otherwise. The tests check mutation isolation and mismatched bytes.
 The [Linux probe](.github/workflows/materialization.yml) counts successful
 clones and checks mutation isolation across seven 4 MiB trials on ext4 and
-XFS. Its timer excludes file creation, validation and writeback. Persistent
+XFS. Its timer excludes file creation, validation and writeback.
+[Release probe on f671587](https://github.com/mkusaka/modpkg/actions/runs/52233334377/job/161525935062)
+measured 0 of 7 clones on ext4 (693,793 ns median) and 7 of 7 on XFS
+(18,671 ns median). Both preserved source bytes after destination writes.
+These measurements compare operations on different filesystems. Persistent
 reuse and end-to-end release measurements on both filesystems remain open.
 
 Run tools/bench.py with --count 16 --unique 2 --runs 5 --extra-files 64
@@ -583,7 +587,7 @@ For PERF-002 and PERF-014, cached content above 4 MiB is eligible for
 Linux FICLONE into a private temporary file. Verification reads the snapshot,
 including exact size and digest. On unsupported filesystems the same
 temporary file receives a streamed copy with integrity verification.
-No speedup is claimed without results from a reflink-capable filesystem.
+The cached snapshot path is separate from extracted-file materialization.
 
 For PERF-014, verified downloads above 4 MiB spill to a private temporary
 file. Callers requesting a byte vector still materialize it. Two Linux
@@ -672,7 +676,7 @@ runs. Debug smoke jobs captured resource counters on three platforms. Linux rele
 The loopback HTTP/3 trial found no benefit. Release profiles on all three
 platforms matched the 12-name loopback fixture. [Linux release job 161387844674](https://github.com/mkusaka/modpkg/actions/runs/52190194294/job/161387844674)
 also measured registry installs from empty caches on e47ac99. Both projects
-reproduced the offline trees including hidden locks. Tests on reflink-capable
+reproduced the offline trees including hidden locks. End-to-end installs on reflink-capable
 filesystems remain open.
 
 [Linux release measurements on 227e918](https://github.com/mkusaka/modpkg/actions/runs/52202846541/job/161428416014)
@@ -736,7 +740,9 @@ rejects migration when an environment variable is missing.
 The OIDC utility tests use injected identity and registry responses. They
 cover transient config and option restoration. Tag tests exercise loopback
 GET, PUT and DELETE with an injected identity source. Live provider wiring
-remains open. Omit tests replay anonymized flag distributions with synthetic
+remains open. The publish policy tests use synthetic exchange and visibility
+responses and remain listed as differences until the CLI performs the full
+publish operation. Omit tests replay anonymized flag distributions with synthetic
 registry responses.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.

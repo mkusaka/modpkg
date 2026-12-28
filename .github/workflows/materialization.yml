@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/materialization.yml'
       - 'crates/pacote/src/extracted.rs'
+      - 'crates/cacache/src/verified.rs'
+      - 'crates/ssri/src/integrity_stream.rs'
 permissions:
   contents: read
 jobs:
@@ -16,9 +18,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build the release probe
-        run: cargo test --release --locked -p modpkg-pacote --lib --no-run
-      - name: Measure the same operation on disposable ext4 and XFS images
+      - name: Build the release probes
+        run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
+      - name: Measure extraction and verified reads on disposable ext4 and XFS images
         shell: bash
         run: |
           set -euo pipefail
@@ -49,7 +51,17 @@ jobs:
             findmnt --target "$work/mount" -o TARGET,FSTYPE
             TMPDIR="$work/mount/probe" MODPKG_EXPECT_MATERIALIZATION="$expected" \
               cargo test --release --locked -p modpkg-pacote --lib \
-                measure_materialization_and_verify_isolation -- --nocapture
+                measure_materialization_and_verify_isolation -- --nocapture | tee "$work/files.log"
+            TMPDIR="$work/mount/probe" MODPKG_EXPECT_MATERIALIZATION="$expected" \
+              cargo test --release --locked -p modpkg-cacache --lib \
+                measure_verified_snapshot_and_isolation -- --nocapture | tee "$work/snapshots.log"
+            {
+              echo "### $fs"
+              echo '~~~text'
+              grep -oE 'materialization bytes=.*median_ns=[0-9]+' "$work/files.log"
+              grep -oE 'verified_snapshot bytes=.*median_ns=[0-9]+' "$work/snapshots.log"
+              echo '~~~'
+            } >> "$GITHUB_STEP_SUMMARY"
             cleanup
             rm "$image"
           done

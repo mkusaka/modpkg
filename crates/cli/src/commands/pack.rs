@@ -6,6 +6,7 @@ use std::path::Path;
 
 pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let mut dry_run = None;
+    let mut ignore_scripts = None;
     let mut foreground = None;
     let mut silent = false;
     let mut registry_args = vec![];
@@ -18,9 +19,26 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         foreground: true,
     };
     let selection = super::workspaces::select(args)?;
-    let mut iter = selection.args.iter();
+    let mut iter = selection.args.iter().peekable();
     let mut roots = Vec::new();
     while let Some(arg) = iter.next() {
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let key = flag
+            .strip_prefix("--no-")
+            .or_else(|| flag.strip_prefix("--"));
+        let option = match key {
+            Some("ignore-scripts") => Some(&mut ignore_scripts),
+            Some("dry-run") => Some(&mut dry_run),
+            Some("foreground-scripts") => Some(&mut foreground),
+            _ => None,
+        };
+        if let Some(option) = option {
+            let enabled = super::config::boolean_operand(inline, &mut iter)?;
+            *option = Some(enabled != flag.starts_with("--no-"));
+            continue;
+        }
         match arg.as_str() {
             "--global-ignore-file" => {
                 options.global_ignore_file = Some(
@@ -32,11 +50,6 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             s if s.starts_with("--global-ignore-file=") => {
                 options.global_ignore_file = Some(s["--global-ignore-file=".len()..].into())
             }
-            "--ignore-scripts" => options.ignore_scripts = true,
-            "--dry-run" | "--dry-run=true" => dry_run = Some(true),
-            "--no-dry-run" | "--dry-run=false" => dry_run = Some(false),
-            "--foreground-scripts" | "--foreground-scripts=true" => foreground = Some(true),
-            "--no-foreground-scripts" | "--foreground-scripts=false" => foreground = Some(false),
             "-s" | "--silent" | "--loglevel=silent" => silent = true,
             "--unicode" | "--no-unicode" => registry_args.push(arg.clone()),
             "--pack-destination" => {
@@ -86,7 +99,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         |s| s == "true",
     );
     options.dry_run = dry_run.unwrap_or_else(|| config.get("dry-run") == Some("true"));
-    options.ignore_scripts |= config.get("ignore-scripts") == Some("true");
+    options.ignore_scripts = ignore_scripts.unwrap_or(config.get("ignore-scripts") == Some("true"));
     if options.global_ignore_file.is_none() {
         options.global_ignore_file = config
             .get("global-ignore-file")
