@@ -601,12 +601,16 @@ fn request_with_headers<T>(
                         request = request.header(name, value);
                     }
                 }
+                let client = c.launcher_node().map_or_else(
+                    || "modpkg".to_owned(),
+                    |version| format!("node/{version}"),
+                );
                 request = request
                     .header("accept-encoding", "gzip,deflate")
                     .header("connection", "keep-alive")
                     .header(
                         "user-agent",
-                        concat!("pacote/", env!("CARGO_PKG_VERSION"), " modpkg"),
+                        format!("pacote/{} {client}", env!("CARGO_PKG_VERSION")),
                     )
                     .header("pacote-req-type", "tarball")
                     .header("pacote-version", env!("CARGO_PKG_VERSION"))

@@ -30,6 +30,15 @@ impl Build {
         }
     }
 
+    fn notices(self, index:u64) -> (String, [String;2]) {
+        let url = format!("https://search.sigstore.dev/?logIndex={index}");
+        let messages = [
+            format!("Signed provenance statement with source and build information from {}", self.name()),
+            format!("Provenance statement published to transparency log: {url}"),
+        ];
+        (url, messages)
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Github => "GitHub Actions",
@@ -67,7 +76,7 @@ impl Signing {
         Ok(context.signer(token))
     }
 
-    pub(crate) fn sign(&self, archive: &Archive) -> Result<Value,String> {
+    pub(crate) fn sign(&self, archive: &Archive) -> Result<(Value,String),String> {
         let payload = statement(archive, self.build, |key| std::env::var(key).ok())?;
         if tokio::runtime::Handle::try_current().is_ok() {
             return Err("EPROVENANCE: nested signing runtime".into());
@@ -77,9 +86,11 @@ impl Signing {
         let bundle = runtime.block_on(signer.sign_raw_statement(&payload)).map_err(|_| SIGNING)?;
         let value:Value = serde_json::from_str(&bundle.to_json().map_err(|_| SIGNING)?).map_err(|_| SIGNING)?;
         let index = self.check(archive.data.as_slice().into(), &payload, &value)?;
-        eprintln!("mod notice publish Signed provenance statement with source and build information from {}", self.build.name());
-        eprintln!("mod notice publish Provenance statement published to transparency log: https://search.sigstore.dev/?logIndex={index}");
-        Ok(value)
+        let (url, notices) = self.build.notices(index);
+        for message in notices {
+            eprintln!("mod notice publish {message}");
+        }
+        Ok((value,url))
     }
 
     fn check(&self, artifact:sigstore_verify::types::Artifact<'_>, payload:&[u8], value:&Value) -> Result<u64,String> {
@@ -173,3 +184,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod upstream;

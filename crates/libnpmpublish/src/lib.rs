@@ -74,6 +74,7 @@ impl Options {
 }
 
 pub struct Report {
+    pub transparency_log_url: Option<String>,
     pub changes: Vec<String>,
     pub tag: String,
     pub access: String,
@@ -327,6 +328,7 @@ fn publish_package(
         metadata.fix_with_changes(false, false, Some(&mut changes))?;
         changes.retain(|s| s.starts_with("\"repository\"") || s.starts_with("\"repository.url\""));
     }
+    let mut transparency_log_url = None;
     if let (Some((_, config)), Some((base, target))) = (registry, endpoint) {
         let mut final_manifest = manifest.clone();
         final_manifest
@@ -347,7 +349,7 @@ fn publish_package(
         if let Some(repository) = metadata.content.get("repository") {
             archive.manifest["repository"] = repository.clone();
         }
-        upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
+        transparency_log_url = upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
     lifecycle(root, &manifest, "publish", opts, dry)?;
     lifecycle(root, &manifest, "postpublish", opts, dry)?;
@@ -356,6 +358,7 @@ fn publish_package(
     // requires the packed metadata and explicit destination to agree.
     let (publish_registry, config_warnings) = publish_config(&manifest);
     Ok(Report {
+        transparency_log_url,
         publish_registry,
         config_warnings,
         changes,
@@ -563,6 +566,7 @@ fn authorize(
     Ok(())
 }
 
+#[cfg(test)]
 fn build_metadata(
     base: &Url,
     archive: &Archive,
@@ -570,6 +574,16 @@ fn build_metadata(
     tag: &str,
     access: &str,
 ) -> Result<Vec<u8>, String> {
+    prepare_metadata(base,archive,opts,tag,access).map(|(payload, _)|payload)
+}
+
+fn prepare_metadata(
+    base: &Url,
+    archive: &Archive,
+    opts: &Options,
+    tag: &str,
+    access: &str,
+) -> Result<(Vec<u8>,Option<String>), String> {
     let root = metadata_document(base, archive, opts, tag, access)?;
     #[cfg(feature = "sigstore-tuf")]
     let root = match &opts.supplied_provenance {
@@ -580,15 +594,18 @@ fn build_metadata(
         None => root,
     };
     #[cfg(feature = "sigstore-tuf")]
-    let root = match &opts.signing {
+    let (root, transparency_log_url) = match &opts.signing {
         Some(signing) if opts.signs() && access == "public" => {
-            let bundle = signing.sign(archive)?;
-            provenance::attach(root, &bundle, tag)?
+            let (bundle,url) = signing.sign(archive)?;
+            (provenance::attach(root, &bundle, tag)?,Some(url))
         }
         Some(_) => return Err("EUSAGE: invalid signing policy".into()),
-        None => root,
+        None => (root,None),
     };
-    serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata".into())
+    #[cfg(not(feature = "sigstore-tuf"))]
+    let transparency_log_url = None;
+    let payload = serde_json::to_vec(&root).map_err(|_| "Invalid publish metadata")?;
+    Ok((payload, transparency_log_url))
 }
 
 fn metadata_document(
@@ -715,12 +732,12 @@ fn upload(
     target: &Url,
     tag: &str,
     access: &str,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     // Reject a mismatched signed artifact before contacting the packument
     // endpoint. Ordinary publishes defer metadata allocation until after GET.
     let payload = opts
         .verifies_file()
-        .then(|| build_metadata(base, archive, opts, tag, access))
+        .then(|| prepare_metadata(base, archive, opts, tag, access))
         .transpose()?;
     // npm publish --force skips the version lookup. Destination, access,
     // identity and private-package checks have already run in endpoint().
@@ -734,16 +751,16 @@ fn upload(
                 && archive.manifest["publishConfig"]["tag"].is_null(),
         )?;
     }
-    let payload = match payload {
+    let (payload, transparency_log_url) = match payload {
         Some(bytes) => bytes,
-        None => build_metadata(base, archive, opts, tag, access)?,
+        None => prepare_metadata(base, archive, opts, tag, access)?,
     };
     let bytes = upload_metadata(target, config, &payload, opts.stage).map_err(|e| e.to_string())?;
     if opts.stage {
         let reply: Value =
             serde_json::from_slice(&bytes).map_err(|_| "Invalid stage response after upload")?;
         if reply.is_object() && reply["stageId"].is_null() {
-            return Ok(());
+            return Ok(None);
         }
         let id = reply["stageId"]
             .as_str()
@@ -755,7 +772,7 @@ fn upload(
             .ok_or("Missing or invalid stage ID after upload")?;
         archive.contents["stageId"] = id.into();
     }
-    Ok(())
+    Ok(transparency_log_url)
 }
 
 // npm publish <tarball> uses the supplied bytes and skips all directory hooks.
@@ -793,12 +810,14 @@ fn publish_tarball(
 ) -> Result<Report, String> {
     let mut archive = read_tarball(path)?;
     let (tag, access) = settings(path, &archive.manifest, opts)?;
+    let mut transparency_log_url = None;
     if let Some((raw, config)) = registry {
         let (base, target) = endpoint(raw, config, &archive.manifest, opts)?;
-        upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
+        transparency_log_url = upload(&mut archive, opts, config, &base, &target, &tag, &access)?;
     }
     let (publish_registry, config_warnings) = publish_config(&archive.manifest);
     Ok(Report {
+        transparency_log_url,
         publish_registry,
         config_warnings,
         changes: Vec::new(),

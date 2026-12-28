@@ -453,6 +453,7 @@ fn start_server() {
 
 fn diagnostics_config(root: &Path, registry: &str) -> Config {
     let env = BTreeMap::from([
+        ("MODPKG_LAUNCHER_NODE_VERSION".into(), "v22.14.0".into()),
         ("HOME".into(), root.display().to_string()),
         ("PREFIX".into(), root.display().to_string()),
     ]);
@@ -632,7 +633,7 @@ fn pinned_npm_mirror_retains_source_and_request_metadata() {
     let request = server.join().unwrap();
     let host = registry.trim_start_matches("http://").trim_end_matches('/');
     let version = env!("CARGO_PKG_VERSION");
-    let user_agent = format!("pacote/{version} modpkg");
+    let user_agent = format!("pacote/{version} node/v22.14.0");
     let id = format!("remote:{url}");
     for (name, value) in headers.into_iter().chain([
         ("host", host),
@@ -717,8 +718,21 @@ fn mirror_session_reuses_remote_packument_across_names() {
         expected
     );
     let request = server.join().unwrap();
-    for (key, value) in headers {
-        assert!(request.contains(&format!("\r\n{key}: {value}\r\n")));
+    let version = env!("CARGO_PKG_VERSION");
+    let agent = format!("pacote/{version} node/v22.14.0");
+    let id = format!("remote:{url}");
+    let host = registry.trim_start_matches("http://").trim_end_matches('/');
+    for (key, value) in headers.into_iter().chain([
+        ("host", host),
+        ("accept", "*/*"),
+        ("connection", "keep-alive"),
+        ("accept-encoding", "gzip,deflate"),
+        ("pacote-version", version),
+        ("pacote-req-type", "tarball"),
+        ("pacote-pkg-id", id.as_str()),
+        ("user-agent", agent.as_str()),
+    ]) {
+        assert!(request.contains(&format!("\r\n{key}: {value}\r\n")), "{key}");
     }
     assert_eq!(session.packument(&named, "latest", &[]).unwrap(), expected);
     // No process-wide or disk index may pin a mutable URL to a stale digest.

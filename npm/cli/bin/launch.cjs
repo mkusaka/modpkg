@@ -12,7 +12,10 @@ try {
   console.error('Missing native binary for ' + pkg + '. Install with optional dependencies enabled.')
   process.exit(1)
 }
-const result = spawnSync(binary, process.argv.slice(2), { stdio: 'inherit' })
+const result = spawnSync(binary, process.argv.slice(2), {
+  stdio: 'inherit',
+  env: { ...process.env, MODPKG_LAUNCHER_NODE_VERSION: process.version },
+})
 if (result.error) throw result.error
 if (result.signal) process.kill(process.pid, result.signal)
 else process.exitCode = result.status

@@ -55,6 +55,7 @@ pub enum Source {
 pub struct Config {
     session: std::sync::Arc<()>,
     display_env: Env,
+    launcher_node: Option<String>,
     node_bin: Option<PathBuf>,
     layers: BTreeMap<Source, Layer>,
     paths: BTreeMap<Source, PathBuf>,
@@ -186,6 +187,15 @@ impl Config {
             .unwrap_or_else(|| prefix_from_node(node_bin.clone(), env, cfg!(windows)));
         self.display_env = definitions::display_env(env, cfg!(windows));
         self.node_bin = node_bin;
+        self.launcher_node = env
+            .get("MODPKG_LAUNCHER_NODE_VERSION")
+            .filter(|v| {
+                v.len() <= 64
+                    && v.starts_with('v')
+                    && v.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+                    && v.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+            })
+            .cloned();
         let defaults = Layer::from([
             ("registry".into(), vec![REGISTRY.into()]),
             ("offline".into(), vec!["false".into()]),
@@ -434,6 +444,11 @@ impl Config {
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+    /// Runtime advertised by the JS launcher. Never read this from project config.
+    pub fn launcher_node(&self) -> Option<&str> {
+        self.launcher_node.as_deref()
+    }
+
     pub fn get(&self, key: &str) -> Option<&str> {
         self.get_all(key).last().map(String::as_str)
     }
