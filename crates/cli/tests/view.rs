@@ -198,6 +198,15 @@ fn outdated() {
 }
 
 fn local_registry(d: &Path, expected: &'static str, body: Value) -> std::thread::JoinHandle<()> {
+    registry_response(d, expected, "200 OK", body)
+}
+
+fn registry_response(
+    d: &Path,
+    expected: &'static str,
+    status: &'static str,
+    body: Value,
+) -> std::thread::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     fs::write(
         d.join(".npmrc"),
@@ -219,9 +228,93 @@ fn local_registry(d: &Path, expected: &'static str, body: Value) -> std::thread:
             String::from_utf8_lossy(&buffer[..read])
         );
         let body = body.to_string();
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        write!(stream,"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     })
 }
+
+// npm/cli 7acc3775 lib/utils/error-message.js E403, with the registry
+// transport's generic summary in place of the URL and remote body.
+#[test]
+fn forbidden_registry_labels_terminal_advice_without_echoing_remote_text() {
+    let source = include_str!("fixtures/error-report.json");
+    let fixture: Value = serde_json::from_str(source).unwrap();
+    let advice = fixture["E403"]["detail"][0][1].as_str().unwrap();
+    for silent in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let server = registry_response(
+            d,
+            "GET /prefix/sample ",
+            "403 Forbidden",
+            json!({"error":"private registry message"}),
+        );
+        let mut args = vec!["view", "sample", "--json", "--no-update-notifier"];
+        if silent {
+            args.push("--silent");
+        }
+        let out = invoke(d, &args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let summary = "registry request failed";
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            json!({"error":{"code":"E403","summary":summary,"detail":advice}})
+        );
+        server.join().unwrap();
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let reference = tempfile::tempdir().unwrap();
+            let dir = reference.path();
+            let registry = registry_response(
+                dir,
+                "GET /prefix/sample ",
+                "403 Forbidden",
+                json!({"error":"private registry message"}),
+            );
+            let npm = Command::new("node")
+                .arg(oracle)
+                .args(&args)
+                .current_dir(dir)
+                .env("HOME", dir)
+                .env("USERPROFILE", dir)
+                .env("npm_config_cache", dir.join("cache"))
+                .env("npm_config_fetch_retries", "0")
+                .output()
+                .unwrap();
+            assert_eq!(npm.status.code(), out.status.code(), "{npm:?}");
+            let doc: Value = serde_json::from_slice(&npm.stdout).unwrap();
+            assert_eq!(doc["error"]["code"], "E403");
+            assert_eq!(doc["error"]["detail"], advice);
+            let terminal = String::from_utf8(npm.stderr).unwrap();
+            if silent {
+                assert!(terminal.is_empty(), "{terminal}");
+            } else {
+                assert!(terminal.contains("npm error code E403"));
+                assert!(terminal.contains(&format!("npm error 403 {advice}")));
+            }
+            registry.join().unwrap();
+        }
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(!err.contains("private registry message"));
+        assert!(!err.contains("/prefix/sample"));
+        if silent {
+            assert!(err.is_empty(), "{err}");
+        } else {
+            let rows: Vec<_> = err
+                .lines()
+                .filter(|s| s.starts_with("mod error "))
+                .filter(|s| !s.starts_with("mod error A complete log"))
+                .collect();
+            assert_eq!(
+                rows,
+                [
+                    "mod error code E403".to_string(),
+                    format!("mod error 403 {summary}"),
+                    format!("mod error 403 {advice}"),
+                ]
+            );
+        }
+    }
+}
+
 #[test]
 fn ping() {
     let tmp = tempfile::tempdir().unwrap();

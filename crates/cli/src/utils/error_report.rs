@@ -41,6 +41,7 @@ pub fn labeled_report(message: &str) -> Option<LabeledReport<'_>> {
         "ENOAUDIT" => "audit",
         "ECONNRESET" | "ENOTFOUND" | "ETIMEDOUT" | "ERR_SOCKET_TIMEOUT" | "EAI_FAIL" => "network",
         "ETARGET" => "notarget",
+        "E403" => "403",
         "EROFS" => "rofs",
         "ENOSPC" => "nospc",
         _ => return None,
@@ -289,7 +290,6 @@ impl Context<'_> {
                     ]
                 })
             }
-            "E403" => pair("403", msg, &detail()),
             "ENOENT" => {
                 let initial = "This is related to npm not being able to find a file.\n";
                 let mut advice = initial.to_owned();
