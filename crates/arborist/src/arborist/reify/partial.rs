@@ -536,9 +536,8 @@ mod tests {
             serde_json::json!({"name":"@registry/target","version":"1.0.0"}),
         )
         .unwrap();
-        let accepts = |node: &Node, request: &str| {
-            direct_request(node, request, "1.0.0", Path::new("."))
-        };
+        let accepts =
+            |node: &Node, request: &str| direct_request(node, request, "1.0.0", Path::new("."));
         let selector = "npm:@registry/target@^1.0.0";
         assert!(!accepts(&node, selector));
         node.registry_names = vec!["@registry/target".into()];

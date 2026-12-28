@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [actions/checkout, typicode/lowdb, homebridge/homebridge-plugin-template]
+        project: [actions/checkout, actions/labeler, typicode/lowdb, homebridge/homebridge-plugin-template]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

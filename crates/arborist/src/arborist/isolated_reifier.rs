@@ -198,7 +198,9 @@ impl IsolatedTree {
             .map(|(&location, _)| (location, usize::MAX))
             .collect();
         fn children(node: &Node) -> impl Iterator<Item = &str> {
-            node.edges_out.values().filter_map(|edge| edge.to.as_deref())
+            node.edges_out
+                .values()
+                .filter_map(|edge| edge.to.as_deref())
         }
         let mut stack = Vec::new();
         for owner in std::iter::once("").chain(self.workspaces.iter().map(String::as_str)) {

@@ -8,6 +8,36 @@ parity = runpy.run_path(str(Path(__file__).with_name("project-parity.py")))
 
 
 class LifecycleOutputTests(unittest.TestCase):
+    def test_labeler_results_compare_names_and_reject_skips(self):
+        def report(root):
+            return {
+                "success": True, "numPassedTests": 4, "numTotalTests": 4,
+                "testResults": [
+                    {"name": str(root / name), "status": "passed",
+                     "assertionResults": [{"status": "passed", "fullName": "matches file"}]}
+                    for name in sorted(parity["LABELER_SUITES"])
+                ],
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = Path(tmp) / "reference", Path(tmp) / "candidate"
+            normalize = parity["labeler_results"]
+            expected = normalize(left, report(left))
+            candidate = report(right)
+            candidate["testResults"].reverse()
+            self.assertEqual(expected, normalize(right, candidate))
+            case = candidate["testResults"][0]["assertionResults"][0]
+            case["fullName"] = "different assertion"
+            self.assertNotEqual(expected, normalize(right, candidate))
+            case["status"] = "pending"
+            with self.assertRaisesRegex(ValueError, "passing named test"):
+                normalize(right, candidate)
+            candidate["testResults"].pop(0)
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                normalize(right, candidate)
+            with self.assertRaises(ValueError):
+                normalize(right, report(left))
+
     def test_ignored_output_and_link_changes_are_visible(self):
         with tempfile.TemporaryDirectory() as tmp:
             left, right = Path(tmp) / "npm", Path(tmp) / "mod"

@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Command checks on 36c9ec6a](https://github.com/mkusaka/modpkg/actions/runs/52311960846/job/161784536261)
+passed the eight layered configuration cases, including the exact
+user, global and cache paths in lifecycle processes and the literal
+argument tail. [Workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52311960823/job/161784534844)
+passed 200 Rust tests and all 88 offline trees, including previews
+with independent root and member dependencies. The format job flagged
+two Rust files. [Windows and macOS on 38e2459b](https://github.com/mkusaka/modpkg/actions/runs/52306951212)
+also passed all 18 comparisons for the three platform fixtures.
+
 [The Rust matrix on 38e2459b](https://github.com/mkusaka/modpkg/actions/runs/52306951246)
 passed 4,774 Linux, 4,672 macOS and 4,540 Windows Nextest cases and
 the combined test mapping check. [The command comparison on aba8cbb4](https://github.com/mkusaka/modpkg/actions/runs/52309348689/job/161775712055)

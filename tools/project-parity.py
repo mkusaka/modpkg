@@ -12,13 +12,13 @@ import tempfile
 tree = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))
 
 
-def install(project, command, *, homebridge=False):
+def install(project, command, *, ignore_scripts=False):
     for path in ("package.json", "package-lock.json"):
         if not (project / path).is_file():
             raise ValueError(f"Missing {path} in {project}")
     if (project / "node_modules").is_symlink() or (project / "node_modules").exists():
         raise ValueError(f"Expected a clean checkout at {project}")
-    lifecycle = "--ignore-scripts" if homebridge else "--foreground-scripts"
+    lifecycle = "--ignore-scripts" if ignore_scripts else "--foreground-scripts"
     subprocess.run([*command, "ci", "--no-fund", "--no-audit", lifecycle],
                    cwd=project, check=True, timeout=360)
     subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", "package.json", "package-lock.json"],
@@ -67,8 +67,73 @@ def compare_projects(reference, native, stage, before=None):
     return actual
 
 
+LABELER_SUITES = {f"__tests__/{name}.test.ts" for name in ("branch", "changedFiles", "labeler", "main")}
+
+
+def check_labeler(project):
+    manifest = json.loads((project / "package.json").read_text())
+    scripts = manifest["scripts"]
+    if (manifest["name"] != "labeler"
+            or scripts["build"] != "tsc && ncc build lib/main.js"
+            or scripts["test"] != "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --runInBand"
+            or {"prebuild", "postbuild", "pretest", "posttest"} & scripts.keys()):
+        raise ValueError("Review the labeler build and test scripts before changing its pin")
+    if (project / ".npmrc").exists() or (project / "lib").exists():
+        raise ValueError("Expected a clean labeler checkout without local configuration or lib output")
+    check_registry_lock(project)
+
+
+def labeler_results(project, report):
+    """Compare named assertions, ignoring runner timings and absolute checkout paths."""
+    root = project.resolve()
+    cases = []
+    files = set()
+    for suite in report["testResults"]:
+        name = Path(suite["name"]).resolve().relative_to(root).as_posix()
+        if suite["status"] != "passed" or not suite["assertionResults"] or name in files:
+            raise ValueError(f"Unexpected Jest suite: {name}")
+        files.add(name)
+        for case in suite["assertionResults"]:
+            if case["status"] != "passed" or not case["fullName"]:
+                raise ValueError(f"Expected a passing named test in {name}")
+            cases.append((name, case["fullName"]))
+    if (not report["success"] or files != LABELER_SUITES
+            or report["numTotalTests"] != len(cases) or report["numPassedTests"] != len(cases)):
+        raise ValueError("Incomplete labeler test report")
+    return sorted(cases)
+
+
+def exercise_labeler(pairs, installed):
+    results = []
+    with tempfile.TemporaryDirectory() as scratch:
+        def run(index, root, command, *args):
+            home = Path(scratch) / str(index)
+            home.mkdir(exist_ok=True)
+            env = {"PATH": os.environ["PATH"], "HOME": str(home), "CI": "true",
+                   "npm_config_offline": "true", "npm_config_update_notifier": "false"}
+            subprocess.run([*command, *args], cwd=root, env=env, check=True, timeout=240)
+
+        for index, (root, command) in enumerate(pairs):
+            run(index, root, command, "run", "build")
+            for name in ("lib/main.js", "dist/index.js"):
+                output = root / name
+                if output.is_symlink() or not output.is_file() or not output.stat().st_size:
+                    raise ValueError(f"Missing labeler output: {name}")
+        built = compare_projects(pairs[0][0], pairs[1][0], "build", installed)
+        for index, (root, command) in enumerate(pairs):
+            output = Path(scratch) / f"report-{index}.json"
+            run(index, root, command, "test", "--", "--json", f"--outputFile={output}")
+            results.append(labeler_results(root, json.loads(output.read_text())))
+    if results[0] != results[1]:
+        raise SystemExit("The passing labeler test names differ")
+    print(json.dumps({"stage": "jest", "suites": len(LABELER_SUITES), "passed": len(results[0])}))
+    compare_projects(pairs[0][0], pairs[1][0], "test", built)
+
+
 def exercise_project(project, pairs, installed):
     """Run the pinned build and test commands on both installations."""
+    if project == "actions/labeler":
+        return exercise_labeler(pairs, installed)
     if project == "actions/checkout":
         for root, command in pairs:
             subprocess.run([*command, "run", "build"], cwd=root, check=True, timeout=240)
@@ -93,6 +158,10 @@ def check_template(project):
         raise ValueError("Review the template's scripts before changing its pin")
     if (project / ".npmrc").exists() or (project / "dist").exists():
         raise ValueError("Expected a clean template without project config or build output")
+    check_registry_lock(project)
+
+
+def check_registry_lock(project):
     packages = json.loads((project / "package-lock.json").read_text())["packages"]
     for location, pkg in packages.items():
         if location and (not pkg.get("resolved", "").startswith("https://registry.npmjs.org/")
@@ -147,7 +216,7 @@ def main():
     exercise = parser.add_mutually_exclusive_group()
     exercise.add_argument("--homebridge", action="store_true",
                           help="Use the pinned template with install scripts disabled and compare builds")
-    exercise.add_argument("--test-project", choices=["actions/checkout", "typicode/lowdb"])
+    exercise.add_argument("--test-project", choices=["actions/checkout", "actions/labeler", "typicode/lowdb"])
     args = parser.parse_args()
     if args.reference.samefile(args.native):
         parser.error("Use distinct checkouts")
@@ -165,8 +234,12 @@ def main():
         check_template(args.native)
     npm = ["node", args.oracle.resolve()]
     mod = [args.binary.resolve()]
-    expected = install(args.reference, npm, homebridge=args.homebridge)
-    actual = install(args.native, mod, homebridge=args.homebridge)
+    if args.test_project == "actions/labeler":
+        check_labeler(args.reference)
+        check_labeler(args.native)
+    ignore_scripts = args.homebridge or args.test_project == "actions/labeler"
+    expected = install(args.reference, npm, ignore_scripts=ignore_scripts)
+    actual = install(args.native, mod, ignore_scripts=ignore_scripts)
     print(json.dumps({"revision": heads[0].decode(), "npm": tree["summary"](expected),
                       "mod": tree["summary"](actual)}))
     if expected != actual:

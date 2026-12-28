@@ -986,6 +986,34 @@ scope, an unexpected staged child, and identical package names under
 two scopes and the root. The replay also checks promotion, mixed edits
 and recovery after a failed integrity check.
 
+#### Direct registry aliases
+
+[Release replay on 36c9ec6a](https://github.com/mkusaka/modpkg/actions/runs/52311960901/job/161784534627)
+on an Intel Xeon Platinum 8573C compared 24 retained aliases and a single
+development alias. Every leaf differed from the package name in its
+manifest. The planner requires a matching `npm:` selector, one unambiguous
+registry identity and an exact version or matching semver range. Retained
+files still require full validation against an SRI-verified archive.
+
+`tools/bench-incremental.py` rotated three clients over three offline
+trials. One client used the same binary after changing a retained file
+mode to 0600, forcing a full restage. The control includes the failed
+validation check. It measures the cost of this fallback on the same
+release and does not represent an older binary.
+
+| Filesystem | Edit | npm 12.2.3 ms | Full restage ms | Partial ms |
+| --- | --- | ---: | ---: | ---: |
+| ext4 | Omit | 251.30 | 12.38 | 8.06 |
+| ext4 | Restore | 263.16 | 12.30 | 8.26 |
+| XFS | Omit | 257.39 | 13.16 | 8.05 |
+| XFS | Restore | 265.84 | 13.39 | 8.42 |
+
+The medians include startup and lock publication. All 48 retained files
+kept their identities and timestamps during partial edits. Full restaging
+replaced all 48 files totaling 1,573,896 bytes. Both native paths matched
+npm's trees and hidden locks with zero offline connections. Mutation and
+corrupt-cache tests also checked recovery and promotion to production.
+
 #### Scoped metadata probes (PERF-009)
 
 When Linux strace is available, `tools/bench-incremental.py` traces the

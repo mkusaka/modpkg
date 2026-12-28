@@ -152,6 +152,7 @@ npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
 python3 tools/compatibility.py target/debug/mod "$oracle"
 python3 tools/workspace-flags.py target/debug/mod "$oracle"
+MODPKG_NPM_ORACLE="$PWD/$oracle" cargo nextest run --locked -p modpkg-cli --test reify_workspace
 python3 tools/npm-monorepo.py target/debug/mod "$oracle" ../upstream/cli
 cargo +ohm build --release --locked --bin mod
 python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compare-serial
@@ -167,10 +168,24 @@ without `--include-workspace-root`. Fresh `ci` and `install` each run with
 default dependencies and with each of `dev`, `optional` and `peer` omitted
 in turn. Two more runs reuse an existing tree. Without the root, a fresh
 install creates links for the selected member and leaves out the root's
-links to shared store packages. The hidden lock describes the full ideal layout even when
-only one member is installed. The replay checks that matching root links
-survive. Two more linked comparisons use `--workspaces=false` to check
-that fresh installs leave out both members and keep the root dependencies.
+links to shared store packages. The hidden lock describes the full ideal
+layout even when only one member is installed. The replay checks that
+matching root links survive. Two more linked comparisons use
+`--workspaces=false` to check that fresh installs keep root dependencies
+and omit the two members that the root does not depend on.
+
+The separate `reify_workspace` integration tests check eight linked
+installs where the root explicitly depends on a member. In that case
+`--workspaces=false` retains the member and its required dependencies.
+The tests compare link destinations and both lockfiles with npm, including
+when `--omit=dev` excludes a member listed in the root's `devDependencies`.
+
+The same tests compare 30 linked dry-run reports with npm. The 22 plain
+text comparisons check ordered actions and totals, excluding only elapsed
+time. The eight JSON comparisons check complete records, including absolute
+store paths. Link actions appear in text output without increasing the
+package count. A repeated preview also checks that switching two links
+between valid store targets reports the needed repair without applying it.
 
 Eight cases start from npm's installed workspace links and run `prune` with
 and without `--omit=dev`. Six add untracked packages under the root and a
