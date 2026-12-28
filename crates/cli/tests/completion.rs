@@ -19,7 +19,15 @@ fn complete_without_executing_scripts() {
         assert!(out.status.success());
         String::from_utf8(out.stdout).unwrap()
     };
-    assert_eq!(run(&["mod", "run", "b"]), "build\nbuild:docs\n");
+    for words in [
+        &["mod", "run", "b"][..],
+        &["mod", "--silent", "rum", "b"],
+        &["mod", "--loglevel", "silent", "run-script", "b"],
+        &["mod", "--offline", "false", "urn", "b"],
+        &["mod", "--json", "true", "runScript", "b"],
+    ] {
+        assert_eq!(run(words), "build\nbuild:docs\n", "{words:?}");
+    }
     assert!(run(&["mod", "inst"]).lines().any(|s| s == "install"));
     assert_eq!(run(&["mod", "pkg", "g"]), "get\n");
     assert_eq!(run(&["mod", "i", "--off"]), "--offline\n");

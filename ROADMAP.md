@@ -25,6 +25,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux comparison at 2adb3ee6](https://github.com/mkusaka/modpkg/actions/runs/52255311614)
+matched npm on 87 projects in 261 script-disabled runs. The four shards
+checked 2,880,906 entries, 261 public lockfiles and 256 hidden lockfiles.
+Both installers omitted the hidden lock in the other five runs. Every
+per-project result row matched the earlier 53249a80 baseline.
+
 [Linux at 574a761](https://github.com/mkusaka/modpkg/actions/runs/52238601030/job/161542638118)
 passed 4,253 Nextest tests, 63 CLI oracle tests, the edge comparison,
 Clippy, doctests and CLI differential checks. This includes the absolute

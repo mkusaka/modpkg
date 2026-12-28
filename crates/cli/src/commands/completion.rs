@@ -18,11 +18,13 @@ complete -o default -F _mod_complete mod"#;
 fn static_words(previous: &[String]) -> Option<Vec<String>> {
     let (program, tail) = previous.split_first()?;
     let mut words = vec![program.clone()];
-    let mut args = tail.iter();
+    let mut args = tail.iter().peekable();
     while let Some(arg) = args.next() {
         if arg.starts_with('-') {
             if modpkg_cli::npx::completion_takes_value(arg) {
                 args.next()?;
+            } else if modpkg_cli::npx::completion_boolean(arg) {
+                args.next_if(|word| matches!(word.as_str(), "true" | "false"));
             }
             continue;
         }
@@ -31,6 +33,7 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
             if !matches!(
                 cmd,
                 "stage"
+                    | "run"
                     | "help"
                     | "trust"
                     | "access"

@@ -933,6 +933,28 @@ def command_aliases(root):
           f"{ambiguous} ambiguous)", flush=True)
 
 
+def script_alias_completion(root):
+    """Compare shell candidates using npm's completion protocol without running scripts."""
+    (root / "package.json").write_text(json.dumps({
+        "name": "alias-completion", "version": "1.0.0",
+        "scripts": {"build": "exit 71", "build:docs": "exit 72", "test": "exit 73"},
+    }))
+    for leading, alias in ((["--silent"], "rum"), (["--loglevel", "silent"], "run-script"),
+                           (["--offline", "false"], "urn"), (["--json", "true"], "runScript"),
+                           (["--offline"], "run-s"), ([], "run")):
+        words = ["npm", *leading, alias, "b"]
+        line = " ".join(words)
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   npm_config_registry="http://127.0.0.1:1/", COMP_CWORD=str(len(words) - 1),
+                   COMP_LINE=line, COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, text=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, "build\nbuild:docs\n", ""), proc
+    print("Matched npm run alias completions with global options", flush=True)
+
+
 def npx_boundaries():
     """Capture only the pinned npx argument rewrite, before npm dispatch."""
     fixture = Path(__file__).resolve().parents[1] / "crates/cli/tests/fixtures/npx-boundaries.json"
@@ -964,6 +986,7 @@ def npx_boundaries():
 npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
     command_aliases(Path(alias_root))
+    script_alias_completion(Path(alias_root))
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

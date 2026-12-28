@@ -226,6 +226,18 @@ pub fn completion_takes_value(flag: &str) -> bool {
         && modpkg_config::Config::definition_names().any(|name| name == key)
 }
 
+/// nopt also consumes a separate true/false after boolean definitions.
+/// A shorthand expanding to a value pair already has its own operand.
+pub fn completion_boolean(flag: &str) -> bool {
+    let key = flag.trim_start_matches('-');
+    let key = match npm_shorthand(key) {
+        [] => key,
+        [only] => only.trim_start_matches('-'),
+        _ => return false,
+    };
+    SWITCHES.contains(&key.strip_prefix("no-").unwrap_or(key))
+}
+
 /// Render the npm flag table using the same expansions as the npx adapter.
 /// In npm itself, -p and -n keep their normal config meanings.
 pub fn shorthands() -> String {

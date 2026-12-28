@@ -1,4 +1,5 @@
 //! Local directory and tarball subset of npm/cli lib/commands/publish.js.
+mod registry;
 use modpkg_config::oidc::publish::PublishSource;
 use modpkg_libnpmpublish::{Options, PackageIdentity, publish_with_identity};
 #[cfg(all(test, target_os = "linux"))]
@@ -36,34 +37,25 @@ pub(super) fn execute(args: &[String], json: bool, stage: bool) -> Result<(), St
     execute_with_source(args, json, stage, None)
 }
 
-fn preview_identity(
-    source: Option<&dyn PublishSource>,
-    registry: &str,
-    config: &modpkg_config::Config,
-) {
+fn preview_identity(source:Option<&dyn PublishSource>, registry:&str, config:&modpkg_config::Config) {
     if let Some(source) = source {
         source.preview(registry);
         return;
     }
-    if registry.trim_end_matches('/')
-        != modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/')
-    {
+    if registry.trim_end_matches('/') != modpkg_npm_registry_fetch::oidc::REGISTRY.trim_end_matches('/') {
         return;
     }
     // Preview only needs to know whether the credential fields are set.
     // Keep these placeholders out of the upload path.
-    let read = |key: &str| {
+    let read = |key:&str| {
         if key == "ACTIONS_ID_TOKEN_REQUEST_URL" {
             std::env::var(key).ok()
         } else {
-            std::env::var_os(key)
-                .filter(|v| !v.is_empty())
-                .map(|_| "present".to_owned())
+            std::env::var_os(key).filter(|v| !v.is_empty()).map(|_| "present".to_owned())
         }
     };
-    if let Some(ci) = modpkg_config::oidc::ci::Ci::detect(
-        read,
-        modpkg_npm_registry_fetch::oidc::Npm::new(config.get("loglevel")),
+    if let Some(ci)=modpkg_config::oidc::ci::Ci::detect(
+        read, modpkg_npm_registry_fetch::oidc::Npm::new(config.get("loglevel"))
     ) {
         ci.preview(registry);
     }
@@ -513,14 +505,12 @@ fn execute_with_source(
             if !json {
                 super::pack::notices::report(&data.contents, unicode);
             }
-            let raw = registry
-                .as_deref()
-                .or(data.publish_registry.as_deref())
-                .unwrap_or_else(|| {
-                    config.registry_for(data.contents["name"].as_str().unwrap_or_default())
-                });
+            let raw = registry::selected(
+                registry.as_deref(), data.publish_registry.as_deref(), &config,
+                data.contents["name"].as_str().unwrap_or_default(),
+            );
             if preview && root.is_dir() && opts.registry_scope.is_none() {
-                preview_identity(preview_source, raw, &config);
+                preview_identity(preview_source,raw,&config);
             }
             let origin = url::Url::parse(raw)
                 .ok()
@@ -546,16 +536,8 @@ fn execute_with_source(
                 .ok_or("Missing package name")?;
             result.insert(name.into(), data.contents);
         } else if !silent {
-            let suffix = if stage {
-                data.contents["stageId"]
-                    .as_str()
-                    .map(|id| format!(" (staged with id {id})"))
-                    .unwrap_or_else(|| " (staged)".into())
-            } else {
-                String::new()
-            };
             let id = data.contents["id"].as_str().unwrap_or_default();
-            println!("+ {id}{suffix}");
+            println!("{}",registry::summary(&data.contents,stage));
             if stage {
                 eprintln!(
                     "mod notice stage package {id} has been staged with tag {}",
