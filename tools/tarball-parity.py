@@ -348,10 +348,13 @@ def replay(mod, npm):
     corrupt[-8] ^= 1
     size = bytearray(valid)
     size[-4] ^= 1
-    header_errors = {"reserved-gzip-flag": "unknown header flags set",
-                     "bad-gzip-header-crc": "header crc mismatch",
-                     "bad-gzip-method": "unknown compression method",
-                     "bad-member-magic": "incorrect header check"}
+    data_errors = {"reserved-gzip-flag": "unknown header flags set",
+                   "bad-gzip-header-crc": "header crc mismatch",
+                   "bad-gzip-method": "unknown compression method",
+                   "bad-member-magic": "incorrect header check",
+                   "bad-gzip-crc": "incorrect data check",
+                   "bad-final-member-crc": "incorrect data check",
+                   "bad-gzip-size": "incorrect length check"}
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
                           ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
@@ -370,8 +373,8 @@ def replay(mod, npm):
             report = ("TAR_BAD_ARCHIVE", "")
         elif kind in ("truncated-name", "truncated-gzip"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
-        elif kind in header_errors:
-            report = ("Z_DATA_ERROR", header_errors[kind])
+        elif kind in data_errors:
+            report = ("Z_DATA_ERROR", data_errors[kind])
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True,
                              check_report=report)

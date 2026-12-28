@@ -209,16 +209,18 @@ impl ExitHandler {
         }
         // Preserve Arborist's ETAR classification for optional dependencies.
         // node-tar parse.js reports an empty or unrecognized stream this way.
-        const GZIP_HEADER_ERRORS: &[&str] = &[
+        const GZIP_DATA_ERRORS: &[&str] = &[
             "incorrect header check",
             "unknown compression method",
             "unknown header flags set",
             "header crc mismatch",
+            "incorrect data check",
+            "incorrect length check",
         ];
         let archive = match message.split_once(": ") {
             Some(("ETAR", "unrecognized archive")) => Some(("TAR_BAD_ARCHIVE", "", None)),
             Some(("Z_BUF_ERROR", _)) => Some(("Z_BUF_ERROR", "unexpected end of file", Some(-5))),
-            Some(("Z_DATA_ERROR", detail)) if GZIP_HEADER_ERRORS.contains(&detail) => {
+            Some(("Z_DATA_ERROR", detail)) if GZIP_DATA_ERRORS.contains(&detail) => {
                 Some(("Z_DATA_ERROR", detail, Some(-3)))
             }
             _ => None,

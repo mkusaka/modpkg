@@ -1,17 +1,38 @@
 //! Discard gzip metadata without retaining attacker-controlled names or comments.
 //! flate2 stores these fields and bounds each at 65535 bytes. Node's gunzip
 //! consumes them through the NUL terminator without exposing them to tar.
-use flate2::{CrcReader, bufread::GzDecoder};
+use flate2::{CrcReader, bufread::DeflateDecoder};
 use std::io::{self, BufRead, Error, ErrorKind, Read};
 
-pub(super) type Member<R> = GzDecoder<io::Chain<&'static [u8], R>>;
+pub(super) type Member<R> = CrcReader<DeflateDecoder<R>>;
 
+#[cfg(test)]
 const PLAIN: &[u8] = &[31, 139, 8, 0, 0, 0, 0, 0, 0, 255];
 
+// GzDecoder combines CRC and ISIZE mismatches into one error. Node's
+// gunzip reports them separately and checks the checksum first.
+pub(super) fn finish<R: BufRead>(member: Member<R>) -> io::Result<R> {
+    let crc = member.crc().sum();
+    let size = member.crc().amount();
+    let mut reader = member.into_inner().into_inner();
+    let checksum = (crc, "incorrect data check");
+    let length = (size, "incorrect length check");
+    for (expected, reason) in [checksum, length] {
+        let mut bytes = [0; 4];
+        reader.read_exact(&mut bytes)?;
+        if u32::from_le_bytes(bytes) != expected {
+            return Err(Error::new(ErrorKind::InvalidData, reason));
+        }
+    }
+    Ok(reader)
+}
+
 pub(super) fn member<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
-    // Let flate2 process ordinary headers directly.
-    if source.fill_buf()?.starts_with(&PLAIN[..4]) {
-        return Ok(GzDecoder::new([].as_slice().chain(source)));
+    if let Some(header) = source.fill_buf()?.get(..10)
+        && header[..4] == [31, 139, 8, 0]
+    {
+        source.consume(10);
+        return Ok(CrcReader::new(DeflateDecoder::new(source)));
     }
     let mut reader = CrcReader::new(source);
     let invalid = |reason: &'static str| Error::new(ErrorKind::InvalidData, reason);
@@ -63,9 +84,7 @@ pub(super) fn member<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
             return Err(invalid("header crc mismatch"));
         }
     }
-    // Only the metadata has been consumed. flate2 validates the original
-    // compressed data, CRC32 and size, leaving any following member intact.
-    Ok(GzDecoder::new(PLAIN.chain(reader.into_inner())))
+    Ok(CrcReader::new(DeflateDecoder::new(reader.into_inner())))
 }
 
 #[cfg(test)]
@@ -106,6 +125,23 @@ mod tests {
         let err = ArchiveDecoder::new(&header[..]).err().unwrap();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
         assert_eq!(err.to_string(), "header crc mismatch");
+    }
+
+    #[test]
+    fn trailer_errors_are_specific_even_across_single_byte_reads() {
+        for (offset, reason) in [(8, "incorrect data check"), (4, "incorrect length check")] {
+            let mut data = stream(b"first");
+            data.extend(stream(b"last"));
+            let index = data.len() - offset;
+            data[index] ^= 1;
+            for capacity in [1, 64] {
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let mut decoder = ArchiveDecoder::new(reader).unwrap();
+                let err = decoder.read_to_end(&mut Vec::new()).unwrap_err();
+                assert_eq!(err.kind(), ErrorKind::InvalidData);
+                assert_eq!(err.to_string(), reason);
+            }
+        }
     }
 
     #[test]

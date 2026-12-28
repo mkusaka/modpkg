@@ -258,7 +258,8 @@ impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
             if count != 0 {
                 return Ok(count);
             }
-            let (_, mut reader) = self.gzip.take().unwrap().into_inner().into_inner();
+            let mut reader = gzip_header::finish(self.gzip.take().unwrap())
+                .inspect_err(|e| self.failure = Some(e.kind()))?;
             // A zero after the last member starts gzip padding.
             if !matches!(reader.fill_buf()?.first(), None | Some(0)) {
                 self.gzip = Some(
