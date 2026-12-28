@@ -977,6 +977,194 @@ mod local_packages {
         }
     }
 
+    #[test]
+    fn hosted_duplicate_modes_match_remote_fetcher_before_packing() {
+        use flate2::{Compression, write::GzEncoder};
+        use modpkg_pacote::git::HostedArchive;
+        use std::os::unix::fs::PermissionsExt;
+
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let url = local(root);
+        let manifest = r#"{"name":"repo","version":"1.0.0"}"#;
+        let head = commit(root, manifest);
+        let mut writer = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+        for (name, mode, body) in [
+            ("package.json", 0o644, manifest),
+            (".gitignore", 0o644, "git-only\n"),
+            (".npmignore", 0o644, "npm-only\n"),
+            ("tool", 0o755, "first"),
+            ("tool", 0o644, "last"),
+            ("data", 0o644, "old"),
+            ("data", 0o755, "new"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_mode(mode);
+            header.set_size(body.len() as u64);
+            writer
+                .append_data(&mut header, format!("repo/{name}"), body.as_bytes())
+                .unwrap();
+        }
+        let bytes = writer.into_inner().unwrap().finish().unwrap();
+        let pin = modpkg_ssri::from_data(&bytes, "sha512")
+            .unwrap()
+            .to_string();
+        let reference = root.join("reference");
+        let oracle = std::env::var_os("MODPKG_NPM_ORACLE");
+        if let Some(path) = &oracle {
+            let archive = root.join("snapshot.tgz");
+            fs::write(&archive, &bytes).unwrap();
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hosted-archive.cjs");
+            let result = Command::new("node")
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .env("HOME", root)
+                .arg(script)
+                .arg(fs::canonicalize(path).unwrap())
+                .arg(archive)
+                .arg(&reference)
+                .arg(&pin)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+        }
+        let list = |path: &Path, pkg: &Value, global: Option<&Path>| {
+            let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            for (name, content) in [
+                ("tool", "last"),
+                ("data", "new"),
+                (".gitignore", "git-only\n"),
+                (".npmignore", "npm-only\n"),
+            ] {
+                let actual = path.join(name);
+                assert_eq!(fs::read_to_string(&actual).unwrap(), content);
+                if oracle.is_some() {
+                    let expected = reference.join(name);
+                    assert_eq!(fs::read(&actual).unwrap(), fs::read(&expected).unwrap());
+                    assert_eq!(mode(&actual), mode(&expected));
+                }
+            }
+            assert_ne!(mode(&path.join("tool")) & 0o100, 0);
+            assert_eq!(mode(&path.join("data")) & 0o111, 0);
+            packlist_with_global(path, pkg, global)
+        };
+        let cfg = Config::default();
+        let registry = origins();
+        let resolved = format!("{url}#{head}");
+        let mut git = GitFetcher::from_hosted_archive(
+            &cfg,
+            &registry,
+            &format!("localhost:repo/x#{head}"),
+            |_| url.strip_prefix("git+").map(str::to_owned),
+            HostedArchive {
+                resolved: &resolved,
+                data: &bytes,
+                integrity: &pin,
+            },
+            &list,
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        git.extract(out.path()).unwrap();
+        assert_eq!(fs::read(out.path().join("tool")).unwrap(), b"last");
+        assert_eq!(fs::read(out.path().join("data")).unwrap(), b"new");
+    }
+
+    // npm/pacote lib/git.js #clone passes allowGitIgnore to RemoteFetcher.
+    #[test]
+    fn hosted_gzip_members_preserve_both_ignores_until_packlist() {
+        use flate2::{Compression, write::GzEncoder};
+        use modpkg_pacote::git::{HostedArchive, HostedResponse};
+        use std::{cell::Cell, io::Write};
+
+        fn gzip(data: &[u8]) -> Vec<u8> {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(data).unwrap();
+            encoder.finish().unwrap()
+        }
+
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let url = local(root);
+        add(root, "keep.js", "keep");
+        add(root, "drop.js", "drop");
+        add(root, ".gitignore", "keep.js\n");
+        add(root, ".npmignore", "drop.js\n");
+        let head = commit(root, r#"{"name":"repo","version":"1.0.0"}"#);
+        git(
+            root,
+            &["archive", "--prefix=repo/", "-o", "snapshot.tar", "HEAD"],
+        );
+        let tar = fs::read(root.join("snapshot.tar")).unwrap();
+        let raw = format!("localhost:repo/x#{head}");
+        let resolved = format!("{url}#{head}");
+        let cfg = Config::default();
+        let registry = origins();
+        let calls = Cell::new(0);
+        let list = |path: &Path, pkg: &Value, global: Option<&Path>| {
+            calls.set(calls.get() + 1);
+            assert_eq!(fs::read(path.join(".gitignore")).unwrap(), b"keep.js\n");
+            assert_eq!(fs::read(path.join(".npmignore")).unwrap(), b"drop.js\n");
+            packlist_with_global(path, pkg, global)
+        };
+        let local_out = tempfile::tempdir().unwrap();
+        let no_run = |_: &Path, _: &Value| -> io::Result<()> { panic!("unexpected preparation") };
+        GitFetcher::new(&cfg, &spec(&resolved))
+            .unwrap()
+            .with_preparer(&no_run, &list)
+            .extract(local_out.path())
+            .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert_eq!(fs::read(local_out.path().join("keep.js")).unwrap(), b"keep");
+        assert!(!local_out.path().join("drop.js").exists());
+
+        let split = [gzip(&tar[..201]), gzip(&[]), gzip(&tar[201..])].concat();
+        let plain = tempfile::tempdir().unwrap();
+        modpkg_pacote::extract(&split, plain.path()).unwrap();
+        assert!(!plain.path().join(".gitignore").exists());
+        assert_eq!(
+            fs::read(plain.path().join(".npmignore")).unwrap(),
+            b"drop.js\n"
+        );
+
+        let mut damaged = gzip(&[]);
+        let crc = damaged.len() - 8;
+        damaged[crc] ^= 1;
+        let bad = [gzip(&tar), damaged].concat();
+        for (bytes, valid) in [(&split, true), (&bad, false)] {
+            // Integrity authenticates the exact transport bytes, including
+            // the deliberately invalid second member in the rejection case.
+            let pin = modpkg_ssri::from_data(bytes, "sha512").unwrap().to_string();
+            let mut source = GitFetcher::from_hosted_response(
+                &cfg,
+                &registry,
+                &raw,
+                |_| url.strip_prefix("git+").map(str::to_owned),
+                HostedResponse::Archive(HostedArchive {
+                    resolved: &resolved,
+                    data: bytes,
+                    integrity: &pin,
+                }),
+                &list,
+            )
+            .unwrap();
+            calls.set(0);
+            let out = tempfile::tempdir().unwrap();
+            let result = source.extract(out.path());
+            if valid {
+                result.unwrap();
+                assert_eq!(calls.get(), 1);
+                assert_eq!(fs::read(out.path().join("keep.js")).unwrap(), b"keep");
+                assert!(!out.path().join("drop.js").exists());
+            } else {
+                assert!(result.is_err());
+                assert_eq!(calls.get(), 0);
+                assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+            }
+        }
+    }
+
     // npm/pacote test/git.js:607. A checkout contains the original ignore
     // file. Only the final package must exclude it.
     #[test]

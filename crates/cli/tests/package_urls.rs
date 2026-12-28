@@ -6,7 +6,13 @@ use std::{
     process::{Command, Output},
 };
 fn invoke(root: &Path, args: &[&str]) -> Output {
+    invoke_mode(root, args, true)
+}
+fn invoke_mode(root: &Path, args: &[&str], json: bool) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    if json {
+        cmd.arg("--json");
+    }
     for (k, _) in std::env::vars_os() {
         if k.to_string_lossy()
             .to_ascii_lowercase()
@@ -20,7 +26,7 @@ fn invoke(root: &Path, args: &[&str]) -> Output {
         .env("PREFIX", root)
         .env("npm_config_cache", root.join("cache"))
         .args(args)
-        .args(["--json", "--no-browser"])
+        .arg("--no-browser")
         .output()
         .unwrap()
 }
@@ -192,9 +198,14 @@ fn repo_workspaces() {
         let mut args = vec!["repo", "--offline"];
         args.extend_from_slice(flags);
         let output = ok(root, &args);
-        let one = std::slice::from_ref(&output);
-        let records = output.as_array().map_or(one, Vec::as_slice);
-        let urls: Vec<_> = records.iter().map(|r| r["url"].as_str().unwrap()).collect();
+        assert_eq!(output["url"].as_str(), expected.last().copied());
+        let text = invoke_mode(root, &args, false);
+        assert!(text.status.success(), "{text:?}");
+        let stdout = String::from_utf8(text.stdout).unwrap();
+        let urls: Vec<_> = stdout
+            .lines()
+            .filter(|s| s.starts_with("https://"))
+            .collect();
         assert_eq!(urls, expected);
     };
     let flags = ["--workspaces", "--include-workspace-root"];
@@ -281,5 +292,83 @@ fn repo_missing_url() {
         let error = String::from_utf8_lossy(&bad.stdout);
         let log = String::from_utf8_lossy(&bad.stderr);
         assert!(format!("{error}{log}").contains(name), "{bad:?}");
+    }
+}
+
+// npm/cli lib/package-url-cmd.js: explicit root manifests go through pacote.
+#[test]
+fn local_archive_urls_use_the_manifest_without_installing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let archive = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
+    fs::write(root.join("local.tgz"), archive).unwrap();
+    for (command, path, suffix) in [
+        ("repo", "./local.tgz", ""),
+        ("bugs", "file:local.tgz", "/issues"),
+        ("docs", "./local.tgz", "#readme"),
+    ] {
+        let out = invoke(root, &[command, path, "--offline", "--allow-file=root"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            json!({
+                "title":format!("abbrev {command} available at the following URL"),
+                "url":format!("https://github.com/isaacs/abbrev-js{suffix}")
+            })
+        );
+        if let Some(npm) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let expected = Command::new("node")
+                .arg(npm)
+                .current_dir(root)
+                .env("HOME", root)
+                .env("npm_config_cache", root.join("cache"))
+                .args([
+                    command,
+                    path,
+                    "--offline",
+                    "--browser=false",
+                    "--json",
+                    "--allow-file=root",
+                ])
+                .output()
+                .unwrap();
+            assert!(expected.status.success(), "{expected:?}");
+            assert_eq!(out.stdout, expected.stdout);
+        }
+    }
+    let denied = invoke(
+        root,
+        &["docs", "./absent.tgz", "--offline", "--allow-file=none"],
+    );
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stdout).contains("EALLOWFILE"),
+        "{denied:?}"
+    );
+    assert!(!root.join("node_modules").exists());
+    assert!(!root.join("package-lock.json").exists());
+    assert_eq!(fs::read(root.join("local.tgz")).unwrap(), archive);
+}
+
+#[test]
+fn later_missing_directory_preserves_previous_output_and_errno() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        json!({"name":"demo","version":"1.0.0","repository":"https://github.com/user/project"}),
+    );
+    for (cmd, suffix) in [("repo", ""), ("docs", "#readme"), ("bugs", "/issues")] {
+        let out = invoke_mode(root, &[cmd, ".", "./absent", "--offline"], false);
+        assert!(!out.status.success());
+        #[cfg(unix)]
+        assert_eq!(out.status.code(), Some(254), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+            format!(
+                "demo {cmd} available at the following URL:\nhttps://github.com/user/project{suffix}\n"
+            )
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("ENOENT"));
     }
 }

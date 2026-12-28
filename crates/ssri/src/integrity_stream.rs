@@ -126,10 +126,24 @@ impl Integrity {
 }
 impl IntegrityStream {
     /// Like the upstream passthrough stream, output is unverified until finish succeeds.
-    pub fn copy_to(&mut self, mut input: impl Read, mut output: impl Write) -> Result<()> {
-        let mut buf = [0u8; 8192];
+    pub fn copy_to(&mut self, input: impl Read, output: impl Write) -> Result<()> {
+        self.copy_buffered(input, output, &mut [0u8; 8192])
+    }
+
+    /// Use a bounded heap buffer for large disk-to-disk snapshots.
+    /// As with copy_to, verify the completed stream before exposing the output.
+    pub fn copy_large_to(&mut self, input: impl Read, output: impl Write) -> Result<()> {
+        self.copy_buffered(input, output, &mut vec![0; 64 * 1024])
+    }
+
+    fn copy_buffered(
+        &mut self,
+        mut input: impl Read,
+        mut output: impl Write,
+        buf: &mut [u8],
+    ) -> Result<()> {
         loop {
-            let len = match input.read(&mut buf) {
+            let len = match input.read(buf) {
                 Ok(0) => return Ok(()),
                 Ok(n) => n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => continue,

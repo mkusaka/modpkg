@@ -83,3 +83,45 @@ fn observe_finished_stream() {
         assert_eq!(result.verified.as_ref(), Some(target.preferred()));
     }
 }
+
+#[test]
+fn large_copy_retries_interruptions_and_checks_the_short_final_chunk() {
+    use std::io::{self, Read};
+
+    struct Interrupted<'a> {
+        bytes: &'a [u8],
+        lengths: Vec<usize>,
+    }
+    impl Read for Interrupted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.lengths.push(buf.len());
+            if self.lengths.len() == 1 {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            self.bytes.read(buf)
+        }
+    }
+
+    let mut bytes = vec![1; 2 * 65536 + 1];
+    *bytes.last_mut().unwrap() = 9;
+    let expected = from_stream(bytes.as_slice(), &[]).unwrap();
+    let mut source = Interrupted {
+        bytes: &bytes,
+        lengths: Vec::new(),
+    };
+    let mut dest = Vec::new();
+    let mut stream = IntegrityStream::new(&[]).unwrap();
+    stream.copy_large_to(&mut source, &mut dest).unwrap();
+    assert_eq!(source.lengths, [65536; 5]); // interruption, three reads, EOF
+    assert_eq!(dest, bytes);
+    stream
+        .finish(Some(&expected), Some(bytes.len() as u64))
+        .unwrap();
+
+    let mut stream = IntegrityStream::new(&[]).unwrap();
+    let err = stream
+        .copy_large_to(bytes.as_slice(), &mut [0; 3][..])
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::WriteZero);
+    assert!(stream.finish(Some(&expected), None).is_err());
+}

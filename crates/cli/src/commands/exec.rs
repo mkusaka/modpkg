@@ -32,6 +32,27 @@ fn notice_script(script: &str) -> &str {
     }
 }
 
+pub(super) fn npx_notices<'a>(
+    prefix: &std::path::Path,
+    cfg: &'a modpkg_config::Config,
+) -> impl FnMut(&str) + use<'a> {
+    let mut notice = super::run_script::run_notices(cfg);
+    // libnpmexec reads the package at localPrefix even when runPath is a
+    // workspace. Display deduplicates identical notices unless verbose.
+    let title = modpkg_package_json::PackageJson::load(prefix)
+        .and_then(|mut pkg| {
+            pkg.normalize_steps(&["_id"], None)?;
+            Ok(pkg.content)
+        })
+        .ok()
+        .and_then(|pkg| pkg["_id"].as_str().map(|id| format!("{id} npx")))
+        .unwrap_or_else(|| "npx".into());
+    move |script: &str| {
+        notice(&title);
+        notice(notice_script(script));
+    }
+}
+
 // Only a verified local tag changes the request. In the common case
 // a workspace can borrow even a large list of files passed to a child.
 fn pin_local_specs(
@@ -158,21 +179,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
     let env = super::script_env::script_env(&cfg, prefix, "exec");
-    let mut notice = super::run_script::run_notices(&cfg);
-    // libnpmexec reads the package at localPrefix even when runPath is a
-    // workspace. Display deduplicates identical notices unless verbose.
-    let title = modpkg_package_json::PackageJson::load(prefix)
-        .and_then(|mut pkg| {
-            pkg.normalize_steps(&["_id"], None)?;
-            Ok(pkg.content)
-        })
-        .ok()
-        .and_then(|pkg| pkg["_id"].as_str().map(|id| format!("{id} npx")))
-        .unwrap_or_else(|| "npx".into());
-    let mut banner = |script: &str| {
-        notice(&title);
-        notice(notice_script(script));
-    };
+    let mut banner = npx_notices(prefix, &cfg);
     let mut fetched = None;
     let targets = selection
         .configured_targets(&cli_args, &cfg)?

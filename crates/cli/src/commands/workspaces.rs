@@ -32,7 +32,8 @@ fn select_inner(args: &[String], implicit: bool) -> Result<Selection, String> {
     )
 }
 
-const WORKSPACE_CONFLICT: &str = "Cannot use --no-workspaces and --workspace at the same time";
+pub(super) const WORKSPACE_CONFLICT: &str =
+    "Cannot use --no-workspaces and --workspace at the same time";
 
 struct Options<'a> {
     all: Option<bool>,

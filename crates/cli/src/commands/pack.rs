@@ -91,6 +91,11 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             s => roots.push(s),
         }
     }
+    // Git preparation is checked while loading the source, before pack()
+    // sees its directory options. Keep explicit CLI overrides in both paths.
+    if let Some(ignore) = ignore_scripts {
+        registry_args.push(format!("--ignore-scripts={ignore}"));
+    }
     let (config, _) = super::config::parse_options(&registry_args)?;
     if let Some(configured) = selection.configured_targets(args, &config)? {
         selection.targets = configured.targets;

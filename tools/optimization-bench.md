@@ -112,7 +112,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-018 | Keep PGO optional | [Six paired checkout trials](#perf-018-profile-guided-optimization) showed lower median time and RSS on one Linux host. |
 | PERF-019 | Keep BOLT optional | [Six paired checkout trials](#perf-019-bolt) showed higher memory use. The larger binary also slowed cold synthetic installs. |
 | PERF-020 | Keep the existing registry transport | The [curl and Caddy experiment](#perf-020-http3-negotiation) measured negotiation and fallback. A [native loopback comparison](#native-loopback-transport-comparison) covers fresh connections, pooled reuse and a UDP timeout. |
-| PERF-021 | Retain platform-specific I/O paths | [Linux, macOS and Windows replay](#pinned-project-replay-on-three-platforms) validates installation bytes on each host. The measurements do not identify which individual OS calls caused the timing differences. |
+| PERF-021 | Retain platform-specific I/O paths | [Linux, macOS and Windows replay](#pinned-project-replay-on-three-platforms) validates installation bytes on each host. A [Linux snapshot probe](#linux-snapshot-streaming-perf-021) counts read and write calls on the streaming fallback. |
 
 ## PERF-016 release startup
 
@@ -593,6 +593,18 @@ speedup. Keep the current registry transport. The H3 experiment has no
 credential, proxy, redirect, retry, conditional cache, archive or write
 support and must stay outside production request handling.
 
+The [Linux release run at c8b98a1c](https://github.com/mkusaka/modpkg/actions/runs/52332474043/job/161854813717)
+used the same 38,646-byte fixture and ten alternating pairs per condition.
+The current client was faster in all three cases. The fresh connection
+result reversed the local debug ordering. Neither environment sampled
+internet traffic.
+
+| Condition | Registry HTTP/1.1 (ms) | HTTP/3 or UDP probe then HTTP/1.1 (ms) |
+| --- | ---: | ---: |
+| Fresh | 3.277 | 4.553 |
+| Pooled | 0.533 | 0.916 |
+| TCP only | 2.844 | 80.309 |
+
 ## PERF-021 platform I/O
 
 On Linux, the allocator trials above recorded median child resource
@@ -613,6 +625,38 @@ For the corresponding release measurements, see the three-platform release profi
 
 After collecting results, unset `CARGO_TARGET_DIR` to restore the usual
 build location if you started with the default.
+
+### Linux snapshot streaming (PERF-021)
+
+When Linux cannot clone a cache entry larger than 4 MiB, the verified
+snapshot writer now uses a 64 KiB heap buffer. It still hashes the bytes
+in the same pass and verifies size and integrity before any extraction.
+The 8 KiB default remains in use for network readers and for the copy
+path on other platforms. A successful reflink bypasses this buffer.
+
+```sh
+cargo test --locked -p modpkg-ssri --test integrity_stream
+cargo test --locked -p modpkg-cacache --lib verified::tests
+cargo run --release --locked -p modpkg-cacache --example snapshot-io
+```
+
+The release example forces streaming on private files, even where the
+filesystem supports cloning. It alternates the copy order across eight
+pairs of 4,198,400-byte transfers, verifies SHA-512 and compares all
+output bytes. The timer includes copying and digest verification.
+On Linux it reads `/proc/thread-self/io` and subtracts the calls needed
+to read the counters themselves. Missing counters produce empty lists.
+
+| Buffer | Read calls including EOF | Write calls | Median ms |
+| --- | ---: | ---: | ---: |
+| 8 KiB | 514 | 513 | 15.453 |
+| 64 KiB | 66 | 65 | 12.575 |
+
+The counts held across every pair in an isolated release build of the
+two crates on x86-64 Linux, ext4 and stable Rust 1.101.0. This is 896
+fewer read and write calls per copy at the cost of a temporary 64 KiB
+allocation per active fallback. The shared-host elapsed times cover the
+copy operation only. They do not predict whole installation performance.
 
 ### Cross-platform smoke measurements
 

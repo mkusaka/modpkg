@@ -214,6 +214,12 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
                 snapshot.set_len(0)?;
                 snapshot.rewind()?;
                 let mut stream = IntegrityStream::new(&[&hash.algorithm])?;
+                // The Linux non-reflink path copies more than 4 MiB between
+                // regular files. Amortize system calls without retaining a
+                // second archive or changing the network reader's buffer.
+                #[cfg(target_os = "linux")]
+                stream.copy_large_to(file, &mut snapshot)?;
+                #[cfg(not(target_os = "linux"))]
                 stream.copy_to(file, &mut snapshot)?;
                 stream.finish(Some(&exact), Some(size))?;
             }

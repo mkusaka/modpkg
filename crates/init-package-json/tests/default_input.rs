@@ -470,3 +470,27 @@ fn native_template_preserves_explicit_multiple_bin_names() {
         json!({"server":"bin/start.js","client":"bin/cli.js"})
     );
 }
+
+#[test]
+fn native_project_defaults_respect_explicit_script_and_gypfile_settings() {
+    let f = Fixture::new("native");
+    f.file(".hidden.gyp", "{}");
+    assert!(f.yes(&[]).get("gypfile").is_none());
+    f.file("addon.gyp", "{}");
+    let result = f.yes(&[]);
+    assert_eq!(result["gypfile"], true);
+    assert_eq!(result["scripts"]["install"], "node-gyp rebuild");
+
+    f.existing(json!({"gypfile":false}));
+    let opted_out = f.yes(&[]);
+    assert_eq!(opted_out["gypfile"], false);
+    assert!(opted_out["scripts"].get("install").is_none());
+
+    for key in ["preinstall", "install"] {
+        let scripts = json!({(key):"custom-build"});
+        f.existing(json!({"scripts":scripts}));
+        let explicit = f.yes(&[]);
+        assert_eq!(explicit["scripts"], scripts);
+        assert!(explicit.get("gypfile").is_none());
+    }
+}

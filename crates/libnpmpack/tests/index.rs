@@ -202,30 +202,93 @@ fn registry_spec() {
     );
 }
 
+fn fixture_git(root: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", root.join("empty"))
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn check_git_pack(spec: &str, contents: &Value, expected: &[&str]) {
+    let mut paths: Vec<_> = contents["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, expected);
+    let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut npm = Command::new("node");
+    npm.current_dir(root).env_clear();
+    for key in [
+        "PATH",
+        "SystemRoot",
+        "PATHEXT",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            npm.env(key, value);
+        }
+    }
+    let result = npm
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", root.join("empty"))
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .arg(fs::canonicalize(oracle).unwrap())
+        .args([
+            "pack",
+            "--offline",
+            "--allow-git=all",
+            "--ignore-scripts",
+            "--dry-run",
+            "--json",
+            "--cache",
+        ])
+        .arg(root.join("cache"))
+        .arg(spec)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let reports: serde_json::Map<String, Value> = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(reports.len(), 1);
+    for key in ["id", "filename", "entryCount", "unpackedSize", "files"] {
+        assert_eq!(
+            contents[key],
+            reports[contents["name"].as_str().unwrap()][key],
+            "{spec} {key}"
+        );
+    }
+}
+
 #[test]
 fn git_spec() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .current_dir(root)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", root.join("empty"))
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=test@example.invalid",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
+    let git = |args: &[&str]| fixture_git(root, args);
     git(&["init", "--quiet", "--template="]);
     manifest(root, json!({"postpack":"exit 93"}));
     fs::write(root.join(".npmrc"), "audit=false").unwrap();
@@ -244,8 +307,101 @@ fn git_spec() {
             .unwrap_err()
             .starts_with("EALLOWGIT")
     );
-    let cfg = config(root, &[("allow-git", "root"), ("offline", "true")]);
+    let cfg = config(root, &[("allow-git", "all"), ("offline", "true")]);
     let result = local(&spec, root, &cfg, &opts).unwrap();
     assert_eq!(result["filename"], "my-cool-pkg-1.0.0.tgz");
     assert_eq!(result["entryCount"], 1);
+
+    check_git_pack(&spec, &result, &["package.json"]);
+
+    // Selection must see both root rules and a nested gitignore fallback.
+    // Check the immutable commit even if the worktree later changes.
+    manifest(root, json!({"prepare":"exit 92","postpack":"exit 93"}));
+    fs::create_dir(root.join("src")).unwrap();
+    for (name, content) in [
+        (".gitignore", "keep.js"),
+        (".npmignore", "drop.js"),
+        ("keep.js", "committed"),
+        ("drop.js", "excluded"),
+        ("src/.gitignore", "skip.js"),
+        ("src/skip.js", "excluded"),
+        ("src/keep.js", "nested"),
+    ] {
+        fs::write(root.join(name), content).unwrap();
+    }
+    git(&["add", "-f", "--", "."]);
+    git(&["commit", "-m", "selection"]);
+    let selected = git(&["rev-parse", "HEAD"]);
+    let next = format!("git+file:///{}#{selected}", path.trim_start_matches('/'));
+    assert!(
+        local(&next, root, &cfg, &opts)
+            .unwrap_err()
+            .contains("ENOTSUP")
+    );
+    let mut direct = options(root);
+    direct.ignore_scripts = true;
+    let reference = Package::load(root).unwrap().archive(&direct, &[]).unwrap();
+    fs::write(root.join("keep.js"), "uncommitted").unwrap();
+    let cfg = config(
+        root,
+        &[
+            ("allow-git", "all"),
+            ("offline", "true"),
+            ("ignore-scripts", "true"),
+        ],
+    );
+    let source = Source::load(&next, root, &cfg, |_, _, _, _| panic!("registry")).unwrap();
+    let Source::Tarball {
+        bytes, contents, ..
+    } = source
+    else {
+        panic!("expected packed Git data");
+    };
+    assert_eq!(contents, reference.contents);
+    assert_eq!(bytes, reference.data);
+    check_git_pack(
+        &next,
+        &contents,
+        &["keep.js", "package.json", "src/keep.js"],
+    );
+}
+
+#[test]
+fn git_spec_files_and_nested_ignores() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture_git(root, &["init", "--quiet", "--template="]);
+    fs::create_dir(root.join("src")).unwrap();
+    let pkg = json!({
+        "name": "@scope/git-tools", "version": "1.2.3", "files": ["src"],
+        "scripts": {"postpack":"exit 93"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for (name, data) in [
+        ("README.md", "always included"),
+        (".npmignore", "src/"),
+        ("src/.gitignore", "included.js"),
+        ("src/.npmignore", "excluded.js"),
+        ("src/included.js", "keep"),
+        ("src/excluded.js", "drop"),
+        ("unlisted.js", "drop"),
+    ] {
+        fs::write(root.join(name), data).unwrap();
+    }
+    fixture_git(root, &["add", "-f", "--", "."]);
+    fixture_git(root, &["commit", "-m", "nested rules"]);
+    let sha = fixture_git(root, &["rev-parse", "HEAD"]);
+    let path = root
+        .to_str()
+        .unwrap()
+        .replace('\\', "/")
+        .replace(' ', "%20");
+    let spec = format!("git+file:///{}#{sha}", path.trim_start_matches('/'));
+    let cfg = config(root, &[("allow-git", "all"), ("offline", "true")]);
+    let contents = local(&spec, root, &cfg, &options(root)).unwrap();
+    check_git_pack(
+        &spec,
+        &contents,
+        &["README.md", "package.json", "src/included.js"],
+    );
 }

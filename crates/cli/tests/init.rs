@@ -244,6 +244,22 @@ fn local_initializer_only() {
         fs::read_to_string(root.join("arguments")).unwrap(),
         "--option\nspace here\n--json\n"
     );
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_loglevel", "notice")
+        .args(["create", "@demo/app@1", "--", "--token", "opaque-marker"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let notices = String::from_utf8(output.stderr).unwrap();
+    assert!(notices.contains("mod notice run ***"), "{notices}");
+    assert!(!notices.contains("opaque-marker"));
+    assert_eq!(
+        fs::read_to_string(root.join("arguments")).unwrap(),
+        "--token\nopaque-marker\n"
+    );
     init(root, &["@demo/app@2"], false);
     assert!(!root.join("package.json").exists());
 }
@@ -588,4 +604,79 @@ fn init_discovers_project_settings_without_changing_the_output_directory() {
     fs::write(child.join("package.json"), "{}").unwrap();
     init(&child, &args, true);
     assert_eq!(read(&child)["version"], "5.4.3");
+}
+
+#[test]
+fn init_workspaces_switch_does_not_rewrite_unselected_members() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("child");
+    fs::create_dir(&member).unwrap();
+    let project = r#"{"name":"root","workspaces":["child"]}"#;
+    let original = r#"{"name":"child"}"#;
+    fs::write(root.join("package.json"), project).unwrap();
+    fs::write(member.join("package.json"), original).unwrap();
+    assert_eq!(init(root, &["-y", "--workspaces"], true), "");
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        project
+    );
+    init(root, &["-y", "--no-workspaces", "-w", "new"], false);
+    assert!(!root.join("new").exists());
+    init(root, &["-y", "--ws", "--include-workspace-root"], true);
+    assert_eq!(read(root)["version"], "1.0.0");
+    assert_eq!(
+        fs::read_to_string(member.join("package.json")).unwrap(),
+        original
+    );
+    assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn init_force_uses_the_effective_log_level_and_cli_negation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("demo");
+    fs::create_dir(&root).unwrap();
+    for (flags, warn) in [
+        (&["-f"][..], true),
+        (&["--force", "--silent"][..], false),
+        (&["-y", "--no-force"][..], false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .env("npm_config_force", "true")
+            .env("npm_config_loglevel", "warn")
+            .arg("init")
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stdout.starts_with(b"Wrote to "));
+        let expected = if warn {
+            "mod warn using --force Recommended protections disabled.\n"
+        } else {
+            ""
+        };
+        assert_eq!(String::from_utf8(output.stderr).unwrap(), expected);
+    }
+}
+
+#[test]
+fn unknown_init_flag_fails_before_manifest_creation_without_exposing_its_value() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .args(["--unknown-cli-demo=opaque", "create", "-y", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EUNKNOWNCONFIG");
+    assert!(!report.to_string().contains("opaque"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("opaque"));
+    assert!(!tmp.path().join("package.json").exists());
 }

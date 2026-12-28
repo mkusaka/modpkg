@@ -32,21 +32,25 @@ fn tarball(bytes: Vec<u8>, expected: Option<&Value>) -> Result<Source, String> {
 // Git tracks files that npm excludes, including .npmrc. Repack the verified
 // commit with npm-packlist and never execute repository lifecycle scripts.
 fn git_archive(config: &Config, resolved: &str) -> io::Result<Source> {
-    let checkout = tempfile::tempdir()?;
-    let dir = checkout.path();
-    modpkg_pacote::extract(&modpkg_pacote::git::tarball(config, resolved)?, dir)?;
-    let options = Options {
-        destination: dir.into(),
-        dry_run: true,
-        ignore_scripts: true,
-        foreground: false,
-        workspace_prefix: None,
-        global_ignore_file: None,
-    };
-    let archive = Package::load(dir)?.archive(&options, &[])?;
+    // A package extraction would rename .gitignore before npm-packlist
+    // can apply its own precedence rules. Pack the checked tree directly.
+    let mut contents = None;
+    let bytes = modpkg_pacote::git::tarball_with_pack(config, resolved, |dir| {
+        let options = Options {
+            destination: dir.into(),
+            dry_run: true,
+            ignore_scripts: true,
+            foreground: false,
+            workspace_prefix: None,
+            global_ignore_file: None,
+        };
+        let archive = Package::load(dir)?.archive(&options, &[])?;
+        contents = Some(archive.contents);
+        Ok(archive.data)
+    })?;
     Ok(Source::Tarball {
-        bytes: archive.data,
-        contents: archive.contents,
+        bytes,
+        contents: contents.ok_or_else(|| io::Error::other("missing Git archive metadata"))?,
     })
 }
 
@@ -97,10 +101,22 @@ impl Source {
                 tarball(bytes, Some(&manifest))?
             }
             Kind::Git => {
-                if !matches!(config.get("allow-git"), Some("root" | "all")) {
-                    return Err(
-                        "EALLOWGIT: use --allow-git=root for an explicit Git package".into(),
-                    );
+                // libnpmpack sets _isRoot for manifest lookup only. The
+                // subsequent Git tarball request has no such exemption.
+                match config.get("allow-git") {
+                    Some("all") => {}
+                    Some("root") => {
+                        return Err(
+                            "EALLOWGIT: Fetching non-root packages of type \"git\" have been disabled"
+                                .into(),
+                        );
+                    }
+                    _ => {
+                        return Err(
+                            "EALLOWGIT: Fetching packages of type \"git\" have been disabled"
+                                .into(),
+                        );
+                    }
                 }
                 let resolved = modpkg_pacote::git::resolve(config, &spec)?;
                 if !modpkg_pacote::git::matches_origin(&spec, &resolved) {

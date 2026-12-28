@@ -15,14 +15,34 @@ fn urls(root: &Path, args: &[&str]) -> Vec<String> {
     let out = run(root, args);
     assert!(out.status.success(), "{out:?}");
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let records = match result {
-        Value::Array(rows) => rows,
-        row => vec![row],
-    };
-    records
-        .iter()
-        .map(|r| r["url"].as_str().unwrap().to_owned())
-        .collect()
+    let text = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["docs", "--browser=false"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(text.status.success(), "{text:?}");
+    let urls: Vec<String> = String::from_utf8(text.stdout)
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("https://") || line.starts_with("http://"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(result["url"].as_str(), urls.last().map(String::as_str));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let expected = Command::new("node")
+            .arg(oracle)
+            .current_dir(root)
+            .env("HOME", root)
+            .env("npm_config_cache", root.join("cache"))
+            .args(["docs", "--browser=false", "--json", "--offline"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(expected.status.success(), "{expected:?}");
+        assert_eq!(out.stdout, expected.stdout);
+    }
+    urls
 }
 
 fn write(root: &Path, name: &str, mut pkg: Value) {

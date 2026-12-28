@@ -292,6 +292,13 @@ enum ArchiveMode {
     Cache { bytes_left: u64, max_files: usize },
     Compare(bool),
     Checkout,
+    HostedCheckout,
+}
+
+impl ArchiveMode {
+    fn is_checkout(&self) -> bool {
+        matches!(self, Self::Checkout | Self::HostedCheckout)
+    }
 }
 
 // Comparison uses the same name normalization, entry policy and decode limits
@@ -320,7 +327,7 @@ fn visit_archive(
             kind,
             tar::EntryType::Fifo | tar::EntryType::Char | tar::EntryType::Block
         ) && entry.size() == 0
-            && !matches!(mode, ArchiveMode::Checkout)
+            && !mode.is_checkout()
         {
             skipped_special = true;
             continue;
@@ -328,9 +335,7 @@ fn visit_archive(
         // pacote's filter also skips GNU incremental directory markers.
         // Do not interpret incremental backup metadata or restore deletions.
         let directory = kind.is_dir()
-            || (kind == tar::EntryType::new(b'D')
-                && entry.size() == 0
-                && !matches!(mode, ArchiveMode::Checkout));
+            || (kind == tar::EntryType::new(b'D') && entry.size() == 0 && !mode.is_checkout());
         if !directory && !kind.is_file() && !kind.is_contiguous() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -363,9 +368,7 @@ fn visit_archive(
             if let Some(parent) = raw_path.strip_suffix(b".npmignore") {
                 ignores.insert(parent.to_vec());
             }
-        } else if !matches!(mode, ArchiveMode::Checkout)
-            && rel.file_name().is_some_and(|n| n == ".gitignore")
-        {
+        } else if !mode.is_checkout() && rel.file_name().is_some_and(|n| n == ".gitignore") {
             rel.set_file_name(".npmignore");
             if raw_path
                 .strip_suffix(b".gitignore")
@@ -408,6 +411,8 @@ fn visit_archive(
             // for a regular entry, retaining its mode. Reproduce that mode
             // while still replacing the file with create_new below.
             let mut bits = entry.header().mode()?;
+            // Hosted snapshots use RemoteFetcher even for Git. Only
+            // direct git archive output bypasses node-tar's reuse rules.
             if duplicate && kind.is_file() && !matches!(mode, ArchiveMode::Checkout) {
                 let previous = path.symlink_metadata()?;
                 if previous.is_file() && previous.nlink() == 1 {

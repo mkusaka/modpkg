@@ -523,7 +523,7 @@ def offline_argv(root, command, registry):
     shim = root / "node_modules/.bin/argv-probe"
     shim.parent.mkdir()
     shim.symlink_to("../run/probe.cjs")
-    env = dict(os.environ, HOME=str(root), USERPROFILE=str(root),
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_registry=registry, npm_config_update_notifier="false")
     child = ["--unknown-cli-demo=child", "-glp", "--ws", "run", "--package", "init", "--help", "-C", "a b", "", "--"]
     outputs = []
@@ -929,7 +929,7 @@ def unknown_cli_options(root, oracle, binary):
         ["pkg", "get", "name"], ["rum", "missing"], ["x", "--call", "node --version"],
         ["ci", "--dry-run"], ["add", "--dry-run"], ["home", "--browser=false"],
         ["fund"], ["prefix"], ["root"], ["search", "demo"], ["view", "demo"],
-        ["cache", "ls", "demo"],
+        ["cache", "ls", "demo"], ["init", "-y"], ["create", "-y"],
     ]
     failures = []
     flag = "--unknown-cli-demo=private-value"
@@ -950,8 +950,11 @@ def unknown_cli_options(root, oracle, binary):
                        npm_config_update_notifier="false", npm_config_cache=str(home / "cache"),
                        npm_config_browser="false", npm_config_ignore_scripts="true",
                        npm_config_audit="false", npm_config_fund="false")
+            original = (home / "package.json").read_bytes()
             result = subprocess.run(command + args, cwd=home, env=env, timeout=15,
                                     text=True, capture_output=True)
+            if "init" in args or "create" in args:
+                assert result.returncode == 1 and (home / "package.json").read_bytes() == original
             try:
                 out = json.loads(result.stdout)
             except json.JSONDecodeError:
@@ -1309,12 +1312,14 @@ def init_config_paths(root):
         (root / name).mkdir()
     (root / "docs").touch()
     (root / "main.js").touch()
+    (root / "main.d.ts").touch()
+    (root / "binding.gyp").write_text("{}")
     (root / ".git").mkdir()
     (root / ".git/config").write_text('[remote "origin"]\n\turl = git@github.com:npm/cli.git\n')
     manifest = root / "package.json"
     existing = json.dumps({
         "directories": {"custom": "src"}, "main": "",
-        "name": "@scope/app", "_from": "stale", "overrides": {},
+        "name": "@scope/app", "_from": "stale", "overrides": {}, "gypfile": False,
         "scripts": {"test": "./node_modules/.bin/tester --mode ci", "invalid": 42},
         "bin": "./bin/cli.js", "funding": "https://example.org/sponsor",
         "repository": {"url": "https://github.com/npm/cli.git", "directory": "workspaces/cli"},
@@ -1343,6 +1348,11 @@ def init_config_paths(root):
             package = json.loads(data)
             assert package["version"] == version, (argv, package)
             assert package["main"] == "main.js", (args, package)
+            assert package["types"] == "./main.d.ts", (argv, package)
+            assert package["gypfile"] is (source is None), (argv, package)
+            expected_install = "node-gyp rebuild" if source is None else None
+            assert package["scripts"].get("install") == expected_install, (argv, package)
+            assert not (root / "build").exists(), (argv, package)
             assert list(package["directories"].values()) == ["docs", "examples", "lib", "man", "tests"]
             assert package["license"] == "MIT" and package["type"] == "module", (argv, package)
             assert not (root / "node_modules").exists() and not (root / "package-lock.json").exists()
@@ -1384,6 +1394,64 @@ def init_nested_config(root):
             results.append((data, out.stdout, out.stderr))
         assert results[0] == results[1], (source, results)
     print("Matched init nested project discovery and relative user and global paths")
+
+
+def init_force(root):
+    """Force accepts template defaults without a prompt and warns only when effective."""
+    root.mkdir()
+    home = root / "home"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    manifest = root / "package.json"
+    for rc, args, warn in (("", ["-f"], True), ("", ["--force", "--silent"], False),
+                           ("force=true\n", ["--no-force", "-y"], False)):
+        (root / ".npmrc").write_text(rc)
+        results = []
+        for name, command in (("npm", oracle), ("mod", [binary])):
+            manifest.unlink(missing_ok=True)
+            out = subprocess.run([*command, "init", *args], cwd=root, env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+            assert out.returncode == 0 and manifest.exists(), (args, out)
+            expected = f"{name} warn using --force Recommended protections disabled.\n" if warn else ""
+            assert out.stderr == expected.encode(), (args, out)
+            assert out.stdout.startswith(b"Wrote to "), (args, out)
+            results.append((manifest.read_bytes(), out.stdout))
+        assert results[0] == results[1], (args, results)
+    print("Matched init force prompts, manifests and protection warnings")
+
+
+def init_forwarded_options(root):
+    """Unknown flags after -- belong to the installed initializer."""
+    package = root / "node_modules/create-fixture"
+    package.mkdir(parents=True)
+    manifest = root / "package.json"
+    original = b'{"name":"host","version":"1.0.0","dependencies":{"create-fixture":"1.0.0"}}'
+    manifest.write_bytes(original)
+    (package / "package.json").write_text(
+        '{"name":"create-fixture","version":"1.0.0","bin":{"create-fixture":"main.cjs"}}')
+    script = package / "main.cjs"
+    script.write_text("#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n")
+    script.chmod(0o755)
+    shim = root / "node_modules/.bin/create-fixture"
+    shim.parent.mkdir()
+    shim.symlink_to("../create-fixture/main.cjs")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false",
+               npm_config_registry="http://127.0.0.1:9/")
+    tail = ["--unknown-cli-demo", "space here", "--json", "--version"]
+    for flags in (["--silent"], []):
+        results = []
+        for command in (oracle, [binary]):
+            argv = [*command, "create", *flags, "fixture@1", "--", *tail]
+            out = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=20)
+            assert out.returncode == 0 and json.loads(out.stdout) == tail, (argv, out)
+            assert manifest.read_bytes() == original
+            assert bool(out.stderr) == (not flags), (argv, out)
+            results.append((out.stdout, out.stderr.replace(b"npm notice run ", b"mod notice run ")))
+        assert results[0] == results[1], (flags, results)
+    print("Matched installed initializer arguments after --")
 
 
 def init_workspace_options(base):
@@ -1450,6 +1518,35 @@ def init_workspace_root(base):
                             out.stdout, out.stderr))
         assert results[0] == results[1], (include, results)
     print("Matched init root and member templates under layered workspace configuration")
+
+
+def init_workspace_switches(root):
+    """Without -w paths npm init validates the root but never walks existing members."""
+    child = root / "child"
+    child.mkdir(parents=True)
+    home = root / "home"
+    home.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    project = b'{"name":"root","workspaces":["child"]}'
+    original = b'{"name":"child"}'
+    manifest = root / "package.json"
+    for flags, writes in ((["--workspaces"], False), (["--ws", "--iwr"], True),
+                          (["--workspaces", "false"], True)):
+        results = []
+        for command in (oracle, [binary]):
+            manifest.write_bytes(project)
+            (child / "package.json").write_bytes(original)
+            argv = [*command, "init", "-y", *flags]
+            out = subprocess.run(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                 capture_output=True, timeout=20)
+            assert out.returncode == 0, (argv, out)
+            assert (manifest.read_bytes() != project) == writes, (argv, out)
+            assert (child / "package.json").read_bytes() == original
+            assert not (root / "node_modules").exists() and not (root / "package-lock.json").exists()
+            results.append((manifest.read_bytes(), out.stdout, out.stderr))
+        assert results[0] == results[1], (flags, results)
+    print("Matched init workspace switch handling without explicit member paths")
 
 
 def lifecycle_config_paths(root):
@@ -2192,8 +2289,11 @@ with tempfile.TemporaryDirectory() as alias_root:
 with tempfile.TemporaryDirectory() as init_root:
     init_config_paths(Path(init_root) / "init-config")
     init_nested_config(Path(init_root) / "init-nested")
+    init_force(Path(init_root) / "init-force")
+    init_forwarded_options(Path(init_root) / "init-forwarded")
     init_workspace_options(Path(init_root) / "init-workspaces")
     init_workspace_root(Path(init_root) / "init-root")
+    init_workspace_switches(Path(init_root) / "init-switches")
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

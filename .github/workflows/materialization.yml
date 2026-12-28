@@ -32,6 +32,7 @@ on:
       - 'crates/pacote/src/extracted/stage.rs'
       - 'crates/pacote/src/lib.rs'
       - 'crates/cacache/src/verified.rs'
+      - 'crates/cacache/examples/snapshot-io.rs'
       - 'crates/ssri/src/integrity_stream.rs'
 permissions:
   contents: read
@@ -99,6 +100,8 @@ jobs:
           cargo test --release --locked -p modpkg-pacote --lib measure_oversized_cache_candidate \
             -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/oversized.log"
           test "$(grep -c 'oversized_cache trial=' "$RUNNER_TEMP/oversized.log")" -eq 3
+      - name: Compare Linux snapshot copy calls and verified bytes
+        run: cargo run --release --locked -p modpkg-cacache --example snapshot-io
       - name: Compare declared and unknown archive length allocation
         shell: bash
         run: |

@@ -25,6 +25,23 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+On c8b98a1c, [all four project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52332474080)
+passed for lowdb, homebridge-plugin-template, checkout and labeler.
+[Ubuntu](https://github.com/mkusaka/modpkg/actions/runs/52332474116/job/161854815159)
+passed 4,829 Nextest cases without skips. The same job compared
+initializer output and workspace lockfiles with the pinned CLI.
+[The inventory](https://github.com/mkusaka/modpkg/actions/runs/52332474081)
+still separates nine literal differences and five skipped dynamic sites
+from passing ports.
+
+[The native HTTP/3 release experiment](https://github.com/mkusaka/modpkg/actions/runs/52332474043/job/161854813717)
+on c8b98a1c verified payloads, socket reuse, certificate rejection and
+the cost of unavailable UDP. Median fresh, pooled and TCP-only times
+favored the existing client. PERF-020 retains the production transport.
+[The offline lifecycle job](https://github.com/mkusaka/modpkg/actions/runs/52332474069/job/161854813470)
+passed on the same revision. It exercised both workspace tarball and
+directory additions, clean installs and hidden-only lockfile headers.
+
 [The eed7b958 Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52329557268)
 matched npm in all 261 installations across 87 pinned projects. The
 2,880,906 entries and all public and hidden lock digests matched the

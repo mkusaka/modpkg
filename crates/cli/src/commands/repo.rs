@@ -11,11 +11,28 @@ pub(super) fn metadata(cfg: &Config, arg: &str) -> Result<Value, String> {
     let spec = npa(arg, Path::new(".")).map_err(|e| e.to_string())?;
     if spec.kind == Kind::Directory {
         let path = spec.fetch_spec.as_deref().ok_or("invalid package path")?;
-        return Ok(PackageJson::load(Path::new(path))?.content);
+        let dir = Path::new(path);
+        return PackageJson::load(dir)
+            .map(|pkg| pkg.content)
+            .map_err(|error| {
+                if error.starts_with("ENOENT:") {
+                    crate::utils::error_message::missing_manifest(&dir.join("package.json"))
+                } else {
+                    error
+                }
+            });
+    }
+    // PackageUrlCommand requests a root manifest. Use the same in-project
+    // archive validation as install, without reifying or running any hooks.
+    if spec.kind == Kind::File {
+        if cfg.get("allow-file") == Some("none") {
+            return Err("EALLOWFILE".into());
+        }
+        return modpkg_pacote::file::manifest(Path::new("."), &spec.raw_spec);
     }
     let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
     if !matches!(spec.kind, Kind::Version | Kind::Tag | Kind::Range) {
-        return Err("ENOTSUP: expected directory or registry package".into());
+        return Err("ENOTSUP: expected directory, local tarball or registry package".into());
     }
     let name = spec.name.as_deref().ok_or("missing package name")?;
     let escaped = spec.escaped_name.as_deref().ok_or("invalid package name")?;
@@ -158,20 +175,20 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
     };
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, fields) = super::config::parse_options(&package_args)?;
-    let packages = if fields.is_empty() {
-        super::workspaces::select_implicit(args)?
-            .targets
-            .into_iter()
-            .map(|(_, dir)| PackageJson::load(&dir).map(|p| p.content))
-            .collect::<Result<Vec<_>, _>>()?
+    let targets = if fields.is_empty() {
+        super::workspaces::select_implicit(args)?.targets
     } else {
-        fields
-            .iter()
-            .map(|arg| metadata(&cfg, arg))
-            .collect::<Result<Vec<_>, _>>()?
+        Vec::new()
     };
-    let mut results = vec![];
-    for (index, pkg) in packages.into_iter().enumerate() {
+    // PackageUrlCommand processes a manifest before fetching the next.
+    // A later failure must not discard earlier plain-text output.
+    let packages = targets
+        .into_iter()
+        .map(|(_, dir)| PackageJson::load(&dir).map(|p| p.content))
+        .chain(fields.iter().map(|arg| metadata(&cfg, arg)));
+    let mut result = None;
+    for (index, pkg) in packages.enumerate() {
+        let pkg = pkg?;
         let url = package_url(command, &pkg).map_err(|message| {
             let local = fields
                 .get(index)
@@ -191,17 +208,15 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
         );
         match crate::utils::open_url::message(&title, &url, json) {
             Value::String(text) => println!("{text}"),
-            record => results.push(record),
+            record => result = Some(record),
         }
     }
-    if json && !results.is_empty() {
+    // npm's JSON output buffer merges object results in request order.
+    // Both URL fields are present on every record, so the last pair wins.
+    if let Some(record) = result {
         println!(
             "{}",
-            if results.len() == 1 {
-                results.remove(0)
-            } else {
-                Value::Array(results)
-            }
+            serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?
         );
     }
     Ok(())

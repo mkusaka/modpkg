@@ -142,10 +142,12 @@ impl<'a> HostedResponse<'a> {
     }
 }
 
+type Packer<'a> = dyn FnMut(&Path) -> io::Result<Vec<u8>> + 'a;
+
 enum Packing<'a> {
     Raw,
     Prepared(Preparation<'a>),
-    Filtered(fn(&Path) -> io::Result<Vec<u8>>),
+    Filtered(&'a mut Packer<'a>),
 }
 
 fn fetch(
@@ -190,17 +192,19 @@ fn fetch(
             tempfile::tempdir()?
         };
         // Keep both ignore files until npm-packlist has selected the files.
-        let mode = super::ArchiveMode::Checkout;
         if let Packing::Prepared(Preparation {
             hosted: Some(data), ..
         }) = &packing
         {
-            let reader = flate2::bufread::GzDecoder::new(*data);
-            super::visit_archive(reader, dir.path(), mode)?;
+            // Hosted providers pass gzip streams through RemoteFetcher.
+            // Preserve the gzip-only contract and validate every member
+            // before checkout preparation or selection by npm-packlist.
+            let reader = super::ArchiveDecoder::new(*data);
+            super::visit_archive(reader, dir.path(), super::ArchiveMode::HostedCheckout)?;
             (dir, Vec::new())
         } else {
             let data = archive_tree(&repo, sha, c.offline(), subdir)?;
-            super::visit_archive(&data[..], dir.path(), mode)?;
+            super::visit_archive(&data[..], dir.path(), super::ArchiveMode::Checkout)?;
             (dir, data)
         }
     };
@@ -301,9 +305,9 @@ pub fn tarball(c: &Config, resolved: &str) -> io::Result<Vec<u8>> {
 pub fn tarball_with_pack(
     c: &Config,
     resolved: &str,
-    pack: fn(&Path) -> io::Result<Vec<u8>>,
+    mut pack: impl FnMut(&Path) -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
-    fetch(c, resolved, None, Packing::Filtered(pack)).map(|(bytes, _)| bytes)
+    fetch(c, resolved, None, Packing::Filtered(&mut pack)).map(|(bytes, _)| bytes)
 }
 
 /// Format a hosted URL as pacote does when recording a Git reference. This is

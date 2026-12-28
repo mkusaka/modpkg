@@ -82,7 +82,13 @@ fn initializer_args(dir: &Path, args: &[String]) -> Result<Vec<String>, String> 
     Ok(args)
 }
 
-fn create(root: &Path, dir: &Path, cfg: &Config, args: &[String]) -> Result<bool, String> {
+fn create(
+    root: &Path,
+    dir: &Path,
+    cfg: &Config,
+    args: &[String],
+    notice: &mut dyn FnMut(&str),
+) -> Result<bool, String> {
     let args = initializer_args(dir, args)?;
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
     opts.env = super::script_env::script_env(cfg, root, "init");
@@ -102,9 +108,17 @@ fn create(root: &Path, dir: &Path, cfg: &Config, args: &[String]) -> Result<bool
         && modpkg_libnpmexec::needs_install(root, &[], &args)
     {
         let (dir, names) = super::exec::install(cfg, &args[..1])?;
-        modpkg_libnpmexec::exec_installed(root, opts, dir.path(), &names, true, None, &args)?
+        modpkg_libnpmexec::exec_installed_with_notice(
+            root,
+            opts,
+            dir.path(),
+            &names,
+            true,
+            (None, &args),
+            Some(notice),
+        )?
     } else {
-        modpkg_libnpmexec::exec_with_options(root, opts, &[], None, &args)?
+        modpkg_libnpmexec::exec_local_with_notice(root, opts, &[], None, &args, None, Some(notice))?
     };
     if code != 0 {
         return Err(format!("Initializer failed with exit code {code}"));
@@ -155,6 +169,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
                 | "force"
                 | "json"
                 | "include-workspace-root"
+                | "workspaces"
                 | "workspaces-update"
                 | "audit"
                 | "fund"
@@ -234,6 +249,11 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
         Config::load_with_cli(&cwd, &values)
     }
     .map_err(|e| e.to_string())?;
+    crate::base_cmd::warn_force(&cfg);
+    if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
+        return Err(super::workspaces::WORKSPACE_CONFLICT.into());
+    }
+    let workspace_mode = !workspaces.is_empty() || cfg.get("workspaces") == Some("true");
     let include_root = cfg.get("include-workspace-root") == Some("true");
     let silent = cfg.get("loglevel") == Some("silent");
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
@@ -251,8 +271,11 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     {
         return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
     }
+    let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(&cwd, &cfg));
     let initialize = |dir: &Path| {
-        if initializer.is_empty() {
+        if let Some(notice) = banner.as_mut() {
+            create(&cwd, dir, &cfg, &initializer, notice)
+        } else {
             match template(dir, &cfg, yes) {
                 Err(e) if e == "Canceled" => {
                     if !silent {
@@ -262,11 +285,16 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
                 }
                 result => result,
             }
-        } else {
-            create(&cwd, dir, &cfg, &initializer)
         }
     };
-    let initialized = initialize_packages(&cwd, workspaces, include_root, silent, initialize)?;
+    let initialized = initialize_packages(
+        &cwd,
+        workspaces,
+        workspace_mode,
+        include_root,
+        silent,
+        initialize,
+    )?;
     if initialized && update {
         // update-workspaces always disables audit and funding for this reify,
         // even when the caller enabled them for the outer init command.
@@ -299,14 +327,15 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
 fn initialize_packages(
     cwd: &Path,
     workspaces: Vec<PathBuf>,
+    workspace_mode: bool,
     include_root: bool,
     silent: bool,
-    initialize: impl Fn(&Path) -> Result<bool, String>,
+    mut initialize: impl FnMut(&Path) -> Result<bool, String>,
 ) -> Result<bool, String> {
-    if (workspaces.is_empty() || include_root) && !initialize(cwd)? {
+    if (!workspace_mode || include_root) && !initialize(cwd)? {
         return Ok(false);
     }
-    if workspaces.is_empty() {
+    if !workspace_mode {
         return Ok(false);
     }
     if cwd.join("package.json").is_symlink() {
@@ -317,6 +346,11 @@ fn initialize_packages(
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
     })?;
+    // init creates only explicit -w targets. An unfiltered --workspaces
+    // still validates the root, but never rewrites all existing members.
+    if workspaces.is_empty() {
+        return Ok(false);
+    }
     if root
         .content
         .get("workspaces")
@@ -381,7 +415,7 @@ mod tests {
             fs::write(path.join("package.json"), pkg.to_string()).unwrap();
             Ok(true)
         };
-        let result = initialize_packages(root, vec![member], true, false, initialize);
+        let result = initialize_packages(root, vec![member], true, true, false, initialize);
         assert!(result.unwrap());
         assert_eq!(cfg.get("strict-allow-scripts"), Some("true"));
         // Use the same policy resolution as ci::script_arborist at reify time.

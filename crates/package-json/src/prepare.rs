@@ -182,6 +182,19 @@ fn package_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+fn infer_gypfile(data: &mut Value, files: &[String]) {
+    if !crate::normalize::present(&data["scripts"]["install"])
+        && !crate::normalize::present(&data["scripts"]["preinstall"])
+        && data["gypfile"] != false
+        && files
+            .iter()
+            .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
+    {
+        data["scripts"]["install"] = "node-gyp rebuild".into();
+        data["gypfile"] = true.into();
+    }
+}
+
 fn readme_file(files: &[String]) -> Option<&String> {
     files
         .iter()
@@ -213,11 +226,13 @@ impl PackageJson {
     /// Do not reload stale package.json data or persist README contents.
     pub fn infer_init_metadata(&mut self, root: &Path) -> Result<(), String> {
         let data = &mut self.content;
+        let files = package_files(root)?;
+        infer_gypfile(data, &files);
         fill_types(root, data)?;
         if data["description"].as_str().is_none_or(str::is_empty) {
             let readme = match data["readme"].as_str().filter(|s| !s.is_empty()) {
                 Some(text) => Some(text.to_owned()),
-                None => readme_file(&package_files(root)?).and_then(|name| read(root, name)),
+                None => readme_file(&files).and_then(|name| read(root, name)),
             };
             if let Some(text) = readme.filter(|s| s != "ERROR: No README data found!") {
                 data["description"] = crate::normalize::description(&text).into();
@@ -329,16 +344,8 @@ impl PackageJson {
             pkg.normalize_steps(SYNC, None)?;
         }
         let data = &mut pkg.content;
-        if enabled("gypfile")
-            && data["scripts"]["install"].is_null()
-            && data["scripts"]["preinstall"].is_null()
-            && data["gypfile"] != false
-            && files
-                .iter()
-                .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
-        {
-            data["scripts"]["install"] = "node-gyp rebuild".into();
-            data["gypfile"] = true.into();
+        if enabled("gypfile") {
+            infer_gypfile(data, &files);
         }
         if enabled("mans") {
             manual_pages(&root, data);
