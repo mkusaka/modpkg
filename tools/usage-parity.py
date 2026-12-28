@@ -46,6 +46,17 @@ def check(binary, oracle, root):
                 raise AssertionError((args, expected, actual))
     print("Matched 12 local commands with shared offline, script and report options")
 
+    for parts in (["root"], ["prefix"], ["pkg", "get", "name"]):
+        for args in (["-f", *parts], [*parts, "--force", "true"], ["--force", *parts, "--no-force"],
+                     [*parts, "--force", "--silent"], [*parts, "--force", "--loglevel=error"]):
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr.replace("npm warn", "mod warn")
+            actual = native.returncode, native.stdout, native.stderr
+            if actual != expected or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
+    print("Matched 15 force warning, override and logging combinations")
+
     manifest = root / "package.json"
     original = manifest.read_bytes()
     manifest.write_text(json.dumps({
@@ -86,6 +97,24 @@ def check(binary, oracle, root):
     finally:
         manifest.write_bytes(original)
     print("Matched npm pkg get object layout, field quoting, color and depth")
+
+    project = root / "custom-prefix"
+    project.mkdir()
+    (project / "package.json").write_text('{"name":"child"}')
+    (root / "set").write_text("json=true\n")
+    (root / "delete").write_text("json=false\nforce=true\n")
+    for args in (["--userconfig", "set", "pkg", "get", "name", "--prefix", project.name],
+                 ["pkg", "--globalconfig", "delete", "--userconfig", "set", "get", "name"],
+                 ["pkg", "get", "name", "--userconfig=set", "--globalconfig=delete", "--no-force"],
+                 ["--globalconfig", "delete", "root", "--prefix", project.name],
+                 ["prefix", "--globalconfig=delete", "--prefix", project.name]):
+        npm = run(["node", oracle, *args])
+        native = run([binary, *args])
+        expected = npm.returncode, npm.stdout, npm.stderr.replace("npm warn", "mod warn")
+        actual = native.returncode, native.stdout, native.stderr
+        if actual != expected or npm.returncode or not npm.stdout:
+            raise AssertionError((args, expected, actual))
+    print("Matched relative user and global config paths with command-shaped filenames")
 
     for version in ("1.0.0", "2.0.0"):
         package = root / version

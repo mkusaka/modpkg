@@ -210,7 +210,14 @@ def main():
                             assert path.is_symlink() and path.is_dir(), (phase, path)
                         else:
                             assert not path.is_symlink() and not path.exists(), (phase, path)
-            if "--workspaces=false" in options:
+            if "--workspaces=false" in options and "--install-strategy=linked" in options:
+                project = pair[0][0]
+                for member in ("alpha", "beta"):
+                    assert "node_modules/" + member not in want
+                    assert "packages/" + member + "/node_modules" not in want
+                assert (project / "node_modules/shared-prod").is_symlink()
+                assert (project / "node_modules/shared-prod/package.json").is_file()
+            elif "--workspaces=false" in options:
                 assert npm_lock == public
                 # npm reattaches out-of-filter actual records even after
                 # retiring the corresponding packages on disk.
@@ -269,6 +276,7 @@ def main():
         # Scope the physical linked diff while retaining npm's full ideal
         # graph in the public lockfile. Check both root-inclusion policies.
         cases += [[linked, "--workspace=beta", *extra] for extra in ([], ["--include-workspace-root"])]
+        cases.append([linked, "--workspaces=false"])
         for action in ("ci", "install"):
             for options in cases:
                 with tempfile.TemporaryDirectory(dir=root) as trial:
@@ -323,6 +331,17 @@ def main():
             options = [linked, *("--omit=" + key for key in omit)]
             if not compare("install", options, pair, "linked replay"):
                 break
+        else:
+            # Preserve existing root links when a workspace consumes the same
+            # store package. The preceding chain ended at a full linked install.
+            for extra in ([], ["--include-workspace-root"]):
+                options = [linked, "--workspace=beta", *extra]
+                if not compare("install", options, pair, "linked workspace replay"):
+                    break
+                for project, _ in pair:
+                    for name in ("mixed", "shared-peer", "shared-prod"):
+                        link = project / "node_modules" / name
+                        assert link.is_symlink() and link.is_dir(), link
         # Replay manifest edits under a fixed omit policy. The registry is
         # already stopped and each chain starts with its own warm cache.
         extra = dict(ALPHA, dependencies=deps("beta", "shared-prod"))

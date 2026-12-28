@@ -1,7 +1,9 @@
 """Measure fresh mod processes on an isolated, empty, offline project.
 
 Run with a release binary, optionally passing --compare path/to/another/mod
-from the same CLI version. Both builds must emit byte-identical output.
+from the same CLI version. Alternatively, pass an installed native binary
+and --installed-launcher /path/to/node_modules/.bin/mod to measure its
+packaged entry point. Both targets must emit byte-identical output.
 """
 import argparse
 import json
@@ -82,7 +84,9 @@ def launch(binary, case, home, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=binary_path)
-    parser.add_argument("--compare", type=binary_path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare", type=binary_path)
+    mode.add_argument("--installed-launcher", type=Path)
     parser.add_argument("--runs", type=int, default=31)
     parser.add_argument("--warmups", type=int, default=2)
     args = parser.parse_args()
@@ -92,10 +96,22 @@ def main():
     if args.compare:
         targets.append(("comparison", args.compare))
 
+    if args.installed_launcher:
+        # Keep the actual .bin symlink on the command line. The distribution
+        # smoke test separately checks which native package the shim resolves.
+        shim = args.installed_launcher.absolute()
+        expected = shim.parent.parent / "@modpkg" / "cli" / "bin" / "mod.cjs"
+        if not shim.is_symlink() or not shim.is_file() or not expected.is_file() or not shim.samefile(expected):
+            parser.error("expected the installed @modpkg/cli .bin/mod symlink")
+        targets = [("installed-native", args.binary), ("installed-launcher", shim)]
+
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp) / "home"
         env = environment(home)
         for case in CASES:
+            if args.installed_launcher and case == "help_install":
+                # Keep manual lookup and the external viewer out of this profile.
+                continue
             samples = {label: [] for label, _ in targets}
             reference = None
             for trial in range(-args.warmups, args.runs):

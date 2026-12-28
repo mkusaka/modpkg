@@ -750,8 +750,21 @@ pub(super) fn preserve_unselected(
     let declared = actual.root().map(workspace_paths).unwrap_or_default();
     let mut kept = BTreeSet::new();
     for (loc, node) in actual.inventory.iter() {
-        if !arb.outside_selection(loc) || loc != format!("node_modules/{}", node.name) {
+        if loc.strip_prefix("node_modules/") != Some(node.name.as_str()) {
             continue;
+        }
+        if !arb.outside_selection(loc) {
+            // A selected workspace may use the same store package via a
+            // different link. Its out-of-scope root link survives only if
+            // it already points at the current ideal store destination.
+            let shared = arb.linked
+                && node.target.as_deref().is_some_and(|target| {
+                    target.starts_with("node_modules/.store/")
+                        && hidden["packages"][loc]["resolved"].as_str() == Some(target)
+                });
+            if !shared {
+                continue;
+            }
         }
         super::reify::validate_parents(loc, |_| true)?;
         let source = arb.path.join(loc);

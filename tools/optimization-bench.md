@@ -96,11 +96,11 @@ report. A single platform profile does not cover every host or project.
 | --- | --- | --- |
 | PERF-009 | Fewer filesystem probes | [Inventory walks](#listing-installed-trees-perf-009) and [scoped publication](#scoped-metadata-probes-perf-009) count selected syscalls separately from timing. |
 | PERF-010 | Bounded worker selection | [Delayed load tests](../ROADMAP.md#perf-010-worker-limits) show mixed throughput and RSS. [CPU affinity trials](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) distinguish request concurrency from CPU utilization. |
-| PERF-011 | Shared workspace and lock data | [10,129-node processes](#virtual-workspace-and-lock-memory-perf-011-perf-013-and-perf-015) had lower median peak RSS on a different host. [Strict review](#frozen-planning-and-script-review-perf-011-and-perf-015) measures allocation traffic separately. |
+| PERF-011 | Workspace, lock and extraction memory | [10,129-node processes](#virtual-workspace-and-lock-memory-perf-011-perf-013-and-perf-015) had lower median peak RSS on a different host. [Strict review](#frozen-planning-and-script-review-perf-011-and-perf-015) measures allocation traffic separately. [Archive buffers](#archive-path-allocations-perf-011) reduced requested bytes for two directory layouts. |
 | PERF-012 | Sharing keys in inventory indexes | [Repeated and distinct names](../ROADMAP.md#perf-011-and-perf-012-inventory-indexes) isolate allocation savings. Repeated names alone did not reduce retained bytes. |
-| PERF-013 | Lockfile parsing and rendering | [v2 and v3 snapshots](../ROADMAP.md#perf-013-lockfile-parsing) check allocation counts, ordering and byte identity. Isolated parse latency remains unmeasured. |
+| PERF-013 | Lockfile parsing and rendering | [v2 and v3 snapshots](../ROADMAP.md#perf-013-lockfile-parsing) check allocation counts, ordering and byte identity. [Release timings](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) isolate JSON parsing. |
 | PERF-014 | Streaming integrity | [Bounded downloads](#in-flight-registry-archives-perf-005) and [known versus unknown lengths](#declared-archive-length-perf-011-and-perf-014) cover memory use. [Corruption checks](#release-rollback-and-retry-accounting-perf-005-and-perf-008) enforce rollback. |
-| PERF-015 | Reuse within an invocation | [Matching and stale inputs](../ROADMAP.md#perf-015-through-perf-021) check invalidation and allocations. Warm install timings include other work and do not isolate the parsed lock hit. |
+| PERF-015 | Reuse within an invocation | [Matching and stale inputs](../ROADMAP.md#perf-015-through-perf-021) check invalidation and allocations. [Alternating reference loads](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) compare fresh, matching and same-size stale locks. [Warm installs](#incremental-dependency-edits-perf-008) include startup and validation. |
 | PERF-016 | Command startup | [Fresh process repetitions](#perf-016-release-startup) compare native output and startup. These samples exclude the JavaScript launcher. |
 
 ### PERF-P2
@@ -1249,3 +1249,79 @@ Strict review requested 44.5% fewer bytes for the matching manifest and
 24.3% fewer for the edited one. Net retained bytes did not change. These
 results cover allocator requests during planning. They do not establish
 an elapsed-time or peak-memory change.
+
+### Archive path allocations (PERF-011)
+
+```sh
+cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
+```
+
+Each gzip archive contains one manifest and 1,024 small files with the
+same payloads. The flat layout puts them at the package root. The nested
+layout distributes them across 64 groups under six directory components.
+Each extraction starts in an empty directory. Packing, checking each
+payload and deleting the directory occur outside the allocator samples.
+One warmup per layout precedes four alternating trials.
+
+[Baseline f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782099/job/161716851687)
+ran on an Intel Xeon 6975P-C. [Candidate 259dee6e](https://github.com/mkusaka/modpkg/actions/runs/52294291716/job/161725194532)
+ran on an AMD EPYC 7763. Both used Linux x86-64, four visible CPUs and
+Rust 1.100.1. The candidate bounds initial path reservations at 256 bytes
+and reuses a destination buffer per extraction. Paths can grow past that
+hint. The validation rules apply to every component.
+
+| Layout | Allocations before / after | Reallocations before / after | Requested bytes before / after | Reduction |
+| --- | ---: | ---: | ---: | ---: |
+| Flat | 4,112 / 3,088 | 1,025 / 1 | 245,189 / 199,109 | 18.8% |
+| Nested | 4,826 / 3,481 | 5,890 / 3 | 501,777 / 281,880 | 43.8% |
+
+All four samples in each cell agreed. The second candidate run on
+088792df below reproduced every allocation count. Net live bytes
+returned to zero.
+These measurements cover both changes together and do not establish
+an elapsed-time improvement.
+
+### Lock parsing and validated reuse (PERF-013 and PERF-015)
+
+```sh
+cargo build --locked --release -p modpkg-arborist --example lock-profile
+for version in 2 3; do
+  /usr/bin/time -f 'peak_kib=%M' target/release/examples/lock-profile "$version"
+done
+```
+
+Each release process uses the default allocator, a local 1,001-record
+lockfile and 1,000 installed package manifests. There is no hidden lock.
+The parse timer covers JSON decoding from memory after stripping the
+BOM. The harness checks CRLF, ordering and a byte-identical round trip.
+The load timers cover Arborist's actual-tree scan and public lock handling.
+The reference is either absent, an exact match or stale after a same-size
+source URL and integrity edit. Each load checks every dependency version,
+source and integrity and verifies that the lock bytes did not change.
+
+After one warmup, nine rounds rotate the three load modes so each runs
+first three times. Each column reports a separate median in milliseconds.
+Peak RSS covers the entire process, including fixture creation and checks.
+The measurements exclude registry activity, process startup and initial
+reference construction from the timers. They isolate reuse within an
+invocation and do not measure persistence across invocations.
+
+Both Linux x86-64 jobs used Rust 1.100.1 with four visible CPUs.
+[Run A on 259dee6e](https://github.com/mkusaka/modpkg/actions/runs/52294291716/job/161725194532)
+used an AMD EPYC 7763.
+[Run B on 088792df](https://github.com/mkusaka/modpkg/actions/runs/52294623464/job/161726302107)
+used an AMD EPYC 9V74. Both jobs checked the same v2 and v3 inputs at
+505,225 and 274,199 bytes respectively.
+
+| Run | Lock | JSON ms | Fresh ms | Reuse ms | Stale ms | Peak KiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | v2 | 1.382 | 19.194 | 17.536 | 19.234 | 16,948 |
+| A | v3 | 0.803 | 18.674 | 17.648 | 19.221 | 13,576 |
+| B | v2 | 1.152 | 15.788 | 14.340 | 15.737 | 16,948 |
+| B | v3 | 0.655 | 15.216 | 14.514 | 15.197 | 13,456 |
+
+A matching reference was faster than a fresh load in 35 of the 36
+rounds. Median within-round savings were 1.671 and 1.429 ms for v2,
+and 0.988 and 0.856 ms for v3. A stale reference must still validate the
+current bytes and parse the replacement. These timings include local
+filesystem reads on a warm host.

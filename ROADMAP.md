@@ -25,6 +25,23 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[All 87 projects on 088792df](https://github.com/mkusaka/modpkg/actions/runs/52294623267)
+matched across 261 script-disabled installs and 2,880,906 entries.
+All 261 public locks and 256 present hidden locks matched byte for byte.
+Both clients omitted the other five hidden locks. All 261 result rows
+were identical to 089e49e8. [Command parity](https://github.com/mkusaka/modpkg/actions/runs/52294623394/job/161729991403)
+passed on that revision. [Real project builds and tests on 07569d79](https://github.com/mkusaka/modpkg/actions/runs/52295830873)
+passed for all three projects.
+
+[Workspace checks on 07569d79](https://github.com/mkusaka/modpkg/actions/runs/52295830879/job/161730278000)
+passed 192 Rust tests and all 72 installation comparisons including both
+lockfiles. The four previously failing linked cases matched 36 entries
+without the root and 74 with it for each of ci and install. Replaying a
+selection after an existing full install exercises a different path.
+[Linux on 259dee6e](https://github.com/mkusaka/modpkg/actions/runs/52294291814/job/161725195373)
+passed 4,749 Nextest tests and 67 npm checks but failed the external
+sibling hidden-lock comparison, before the fix in 088792df.
+
 [macOS on 259dee6e](https://github.com/mkusaka/modpkg/actions/runs/52294291814/job/161725195973)
 passed all 4,650 Nextest cases and 23 additional comparisons, including
 the two regressions below. The linked hidden lock is checked separately

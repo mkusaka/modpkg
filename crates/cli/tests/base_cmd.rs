@@ -166,3 +166,44 @@ fn pkg_applies_strict_npmrc_before_editing() {
     let warning = String::from_utf8_lossy(&out.stderr);
     assert_eq!(warning.matches("unknown-field").count(), 1);
 }
+
+#[test]
+fn inherited_force_warning_respects_explicit_overrides() {
+    for args in [&["prefix"][..], &["root"], &["pkg", "get", "name"]] {
+        let out = run("force=true", args);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap().trim(),
+            "mod warn using --force Recommended protections disabled."
+        );
+        for flag in ["--silent", "--loglevel=error", "--no-force", "--force=false"] {
+            let out = run("force=true", &[args, &[flag]].concat());
+            assert!(out.status.success(), "{out:?}");
+            assert!(out.stderr.is_empty(), "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn pkg_resolves_cli_config_files_before_switching_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(child.join("package.json"), r#"{"name":"child"}"#).unwrap();
+    fs::write(root.path().join("set"), "json=true").unwrap();
+    fs::write(root.path().join("delete"), "json=false").unwrap();
+    for args in [
+        ["--userconfig", "set", "pkg", "--globalconfig", "delete"],
+        ["pkg", "--globalconfig", "delete", "--userconfig", "set"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root.path())
+            .args(args)
+            .args(["get", "name", "--prefix", "child"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["name"], "child");
+    }
+}

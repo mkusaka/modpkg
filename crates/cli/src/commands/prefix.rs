@@ -60,6 +60,8 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
         let switch = match key {
             "-g" | "--global" => Some(("global", true)),
             "--no-global" | "--local" => Some(("global", false)),
+            "-f" | "--force" => Some(("force", true)),
+            "--no-force" => Some(("force", false)),
             "--strict-npmrc" => Some(("strict-npmrc", true)),
             "--no-strict-npmrc" => Some(("strict-npmrc", false)),
             "--json" => Some(("json", true)),
@@ -95,6 +97,8 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
             s if s.starts_with("-w=") => ("workspace", &s[3..]),
             "--prefix" => ("prefix", it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => ("prefix", &s[9..]),
+            s if s.starts_with("--userconfig=") => ("userconfig", &s[13..]),
+            s if s.starts_with("--globalconfig=") => ("globalconfig", &s[15..]),
             "--location" => ("location", it.next().ok_or("Missing location")?.as_str()),
             s if s.starts_with("--location=") => ("location", &s[11..]),
             // Neither command consumes positionals. Defer unknown flags
@@ -109,6 +113,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let (cfg, global_prefix) = global_prefix::load(&cwd, std::env::vars_os(), &cli)?;
+    crate::base_cmd::warn_force(&cfg);
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     if cfg.get("workspaces") == Some("false") && !cfg.get_all("workspace").is_empty() {
         return Err("Cannot use --no-workspaces and --workspace at the same time".into());

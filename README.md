@@ -58,10 +58,13 @@ cargo test --workspace --locked --doc
   Nested workspace dependencies are staged with rollback on install failure.
 - Install registry packages or local archives using `mod install -g <spec>`
   and remove matching packages with `mod uninstall -g <name>`. Use an isolated
-  absolute `--prefix`. Existing packages and bin collisions are rejected.
+  absolute `--prefix`. Reinstalling a recognized package stages the replacement
+  before retiring the old installation. Unexpected directories, links and
+  unrelated executable collisions are rejected.
+  Use `mod install -g short@npm:abbrev@1.1.1` to install or refresh an
+  explicit alias. Changing the target of an existing alias returns `EEXIST`.
   Use `mod update -g <name>` for a single registry package or `mod update -g`
-  to scan the prefix for installed packages, skipping links and aliases. Each replacement
-  is staged before the previous installation is retired.
+  to scan the prefix for installed packages, skipping links and aliases.
   Named global removals retire a matching package link without walking its
   target. Inferred removal requires the link to point to the current project.
   Removal of aliases is unsupported.
@@ -88,9 +91,18 @@ Local archive dependencies can refer to other in-project archives relative to
 the parent archive. Leading parent components can reach siblings inside the
 project. Escaping the project and symlinked archives are rejected.
 
-Use `--install-strategy=linked` for the isolated store layout. Known gaps include
-external symlink targets, binary patches, some workspace selections, and
-diagnostic and traversal order. Deep `ls` output can expand a shared package
+Use `--install-strategy=linked` for the isolated store layout. An explicit
+`mod install --install-strategy=linked --ignore-scripts file:../external-pkg`
+can link a sibling directory whose package name matches its folder. Repeat
+the explicit request when reinstalling. A saved lock entry alone cannot
+authorize reading the sibling. This supports leaf packages without binaries.
+External dependency trees, executable links and external build scripts
+remain unsupported in this layout.
+
+Workspace discovery supports one-of patterns such as `@(apps|packages)/*`.
+Nested extended globs and empty alternatives remain unsupported. There
+are also gaps in binary patches, workspace selection, diagnostics and
+traversal order. Deep `ls` output can expand a shared package
 under a different parent. A locked optional peer conflict can be retained
 offline without the warning emitted by npm. See the [upstream test inventory](tools/porting.py)
 to compare the available test files.
@@ -146,9 +158,18 @@ python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compa
 ```
 
 The workspace flags test seeds a loopback registry with synthetic packages,
-then stops it before running 68 offline comparisons. It checks full installed
+then stops it before running 76 offline comparisons. It checks full installed
 trees and the public and hidden lockfiles for hoisted and linked installs,
 omission policies, manifest edits and repeated installs.
+
+Six cases use `--install-strategy=linked --workspace=beta` with and without
+`--include-workspace-root`. They cover fresh `ci`, fresh `install` and
+`install` on an existing tree. Without the root, a fresh install creates
+links for the selected member and leaves out the root's links to shared
+store packages. The hidden lock describes the full ideal layout even when
+only one member is installed. The replay checks that matching root links
+survive. Two more linked comparisons use `--workspaces=false` to check
+that fresh installs leave out both members and keep the root dependencies.
 
 Eight cases start from npm's installed workspace links and run `prune` with
 and without `--omit=dev`. Six add untracked packages under the root and a

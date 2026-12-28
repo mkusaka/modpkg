@@ -3,6 +3,16 @@
 pub mod flags;
 use modpkg_config::{Config, Origin, Source, Unknown};
 
+// npm.load warns once for the effective value, before validating the
+// selected command. An explicit --no-force overrides inherited settings.
+pub fn warn_force(config: &Config) {
+    if config.get("force") == Some("true")
+        && !matches!(config.get("loglevel"), Some("silent" | "error"))
+    {
+        eprintln!("mod warn using --force Recommended protections disabled.");
+    }
+}
+
 fn display(u: &Unknown, cli: bool) -> String {
     let name = u.base_key.as_ref().unwrap_or(&u.key);
     // A malformed scope can contain a URL with userinfo. Only echo

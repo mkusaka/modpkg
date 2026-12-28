@@ -19,6 +19,10 @@ on:
       - 'crates/arborist/src/arborist/reify/scheduler.rs'
       - 'tools/bench-buffering.py'
       - 'tools/bench-startup.py'
+      - 'tools/stage-npm.cjs'
+      - 'tools/smoke-launcher.cjs'
+      - 'npm/cli/bin/**'
+      - 'npm/cli/package.json'
       - 'tools/measure-command.py'
       - 'tools/tree-parity.py'
       - 'tools/test-pipeline.py'
@@ -210,3 +214,23 @@ jobs:
               echo '~~~'
             done
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare the installed npm launcher with its native release
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/stage-npm.cjs target/release/mod
+          work=$(mktemp -d "$GITHUB_WORKSPACE/target/npm/launcher.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          cd "$work"
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          export npm_config_offline=true npm_config_update_notifier=false npm_config_cache="$work/cache"
+          printf '%s\n' '{"name":"launcher-benchmark","version":"1.0.0"}' > package.json
+          node "$oracle" pack --ignore-scripts --offline ../cli ../native
+          node "$oracle" install --ignore-scripts --offline --no-audit --no-fund --no-save ./*.tgz
+          node "$GITHUB_WORKSPACE/tools/smoke-launcher.cjs"
+          package=$(node -p "require('../native/package.json').name")
+          native="$work/node_modules/$package/mod"
+          cmp "$native" "$GITHUB_WORKSPACE/target/release/mod"
+          python3 "$GITHUB_WORKSPACE/tools/bench-startup.py" "$native" \
+            --installed-launcher "$work/node_modules/.bin/mod"

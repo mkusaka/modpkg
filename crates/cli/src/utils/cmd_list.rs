@@ -313,6 +313,39 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     end
 }
 
+fn bind_config_file(args: &mut Vec<String>, index: usize) -> Result<(), String> {
+    let (flag, inline) = args[index]
+        .split_once('=')
+        .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
+    if !matches!(flag, "--userconfig" | "--globalconfig") {
+        return Ok(());
+    }
+    let value = inline
+        .or_else(|| {
+            args.get(index + 1)
+                .map(String::as_str)
+                .filter(|v| *v != "--")
+        })
+        .ok_or_else(|| format!("EUSAGE: Missing value for {flag}"))?;
+    // Resolve relative configuration files before --prefix can change cwd.
+    // Home and environment expansion belong to the typed config parser.
+    let value = value.trim();
+    let path = if value.starts_with("~/") || value.starts_with("~\\") || value.contains("${") {
+        value.to_owned()
+    } else {
+        std::path::absolute(value)
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned()
+    };
+    let separate = inline.is_none();
+    args[index] = format!("{flag}={path}");
+    if separate {
+        args.remove(index + 1);
+    }
+    Ok(())
+}
+
 // Workspace selection precedes command-specific flag parsing. Normalize
 // explicit booleans only where the scanner has identified an option.
 fn bind_workspace_switch(args: &mut Vec<String>, index: usize) {
@@ -436,6 +469,8 @@ fn takes_value(arg: &str) -> bool {
             "--message"
                 | "-m"
                 | "--node-gyp"
+                | "--userconfig"
+                | "--globalconfig"
                 | "--tag"
                 | "--otp"
                 | "--only"
@@ -1065,6 +1100,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 usage_only.get_or_insert(i);
                 i += 2;
             }
+            "--userconfig" | "--globalconfig" => i += 2,
             "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
             | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
             | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,
@@ -1271,9 +1307,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         // Resolve grouped options before locating exec's first positional.
         // Never expand a group after that positional or a literal separator.
-        if command == "exec" {
-            // Include leading switches when binding JSON for the exit handler.
-            // Prefix indices are recomputed after folding separate values.
+        let local_config = matches!(command.as_str(), "root" | "prefix" | "pkg");
+        if command == "exec" || local_config {
+            // Bind leading JSON or configuration operands as well. Recompute
+            // prefix ranges after folding any separate values.
             i = 0;
             prefixes.clear();
         }
@@ -1289,6 +1326,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
+            if local_config {
+                bind_config_file(args, end)?;
+            }
             bind_workspace_switch(args, end);
             if command == "exec" {
                 if let Some(("json", enabled, 2)) = exec_switch(&args[end..]) {

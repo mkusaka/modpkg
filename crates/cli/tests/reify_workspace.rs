@@ -370,7 +370,18 @@ fn linked_workspace_selection_scopes_disk_changes_but_not_the_ideal_lock() {
     p.run(&["ci", "--install-strategy=linked"]);
     assert_eq!(p.read(&format!("{b}/package.json"))["version"], "7.3.2");
     assert_eq!(p.read("node_modules/once/package.json")["version"], "1.4.0");
-    assert_eq!(p.read("node_modules/abbrev/package.json")["version"], "1.1.1");
+    assert_eq!(
+        p.read("node_modules/abbrev/package.json")["version"],
+        "1.1.1"
+    );
+    assert_eq!(fs::read(&hidden).unwrap(), selected);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+
+    p.run(&["install", "--install-strategy=linked", "--workspace=a"]);
+    for path in ["node_modules/abbrev", "node_modules/once", a, b] {
+        assert!(root.join(path).is_symlink(), "{path}");
+        assert!(root.join(path).join("package.json").is_file(), "{path}");
+    }
     assert_eq!(fs::read(hidden).unwrap(), selected);
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
 }

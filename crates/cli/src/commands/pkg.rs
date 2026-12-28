@@ -45,6 +45,8 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
                 });
                 return false;
             }
+            flag if flag.starts_with("--userconfig=") => ("userconfig", &flag[13..]),
+            flag if flag.starts_with("--globalconfig=") => ("globalconfig", &flag[15..]),
             flag if flag.starts_with("--location=") => ("location", &flag[11..]),
             flag if flag.starts_with("--loglevel=") => ("loglevel", &flag[11..]),
             "--silent" | "-s" => ("loglevel", "silent"),
@@ -72,6 +74,7 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         false
     });
     let config = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    crate::base_cmd::warn_force(&config);
     let unknown = crate::utils::cmd_list::cli_unknowns("pkg", args);
     crate::base_cmd::validate_cli(&config, &unknown, |message| eprintln!("mod warn {message}"))?;
     if config.get("global") == Some("true") || config.get("location") == Some("global") {
