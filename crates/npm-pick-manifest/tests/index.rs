@@ -403,3 +403,59 @@ fn invalid_time_and_withdrawn_tag_have_distinct_fallback_rules() {
     };
     assert_eq!(version(&p, "latest", &older), "1.0.0");
 }
+
+// npm/npm-pick-manifest 32e5062c test/index.js "matches skip deprecated
+// versions" and "matches deprecated versions if we have to". Extend the
+// two paths to registry metadata with non-string deprecation markers.
+#[test]
+fn deprecated_markers_follow_javascript_truthiness() {
+    let mut pack = versions(&["1.0.0", "2.0.0"]);
+    pack["name"] = json!("sample");
+    pack["dist-tags"] = json!({"latest":"2.0.0"});
+    let mut cases = Vec::new();
+    for (marker, fallback) in [
+        (json!(1), true),
+        (json!(-3), true),
+        (json!({}), true),
+        (json!([]), true),
+        (json!(true), true),
+        (json!("yes"), true),
+        (Value::Null, false),
+        (json!(0), false),
+        (json!(""), false),
+        (json!(false), false),
+    ] {
+        pack["versions"]["2.0.0"]["deprecated"] = marker;
+        let preferred = if fallback { "1.0.0" } else { "2.0.0" };
+        for (wanted, expected) in [
+            ("", preferred),
+            ("*", preferred),
+            (">=1", preferred),
+            ("latest", "2.0.0"),
+            ("2.0.0", "2.0.0"),
+            ("^2", "2.0.0"),
+        ] {
+            let actual = version(&pack, wanted, &Options::default());
+            assert_eq!(actual, expected, "{pack} {wanted}");
+            cases.push(json!([pack, wanted, actual]));
+        }
+    }
+    assert_eq!(cases.len(), 60);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let script = r#"
+const pick = require('node:module').createRequire(process.argv[1])('npm-pick-manifest')
+const assert = require('node:assert/strict')
+for (const [pack, wanted, actual] of JSON.parse(process.argv[2])) {
+  assert.equal(pick(pack, wanted).version, actual, JSON.stringify([pack, wanted]))
+}
+"#;
+        let status = std::process::Command::new("node")
+            .arg("-e")
+            .arg(script)
+            .arg(oracle)
+            .arg(serde_json::to_string(&cases).unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}

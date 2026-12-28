@@ -96,7 +96,11 @@ fn deprecated(m: &Value) -> bool {
     match &m["deprecated"] {
         Value::String(s) => !s.is_empty(),
         Value::Bool(b) => *b,
-        _ => false,
+        // npm tests the JSON value for JavaScript truthiness both when
+        // preferring the default tag and when ranking range candidates.
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::Array(_) | Value::Object(_) => true,
+        Value::Null => false,
     }
 }
 fn normalize_bin(m: &mut Value) {
