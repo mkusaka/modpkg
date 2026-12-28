@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/workspace-flags.yml'
       - 'tools/workspace-flags.py'
+      - 'tools/linked-parity.py'
+      - 'crates/arborist/tests/isolated_keys.rs'
       - 'crates/map-workspaces/**'
       - 'crates/arborist/src/calc_dep_flags.rs'
       - 'crates/arborist/src/node.rs'
@@ -84,10 +86,13 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-            cargo test --locked -p modpkg-arborist --test node_graph --test workspace_deps --test dep_flags
-          cargo test --locked -p modpkg-arborist --no-fail-fast --test isolated_omit --test filtered_diff --test prune_selected --test pruner
-          cargo test --locked -p modpkg-arborist --lib omitted_tests
-          cargo test --locked -p modpkg-arborist --lib node::tree_check::tests
+            cargo test --locked -p modpkg-cli -p modpkg-arborist --test node_graph --test workspace_deps --test dep_flags
+          cargo test --locked -p modpkg-cli -p modpkg-arborist --no-fail-fast --test isolated_omit --test isolated_keys --test filtered_diff --test prune_selected --test pruner
+          cargo test --locked -p modpkg-cli -p modpkg-arborist --lib omitted_tests
+          cargo test --locked -p modpkg-cli -p modpkg-arborist --lib node::tree_check::tests
+      - name: Compare local directory links and both locks before the full workspace matrix
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 tools/linked-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --local-directories
       - name: Check CLI workspace filters and configuration precedence
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:

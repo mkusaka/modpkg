@@ -1060,6 +1060,99 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_nested_update_restores_parent_both_leaf_versions_and_hidden_lock() {
+        use crate::{signal_handling::ReifyStep, ReifyOptions};
+        use serde_json::json;
+
+        const NESTED: &str = "node_modules/parent/node_modules/leaf";
+        const INITIAL: &str = "sha1-98pqIdJ461zmRhGq29t37xUR090=";
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let project = json!({"name":"proj","dependencies":{"parent":"1","leaf":"1"}});
+        fs::write(root.join("package.json"), project.to_string()).unwrap();
+        let install = |arb: Arborist, version: &str, integrity: &str| {
+            // The parent and its request stay fixed. Only the nested resolution
+            // changes, and the root's incompatible leaf must remain independent.
+            let lock = crate::Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":project,
+                    "node_modules/parent":{
+                        "version":"1.0.0","dependencies":{"leaf":"2"},
+                        "resolved":"https://registry.npmjs.org/parent/-/parent-1.0.0.tgz",
+                        "integrity":"sha1-2P050LvdLc8yLYsROQpMWCWxFJU="
+                    },
+                    "node_modules/leaf":{
+                        "version":"1.0.0",
+                        "resolved":"https://registry.npmjs.org/leaf/-/leaf-1.0.0.tgz",
+                        "integrity":"sha1-mHmCQXSO+syyMDhkN7eHOkePW9Q="
+                    },
+                    (NESTED):{
+                        "version":version,
+                        "resolved":format!("https://registry.npmjs.org/leaf/-/leaf-{version}.tgz"),
+                        "integrity":integrity
+                    }
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            arb.reify_parallel_verified(
+                Some(tree),
+                ReifyOptions {
+                    ignore_scripts: true,
+                    ..Default::default()
+                },
+                1,
+                |node, dest, _| {
+                    let mut pkg = node.package.clone();
+                    pkg["name"] = node.package_name().into();
+                    fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+                    Ok(())
+                },
+                |_| panic!("nested trees must bypass flat payload verification"),
+                |_| panic!("all packages are pinned"),
+            )
+        };
+        install(Arborist::new(root), "2.0.0", INITIAL).unwrap();
+        let snapshot = || {
+            [
+                "node_modules/parent/package.json",
+                "node_modules/leaf/package.json",
+                "node_modules/parent/node_modules/leaf/package.json",
+                "node_modules/.package-lock.json",
+            ]
+            .map(|path| {
+                let file = root.join(path);
+                (file.metadata().unwrap().ino(), fs::read(file).unwrap())
+            })
+        };
+        let before = snapshot();
+        let hidden = root.join("node_modules/.package-lock.json");
+        let nested = root.join(NESTED).join("package.json");
+        let check_version = move |version: &str| {
+            let lock: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
+            let pkg: Value = serde_json::from_slice(&fs::read(&nested).unwrap()).unwrap();
+            assert_eq!(lock["packages"][NESTED]["version"], version);
+            assert_eq!(pkg["version"], version);
+        };
+        check_version("2.0.0");
+        let interrupt = check_version.clone();
+        let arb = Arborist::new(root).with_reify_checkpoint(move |step| {
+            if step == ReifyStep::Build {
+                // Publication has happened, but the old tree is still recoverable.
+                interrupt("2.1.0");
+                return Some("SIGINT");
+            }
+            None
+        });
+        let update = |arb| install(arb, "2.1.0", "sha1-0TJbsYa9gzAyReUE98bs6ufxnkQ=");
+        assert_eq!(update(arb).unwrap_err().code, "SIGINT");
+        assert_eq!(snapshot(), before);
+        let (_, reused) = update(Arborist::new(root)).unwrap();
+        assert!(!reused);
+        check_version("2.1.0");
+    }
+
+    #[test]
     fn multiple_hoisted_leaves_require_direct_production_parents() {
         for (section, fits) in [("dependencies", true), ("devDependencies", false)] {
             let lock = crate::Shrinkwrap::from_json(serde_json::json!({

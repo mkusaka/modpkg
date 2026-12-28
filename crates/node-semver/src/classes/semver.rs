@@ -217,7 +217,13 @@ impl SemVer {
                 }
                 if !id.is_empty() {
                     let parts: Vec<String> = id.split('.').map(String::from).collect();
-                    if !pre.starts_with(&parts)
+                    // node-semver's isPrereleaseIdentifier compares each
+                    // part numerically when both are digits. Keep the input
+                    // spelling only when starting a different sequence.
+                    let matches = pre
+                        .get(..parts.len())
+                        .is_some_and(|prefix| cmp_ids(prefix, &parts).is_eq());
+                    if !matches
                         || pre
                             .get(parts.len())
                             .is_none_or(|s| s.parse::<u64>().is_err())

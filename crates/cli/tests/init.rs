@@ -974,11 +974,21 @@ fn interactive_init_validates_defaults_and_normalizes_the_accepted_version() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"\nbad\nv1.2.3+meta\n  hello  \n\n\n\n\n\n\nMIT\n\nyes\n")
+        .write_all(b"Bad Name\n\nbad\nv1.2.3+meta\n  hello  \n\n\n\n\n\n\nMIT\n\nyes\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains(concat!(
+        "package name: (app) Sorry, name can only contain URL-friendly characters and ",
+        "name can no longer contain capital letters.\n",
+        "package name: (app) version: (1.0.0) Invalid version: \"bad\"\n",
+        "version: (1.0.0) description: "
+    )));
+    assert!(text.contains(concat!(
+        "license: (Apache) License should be a valid SPDX license expression\n",
+        "license: (Apache) type: (commonjs) "
+    )));
     assert_eq!(text.matches("version: (1.0.0)").count(), 2);
     assert_eq!(text.matches("license: (Apache)").count(), 2);
     assert!(text.contains("test command: git repository: "));

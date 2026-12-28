@@ -142,7 +142,10 @@ impl ExitHandler {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),
                 _ if non_directory_path(message).is_some() => non_directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
-                Some(("Z_BUF_ERROR", _)) => -5,
+                Some(("ETAR", reason)) if reason.starts_with("Truncated input (needed ") => {
+                Some(("TAR_BAD_ARCHIVE", "", None))
+            }
+            Some(("Z_BUF_ERROR", _)) => -5,
                 _ => owner_failure(message).map_or(1, |(code, _, _)| code),
             }
         } else {
@@ -264,7 +267,13 @@ impl ExitHandler {
         if let Some((code, detail, errno)) = archive {
             let summary = match errno {
                 Some(_) => format!("zlib: {detail}"),
-                None => "TAR_BAD_ARCHIVE: Unrecognized archive format".to_owned(),
+                None => {
+                    let reason = message
+                        .strip_prefix("ETAR: ")
+                        .filter(|s| *s != "unrecognized archive")
+                        .unwrap_or("Unrecognized archive format");
+                    format!("{code}: {}", error_message::terminal(reason))
+                }
             };
             if self.json && !self.written {
                 let error = merge_error([], Some(code), &summary, detail);

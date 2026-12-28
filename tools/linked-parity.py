@@ -628,17 +628,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("oracle", type=Path)
+    parser.add_argument("--local-directories", action="store_true",
+                        help="run only offline directory alias and omission cases")
     args = parser.parse_args()
     try:
         args.oracle = tree["pinned_npm"](args.oracle)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+    commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
+    if args.local_directories:
+        with tempfile.TemporaryDirectory() as tmp:
+            optional_workspace_directory(Path(tmp), commands)
+            linked_directory_aliases(Path(tmp), commands)
+        return
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.routes = registry(server.server_port)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             compare(args, Path(tmp), server.server_port)
-            commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
             optional_workspace_links(Path(tmp), commands)
             optional_workspace_directory(Path(tmp), commands)
             linked_directory_aliases(Path(tmp), commands)

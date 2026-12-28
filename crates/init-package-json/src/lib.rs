@@ -211,7 +211,19 @@ pub fn prepare(
     dir: &Path,
     cfg: &Config,
     interactive: bool,
+    ask: impl FnMut(&str, &str) -> Result<String, String>,
+) -> Result<PackageJson, String> {
+    prepare_with_feedback(dir, cfg, interactive, ask, |_| {})
+}
+
+/// Report promzard validation failures before repeating the current prompt.
+/// The caller owns terminal formatting and output.
+pub fn prepare_with_feedback(
+    dir: &Path,
+    cfg: &Config,
+    interactive: bool,
     mut ask: impl FnMut(&str, &str) -> Result<String, String>,
+    mut report: impl FnMut(&str),
 ) -> Result<PackageJson, String> {
     let mut pkg = load(dir)?;
     let old = interactive.then(|| pkg.content.clone());
@@ -252,16 +264,22 @@ pub fn prepare(
                 if answer.is_empty() && key != "name" {
                     break answer;
                 }
-                let valid = match key {
+                match key {
                     "name" => {
-                        modpkg_validate_npm_package_name::validate(&answer).valid_for_new_packages
+                        let mut result = modpkg_validate_npm_package_name::validate(&answer);
+                        if result.valid_for_new_packages {
+                            break answer;
+                        }
+                        result.errors.extend(result.warnings);
+                        report(&format!("Sorry, {}.", result.errors.join(" and ")));
                     }
-                    "version" => modpkg_node_semver::valid(&answer).is_some(),
-                    "license" => PackageJson::valid_license(&answer),
-                    _ => true,
-                };
-                if valid {
-                    break answer;
+                    "version" if modpkg_node_semver::valid(&answer).is_none() => {
+                        report(&format!("Invalid version: \"{answer}\""));
+                    }
+                    "license" if !PackageJson::valid_license(&answer) => {
+                        report("License should be a valid SPDX license expression");
+                    }
+                    _ => break answer,
                 }
             };
             if value.is_empty() {

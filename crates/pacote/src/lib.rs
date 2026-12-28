@@ -555,11 +555,22 @@ fn visit_archive(
         }
         let mut file = options.open(path)?;
         let expected = entry.size();
-        if io::copy(&mut entry, &mut file)? != expected {
-            return Err(Error::new(
-                ErrorKind::UnexpectedEof,
-                "truncated archive entry",
-            ));
+        let written = io::copy(&mut entry, &mut file)?;
+        if written != expected {
+            if mode.is_checkout() {
+                return Err(Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "truncated archive entry",
+                ));
+            }
+            // node-tar parse.js MAYBEEND reports the padded member size.
+            // CONSUMEBODY buffers fewer than 512 bytes before the first
+            // write. Once a block is available it consumes the whole chunk.
+            let buffered = if written < 512 { written } else { 0 };
+            let needed = expected.next_multiple_of(512) - (written - buffered);
+            let message =
+                format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
+            return Err(Error::new(ErrorKind::UnexpectedEof, message));
         }
     }
     if skipped_special && files.is_empty() {
@@ -602,6 +613,28 @@ mod tests {
             stripped(Path::new("package/docs|api/name?.txt")).unwrap(),
             Path::new("docs\u{f07c}api/name\u{f03f}.txt")
         );
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js reports the bytes remaining
+    // in the padded member, excluding bytes already passed to the writer.
+    #[test]
+    fn truncated_tar_body_reports_block_counts() {
+        let mut header = tar::Header::new_ustar();
+        header.set_path("package/package.json").unwrap();
+        header.set_mode(0o644);
+        header.set_size(1025);
+        header.set_cksum();
+        for (have, needed, buffered) in [(0, 1536, 0), (16, 1536, 16), (513, 1023, 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut bytes = header.as_bytes().to_vec();
+            bytes.resize(512 + have, 0);
+            let error = extract(&bytes, dir.path()).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+            assert_eq!(archive_error_code(&error), "ETAR");
+            let expected =
+                format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
+            assert_eq!(error.to_string(), expected);
+        }
     }
 
     #[test]

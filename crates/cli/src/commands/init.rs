@@ -36,7 +36,9 @@ Use `mod install <pkg>` afterwards to install a package and save it as a depende
 
 Press ^C at any time to quit.");
     }
-    let pkg = modpkg_init_package_json::prepare(dir, cfg, !yes, ask)?;
+    let pkg = modpkg_init_package_json::prepare_with_feedback(dir, cfg, !yes, ask, |message| {
+        println!("{}", crate::utils::error_message::terminal(message));
+    })?;
     // init-package-json checks the literal silent setting. The --silent
     // shorthand changes loglevel, which only affects npm diagnostics.
     let silent = cfg.get("silent") == Some("true");

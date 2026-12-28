@@ -204,9 +204,11 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
             raise AssertionError("ci modified the lock after a rejected archive")
         if check_report:
             error = json.loads(result.stdout)["error"]
-            code, detail = check_report
+            code, detail, *summary = check_report
             expected = {"code": code, "detail": detail,
                         "summary": "zlib: " + detail if detail else "TAR_BAD_ARCHIVE: Unrecognized archive format"}
+            if summary:
+                expected["summary"] = summary[0]
             lines = ["error code " + code, "error " + expected["summary"]]
             if detail:
                 errno = "-5" if code == "Z_BUF_ERROR" else "-3"
@@ -434,6 +436,22 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
     # ordinary string must not be enough to identify a package archive.
     legacy = v7_archive(False)
     bad_sum = bytes([legacy[0] ^ 1]) + legacy[1:512] + bytes(1024)
+    # node-tar parse.js MAYBEEND counts the remaining padded body.
+    # Keep gzip complete to exercise the tar diagnostic in both readers.
+    header = tarfile.TarInfo("package/package.json")
+    header.size = 1025
+    block = header.tobuf(format=tarfile.USTAR_FORMAT)
+    for have, needed, buffered in ((16, 1536, 16), (513, 1023, 0)):
+        truncated = block + bytes(have)
+        summary = f"TAR_BAD_ARCHIVE: Truncated input (needed {needed} more bytes, only {buffered} available)"
+        for payload in (truncated, gzip.compress(truncated, mtime=0)):
+            with tempfile.TemporaryDirectory() as tmp:
+                codes = [install(Path(tmp) / name, command, payload, mask, "sample.tgz", invalid=True,
+                                 check_report=("TAR_BAD_ARCHIVE", "", summary))
+                         for name, command in (("npm", npm), ("mod", mod))]
+                if codes != [1, 1]:
+                    raise AssertionError((summary, codes))
+                print(summary, "matched rejection and unchanged lock")
     damaged = bytearray(members)
     damaged[-8] ^= 1
     corrupt = bytearray(valid)
