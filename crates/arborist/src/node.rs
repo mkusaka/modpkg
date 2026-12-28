@@ -175,6 +175,11 @@ impl Node {
             self.load_deps()?;
         }
         self.workspace_map_set = true;
+        // npm creates workspace edges before replaying the declaration
+        // groups. A declaration cannot displace a workspace, even under
+        // another spelling in the case-insensitive edge map.
+        let mut members = IndexMap::with_capacity(workspaces.len());
+        let mut spellings = crate::case_insensitive_map::Spellings::default();
         for (name, path) in workspaces {
             if path == base && (!include_root || name != self.package_name()) {
                 continue;
@@ -183,7 +188,8 @@ impl Node {
                 .strip_prefix(base)
                 .map_err(|_| Error::new("EINVALIDLOCATION", path.display().to_string()))?;
             let spec = format!("file:{}", relative.to_string_lossy().replace('\\', "/"));
-            self.edges_out.insert(
+            spellings.replace_variant(&mut members, &name);
+            members.insert(
                 name.clone(),
                 Edge {
                     from: self.location.clone(),
@@ -195,6 +201,13 @@ impl Node {
                     kind: EdgeType::Workspace,
                 },
             );
+        }
+        if !members.is_empty() {
+            use crate::case_insensitive_map::normalize;
+            let keys: std::collections::HashSet<_> = members.keys().map(|key| normalize(key)).collect();
+            self.edges_out.retain(|key, _| !keys.contains(&normalize(key)));
+            members.extend(std::mem::take(&mut self.edges_out));
+            self.edges_out = members;
         }
         Ok(())
     }

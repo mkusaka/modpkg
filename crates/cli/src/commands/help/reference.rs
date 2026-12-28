@@ -148,6 +148,11 @@ pub(super) fn subcommand_usage(name: &str, action: &str) -> Result<String, Strin
     let mut command = Command::new(name, &description);
     command.syntax = &syntax;
     command.definitions = Some(&definitions);
+    let aliases: Vec<_> = crate::utils::cmd_list::NAMES
+        .iter()
+        .filter_map(|&(alias, cmd)| (cmd == action && alias != cmd).then_some(alias))
+        .collect();
+    command.aliases = &aliases;
     let mut text = command.usage("mod", &[], true);
     for (flag, heading) in labels {
         text = text.replace(&flag, &heading);

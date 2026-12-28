@@ -72,6 +72,55 @@ pub(super) fn parse_options(args: &[String]) -> Result<(Config, Vec<String>), St
     parse(args, true)
 }
 
+// A no- prefix selects boolean parsing even when the definition itself
+// is not boolean. nopt then validates that result against the original type.
+fn negated_scalar(
+    key: &str,
+    negated: bool,
+    inline: Option<&str>,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+) -> Result<Option<String>, String> {
+    use modpkg_cli::npx::{npm_choices, npm_number, npm_string, nullable_number, nullable_string};
+
+    let choices = npm_choices(key).unwrap_or_default();
+    let nullable = nullable_number(key) || nullable_string(key) || choices.contains(&"null");
+    if !(nullable || npm_number(key) || npm_string(key)) || is_private(key, "") {
+        return Ok(None);
+    }
+    let operand = inline.or_else(|| iter.peek().map(|value| value.as_str()));
+    if let Some(raw) = operand.filter(|s| !matches!(*s, "true" | "false" | "--")) {
+        let alternative = if choices.contains(&raw)
+            || (nullable && raw == "null")
+            || (nullable_string(key) && !raw.starts_with('-'))
+        {
+            Some(raw.to_owned())
+        } else if nullable_number(key) {
+            modpkg_config::typed_field::number(raw)
+                .and_then(|n| n.as_f64())
+                .map(|n| n.to_string())
+        } else {
+            None
+        };
+        if alternative.is_some() {
+            if inline.is_none() {
+                iter.next();
+            }
+            return Ok(alternative);
+        }
+    }
+    let value = boolean_operand(inline, iter)? != negated;
+    if nullable && !value {
+        return Ok(Some("null".into()));
+    }
+    if npm_number(key) {
+        return Ok(Some(u8::from(value).to_string()));
+    }
+    if npm_string(key) || nullable_string(key) {
+        return Ok(Some(value.to_string()));
+    }
+    Err("EUSAGE: expected a config choice".into())
+}
+
 // Apply npm's shorthands and nopt boolean lookahead before an action
 // or during a read-only query.
 fn read_flag(
@@ -96,6 +145,28 @@ fn read_flag(
         _ => return Ok(false),
     };
     let (key, negated) = modpkg_cli::npx::npm_negation(flag);
+    if key != flag
+        && let Some(value) = negated_scalar(key, negated, inline, iter)?
+    {
+        cli.insert(key.into(), value);
+        return Ok(true);
+    }
+    if let Some(choices) = modpkg_cli::npx::npm_choices(flag)
+        && let Some(raw) = inline.or_else(|| iter.peek().map(|s| s.as_str()))
+    {
+        let value = if raw == "false" && choices.contains(&"null") {
+            "null"
+        } else {
+            raw
+        };
+        if choices.contains(&value) {
+            cli.insert(flag.into(), value.into());
+            if inline.is_none() {
+                iter.next();
+            }
+            return Ok(true);
+        }
+    }
     if modpkg_cli::npx::nullable_string(flag) && !is_private(flag, "") {
         let value = inline
             .or_else(|| iter.next_if(|s| *s != "--").map(String::as_str))
@@ -739,6 +810,20 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        let choices: BTreeMap<_, _> = Config::definition_names()
+            .filter_map(|key| modpkg_cli::npx::npm_choices(key).map(|values| (key, values)))
+            .collect();
+        assert_eq!(serde_json::json!(choices), fixture["choices"]);
+        for (key, values) in choices {
+            for &value in values {
+                let mut cli = BTreeMap::new();
+                let args = [value.to_owned(), "get".to_owned()];
+                let mut iter = args.iter().peekable();
+                assert!(read_flag(&format!("--{key}"), &mut iter, &mut cli).unwrap());
+                assert_eq!(cli[key], value, "{key}");
+                assert_eq!(iter.next().unwrap(), "get");
+            }
+        }
         let mut nullable: Vec<_> = Config::definition_names()
             .filter(|key| modpkg_cli::npx::nullable_string(key))
             .collect();

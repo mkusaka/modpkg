@@ -23,6 +23,35 @@ impl Node {
         if self.is_top() && other.is_top() {
             return self.location == other.location;
         }
+        self.matches_package(other)
+    }
+
+    // Links in different inventories may share a location without sharing
+    // a package. Resolve each side before applying npm's identity priority.
+    pub(crate) fn matches_in(&self, tree: &Tree, other: &Self, other_tree: &Tree) -> bool {
+        let (Some(left), Some(right)) = (&self.target, &other.target) else {
+            return self.matches(other);
+        };
+        if self.name != other.name {
+            return false;
+        }
+        let (Some(a), Some(b)) = (tree.inventory.get(left), other_tree.inventory.get(right)) else {
+            return false;
+        };
+        if std::ptr::eq(a, b) {
+            return true;
+        }
+        if a.target.is_some() || b.target.is_some() || a.name != b.name {
+            return false;
+        }
+        if left.is_empty() && right.is_empty() {
+            return a.matches(b);
+        }
+        // A linked folder can be a physical top without being a project root.
+        a.matches_package(b)
+    }
+
+    fn matches_package(&self, other: &Self) -> bool {
         for key in ["integrity", "resolved"] {
             if let (Some(a), Some(b)) = (
                 self.package[key].as_str().filter(|s| !s.is_empty()),

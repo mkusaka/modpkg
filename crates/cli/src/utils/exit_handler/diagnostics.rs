@@ -35,7 +35,7 @@ pub(super) struct Diagnostics {
     directory: Option<PathBuf>,
     timing: bool,
     arborist: Option<ArboristTimings>,
-    retention: Option<usize>,
+    retention: Option<isize>,
     info: bool,
     silly: bool,
 }
@@ -94,7 +94,7 @@ impl Diagnostics {
                     let limit = take()
                         .and_then(|s| s.parse::<isize>().ok())
                         .ok_or("EUSAGE: invalid logs-max")?;
-                    self.retention = Some(limit.max(0) as usize);
+                    self.retention = Some(limit);
                     // Apply retention while keeping the CLI value visible
                     // to the config reader that reports its source.
                     if args.first().is_some_and(|cmd| cmd == "get")
@@ -180,10 +180,12 @@ impl Diagnostics {
                 timers.record(&name, elapsed.as_millis() as u64, log);
             }
         }
-        if error.is_some() && self.retention == Some(0) {
+        if error.is_some()
+            && let Some(limit) = self.retention.filter(|n| *n <= 0)
+        {
             log(
                 "error",
-                "Log files were not written due to the config logs-max=0",
+                &format!("Log files were not written due to the config logs-max={limit}"),
             );
         }
         let Some(dir) = &self.directory else { return };
@@ -199,7 +201,7 @@ impl Diagnostics {
         let logs = log_file::LogFiles::new(dir, &prefix);
         if let Some(limit) = self.retention {
             logs.clean(
-                limit,
+                limit.max(0) as usize,
                 |path| fs::remove_file(path),
                 |path, err| {
                     log(
@@ -209,7 +211,7 @@ impl Diagnostics {
                 },
             );
         }
-        if self.retention != Some(0) {
+        if self.retention.is_none_or(|limit| limit > 0) {
             let path = logs.path(0);
             let mut lines = Vec::new();
             if let Some(err) = error {

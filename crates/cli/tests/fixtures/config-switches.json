@@ -82,6 +82,24 @@
     "workspaces-update",
     "yes"
   ],
+  "choices": {
+    "access": ["null", "restricted", "public", "private"],
+    "allow-directory": ["all", "none", "root"],
+    "allow-file": ["all", "none", "root"],
+    "allow-git": ["all", "none", "root"],
+    "allow-remote": ["all", "none", "root"],
+    "also": ["null", "dev", "development"],
+    "audit-level": ["null", "info", "low", "moderate", "high", "critical", "none"],
+    "auth-type": ["legacy", "web"],
+    "install-strategy": ["hoisted", "nested", "shallow", "linked"],
+    "location": ["global", "user", "project"],
+    "loglevel": ["silent", "error", "warn", "notice", "http", "info", "verbose", "silly"],
+    "only": ["null", "prod", "production"],
+    "orgs-permission": ["null", "read-only", "read-write", "no-access"],
+    "packages-and-scopes-permission": ["null", "read-only", "read-write", "read-write-stage-only", "no-access"],
+    "sbom-format": ["cyclonedx", "spdx"],
+    "sbom-type": ["library", "application", "framework"]
+  },
   "nullableStrings": [
     "_auth",
     "cert",

@@ -316,3 +316,54 @@ fn replace_workspaces_keeps_existing_links() {
     );
     assert_eq!(tree.root().unwrap().edges_out["foo"], before);
 }
+
+#[test]
+fn virtual_link_placement_compares_targets_across_inventories() {
+    use modpkg_arborist::{CanPlaceDep, Placement};
+
+    // The virtual candidate overrides the source spec. npm can keep that
+    // candidate only if its linked package matches the installed one.
+    let installed = graph(json!({
+        "":{"name":"project","dependencies":{"x":"file:requested/x"}},
+        "node_modules/x":{"link":true,"resolved":"installed/x"},
+        "installed/x":{"name":"x","version":"1.0.0"}
+    }));
+    let root = installed.root().unwrap();
+    let edge = &root.edges_out["x"];
+    for (path, version, expected) in [
+        ("installed/x", "1.0.0", Placement::Keep),
+        ("candidate/x", "1.0.0", Placement::Keep),
+        ("installed/x", "2.0.0", Placement::Replace),
+        ("candidate/x", "2.0.0", Placement::Replace),
+    ] {
+        let group = graph(json!({
+            "":{"name":"group","dependencies":{"x":format!("file:{path}")}},
+            "node_modules/x":{"link":true,"resolved":path},
+            (path):{"name":"x","version":version}
+        }));
+        let result = CanPlaceDep::default()
+            .check_group(&installed, root, edge, &group, |_| false)
+            .unwrap();
+        assert_eq!(result.placement, expected, "{path} {version}");
+    }
+}
+
+#[test]
+fn workspace_edges_precede_and_shadow_manifest_spellings() {
+    let mut tree = graph(json!({
+        "":{"name":"project","peerDependencies":{"peer":"1"},
+            "dependencies":{"first":"1","TOOL":"2","other":"3"},
+            "devDependencies":{"last":"4"}}
+    }));
+    let base = Path::new("project");
+    let order = |tree: &Tree| tree.root().unwrap().edges_out.keys().cloned().collect::<Vec<_>>();
+    let original = order(&tree);
+    tree.set_workspaces(member_map(base, &["tool", "member"]), base).unwrap();
+    assert_eq!(order(&tree), ["tool", "member", "peer", "first", "other", "last"]);
+    assert!(tree.root().unwrap().edges_out["tool"].workspace());
+    tree.set_workspaces(member_map(base, &["other"]), base).unwrap();
+    assert_eq!(order(&tree), ["other", "peer", "first", "TOOL", "last"]);
+    assert_eq!(tree.root().unwrap().edges_out["TOOL"].spec, "2");
+    tree.set_workspaces(Default::default(), base).unwrap();
+    assert_eq!(order(&tree), original);
+}

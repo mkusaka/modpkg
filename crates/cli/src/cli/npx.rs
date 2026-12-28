@@ -94,6 +94,35 @@ const SWITCHES: &[&str] = &[
     "yes",
 ];
 
+/// Closed option sets from npm's definitions. The literal "null"
+/// corresponds to the nullable choice accepted by nopt.
+pub fn npm_choices(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "access" => &["null", "restricted", "public", "private"],
+        "allow-directory" | "allow-file" | "allow-git" | "allow-remote" => &["all", "none", "root"],
+        "also" => &["null", "dev", "development"],
+        "audit-level" => &["null", "info", "low", "moderate", "high", "critical", "none"],
+        "auth-type" => &["legacy", "web"],
+        "install-strategy" => &["hoisted", "nested", "shallow", "linked"],
+        "location" => &["global", "user", "project"],
+        "loglevel" => &[
+            "silent", "error", "warn", "notice", "http", "info", "verbose", "silly",
+        ],
+        "only" => &["null", "prod", "production"],
+        "orgs-permission" => &["null", "read-only", "read-write", "no-access"],
+        "packages-and-scopes-permission" => &[
+            "null",
+            "read-only",
+            "read-write",
+            "read-write-stage-only",
+            "no-access",
+        ],
+        "sbom-format" => &["cyclonedx", "spdx"],
+        "sbom-type" => &["library", "application", "framework"],
+        _ => return None,
+    })
+}
+
 /// Nullable string keys use the array-type lookahead, not the plain String rule.
 pub fn nullable_string(name: &str) -> bool {
     matches!(

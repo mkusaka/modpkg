@@ -129,7 +129,7 @@ impl Check<'_> {
         let explicit = direct && self.policy.explicit_request;
         let prefer = self.policy.prefer_dedupe || edge.peer();
         let satisfied = source.satisfied_by(edge, current);
-        if dep.matches(current) && (satisfied || !source.satisfied_by(edge, dep)) {
+        if dep.matches_in(self.group, current, self.tree) && (satisfied || !source.satisfied_by(edge, dep)) {
             return simple(if explicit { Replace } else { Keep });
         }
 

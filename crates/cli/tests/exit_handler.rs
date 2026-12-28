@@ -658,3 +658,19 @@ fn external_timer_completion_replaces_the_previous_duration() {
     let data: Value = serde_json::from_str(&file(dir.path(), "-timing.json")).unwrap();
     assert_eq!(data["timers"]["phase"], 2);
 }
+
+#[test]
+fn negative_log_limit_preserves_the_configured_number_without_writing_a_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = cli(
+        dir.path(),
+        &["ci", "--offline", "--logs-dir=disabled", "--logs-max=-2"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let diagnostic = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        diagnostic.contains("Log files were not written due to the config logs-max=-2"),
+        "{diagnostic}"
+    );
+    assert!(!dir.path().join("disabled").exists());
+}

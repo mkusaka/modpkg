@@ -50,6 +50,18 @@ jobs:
         shell: bash
       - name: Build the release probes
         run: cargo test --release --locked -p modpkg-pacote -p modpkg-cacache --lib --no-run
+      - name: Compare declared and unknown archive length allocation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p modpkg-cacache --lib declared_size \
+            -- --test-threads=1 --nocapture | tee "$RUNNER_TEMP/reader.log"
+          {
+            echo '### Verified archive capacity and median read time'
+            echo '~~~text'
+            grep -o 'verified_reader bytes=.*' "$RUNNER_TEMP/reader.log"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Count metadata lookups for eight private files copied to eight aliases
         run: |
           set -euo pipefail

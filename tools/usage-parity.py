@@ -33,9 +33,20 @@ def check(binary, oracle, root):
     def run(args):
         return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
 
+    # The version-only path exits before log rotation even with a log directory.
+    for command, label in ((["node", oracle], "npm"), ([binary], "mod")):
+        folder = root / f"{label}-version-logs"
+        folder.mkdir()
+        name = "2025-01-01T00_00_00_000Z-debug-0.log" if label == "npm" else "mod-1700000000000000001-7-debug-0.log"
+        existing = folder / name
+        existing.write_bytes(b"original")
+        result = run([*command, "--logs-dir", folder, "--logs-max=1", "--version"])
+        if result.returncode or list(folder.iterdir()) != [existing] or existing.read_bytes() != b"original":
+            raise AssertionError((label, "version command changed log files", result.returncode))
+
     # Missing scripts must not run a lifecycle or create project metadata.
-    def missing(command, args):
-        result = run([*command, *args, "--logs-max=0"])
+    def missing(command, args, limit=0):
+        result = run([*command, *args, f"--logs-max={limit}"])
         return result.returncode, result.stdout, result.stderr
 
     for alias in ("run", "run-script", "rum"):
@@ -47,6 +58,11 @@ def check(binary, oracle, root):
             actual = missing([binary], args)
             if actual != expected or code != int("--if-present" not in flags):
                 raise AssertionError((args, expected, actual))
+    for command, prefix in ((["node", oracle], "npm"), ([binary], "mod")):
+        status, _, stderr = missing(command, ["run", "not-a-script"], -2)
+        footer = f"{prefix} error Log files were not written due to the config logs-max=-2\n"
+        if status != 1 or not stderr.endswith(footer):
+            raise AssertionError((prefix, status, stderr))
     print("Matched missing script diagnostics and exit status for 12 forms")
 
     failed = []

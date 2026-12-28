@@ -24,22 +24,31 @@ impl VerifiedContent {
     /// No bytes are exposed until EOF, size and integrity all agree.
     pub fn from_reader(reader: impl Read, pin: &Integrity, size: Option<u64>) -> io::Result<Self> {
         let mut stream = IntegrityStream::new(&[&pin.preferred().algorithm])?;
-        let mut spool =
-            tempfile::spooled_tempfile(if size.is_some_and(|s| s > MEMORY_LIMIT as u64) {
-                0
-            } else {
-                MEMORY_LIMIT
-            });
-        stream.copy_to(reader, &mut spool)?;
+        let storage = if let Some(len) = size.filter(|&n| n <= MEMORY_LIMIT as u64) {
+            // Never grow an allocation from an untrusted length. Read through
+            // EOF so late errors and the exact EBADSIZE count are preserved.
+            let mut bytes = Vec::with_capacity(len as usize);
+            let mut reader = reader;
+            stream.copy_to(reader.by_ref().take(len), &mut bytes)?;
+            if bytes.len() == len as usize {
+                stream.copy_to(reader, io::sink())?;
+            }
+            SpooledData::InMemory(Cursor::new(bytes))
+        } else {
+            let mut spool = tempfile::spooled_tempfile(if size.is_some() { 0 } else { MEMORY_LIMIT });
+            stream.copy_to(reader, &mut spool)?;
+            spool.into_inner()
+        };
         let verified = stream.finish(Some(pin), size)?;
-        spool.rewind()?;
-        Ok(Self {
-            storage: spool.into_inner(),
+        let mut content = Self {
+            storage,
             #[cfg(test)]
             cache_reflink: None,
             hash: verified.verified.expect("checked integrity"),
             size: verified.size,
-        })
+        };
+        content.rewind()?;
+        Ok(content)
     }
 
     pub fn size(&self) -> u64 {
@@ -222,6 +231,73 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declared_size_requires_eof_and_integrity_before_exposure() {
+        let hash = modpkg_ssri::from_data(b"expected", "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        for length in [0, 8] {
+            let mut input = b"expected trailing data".as_slice();
+            let original = input.len();
+            let error = VerifiedContent::from_reader(&mut input, &pin, Some(length))
+                .err()
+                .unwrap();
+            assert_eq!(
+                error.to_string(),
+                format!("EBADSIZE: expected {length} bytes, got {original}")
+            );
+            assert!(input.is_empty());
+        }
+        let wrong = VerifiedContent::from_reader(b"modified".as_slice(), &pin, Some(8))
+            .err()
+            .unwrap();
+        assert!(wrong.to_string().starts_with("EINTEGRITY"));
+        struct LateError;
+        impl Read for LateError {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("late read failure"))
+            }
+        }
+        let body = b"expected".as_slice().chain(LateError);
+        let late = VerifiedContent::from_reader(body, &pin, Some(8))
+            .err()
+            .unwrap();
+        assert_eq!(late.to_string(), "late read failure");
+    }
+
+    #[test]
+    fn measure_declared_size_capacity() {
+        let size = 3 * 1024 * 1024 + 137;
+        let original = vec![0x31; size];
+        let hash = modpkg_ssri::from_data(&original, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        let runs = if cfg!(debug_assertions) { 1 } else { 7 };
+        let mut timings = [Vec::new(), Vec::new()];
+        let mut capacities = [0, 0];
+        for trial in 0..runs {
+            for index in [trial % 2, 1 - trial % 2] {
+                let length = (index == 1).then_some(size as u64);
+                let start = std::time::Instant::now();
+                let data = VerifiedContent::from_reader(original.as_slice(), &pin, length).unwrap();
+                timings[index].push(start.elapsed().as_nanos());
+                let SpooledData::InMemory(cursor) = &data.storage else {
+                    panic!("small archive spilled");
+                };
+                capacities[index] = cursor.get_ref().capacity();
+                assert_eq!(cursor.position(), 0);
+                assert_eq!(cursor.get_ref(), &original);
+                assert_eq!(data.digest(), &hash);
+            }
+        }
+        assert_eq!(capacities[1], size);
+        for values in &mut timings {
+            values.sort_unstable();
+        }
+        println!(
+            "verified_reader bytes={size} trials={runs} unknown_capacity={} known_capacity={} unknown_ns={} known_ns={}",
+            capacities[0], capacities[1], timings[0][runs / 2], timings[1][runs / 2]
+        );
+    }
 
     #[test]
     fn large_cache_reads_verify_and_isolate_the_snapshot() {

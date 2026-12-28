@@ -894,6 +894,17 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        const choices = {}
+        for (const [key, type] of Object.entries(types)) {
+          if (!Array.isArray(type) || key === 'local-address' ||
+              !type.every(x => x === null || typeof x === 'string')) continue
+          choices[key] = type.map(String)
+          for (const text of choices[key]) {
+            const parsed = nopt(types, shorthands, ['--' + key, text, 'get'], 0)
+            assert.equal(String(parsed[key]), text, key)
+            assert.deepEqual(parsed.argv.remain, ['get'])
+          }
+        }
         const nullableStrings = Object.keys(types).filter(k => Array.isArray(types[k]) &&
           types[k].length === 2 && types[k].includes(null) && types[k].includes(String)).sort()
         for (const key of nullableStrings) {
@@ -945,7 +956,7 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({booleans, nullableStrings, numbers, strings, shorthands,
+        console.log(JSON.stringify({booleans, choices, nullableStrings, numbers, strings, shorthands,
                                     abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
@@ -996,6 +1007,29 @@ def config_switches(root):
                 proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                       text=True, capture_output=True)
                 assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+    for key, operand in (("depth", []), ("depth", ["false"]), ("depth", ["3"]),
+                         ("fetch-retries", []), ("fetch-retries", ["false"]),
+                         ("message", []), ("cpu", []), ("cpu", ["x64"]),
+                         ("access", []), ("access", ["public"])):
+        outputs = []
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "config", "get", key, "--no-" + key, *operand],
+                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
+            assert proc.returncode == 0, proc
+            outputs.append((proc.stdout, proc.stderr))
+        assert outputs[0] == outputs[1], (key, operand, outputs)
+    for key, value in (("access", "public"), ("auth-type", "legacy"),
+                       ("audit-level", "high"), ("install-strategy", "nested"),
+                       ("allow-file", "none"), ("allow-directory", "root"),
+                       ("allow-remote", "none"), ("allow-git", "root"),
+                       ("loglevel", "warn"), ("location", "user"),
+                       ("sbom-format", "spdx"), ("sbom-type", "application"),
+                       ("orgs-permission", "read-only"),
+                       ("packages-and-scopes-permission", "read-write-stage-only")):
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "--" + key, value, "c", "get", key],
+                                  cwd=root, env=env, timeout=15, text=True, capture_output=True)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, value + "\n", ""), proc
     for key, value in (("cpu", "x64"), ("libc", "glibc"), ("name", "demo"), ("os", "linux"),
                        ("script-shell", "sh"), ("to", "demo"), ("node-options", "--no-warnings")):
         for text, result in [(value, value), ("false", "null")]:

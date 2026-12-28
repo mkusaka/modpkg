@@ -571,3 +571,25 @@ fn nullable_string_queries_do_not_read_protected_fields() {
         }
     }
 }
+
+#[test]
+fn negated_config_values_use_the_declared_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (key, value, expected) in [
+        ("depth", None, "null"),
+        ("depth", Some("false"), "1"),
+        ("depth", Some("3"), "3"),
+        ("fetch-retries", None, "0"),
+        ("fetch-retries", Some("false"), "1"),
+        ("message", None, "false"),
+        ("cpu", None, "null"),
+        ("cpu", Some("x64"), "x64"),
+        ("access", None, "null"),
+        ("access", Some("public"), "public"),
+    ] {
+        let flag = format!("--no-{key}");
+        let mut args = vec!["get", key, &flag];
+        args.extend(value);
+        assert_eq!(ok(tmp.path(), &args).trim(), expected, "{args:?}");
+    }
+}

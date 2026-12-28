@@ -87,7 +87,7 @@ jobs:
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test isolated_omit --test prune_selected --test pruner --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test reify_invalid_registry --test edge_module --test node_graph --test isolated_omit --test prune_selected --test pruner --test tree_boundaries --test tag_resolution --test edge_getters --test module_index --test diff_branches --test diff_module --test reify --test audit_v5 --test audit_deprecated --test audit_levels --test audit_outdated --test audit_transitive --test audit_lockfiles
       - name: Exercise assertions outside TAP registration blocks
         run: |
           cargo test --locked -p modpkg-libnpmpublish --lib provenance::signing
@@ -104,7 +104,7 @@ jobs:
           cargo test --locked -p modpkg-pacote --test remote --test registry
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_upstream --test arborist_module --test bin_cli --test update_notifier --test diff_upstream --test help --test npm_shim --test npm_launcher --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
+        run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_upstream --test log_file --test npm_dispatch --test arborist_module --test bin_cli --test update_notifier --test diff_upstream --test help --test npm_shim --test npm_launcher --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
       - name: Check CI identity handling with synthetic responses
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-config 'oidc::'

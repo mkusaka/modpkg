@@ -54,8 +54,11 @@ fn subcommand_help_with_usage() {
         let out = run(&["trust", subcommand, "--usage"]);
         assert!(out.status.success(), "{out:?}");
         let help = String::from_utf8(out.stdout).unwrap();
-        assert!(help.starts_with(&format!("Usage: mod trust {subcommand} ")));
-        assert!(help.contains(option), "{help}");
+        let (reference, native) = help.split_once("npm reference options").unwrap();
+        let command = format!("mod trust {subcommand} ");
+        assert!(reference.contains(&command), "{help}");
+        assert!(reference.contains(option), "{help}");
+        assert!(native.contains(&format!("Usage: {command}")), "{help}");
     }
 }
 

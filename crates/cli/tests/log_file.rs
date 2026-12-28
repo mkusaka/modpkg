@@ -60,6 +60,27 @@ fn old(path: &Path) {
         .unwrap();
     }
 }
+// npm/cli lib/npm.js returns before opening or cleaning logs for --version.
+#[test]
+fn version_does_not_rotate_existing_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    old(dir.path());
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["--logs-dir", ".", "--logs-max=1", "--version"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(dir.path().read_dir().unwrap().count(), 10);
+    for i in 0..10 {
+        let name = format!("mod-170000000000000000{i}-7-debug-0.log");
+        assert_eq!(
+            fs::read_to_string(dir.path().join(name)).unwrap(),
+            i.to_string()
+        );
+    }
+}
+
 #[test]
 fn retention() {
     for limit in [5, 1, 20, -10, 0] {
@@ -79,10 +100,10 @@ fn retention() {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(path)
             .args([
+                "root",
                 "--logs-dir",
                 ".",
                 &format!("--logs-max={limit}"),
-                "--version",
             ])
             .output()
             .unwrap();

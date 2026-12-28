@@ -134,10 +134,18 @@ are not a coverage percentage.
 npm install --prefix target/oracle --ignore-scripts --no-audit --no-fund npm@12.2.3
 oracle=target/oracle/node_modules/npm/bin/npm-cli.js
 python3 tools/compatibility.py target/debug/mod "$oracle"
+python3 tools/workspace-flags.py target/debug/mod "$oracle"
 python3 tools/npm-monorepo.py target/debug/mod "$oracle" ../upstream/cli
 cargo +ohm build --release --locked --bin mod
 python3 tools/bench.py target/release/mod "$oracle" --runs 9 --count 100 --compare-serial
 ```
+
+The workspace flags test seeds a loopback registry with synthetic packages,
+then stops it before running 62 offline comparisons. It checks full installed
+trees and the public and hidden lockfiles for hoisted and linked installs,
+omission policies, manifest edits and repeated installs. Two cases start
+with npm's workspace links and add untracked packages under the root and a
+member before running `prune` with and without `--omit=dev`.
 
 The monorepo test copies npm's own lockfile and workspace manifests to an
 empty directory. It compares dry-run package paths, names and versions with
