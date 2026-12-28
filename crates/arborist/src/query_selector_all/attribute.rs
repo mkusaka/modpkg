@@ -27,7 +27,10 @@ fn operator(val: &Value, op: &str, expected: &str, insensitive: bool) -> bool {
     let text = match val {
         _ if !truthy(val) => String::new(),
         Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
+        Value::Number(n) => n.as_f64().map_or_else(
+            || n.to_string(),
+            |number| ryu_js::Buffer::new().format_finite(number).to_owned(),
+        ),
         _ => return false,
     };
     let text = if insensitive {

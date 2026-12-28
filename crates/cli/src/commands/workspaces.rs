@@ -360,7 +360,7 @@ fn select_at_inner(
     // Config.loadLocalPrefix stops at an explicit --prefix. Applying it to a
     // member must not enable selectors for siblings in the parent project.
     let fixed_root = matches!(lookup, Lookup::ConfiguredRoot)
-        || (inspection && crate::utils::cmd_list::invocation_directory().is_some());
+        || crate::utils::cmd_list::invocation_directory().is_some();
     if !fixed_root && pkg.get("workspaces").is_none() {
         for parent in prefix.ancestors().skip(1) {
             if !parent.join("package.json").is_file() {

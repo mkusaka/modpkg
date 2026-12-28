@@ -880,7 +880,7 @@ pub fn ls(
         }
         println!(
             "{}",
-            serde_json::to_string_pretty(&items[0].output).map_err(|e| e.to_string())?
+            modpkg_cli::display::pretty_json(&items[0].output).map_err(|e| e.to_string())?
         );
         exit.written = true;
     } else if parseable {

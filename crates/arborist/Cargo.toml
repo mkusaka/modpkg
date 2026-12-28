@@ -27,6 +27,7 @@ modpkg-npm-package-arg = { path = "../npm-package-arg" }
 modpkg-npm-pick-manifest = { path = "../npm-pick-manifest" }
 modpkg-node-semver = { path = "../node-semver" }
 modpkg-validate-npm-package-name = { path = "../validate-npm-package-name" }
+ryu-js = "1"
 serde_core = { version = "1", default-features = false }
 serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"

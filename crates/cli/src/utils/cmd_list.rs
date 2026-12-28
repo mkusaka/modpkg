@@ -2383,6 +2383,8 @@ fn leading_boolean_operands_stay_with_their_command_family() {
         // Read-only inspection consumes dry-run and leaves dev for the selector parser.
         let mixed = ["--dev", "true", "--dry-run", "false", alias];
         assert_eq!(parse(&mixed), [command, "--dev", "true"]);
+        let unrelated = ["--dev", "true", "--dry-run", "other", alias];
+        assert!(deref(&parse(&unrelated)[0]).is_none());
     }
     assert_eq!(
         parse(&["--json", "false", "pkg", "get", "name"]),

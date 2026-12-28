@@ -45,6 +45,10 @@ fn text(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n")
 }
 
+fn get(dir: &Path, args: &[&str]) -> Value {
+    serde_json::from_str(&text(dir, args)).unwrap()
+}
+
 #[test]
 fn run_in_declared_workspace_order_and_forward_arguments() {
     let tmp = fixture();
@@ -310,7 +314,6 @@ fn implicit_workspace_selection_and_overrides() {
             expected.canonicalize().unwrap()
         );
     }
-    let get = |dir: &Path, args: &[&str]| serde_json::from_str::<Value>(&text(dir, args)).unwrap();
     for args in [
         vec!["pkg", "get", "name", "--json"],
         vec!["pkg", "get", "name", "--workspaces", "--json"],
@@ -412,4 +415,41 @@ fn workspace_switches_consume_boolean_operands() {
     assert_eq!(text(root, &root_only), "root\n");
     let negated = ["--no-workspaces", "false", "test", "--silent"];
     assert_eq!(text(root, &negated), "tool\n@test/a\nb\n");
+}
+
+#[test]
+fn explicit_prefix_limits_scripts_and_package_selection_to_its_own_workspaces() {
+    let dir = fixture();
+    let root = dir.path();
+    for command in [
+        vec!["run", "test"],
+        vec!["exec", "--offline", "-c", "echo unexpected"],
+        vec!["pkg", "get", "name"],
+    ] {
+        let mut args = vec!["--prefix", "packages/a", "--silent", "--json", "-w", "b"];
+        args.extend(command);
+        let output = run(root, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?} {output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+            json!({"error":{"summary":"No workspaces found:\n  --workspace=b", "detail":""}})
+        );
+    }
+    assert_eq!(
+        get(
+            root,
+            &[
+                "--prefix",
+                "packages/a",
+                "pkg",
+                "get",
+                "name",
+                "--json",
+                "--workspaces",
+                "--include-workspace-root"
+            ]
+        ),
+        json!({"@test/a":{"name":"@test/a"}})
+    );
 }

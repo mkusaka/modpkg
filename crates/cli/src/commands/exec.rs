@@ -235,7 +235,10 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     selection.warn_ignored_config(&cfg);
     super::script_env::report_legacy(&cfg, args);
     let env = super::script_env::script_env(&cfg, prefix, "exec");
-    // libnpmexec takes metadata from localPrefix but runs in the member.
+    // npm/cli lib/commands/exec.js callExec uses the invocation directory
+    // unless a workspace supplies runPath. Keep localPrefix for package
+    // resolution and metadata, including when --prefix changed our cwd.
+    let run_path = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
     let project = project_manifest(prefix);
     let mut banner = project_notices(&project, &cfg);
     let mut fetched = None;
@@ -243,7 +246,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         .configured_targets(&cli_args, &cfg)?
         .map_or(selection.targets, |configured| configured.targets);
     for (workspace, path) in targets {
-        let location = if workspace.is_some() { &path } else { &cwd };
+        let location = if workspace.is_some() { &path } else { run_path };
         let mut opts = modpkg_run_script::RunOptions::new(location, "npx");
         opts.env = env.clone();
         opts.script_shell = cfg.script_shell().map(Into::into);

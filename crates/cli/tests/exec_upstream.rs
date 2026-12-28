@@ -112,7 +112,10 @@ fn registry_dry_run_prefix_workspace() {
     let root = t.path();
     for (args, target) in [
         (vec!["--dry-run"], root.to_owned()),
-        (vec!["--prefix", "workspace-a"], root.join("workspace-a")),
+        // The upstream --prefix mock sets globalPrefix = localPrefix
+        // without changing the invocation directory.
+        (vec!["--prefix", "."], root.to_owned()),
+        (vec!["--prefix", "workspace-a"], root.to_owned()),
         (vec!["-w", "workspace-a"], root.join("workspace-a")),
     ] {
         let mut cmd = vec!["exec", "--yes"];
@@ -122,6 +125,8 @@ fn registry_dry_run_prefix_workspace() {
         let path = target.join("npm-exec-test-success");
         assert_eq!(fs::read_to_string(&path).unwrap(), "[false]");
         fs::remove_file(path).unwrap();
+        assert!(!root.join("workspace-a/npm-exec-test-success").exists());
+        assert!(!root.join("workspace-a/node_modules").exists());
         assert!(!target.join("node_modules").exists());
     }
 }

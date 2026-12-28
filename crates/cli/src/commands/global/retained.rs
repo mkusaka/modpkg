@@ -220,7 +220,7 @@ pub(super) fn script_free_parent(pkg: &Value, path: &Path) -> bool {
 
 // A scope is part of one package name. Its physical directory must
 // be absent or contain only validated retained members.
-fn direct_slot(name: &str, allow_scope: bool) -> bool {
+pub(super) fn direct_slot(name: &str, allow_scope: bool) -> bool {
     !name.contains('/')
         || (allow_scope
             && name.starts_with('@')
@@ -668,7 +668,7 @@ pub(super) fn reachable_siblings(
             continue;
         }
         let child = tree.inventory.get(target)?;
-        if edge.name.contains('/')
+        if !direct_slot(&edge.name, true)
             || super::super::link::check(&edge.name).is_err()
             || child.target.is_some()
             || !child.errors.is_empty()
@@ -756,8 +756,14 @@ pub(super) fn complete_leaves(
                 let Some(member) = known.get_mut(&key) else {
                     return false;
                 };
-                let Some(verified) = scoped_leaf(&modules.join(&key), &prefix, &key, actual, ideal)
-                else {
+                let Some(verified) = scoped_leaf(
+                    &modules.join(&key),
+                    &prefix,
+                    &key,
+                    actual,
+                    ideal,
+                    &mut checked,
+                ) else {
                     return false;
                 };
                 *member = verified;
@@ -1484,20 +1490,36 @@ fn scope_members(modules: &Path, scope: &str) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-fn scoped_leaf(dir: &Path, prefix: &str, key: &str, actual: &Tree, ideal: &Tree) -> Option<Leaf> {
+fn scoped_leaf(
+    dir: &Path,
+    prefix: &str,
+    key: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    checked: &mut BTreeSet<String>,
+) -> Option<Leaf> {
     let path = format!("{prefix}{key}");
     let old = actual.inventory.get(&path)?;
     let new = ideal.inventory.get(&path)?;
     let top = prefix.strip_suffix("/node_modules/")?;
     if old.target.is_some()
         || !old.errors.is_empty()
-        || !ideal.satisfied_by(ideal.inventory.get(top)?.edges_out.get(key)?, old)
-        || old.edges_in.len() != 1
-        || !registry_request(actual, old, top, key)
         || !same_incoming(old, new)
+        || !registry_requests(actual, old)
+        || !old.edges_in.iter().all(|(from, name)| {
+            (from == top
+                || from
+                    .strip_prefix(prefix)
+                    .is_some_and(|slot| direct_slot(slot, true)))
+                && ideal
+                    .inventory
+                    .get(from)
+                    .and_then(|owner| owner.edges_out.get(name))
+                    .is_some_and(|edge| ideal.satisfied_by(edge, old))
+        })
         || !staged_package(ideal, new)
-        || !no_runtime_entries(&new.package)
-        || !no_runtime_entries(&old.package)
+        || !same_runtime_entries(&new.package, &old.package["dependencies"])
+        || !stable_requests(prefix, actual, ideal, old, new, checked)
         || !script_free(&new.package, None)
         || !script_free_parent(&old.package, dir)
     {
@@ -1530,6 +1552,7 @@ pub(super) fn plan(
     }
     let mut leaves = Leaves::new();
     let mut checked = BTreeSet::new();
+    let mut transitive_scope = false;
     let hoisted = actual
         .inventory
         .iter()
@@ -1539,7 +1562,17 @@ pub(super) fn plan(
         let key = entry.file_name().into_string().ok()?;
         if key.starts_with('@') {
             for name in scope_members(&modules, &key)? {
-                let leaf = scoped_leaf(&modules.join(&name), prefix, &name, actual, ideal)?;
+                let top = prefix.strip_suffix("/node_modules/")?;
+                let old = actual.inventory.get(&format!("{prefix}{name}"))?;
+                transitive_scope |= !old.edges_in.iter().any(|(from, _)| from == top);
+                let leaf = scoped_leaf(
+                    &modules.join(&name),
+                    prefix,
+                    &name,
+                    actual,
+                    ideal,
+                    &mut checked,
+                )?;
                 leaves.insert(name, leaf);
             }
             continue;
@@ -1582,9 +1615,43 @@ pub(super) fn plan(
         }
         leaves.insert(key, leaf);
     }
+    if transitive_scope {
+        let top = prefix.strip_suffix("/node_modules/")?;
+        let owner = actual.inventory.get(top)?;
+        let roots = owner.edges_out.iter().filter_map(|(name, edge)| {
+            (edge.prod()
+                && edge.to.as_deref() == Some(format!("{prefix}{name}").as_str())
+                && actual.edge_valid(edge))
+            .then_some(name)
+        });
+        if !scopes_reachable(&leaves, roots) {
+            return None;
+        }
+    }
     let order = hoisted_order(prefix, actual, ideal, &leaves)?;
     check_missing(&modules, &leaves, &order)?;
     Some((leaves, order))
+}
+
+// A cycle has incoming requests even when it is disconnected. Follow
+// only validated retained slots, never a missing or nested branch.
+fn scopes_reachable<'a>(leaves: &'a Leaves, roots: impl Iterator<Item = &'a String>) -> bool {
+    let mut pending: Vec<_> = roots.collect();
+    let mut seen = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        let Some(leaf) = leaves.get(name) else {
+            continue;
+        };
+        if !seen.insert(name) || leaf.nested.is_some() {
+            continue;
+        }
+        if let Some(requests) = leaf.dependencies.as_object() {
+            pending.extend(requests.keys());
+        }
+    }
+    leaves
+        .keys()
+        .all(|name| !name.starts_with('@') || seen.contains(name))
 }
 
 fn known_scope(leaves: &Leaves, scope: &str) -> bool {
@@ -1702,7 +1769,8 @@ pub(super) fn validate_publication(
                     Action::Keep => leaf.matches(&disposable, &name)?,
                     Action::KeepScopedOffer(version) => leaf_manifest(&disposable, &name, version)?
                         .is_some_and(|pkg| {
-                            no_runtime_entries(&pkg) && script_free_parent(&pkg, &disposable)
+                            same_runtime_entries(&pkg, &leaf.dependencies)
+                                && script_free_parent(&pkg, &disposable)
                         }),
                     _ => false,
                 };
@@ -1914,6 +1982,26 @@ fn publish_with(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn disconnected_scoped_cycle_cannot_authorize_a_partial_repair() {
+        let leaf = |name: &str| Leaf {
+            version: "1.0.0".into(),
+            dependencies: json!({(name):"1"}),
+            hoisted: true,
+            nested: None,
+            action: Action::Keep,
+        };
+        let leaves = Leaves::from([
+            ("keep".into(), leaf("missing")),
+            ("@scope/a".into(), leaf("@scope/b")),
+            ("@scope/b".into(), leaf("@scope/a")),
+        ]);
+        let mut roots = vec!["keep".to_owned()];
+        assert!(!scopes_reachable(&leaves, roots.iter()));
+        roots.push("@scope/a".into());
+        assert!(scopes_reachable(&leaves, roots.iter()));
+    }
 
     #[test]
     fn scoped_slots_require_explicit_support_and_a_single_valid_name() {

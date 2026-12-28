@@ -1991,3 +1991,30 @@ fn missing_member_uses_an_absolute_workspace_request_in_query_and_ls() {
         serde_json::from_slice(&checked(&root, &["ls", "--json"], 1)).unwrap();
     assert_eq!(listing["dependencies"]["lib"]["required"], version);
 }
+
+#[test]
+fn inspection_numeric_attributes_and_output_share_binary64_number_formatting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let raw = r#"{"name":"app","version":"1.0.0","amount":1.0,"ratio":1e-6,"max":1e21,"rounded":9007199254740993,"text":"1e-6"}"#;
+    fs::write(root.join("package.json"), raw).unwrap();
+    for args in [
+        &["query", "[amount=1]"][..],
+        &["query", r#"[ratio="0.000001"]"#][..],
+        &["query", r#"[max="1e+21"]"#][..],
+        &["query", r#"[rounded="9007199254740992"]"#][..],
+        &["ls", "--json", "--long"][..],
+    ] {
+        let output = String::from_utf8(checked(&root, args, 0)).unwrap();
+        for fragment in [
+            r#""amount": 1,"#,
+            r#""ratio": 0.000001,"#,
+            r#""max": 1e+21,"#,
+            r#""rounded": 9007199254740992,"#,
+            r#""text": "1e-6""#,
+        ] {
+            assert!(output.contains(fragment), "{args:?}: {output}");
+        }
+    }
+    assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), raw);
+}

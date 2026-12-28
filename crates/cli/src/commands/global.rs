@@ -403,7 +403,7 @@ fn install_tree(
             && repairs.iter().any(|(from, key)| {
                 let hoisted = from
                     .strip_prefix(&prefix)
-                    .is_some_and(|child| !child.contains('/'))
+                    .is_some_and(|child| retained::direct_slot(child, true))
                     && ideal
                         .inventory
                         .get(from)

@@ -4401,6 +4401,159 @@ fn named_update_keeps_an_older_scoped_sibling_in_a_complete_graph() {
     grouped_update_with_options(&["@scope/keep"], &[], &[], &["@scope/keep"], true);
 }
 
+#[test]
+fn named_update_restores_a_hoisted_leaf_requested_by_a_scoped_owner() {
+    grouped_update_with_options(
+        &["@scope/keep"],
+        &[("@scope/keep", &["tool"])],
+        &["tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn update_all_restores_a_hoisted_leaf_requested_by_a_scoped_owner() {
+    run_grouped_update(
+        &["@scope/keep"],
+        &[("@scope/keep", &["tool"])],
+        &["tool"],
+        &[],
+        true,
+        false,
+    );
+}
+
+#[test]
+fn named_update_restores_a_scoped_hoist_requested_by_a_scoped_owner() {
+    grouped_update_with_options(
+        &["@scope/keep"],
+        &[("@scope/keep", &["@scope/tool"])],
+        &["@scope/tool"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_scoped_owner_and_hoisted_leaf() {
+    grouped_update_with_options(
+        &["@scope/keep", "tool"],
+        &[("outer", &["@scope/keep"]), ("@scope/keep", &["tool"])],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_shared_scoped_dependency() {
+    grouped_update_with_options(
+        &["keep", "@scope/tool"],
+        &[
+            ("outer", &["keep", "@scope/tool"]),
+            ("keep", &["@scope/tool"]),
+        ],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_hoisted_scoped_dependency() {
+    grouped_update_with_options(
+        &["keep", "@scope/tool"],
+        &[("outer", &["keep"]), ("keep", &["@scope/tool"])],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_transitive_scoped_dependency() {
+    grouped_update_with_options(
+        &["@scope/keep", "@scope/tool"],
+        &[
+            ("outer", &["@scope/keep"]),
+            ("@scope/keep", &["@scope/tool"]),
+        ],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_retains_a_complete_cyclic_scoped_dependency() {
+    grouped_update_with_options(
+        &["@scope/keep", "@scope/tool"],
+        &[
+            ("outer", &["@scope/keep"]),
+            ("@scope/keep", &["@scope/tool"]),
+            ("@scope/tool", &["@scope/keep"]),
+        ],
+        &[],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_sibling_of_a_shared_scoped_dependency() {
+    grouped_update_with_options(
+        &["keep", "@scope/tool"],
+        &[
+            ("outer", &["missing", "keep", "@scope/tool"]),
+            ("keep", &["@scope/tool"]),
+        ],
+        &["missing"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_sibling_of_a_hoisted_scoped_dependency() {
+    grouped_update_with_options(
+        &["keep", "@scope/tool"],
+        &[("outer", &["missing", "keep"]), ("keep", &["@scope/tool"])],
+        &["missing"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_sibling_of_a_transitive_scoped_dependency() {
+    grouped_update_with_options(
+        &["@scope/keep", "@scope/tool"],
+        &[
+            ("outer", &["missing", "@scope/keep"]),
+            ("@scope/keep", &["@scope/tool"]),
+        ],
+        &["missing"],
+        &[],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_missing_sibling_of_a_cyclic_scoped_dependency() {
+    grouped_update_with_options(
+        &["@scope/keep", "@scope/tool"],
+        &[
+            ("outer", &["missing", "@scope/keep"]),
+            ("@scope/keep", &["@scope/tool"]),
+            ("@scope/tool", &["@scope/keep"]),
+        ],
+        &["missing"],
+        &[],
+        true,
+    );
+}
+
 fn run_grouped_update(
     installed: &[&str],
     edges: &[(&str, &[&str])],

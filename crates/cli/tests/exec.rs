@@ -835,3 +835,50 @@ fn missing_explicit_call_shell_reports_spawn_failure_before_running_a_child() {
         assert!(!root.join("marker").exists() && !member.join("marker").exists());
     }
 }
+
+#[test]
+fn prefix_selects_metadata_but_workspace_selects_the_execution_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["child"]}"#,
+    )
+    .unwrap();
+    fs::write(child.join("package.json"), r#"{"name":"child"}"#).unwrap();
+    for path in [root, child.as_path()] {
+        fs::write(
+            path.join("probe.cjs"),
+            r#"const path = require('node:path')
+const env = process.env
+console.log(JSON.stringify([
+    require('./package.json').name, env.npm_package_name,
+    path.relative(process.cwd(), env.npm_package_json),
+    path.relative(process.cwd(), env.npm_config_local_prefix),
+    path.relative(env.INIT_CWD, process.cwd())
+]))"#,
+        )
+        .unwrap();
+    }
+    for (mut args, expected) in [
+        (
+            vec!["--prefix", "child"],
+            ["root", "child", "package.json", "child", ""],
+        ),
+        (
+            vec!["--prefix", ".", "-w", "child"],
+            ["child", "root", "package.json", "..", "child"],
+        ),
+    ] {
+        args.extend(["--offline", "--silent", "-c", "node probe.cjs"]);
+        let out = run(root, &args);
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Vec<String>>(&out.stdout).unwrap(),
+            expected
+        );
+    }
+}

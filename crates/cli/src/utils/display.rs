@@ -1,4 +1,7 @@
 //! Native terminal output adapted from npm/cli lib/utils/display.js.
+#[path = "display/json.rs"]
+mod json;
+pub use json::pretty_json;
 #[path = "display/render.rs"]
 mod render;
 use crate::error_message::terminal;

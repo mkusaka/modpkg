@@ -381,7 +381,10 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         }
     }
     values.iter_mut().for_each(super::pkg::normalize_projection);
-    println!("{}", serde_json::to_string_pretty(&values).unwrap());
+    println!(
+        "{}",
+        modpkg_cli::display::pretty_json(&values).map_err(|e| e.to_string())?
+    );
     let actual = values.len();
     let warn = |message: String| {
         if !matches!(config.get("loglevel"), Some("silent" | "error")) {

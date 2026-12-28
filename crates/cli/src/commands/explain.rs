@@ -196,7 +196,7 @@ pub fn explain(
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?
+            modpkg_cli::display::pretty_json(&results).map_err(|e| e.to_string())?
         );
     } else {
         let color = config.color_for_tty(std::io::stdout().is_terminal());

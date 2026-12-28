@@ -443,6 +443,12 @@ def workspace_commands(root, command):
         path = root / folder
         path.mkdir(parents=True)
         (path / "name.cjs").write_text("console.log(require('./package.json').name)")
+        (path / "where.cjs").write_text(
+            "const p = require('node:path'), e = process.env; "
+            "console.log(JSON.stringify([require('./package.json').name,e.npm_package_name,"
+            "p.relative(process.cwd(),e.npm_package_json),p.relative(process.cwd(),e.npm_config_local_prefix),"
+            "p.relative(e.INIT_CWD,process.cwd())]))"
+        )
         pkg = {"name": name, "version": "1.0.0", "homepage": f"https://example.invalid/{name}/",
                "bugs": {"url": f"https://example.invalid/{name}/issues"}}
         if not folder:
@@ -466,6 +472,13 @@ def workspace_commands(root, command):
                              env=env, timeout=30, capture_output=True, check=True)
         stderr = out.stderr.replace(b"npm notice run ", b"mod notice run ")
         reports[args] = (out.stdout, stderr)
+    for cwd, args in (("", ("--prefix", "p/a", "x")),
+                      ("p/a", ("exec", "--prefix", "../b")),
+                      ("p/b", ("--prefix", "../..", "exec", "-w", "a")),
+                      ("", ("exec", "--workspaces", "null", "-w", "a"))):
+        out = subprocess.run([*command, *args, "--call", "node where.cjs"], cwd=root / cwd,
+                             env=env, timeout=30, capture_output=True, check=True)
+        reports[args] = (out.stdout, out.stderr.replace(b"npm notice run ", b"mod notice run "))
     return reports
 
 
@@ -2032,6 +2045,29 @@ def lifecycle_workspace_filters(root):
             assert list(data) == (names or ["error"]), (argv, data)
             results.append((out.stdout, out.stderr))
         assert results[0] == results[1], (flags, results)
+
+    # An explicit prefix is a workspace boundary even when the prefix
+    # itself is a member of the invoking project.
+    sibling = root / "sibling"
+    sibling.mkdir()
+    manifest = json.loads((root / "package.json").read_text())
+    manifest["workspaces"].append("sibling")
+    (root / "package.json").write_text(json.dumps(manifest))
+    for folder in (child, sibling):
+        (folder / "package.json").write_text(json.dumps({
+            "name": folder.name, "scripts": {"check": "node probe.cjs"}
+        }))
+        (folder / "probe.cjs").write_text("console.log(require('./package.json').name)")
+    for subcommand in (["run", "check"], ["exec", "--call", "node probe.cjs"], ["pkg", "get", "name"]):
+        for flags, status in ((["--workspaces"], 1), (["-w", "sibling"], 1),
+                              (["--workspaces", "--include-workspace-root"], 0)):
+            results = []
+            for command in (oracle, [binary]):
+                argv = [*command, "--prefix", "child", "--silent", "--json", *subcommand, *flags]
+                out = subprocess.run(argv, cwd=root, env=env, timeout=30, capture_output=True)
+                assert out.returncode == status and not out.stderr, (argv, out)
+                results.append(out.stdout)
+            assert results[0] == results[1], (subcommand, flags, results)
 
     # Null is a reset, distinct from both true and false. Preserve the
     # inherited process variable even as the CLI changes target selection.

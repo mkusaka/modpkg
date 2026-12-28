@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[All four pinned projects on bcfa5f3](https://github.com/mkusaka/modpkg/actions/runs/52386628205)
+passed. [The checkout job](https://github.com/mkusaka/modpkg/actions/runs/52386628205/job/162042175753)
+matched 16,734 installed entries, 128 named Jest assertions in ten suites,
+54 temporary entries after pairing and 269 other post-test entries.
+This resolves the earlier randomly named configuration discrepancy on
+that revision. The CLI changes below still require their own CI run.
+
+Local Ohm builds passed 63 focused tests for numeric inspection,
+workspace prefixes and scoped global owners, then 26 for exec and
+transitive repairs. A separate comparison with npm 12.2.3 matched
+27 lifecycle selection checks and 13 workspace command cases.
+
 [Archive and workspace checks on 35214d94](https://github.com/mkusaka/modpkg/actions/runs/52382869570/job/162027611811)
 passed the 19 malformed input comparisons against npm 12.2.3. The
 three added cases distinguish excess dynamic symbol counts (exit 253)
@@ -2641,12 +2653,14 @@ runs with shared, hoisted or cyclic requests. The tests compare the
 parent first and every child record, and require the native preview
 and write to follow one fixed order.
 
-A further 18 local comparisons began with npm 12.2.3 installs containing
+A further 32 local comparisons began with npm 12.2.3 installs containing
 scoped packages. These covered missing directories, new and existing
 scopes, retained edits, shared requests, complete trees and
-`--ignore-scripts`. Both reports and the complete prefix matched for
-all 18. The CLI checks scope membership before moving packages, rejects
-linked scopes and rolls back earlier transfers on a later move failure.
+`--ignore-scripts` (18), older satisfying versions under named updates
+(2), scoped owners (4), and transitive requests in complete or partial
+trees (8). Both reports and the complete prefix matched for all 32.
+The CLI checks membership and reachability before moving packages,
+rejects linked scopes and rolls back prior transfers on failure.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record without installing into
