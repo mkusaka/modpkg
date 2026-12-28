@@ -4,38 +4,42 @@ on:
   push:
     branches: [main]
     paths:
+      # The CLI and its installation path span the workspace, including config,
+      # graph resolution, cache verification, extraction and generated launchers.
       - '.github/workflows/materialization.yml'
-      - 'tools/bench.py'
-      - 'tools/bench-incremental.py'
-      - 'tools/bench-list.py'
-      - 'tools/bench-host.py'
-      - 'tools/bench-cpu.py'
-      - 'tools/test-bench-cpu.py'
-      - 'tools/bench-syscalls.py'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'LICENSE'
+      - 'crates/*/Cargo.toml'
+      - 'crates/*/LICENSE*'
+      - 'crates/*/build.rs'
+      - 'crates/*/src/**'
       - 'crates/arborist/examples/inventory-alloc.rs'
       - 'crates/arborist/examples/lock-profile.rs'
-      - 'crates/arborist/src/arborist/load_actual.rs'
-      - 'crates/arborist/src/arborist/reify/partial.rs'
-      - 'crates/arborist/src/arborist/reify/scheduler.rs'
-      - 'tools/bench-buffering.py'
-      - 'tools/bench-startup.py'
-      - 'tools/bench-launcher.cjs'
-      - 'tools/stage-npm.cjs'
-      - 'tools/smoke-launcher.cjs'
-      - 'npm/cli/bin/**'
-      - 'npm/cli/package.json'
-      - 'tools/measure-command.py'
-      - 'tools/tree-parity.py'
-      - 'tools/test-pipeline.py'
-      - 'crates/pacote/src/extracted.rs'
-      - 'crates/pacote/src/inflight.rs'
-      - 'tools/identity-mtls.py'
-      - 'crates/pacote/src/extracted/replay.rs'
-      - 'crates/pacote/src/extracted/stage.rs'
-      - 'crates/pacote/src/lib.rs'
-      - 'crates/cacache/src/verified.rs'
+      - 'crates/arborist/tests/actual_lock_cache.rs'
+      - 'crates/arborist/tests/lock_snapshot.rs'
       - 'crates/cacache/examples/snapshot-io.rs'
-      - 'crates/ssri/src/integrity_stream.rs'
+      - 'crates/pacote/tests/fixtures/**'
+      - 'npm/cli/**'
+      - 'rust-toolchain.toml'
+      - 'tools/bench-buffering.py'
+      - 'tools/bench-cpu.py'
+      - 'tools/bench-host.py'
+      - 'tools/bench-incremental.py'
+      - 'tools/bench-launcher.cjs'
+      - 'tools/bench-list.py'
+      - 'tools/bench-startup.py'
+      - 'tools/bench-syscalls.py'
+      - 'tools/bench.py'
+      - 'tools/check-perf-probes.py'
+      - 'tools/identity-mtls.py'
+      - 'tools/measure-command.py'
+      - 'tools/smoke-launcher.cjs'
+      - 'tools/stage-npm.cjs'
+      - 'tools/test-bench-cpu.py'
+      - 'tools/test-perf-probes.py'
+      - 'tools/test-pipeline.py'
+      - 'tools/tree-parity.py'
 permissions:
   contents: read
 jobs:
@@ -52,6 +56,8 @@ jobs:
           package-manager-cache: false
       - name: Install the pinned npm oracle outside the test images
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - name: Check benchmark report validation
+        run: python3 tools/test-perf-probes.py
       - name: Build the release CLI
         id: release
         run: cargo build --release --locked --bin mod
@@ -75,6 +81,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify missing, present and linked child directories
         run: cargo test --locked -p modpkg-arborist --lib 'load_actual::'
+      - name: Verify partial publication, rollback and lock snapshot invalidation
+        run: |
+          cargo test --locked -p modpkg-arborist --lib 'reify::partial::'
+          cargo test --locked -p modpkg-arborist --test actual_lock_cache --test lock_snapshot
       - name: Sample concurrent registry snapshots before extraction
         run: |
           python3 tools/bench-buffering.py target/release/mod | tee "$RUNNER_TEMP/buffers.jsonl"
@@ -95,7 +105,11 @@ jobs:
       - name: Measure changed and unchanged npm lock rendering
         run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --render
       - name: Measure fresh, byte-identical and stale lock allocations
-        run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --actual
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --actual | tee "$RUNNER_TEMP/actual.jsonl"
+          python3 tools/check-perf-probes.py actual "$RUNNER_TEMP/actual.jsonl"
       - name: Measure flat and nested archive extraction allocations
         run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
       - name: Build the release probes
@@ -194,7 +208,8 @@ jobs:
               --count 6 --unique 3 --mixed-integrity --extra-files 4 --file-bytes 262144 --runs 3 --resources \
               | tee "$work/pairs.log"
             TMPDIR="$work/mount/probe" python3 tools/bench-incremental.py "$GITHUB_WORKSPACE/target/release/mod" \
-              "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" | tee "$work/incremental.log"
+              "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --count 24 --runs 3 | tee "$work/incremental.log"
+            python3 tools/check-perf-probes.py incremental "$work/incremental.log" --count 24 --runs 3
             {
               echo "### $fs"
               echo '~~~text'

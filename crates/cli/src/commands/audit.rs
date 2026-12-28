@@ -148,7 +148,15 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                     .filter(|path| !std::path::Path::new(path).join("package.json").is_file())
                     .count();
                 let scope = Some(scope);
-                super::ci::reify_selected(&cfg, Some(tree), false, true, "audit", scope, None)?;
+                super::ci::reify_selected(
+                    &cfg,
+                    Some(tree),
+                    super::ci::RootScripts::Disabled,
+                    true,
+                    "audit",
+                    scope,
+                    None,
+                )?;
             }
             staged.persist(path).map_err(|e| e.to_string())?;
         }

@@ -133,7 +133,16 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         None
     };
     if scoped_payload {
-        ci::reify_selected(&cfg, Some(tree), false, false, "dedupe", scope, None).map(drop)?;
+        ci::reify_selected(
+            &cfg,
+            Some(tree),
+            super::ci::RootScripts::Disabled,
+            false,
+            "dedupe",
+            scope,
+            None,
+        )
+        .map(drop)?;
     } else if pending.is_some() && !lock_only {
         ci::reify_quiet(&cfg, Some(tree), false, true, "dedupe")?;
     }

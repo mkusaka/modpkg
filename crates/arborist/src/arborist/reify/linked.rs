@@ -112,7 +112,7 @@ impl Layout<'_> {
     // bins here or synthesize an additional implicit node-gyp command.
     fn owner_task(&self) -> Option<Task> {
         if !self.arb.allow_all_scripts
-            || !self.options.run_root_scripts
+            || !(self.options.run_root_scripts || self.arb.rebuild_linked_owner)
             || self.options.ignore_scripts
         {
             return None;

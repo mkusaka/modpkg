@@ -7,9 +7,15 @@ use std::path::Path;
 
 const USAGE: &str = "EUSAGE: mod owner ls [package] | add <user> [package] | rm <user> [package]";
 pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
-    let (cfg, args) = super::config::parse_options(&selection.args)?;
-    let [command, rest @ ..] = args.as_slice() else {
+    let package_args = super::workspaces::package_args(args)?;
+    let (cfg, fields) = super::config::parse_project_if(
+        &package_args,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+        |action| matches!(action, Some("ls" | "list")),
+    )?;
+    let [command, rest @ ..] = fields.as_slice() else {
         return Err(USAGE.into());
     };
     let (operation, package) = match (command.as_str(), rest) {
@@ -23,8 +29,22 @@ pub fn owner(args: &[String], _json: bool) -> Result<(), String> {
         }
         _ => return Err(USAGE.into()),
     };
-    if let Some(pkg) = package {
-        if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
+    let selection = if operation.is_none() {
+        super::config::log_discovery(&cfg);
+        match super::workspaces::select_for_package(args, &cfg)? {
+            Some(selection) => selection,
+            None => super::workspaces::select(args)?,
+        }
+    } else {
+        super::workspaces::select(args)?
+    };
+    let listed_member = command == "list" && selection.workspace_prefix.is_some();
+    if let Some(pkg) = package.filter(|_| !listed_member) {
+        let implicit = operation.is_none() && !cfg.get_all("workspace").is_empty();
+        if selection.workspace_prefix.is_some()
+            && !implicit
+            && cfg.get("loglevel") != Some("silent")
+        {
             eprintln!("mod warn Ignoring specified workspace(s)");
         }
         return run(&cfg, pkg, operation);

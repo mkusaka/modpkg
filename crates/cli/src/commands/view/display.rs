@@ -1,5 +1,6 @@
 //! Human output from npm/cli lib/commands/view.js.
 use super::{Value, format_bytes, printable};
+use std::io::IsTerminal;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn age(when: i64) -> String {
@@ -42,7 +43,7 @@ pub(super) fn summary(
     pack: &Value,
     mut emit: impl FnMut(String),
 ) {
-    let color = matches!(cfg.get("color"), Some("always" | "true"));
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let style = |n, s: &str| paint(color, n, s);
     let cyan = |s: &str| style(36, s);
     let blue = |s: &str| style(34, s);

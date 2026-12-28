@@ -4,6 +4,7 @@ use modpkg_node_semver::{Options, Range, SemVer};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use modpkg_package_json::PackageJson;
 use serde_json::{Map, Value};
+use std::io::IsTerminal;
 use std::path::Path;
 
 fn cleanup(v: &mut Value) {
@@ -153,8 +154,14 @@ fn format_bytes(n: u64) -> String {
 }
 mod display;
 pub fn view(args: &[String], json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
-    let (cfg, mut fields) = super::config::parse_options(&selection.args)?;
+    let package_args = super::workspaces::package_args(args)?;
+    let (cfg, mut fields) = super::config::parse_project_options(
+        &package_args,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+    )?;
+    super::config::log_discovery(&cfg);
     let mut pkg = if fields.is_empty() {
         ".".to_owned()
     } else {
@@ -164,7 +171,7 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
         if cfg.get("global") == Some("true") {
             return Err("Cannot use view command in global mode.".into());
         }
-        if selection.workspace_prefix.is_some() {
+        if let Some(selection) = super::workspaces::select_for_package(args, &cfg)? {
             let names = selection
                 .targets
                 .into_iter()
@@ -190,15 +197,30 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
             }
             return Ok(());
         }
-        let data = PackageJson::load(&super::prefix::local_prefix()?)?;
+        let root = cfg
+            .path(modpkg_config::Source::Project)
+            .and_then(Path::parent)
+            .ok_or("Missing project configuration path")?;
+        let data = PackageJson::load(root)?;
         let name = data.content["name"]
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("Invalid package.json, no \"name\" field")?;
         pkg = format!("{name}{}", &pkg[1..]);
-    }
-    if selection.workspace_prefix.is_some() {
-        eprintln!("mod warn Ignoring workspaces for specified package(s)");
+    } else {
+        // View.execWorkspaces bypasses setWorkspaces for an explicit package.
+        if super::workspaces::requested(args, &cfg)?
+            && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+        {
+            let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+            eprintln!(
+                "{} Ignoring workspaces for specified package(s)",
+                modpkg_cli::display::log_prefix("mod", "warn", "", color)
+            );
+        }
+        if let Some(cwd) = crate::utils::cmd_list::invocation_directory() {
+            std::env::set_current_dir(cwd).map_err(|e| e.to_string())?;
+        }
     }
     if let Some(result) = render(&cfg, &pkg, &fields, json, fetch_packument, |s| {
         println!("{s}")
@@ -244,7 +266,7 @@ fn workspace(
                 );
                 if !json {
                     let key = |s: &str| {
-                        if matches!(cfg.get("color"), Some("true" | "always")) {
+                        if cfg.color_for_tty(std::io::stdout().is_terminal()) {
                             format!("\x1b[94m{s}\x1b[39m")
                         } else {
                             s.to_string()
@@ -402,7 +424,7 @@ fn render(
                 {
                     printable(s)
                 } else {
-                    display::inspect(val, matches!(cfg.get("color"), Some("always" | "true")))
+                    display::inspect(val, cfg.color_for_tty(std::io::stdout().is_terminal()))
                 };
                 emit(format!(
                     "{}{value}",

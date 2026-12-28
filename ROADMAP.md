@@ -25,13 +25,33 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
-On e9c0f263, local Nextest passed 4,929 cases without skips and rustdoc
-passed 13 tests. On 8a566704, [all 87 Linux projects](https://github.com/mkusaka/modpkg/actions/runs/52344567091)
+The [install lifecycle comparison](tools/install-test-parity.py) runs the pinned
+CLI and the native binary offline in different directories. It checks the
+outer command in composite hooks, dry runs with and without scripts,
+lock visibility across install events, generated local dependencies and
+manifest changes between CI hooks. Root scripts can modify the project
+even during a dry run. Use `--ignore-scripts` to suppress install hooks.
+A failed project postinstall can leave a committed dependency tree.
+These checks cover local dependencies and do not demonstrate equivalent
+failure handling for every registry, Git or workspace installation.
+
+The [incremental probe](tools/bench-incremental.py) includes two retained
+production parents that share a top-level dependency. In three local Linux
+debug rotations with 24 retained packages, both locks and all installed
+entries matched npm 12.2.3. Omit and restore each preserved all 48
+retained files. Block outputs fell from 3,280 to 16 on omit and 3,416
+to 152 on restore versus forced restaging. A staged mode mismatch
+triggers the restaging control. Release and other filesystem results
+must be checked separately.
+
+On d969c37f, local Nextest passed 4,961 cases without skips and rustdoc
+passed 13 tests. On that revision, [all 87 Linux projects](https://github.com/mkusaka/modpkg/actions/runs/52350363828)
 matched over 261 installations and 2,880,906 entries. All public locks
 matched. Both tools produced 256 identical hidden locks and omitted
-the other five. [Real project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52344566973)
-and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52344566974)
-passed. Some other workflows for that revision were cancelled.
+the other five. [Real project builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52350357687)
+and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52350357780)
+passed. [Command comparisons](https://github.com/mkusaka/modpkg/actions/runs/52350357949)
+also passed. The Linux and macOS Rust test jobs were cancelled.
 
 The [direct URL](tools/workspace-remote.py) and [local Git](tools/workspace-git.py)
 checks compare member and root manifests, both locks and complete trees

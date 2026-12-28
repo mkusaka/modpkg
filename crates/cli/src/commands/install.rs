@@ -380,9 +380,13 @@ pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
 
 // The following test command inherits the resolved lifecycle policy.
 pub(super) fn install_with_config(
-    cmd: &str,
+    script_command: &str,
     args: &[String],
 ) -> Result<modpkg_config::Config, String> {
+    let cmd = match script_command {
+        "install-test" => "install",
+        other => other,
+    };
     let mut flags = Vec::new();
     let mut specs = Vec::new();
     let mut requested = None;
@@ -572,6 +576,31 @@ pub(super) fn install_with_config(
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         arb = arb.with_legacy_warnings(lock_version, super::ci::warn_legacy_lock);
     }
+    // install.js runs preinstall before loading the ideal tree, so the
+    // owner can generate local dependencies. The remaining hooks run only
+    // after successful reification and publication of any lockfile.
+    let owner_hooks = if run_root
+        && !fresh
+        && cfg.get("dry-run") != Some("true")
+        && cfg.get("ignore-scripts") != Some("true")
+    {
+        let scripts = super::ci::script_arborist(&cfg, script_command)?;
+        let options = super::ci::options(&cfg, true);
+        scripts
+            .run_root_preinstall(options)
+            .map_err(|e| e.to_string())?;
+        Some((scripts, options))
+    } else {
+        None
+    };
+    let finish_owner_hooks = || -> Result<(), String> {
+        if let Some((scripts, options)) = owner_hooks {
+            scripts
+                .run_root_postinstall(options)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    };
     let loading = modpkg_arborist::timing::start_load_trees();
     let previous = if !use_lock {
         None
@@ -634,13 +663,21 @@ pub(super) fn install_with_config(
         }
         None => (None, None),
     };
-    let reify = |cfg: &modpkg_config::Config, ideal, run_scripts, command: &str| {
+    let reify = |cfg: &modpkg_config::Config, ideal| {
+        use super::ci::RootScripts;
+        let hooks = if !run_root {
+            RootScripts::Disabled
+        } else if cfg.get("dry-run") == Some("true") {
+            RootScripts::Reify
+        } else {
+            RootScripts::Install
+        };
         super::ci::reify_selected(
             cfg,
             ideal,
-            run_scripts,
+            hooks,
             false,
-            command,
+            script_command,
             scope,
             reference.as_ref(),
         )
@@ -1073,7 +1110,7 @@ pub(super) fn install_with_config(
         }
     }
     if cfg.get("dry-run") == Some("true") {
-        return reify(&cfg, Some(ideal), false, cmd).map(|_| cfg);
+        return reify(&cfg, Some(ideal)).map(|_| cfg);
     }
     if lock_only {
         // Lock-only edits do not otherwise enter reify. Apply npm's engine,
@@ -1087,10 +1124,11 @@ pub(super) fn install_with_config(
         ideal.retain_unsaved_header(reference.as_ref());
     }
     if !save_ideal {
-        if lock_only {
-            return Ok(cfg);
+        if !lock_only {
+            reify(&cfg, Some(ideal))?;
         }
-        return reify(&cfg, Some(ideal), run_root, cmd).map(|_| cfg);
+        finish_owner_hooks()?;
+        return Ok(cfg);
     }
     if save_update {
         // Updating selected workspaces limits resolution. Shared hoisted
@@ -1218,7 +1256,7 @@ pub(super) fn install_with_config(
     }
     drop(preparation);
     if !lock_only {
-        if let Some(corrected) = reify(&cfg, Some(ideal), run_root, cmd)?
+        if let Some(corrected) = reify(&cfg, Some(ideal))?
             && use_lock
         {
             if !corrected["packages"]
@@ -1255,6 +1293,7 @@ pub(super) fn install_with_config(
             file.persist(&yarn_path).map_err(|e| e.to_string())?;
         }
     }
+    finish_owner_hooks()?;
     Ok(cfg)
 }
 

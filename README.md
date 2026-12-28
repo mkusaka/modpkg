@@ -71,9 +71,12 @@ cargo test --workspace --locked --doc
 - Inspect advisories with `mod audit`. Preview repairs with `mod audit fix --dry-run`.
   Repairs require an in-range version, unchanged outgoing dependency requirements
   and a second advisory check. Use `--package-lock-only` to skip reinstallation.
-- Preview with `mod install --dry-run --json` or
-  `mod publish --dry-run --ignore-scripts`. Publish previews without
-  `--ignore-scripts` may run lifecycle scripts.
+- Preview with `mod install --dry-run --ignore-scripts --json` or
+  `mod publish --dry-run --ignore-scripts`. As in npm, a dry run of
+  `install`, `ci` or `publish` can still execute project lifecycle hooks.
+  `install --package-lock-only` also runs project hooks. Use
+  `--ignore-scripts` to skip them. The composite commands `it` and
+  `cit` still run the requested test even with `--ignore-scripts`.
 - `mod publish --registry <url>` and `mod dist-tag add` or `rm` can write to
   a registry. A single directory publish, stage or single-package unpublish
   can also use a literal HTTPS registry in your user npmrc with credentials

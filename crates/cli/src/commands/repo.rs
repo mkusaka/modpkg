@@ -8,8 +8,26 @@ use std::path::Path;
 use url::Url;
 
 pub(super) fn metadata(cfg: &Config, arg: &str) -> Result<Value, String> {
-    let spec = npa(arg, Path::new(".")).map_err(|e| e.to_string())?;
+    let base = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(Path::parent)
+        .unwrap_or(Path::new("."));
+    metadata_at(cfg, arg, base)
+}
+
+fn allow_directory(cfg: &Config) -> Result<(), String> {
+    if cfg.get("allow-directory") == Some("none") {
+        return Err(
+            "EALLOWDIRECTORY: Fetching packages of type \"directory\" have been disabled".into(),
+        );
+    }
+    Ok(())
+}
+
+fn metadata_at(cfg: &Config, arg: &str, base: &Path) -> Result<Value, String> {
+    let spec = npa(arg, base).map_err(|e| e.to_string())?;
     if spec.kind == Kind::Directory {
+        allow_directory(cfg)?;
         let path = spec.fetch_spec.as_deref().ok_or("invalid package path")?;
         let dir = Path::new(path);
         return PackageJson::load(dir)
@@ -28,7 +46,7 @@ pub(super) fn metadata(cfg: &Config, arg: &str) -> Result<Value, String> {
         if cfg.get("allow-file") == Some("none") {
             return Err("EALLOWFILE".into());
         }
-        return modpkg_pacote::file::manifest(Path::new("."), &spec.raw_spec);
+        return modpkg_pacote::file::manifest(base, &spec.raw_spec);
     }
     let spec = spec.sub_spec.as_deref().unwrap_or(&spec);
     if !matches!(spec.kind, Kind::Version | Kind::Tag | Kind::Range) {
@@ -174,10 +192,25 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
         name => name,
     };
     let package_args = super::workspaces::package_args(args)?;
-    let (cfg, fields) = super::config::parse_options(&package_args)?;
+    let (cfg, fields) = super::config::parse_project_options(
+        &package_args,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+    )?;
+    super::config::log_discovery(&cfg);
+    // PackageUrlCommand resolves even an explicit dot relative to the project.
+    // Only a request without positional packages expands member paths.
+    let prefix = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(Path::parent)
+        .unwrap_or(Path::new("."));
     let targets = if fields.is_empty() {
-        super::workspaces::select_implicit(args)?.targets
+        let selected = super::workspaces::select_for_package(args, &cfg)?;
+        allow_directory(&cfg)?;
+        selected.map_or_else(|| vec![(None, prefix.to_owned())], |s| s.targets)
     } else {
+        super::workspaces::requested(args, &cfg)?;
         Vec::new()
     };
     // PackageUrlCommand processes a manifest before fetching the next.
@@ -185,7 +218,7 @@ pub fn repo(command: &str, args: &[String], json: bool) -> Result<(), String> {
     let packages = targets
         .into_iter()
         .map(|(_, dir)| PackageJson::load(&dir).map(|p| p.content))
-        .chain(fields.iter().map(|arg| metadata(&cfg, arg)));
+        .chain(fields.iter().map(|arg| metadata_at(&cfg, arg, prefix)));
     let mut result = None;
     for (index, pkg) in packages.enumerate() {
         let pkg = pkg?;

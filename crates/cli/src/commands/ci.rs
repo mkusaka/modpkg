@@ -299,7 +299,7 @@ fn strategy_aliases_flatten_in_layer_order_without_exporting_an_explicit_strateg
 }
 
 pub fn ci(args: &[String]) -> Result<(), String> {
-    ci_with_config(clean_options(args)).map(drop)
+    ci_with_config(clean_options(args), "ci").map(drop)
 }
 
 // CI.exec() takes no positional arguments. Neither the install nor the
@@ -310,7 +310,10 @@ pub(super) fn clean_options(args: &[String]) -> &[String] {
 
 pub(super) const GLOBAL_ERROR: &str = "ECIGLOBAL: `mod ci` does not work for global packages";
 
-pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, String> {
+pub(super) fn ci_with_config(
+    args: &[String],
+    script_command: &str,
+) -> Result<modpkg_config::Config, String> {
     // Composite clean installs enter here without the top-level global dispatch.
     if crate::utils::cmd_list::global_requested(args) {
         super::workspaces::global_args(args)?;
@@ -346,7 +349,16 @@ pub(super) fn ci_with_config(args: &[String]) -> Result<modpkg_config::Config, S
             ));
         }
     }
-    reify_selected(&cfg, None, true, false, "ci", Some(scope), None).map(|_| cfg)
+    reify_selected(
+        &cfg,
+        None,
+        RootScripts::Reify,
+        false,
+        script_command,
+        Some(scope),
+        None,
+    )
+    .map(|_| cfg)
 }
 /// Return the effective URL alongside the bytes for the npm cache index.
 pub(super) fn registry_download(
@@ -576,6 +588,7 @@ pub(super) fn script_arborist(
         policy(cfg, &cwd, Mode::Project)?
     };
     Ok(Arborist::new(".")
+        .with_cli_root_scripts(super::run_script::owner_diagnostic)
         .with_script_policy(scripts)
         .with_allow_unused_patches(
             modpkg_cli::cli_only_flag::patch_relax_opts(cfg).allow_unused_patches == Some(true),
@@ -592,7 +605,12 @@ pub fn reify_quiet(
     quiet: bool,
     command: &str,
 ) -> Result<(), String> {
-    reify_selected(cfg, ideal, run_root_scripts, quiet, command, None, None).map(drop)
+    let hooks = if run_root_scripts {
+        RootScripts::Reify
+    } else {
+        RootScripts::Disabled
+    };
+    reify_selected(cfg, ideal, hooks, quiet, command, None, None).map(drop)
 }
 
 // npm emits the warning after a successful extraction. Never print control
@@ -609,17 +627,32 @@ fn warn_if_deprecated(node: &modpkg_arborist::Node) {
     eprintln!("mod warn deprecated {clean}");
 }
 
+pub(super) enum RootScripts {
+    Disabled,
+    Reify,
+    // The install command schedules hooks around resolution and lock publication.
+    Install,
+}
+
 pub(super) fn reify_selected(
     cfg: &modpkg_config::Config,
     ideal: Option<modpkg_arborist::Tree>,
-    run_root_scripts: bool,
+    hooks: RootScripts,
     quiet: bool,
     command: &str,
     scope: Option<super::workspaces::Scope>,
     reference: Option<&modpkg_arborist::shrinkwrap::InstallReference<'_>>,
 ) -> Result<Option<serde_json::Value>, String> {
+    // npm.command stays on the outer command for every lifecycle hook.
+    // Cleanup, verification and reporting still use the inner operation.
+    let script_command = command;
+    let command = match script_command {
+        "install-ci-test" => "ci",
+        "install-test" => "install",
+        other => other,
+    };
     let started = std::time::Instant::now();
-    let options = options(cfg, run_root_scripts);
+    let options = options(cfg, matches!(hooks, RootScripts::Reify));
     let root = if let Some(tree) = &ideal {
         tree.root().ok_or("Missing project root")?.package.clone()
     } else {
@@ -647,13 +680,16 @@ pub(super) fn reify_selected(
         Ok(())
     };
     let install_strategy = strategy(cfg)?;
-    let mut arb = script_arborist(cfg, command)?
+    let mut arb = script_arborist(cfg, script_command)?
         .with_ideal_directories(ideal.as_ref())
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(install_strategy)
         .with_strict_peer_deps(strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    if matches!(hooks, RootScripts::Install) {
+        arb = arb.with_linked_owner_rebuild();
+    }
     if command == "ci" {
         if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
             let version = cfg.get("lockfile-version").and_then(|v| v.parse().ok());
@@ -730,7 +766,7 @@ pub(super) fn reify_selected(
             arb = arb.with_frozen_locations(selected);
         }
     }
-    if run_root_scripts
+    if !matches!(hooks, RootScripts::Disabled)
         && command == "install"
         && cfg.get("package-lock") == Some("false")
         && !matches!(cfg.get("allow-directory"), Some("none" | "root"))
@@ -855,6 +891,11 @@ pub(super) fn reify_selected(
     if skip_diff && install_strategy == modpkg_arborist::InstallStrategy::Linked {
         let inert = tree.inert(options).map_err(|e| e.to_string())?;
         tree.isolated_tree_with_options(&arb.path, options, &inert)
+            .map_err(|e| e.to_string())?;
+    }
+    if dry && matches!(command, "install" | "ci") {
+        arb.run_root_preinstall(options)
+            .and_then(|()| arb.run_root_postinstall(options))
             .map_err(|e| e.to_string())?;
     }
     let corrected = tree.patch_recovery.take().map(|report| {

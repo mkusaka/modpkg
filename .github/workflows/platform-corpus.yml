@@ -3,19 +3,26 @@ on:
   push:
     branches: [main]
     paths:
+      # The CLI and its installation path span the workspace, including config,
+      # graph resolution, cache verification, extraction and generated launchers.
       - '.github/workflows/platform-corpus.yml'
-      - 'tools/platform-corpus.py'
-      - 'tools/tree-parity.py'
-      - 'tools/tarball-parity.py'
-      - 'tools/config-paths.py'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - 'crates/*/build.rs'
+      - 'crates/*/src/**'
+      - 'rust-toolchain.toml'
       - 'tools/bench-incremental.py'
+      - 'tools/check-perf-probes.py'
+      - 'tools/config-paths.py'
       - 'tools/measure-command.py'
-      - 'crates/bin-links/src/**'
-      - 'crates/pacote/src/**'
-      - 'crates/cmd-shim/src/**'
-      - 'crates/arborist/src/**'
+      - 'tools/platform-corpus.py'
       - 'tools/projects.txt'
-      - 'crates/cli/src/commands/ci.rs'
+      - 'tools/tarball-parity.py'
+      - 'tools/test-perf-probes.py'
+      - 'tools/test-platform-corpus.py'
+      - 'tools/test-tree-parity.py'
+      - 'tools/tree-parity.py'
   workflow_dispatch:
     inputs:
       platform:
@@ -55,6 +62,7 @@ jobs:
         run: |
           python3 tools/test-tree-parity.py
           python3 tools/test-platform-corpus.py
+          python3 tools/test-perf-probes.py
       - run: cargo build --locked --bin mod
       - name: Compare offline archive extraction and generated launchers
         id: archive
@@ -68,8 +76,10 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.archive.outcome == 'success' }}
         shell: bash
         run: |
+          set -euo pipefail
           cargo test --locked -p modpkg-arborist --lib 'reify::partial::'
-          python3 tools/bench-incremental.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --count 4 --runs 1 --bytes 4096
+          python3 tools/bench-incremental.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --count 4 --runs 1 --bytes 4096 | tee "$RUNNER_TEMP/incremental.jsonl"
+          python3 tools/check-perf-probes.py incremental "$RUNNER_TEMP/incremental.jsonl" --count 4 --runs 1
       - name: Compare native npm config paths and prefix defaults
         if: ${{ !cancelled() && steps.archive.outcome != 'skipped' }}
         shell: bash

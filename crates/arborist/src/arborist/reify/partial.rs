@@ -123,7 +123,60 @@ fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>)
 }
 
 fn retained_manifest(node: &Node, pkg: &Value) -> bool {
-    plain(pkg) && pkg["name"] == node.package_name() && pkg["version"] == node.package["version"]
+    plain(pkg)
+        && pkg["name"] == node.package_name()
+        && pkg["version"] == node.package["version"]
+        && production_dependencies(pkg) == production_dependencies(&node.package)
+}
+
+fn production_dependencies(pkg: &Value) -> Option<&serde_json::Map<String, Value>> {
+    pkg["dependencies"]
+        .as_object()
+        .filter(|map| !map.is_empty())
+}
+
+// The existing direct-request check still applies to every node. An additional
+// production edge is safe only when neither endpoint changes during publication.
+// Never follow a changed request, alias, override or nested resolution here.
+fn retained_edges(
+    tree: &Tree,
+    node: &Node,
+    absent: &IndexSet<String>,
+    omitted: &IndexSet<String>,
+) -> Option<()> {
+    let root = &tree.root()?.package;
+    let stable = |n: &Node| {
+        !absent.contains(&n.location)
+            && !omitted.contains(&n.location)
+            && n.package_name() == n.name
+            && root["dependencies"][&n.name]
+                .as_str()
+                .is_some_and(|s| !s.starts_with("npm:"))
+    };
+    let deps = production_dependencies(&node.package)?;
+    if !stable(node) || deps.len() != node.edges_out.len() {
+        return None;
+    }
+    for (name, spec) in deps {
+        let edge = node.edges_out.get(name)?;
+        let target = tree.inventory.get(edge.to.as_deref()?)?;
+        if edge.kind != crate::EdgeType::Prod
+            || edge.from != node.location
+            || edge.name != *name
+            || edge.spec != spec.as_str()?
+            || edge.spec != edge.raw_spec
+            || edge.override_key.is_some()
+            || target.name != *name
+            || target.location != format!("node_modules/{name}")
+            || !stable(target)
+            || edge.spec.starts_with("npm:")
+            || !modpkg_node_semver::satisfies(target.package["version"].as_str()?, &edge.spec)
+            || !tree.edge_valid(edge)
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 // Installation names address the directory. An explicit npm alias also
@@ -170,9 +223,11 @@ fn plain(pkg: &Value) -> bool {
         return false;
     }
     // The lock can omit explicit empty maps in the packed manifest.
-    // Only empty objects describe the same set of outgoing edges.
+    // Nonempty production declarations are checked against Arborist below.
+    if !pkg["dependencies"].is_null() && !pkg["dependencies"].is_object() {
+        return false;
+    }
     for field in [
-        "dependencies",
         "optionalDependencies",
         "peerDependencies",
         "peerDependenciesMeta",
@@ -501,6 +556,9 @@ impl Plan {
             let present = entries.remove(name);
             let omitted = inert.contains(loc);
             if !present {
+                if production_dependencies(&node.package).is_some() {
+                    return None;
+                }
                 previous.insert(loc.to_owned());
             } else {
                 let path = current.join(name);
@@ -541,7 +599,10 @@ impl Plan {
         if old != tree.hidden_lockfile_for(flags, &previous).ok()? {
             return None;
         }
-        for (_, path) in &retained {
+        for (node, path) in &retained {
+            if production_dependencies(&node.package).is_some() {
+                retained_edges(tree, node, &previous, inert)?;
+            }
             record_payload(path, &mut stamps)?;
         }
         // Keep matching read-only and drain every worker before publication
@@ -796,6 +857,71 @@ mod tests {
             let mut pkg = expected.clone();
             pkg[field] = value;
             assert!(!retained_manifest(&node, &pkg), "{pkg}");
+        }
+    }
+
+    fn shared_tree(request: &str, target: &str, section: &str) -> Tree {
+        let mut root = serde_json::json!({"name":"fixture","dependencies":{"parent":"1"}});
+        root[section]["leaf"] = target.into();
+        let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+            "lockfileVersion":3, "packages":{
+                "":root,
+                "node_modules/parent":{"version":"1.0.0","dependencies":{"leaf":request}},
+                "node_modules/leaf":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    }
+
+    #[test]
+    fn retained_production_edges_require_two_unchanged_direct_endpoints() {
+        let tree = shared_tree("^1", "1", "dependencies");
+        let node = tree.inventory.get("node_modules/parent").unwrap();
+        let none = IndexSet::new();
+        assert!(retained_edges(&tree, node, &none, &none).is_some());
+        for name in ["parent", "leaf"] {
+            let changed = IndexSet::from([format!("node_modules/{name}")]);
+            assert!(retained_edges(&tree, node, &changed, &none).is_none());
+            assert!(retained_edges(&tree, node, &none, &changed).is_none());
+        }
+        let mut manifest =
+            serde_json::json!({"name":"parent", "version":"1.0.0","dependencies":{"leaf":"^1"}});
+        assert!(retained_manifest(node, &manifest));
+        for dependencies in [
+            serde_json::json!({"leaf":"1"}),
+            serde_json::json!({"other":"^1"}),
+            Value::Null,
+        ] {
+            manifest["dependencies"] = dependencies;
+            assert!(!retained_manifest(node, &manifest));
+        }
+    }
+
+    #[test]
+    fn retained_edges_exclude_aliases_dev_targets_invalid_ranges_and_redirects() {
+        for (spec, target, section) in [
+            ("npm:leaf@1", "1", "dependencies"),
+            ("1", "npm:leaf@1", "dependencies"),
+            ("1", "1", "devDependencies"),
+            ("2", "1", "dependencies"),
+        ] {
+            let tree = shared_tree(spec, target, section);
+            let node = tree.inventory.get("node_modules/parent").unwrap();
+            assert!(
+                retained_edges(&tree, node, &IndexSet::new(), &IndexSet::new()).is_none(),
+                "{spec} {target} {section}"
+            );
+        }
+        let tree = shared_tree("1", "1", "dependencies");
+        let mut parent = tree.inventory.get("node_modules/parent").unwrap().clone();
+        for destination in [
+            None,
+            Some("node_modules/parent".into()),
+            Some("node_modules/parent/node_modules/leaf".into()),
+        ] {
+            parent.edges_out["leaf"].to = destination;
+            assert!(retained_edges(&tree, &parent, &IndexSet::new(), &IndexSet::new()).is_none());
         }
     }
 

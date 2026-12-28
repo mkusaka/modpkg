@@ -56,6 +56,8 @@ impl std::str::FromStr for InstallStrategy {
     }
 }
 
+type RootScriptDiagnostic = fn(&modpkg_run_script::RunOptions, &serde_json::Value) -> String;
+
 #[derive(Debug)]
 pub struct Arborist {
     pub(crate) checkpoint: Option<crate::signal_handling::Checkpoint>,
@@ -64,6 +66,8 @@ pub struct Arborist {
     foreground_scripts: bool,
     rebuild_sibling: Option<PathBuf>,
     clean_before_scripts: bool,
+    root_script_diagnostic: Option<RootScriptDiagnostic>,
+    rebuild_linked_owner: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
     rebuild_bundle: bool,
@@ -169,6 +173,22 @@ impl Arborist {
                 .is_some_and(|paths| !paths.contains(location))
     }
 
+    /// The CLI opts in to foreground owner signal propagation and sanitized
+    /// command diagnostics. Never propagate signals to an embedding process
+    /// or include commands in default library or dependency errors.
+    pub fn with_cli_root_scripts(mut self, render: RootScriptDiagnostic) -> Self {
+        self.root_script_diagnostic = Some(render);
+        self
+    }
+
+    /// Install schedules its project hooks outside reify, but npm's linked
+    /// strategy can also queue the synthetic root as a dependency. This
+    /// does not grant script permission or override ignore-scripts.
+    pub fn with_linked_owner_rebuild(mut self) -> Self {
+        self.rebuild_linked_owner = true;
+        self
+    }
+
     /// npm passes command-level lifecycle settings to the rebuild queues.
     /// Per-package environment values take precedence at spawn time.
     pub fn with_script_options(
@@ -264,6 +284,8 @@ impl Arborist {
             foreground_scripts: false,
             rebuild_sibling: None,
             clean_before_scripts: false,
+            root_script_diagnostic: None,
+            rebuild_linked_owner: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,
             rebuild_bundle: true,

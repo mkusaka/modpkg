@@ -24,10 +24,11 @@ fn invoke(root: &Path, args: &[&str], fail: bool) {
         .unwrap();
     assert_eq!(output.status.success(), !fail, "{args:?} {output:?}");
     if fail {
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("preinstall"),
-            "{output:?}"
-        );
+        assert_eq!(output.status.code(), Some(9), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("error code 9"), "{output:?}");
+        assert!(stderr.contains("error command failed"), "{output:?}");
+        assert!(stderr.contains("node record.cjs"), "{output:?}");
     }
 }
 

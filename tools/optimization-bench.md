@@ -1142,6 +1142,25 @@ exclusive directory moves and a hidden lock exchange. The
 interrupted additions and removals, stale plans and conflicting changes
 to the package or lock during recovery.
 
+The shared production fixture gives every parent a semver dependency on
+the same top-level leaf. Both endpoints must also be ordinary direct
+production dependencies and remain installed throughout the edit. The
+verified archive manifest must agree with the lock declaration and each
+Arborist edge must resolve to the expected retained package. A redirected,
+overridden, aliased, omitted or missing endpoint requires full staging.
+The probe compares `shared-omit-one` and `shared-restore-one` against npm and
+a forced restage with one deliberately incorrect mode. Outside the timed
+samples, it mutates the shared leaf and corrupts a parent cache entry to
+check recovery.
+
+In three rotating trials on a shared Linux development host (Ohm debug
+build, 24 production packages with 65,536-byte assets, npm 12.2.3), both
+edits retained all 48 production files. Forced staging replaced all 48
+(1,574,885 bytes). Median output blocks fell from 3,280 to 16 for omission
+and from 3,416 to 152 for restoration. Both trees and lockfiles matched
+npm with zero additional registry connections. These are write counts,
+not a release latency comparison.
+
 On macOS, the live tree and stage must share a device. Proposed additions
 must be absent under the volume's actual case and normalization rules.
 A temporary directory inside the stage tests exclusive renames, collision

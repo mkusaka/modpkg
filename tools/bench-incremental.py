@@ -49,12 +49,14 @@ class Listener(ThreadingHTTPServer):
 
 
 @contextmanager
-def registry(names, size, asset="asset.bin", *, commands=False, empty_maps=False):
+def registry(names, size, asset="asset.bin", *, commands=False, empty_maps=False, shared_edges=None):
     with Listener(("127.0.0.1", 0), Registry) as server:
         origin = f"http://127.0.0.1:{server.server_port}/"
         server.payloads = {}
         for name in names:
             manifest = {"name": name, "version": "1.0.0"}
+            if shared_edges and name in shared_edges:
+                manifest["dependencies"] = shared_edges[name]
             if empty_maps:
                 manifest.update(dependencies={}, optionalDependencies={},
                                 peerDependencies={}, peerDependenciesMeta={})
@@ -157,10 +159,16 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
         path.write_bytes(body)
 
 
-def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False, empty_maps=False):
+def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
+        empty_maps=False, shared=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
+    shared_edges = {}
+    if shared:
+        # All but one direct production package share the same retained leaf.
+        names = [f"stable-{i:04}" for i in range(max(3, args.count))]
+        shared_edges = {parent: {names[-1]: "^1.0.0"} for parent in names[:-1]}
     if nested and not last_child:
         names[-1] = "@fixture/" + names[-1]
     development = ["only-development", "other-development"] if nested else ["only-development"]
@@ -174,18 +182,20 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [binary], "mod-serial": [binary]}
     targets = {name: name for name in [*names, *development]}
     variants = ("mod", "mod-serial")
-    if aliases:
-        # Compare the same npm-generated alias graph with a forced native
+    if aliases or shared:
+        # Compare the same npm-generated graph with a forced native
         # restage. A single wrong mode makes the retained payload ineligible.
         tools["mod-restage"] = tools.pop("mod-serial")
         variants = ("mod", "mod-restage")
+    if aliases:
         for index, name in enumerate(targets):
             targets[name] = f"source-{index:04}"
             section = "devDependencies" if name in development else "dependencies"
             manifest[section][name] = f"npm:{targets[name]}@^1.0.0"
 
     with tempfile.TemporaryDirectory() as tmp, registry(
-            targets.values(), args.bytes, asset, commands=commands, empty_maps=empty_maps) as (server, url):
+            targets.values(), args.bytes, asset, commands=commands, empty_maps=empty_maps,
+            shared_edges=shared_edges) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -229,6 +239,11 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
         npm.mkdir()
         (npm / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         invoke("npm", "install")
+        if shared:
+            locked = json.loads((npm / "package-lock.json").read_text())["packages"]
+            for parent, deps in shared_edges.items():
+                if locked[f"node_modules/{parent}"].get("dependencies") != deps:
+                    raise RuntimeError(f"Missing shared production edge on {parent}")
         if aliases:
             locked = json.loads((npm / "package-lock.json").read_text())["packages"]
             for name, package in targets.items():
@@ -256,7 +271,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             offset = trial % len(labels)
             labels = labels[offset:] + labels[:offset]
             phases = [("omit-one", "--omit=dev"), ("restore-one", "--include=dev")]
-            if not aliases:
+            if not (aliases or shared):
                 phases[:0] = [("unchanged", "--include=dev"), ("version", "--include=dev")]
             for phase, flag in phases:
                 trees = {}
@@ -337,7 +352,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             return
         # Keep these mutation checks out of the timed samples. A matching
         # package.json is not proof that its archive payload remains safe.
-        target = native / "node_modules" / names[0] / asset
+        target = native / "node_modules" / (names[-1] if shared else names[0]) / asset
         payload = target.read_bytes()
         external = work / "outside"
         external.write_bytes(payload)
@@ -478,6 +493,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
             if aliases:
                 phase = "alias-" + phase
+            if shared:
+                phase = "shared-" + phase
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
                                   connections=server.connections - connections, median=median, samples=samples)))
 
@@ -500,3 +517,4 @@ if __name__ == "__main__":
     run(args, nested=True, commands=True)
     run(args, nested=True, empty_maps=True)
     run(args, aliases=True)
+    run(args, shared=True)

@@ -135,7 +135,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     if json {
         registry_args.push("--json".into());
     }
-    let config = super::config::parse_pack_options(
+    let (config, _) = super::config::parse_project_options(
         &registry_args,
         super::workspaces::explicit_switch(args),
         foreground,
@@ -154,20 +154,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     let prefix =
         |level: &str, title: &str| modpkg_cli::display::log_prefix("mod", level, title, color);
     let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
-    for message in config.discovery_messages() {
-        let level = if message.starts_with("ignoring workspace config") && !suppress_warnings {
-            "warn"
-        } else if verbose || config.get("loglevel") == Some("info") {
-            "info"
-        } else {
-            continue;
-        };
-        eprintln!(
-            "{} {}",
-            prefix(level, "config"),
-            modpkg_cli::error_message::terminal(message)
-        );
-    }
+    super::config::log_discovery(&config);
     let shell = config
         .get("script-shell")
         .filter(|s| !matches!(*s, "" | "null"))
@@ -188,7 +175,7 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
     // Pack.execWorkspaces bypasses workspace discovery for an explicit
     // package list. A dot still asks for the selected workspace roots.
     if roots.contains(&".") {
-        if let Some(selection) = super::workspaces::select_for_pack(args, &config)? {
+        if let Some(selection) = super::workspaces::select_for_package(args, &config)? {
             options.workspace_prefix = selection.workspace_prefix;
             roots.retain(|p| *p != ".");
             for (_, path) in selection.targets {

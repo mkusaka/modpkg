@@ -800,3 +800,419 @@ console.log(JSON.stringify([e.npm_config_save_dev, e.npm_config_save_bundle,
         }
     }
 }
+
+#[test]
+fn composite_lifecycle_keeps_the_outer_command_through_install_and_test() {
+    for (alias, command) in [("it", "install-test"), ("cit", "install-ci-test")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let events = [
+            "preinstall",
+            "install",
+            "postinstall",
+            "pretest",
+            "test",
+            "posttest",
+        ];
+        let mut pkg = serde_json::json!({"name":"project","version":"1.0.0"});
+        for event in events {
+            pkg["scripts"][event] = "node probe.cjs".into();
+        }
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        let lock = serde_json::json!({
+            "name":"project","version":"1.0.0","lockfileVersion":3,
+            "packages":{"":{"name":"project","version":"1.0.0","hasInstallScript":true}}
+        });
+        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+        fs::write(
+            root.join("probe.cjs"),
+            r#"const e = process.env
+require('fs').appendFileSync('events', e.npm_command + ' ' + e.npm_lifecycle_event + '\n')"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args([alias, "--offline", "--silent", "--no-audit", "--no-fund"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{alias} {out:?}");
+        assert_eq!(
+            fs::read_to_string(root.join("events")).unwrap(),
+            events.map(|e| format!("{command} {e}\n")).concat()
+        );
+    }
+}
+
+#[test]
+fn dry_run_executes_only_enabled_project_hooks_without_replacing_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let local = root.join("local");
+    fs::create_dir(&local).unwrap();
+    fs::write(
+        local.join("package.json"),
+        serde_json::json!({
+            "name":"demo","version":"1.0.0",
+            "scripts":{"install":"node -e \"require('fs').writeFileSync('ran', 'wrong')\""}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({
+            "name":"project","version":"1.0.0","dependencies":{"demo":"file:local"},
+            "scripts":{"preinstall":"node probe.cjs","postinstall":"node probe.cjs"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"require('fs').appendFileSync('events', process.env.npm_lifecycle_event + '\n')"#,
+    )
+    .unwrap();
+    let invoke = |cmd: &str, flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args([cmd, "--offline", "--silent", "--no-audit", "--no-fund"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{cmd} {flags:?} {out:?}");
+    };
+    invoke("install", &["--ignore-scripts"]);
+    let marker = root.join("node_modules/keep");
+    fs::write(&marker, b"existing").unwrap();
+    let locks = || {
+        ["package-lock.json", "node_modules/.package-lock.json"]
+            .map(|path| fs::read(root.join(path)).unwrap())
+    };
+    let before = locks();
+    for cmd in ["install", "ci"] {
+        invoke(cmd, &["--dry-run", "--ignore-scripts"]);
+        assert!(!root.join("events").exists());
+        invoke(cmd, &["--dry-run"]);
+        assert_eq!(
+            fs::read_to_string(root.join("events")).unwrap(),
+            "preinstall\npostinstall\n"
+        );
+        fs::remove_file(root.join("events")).unwrap();
+        assert!(!local.join("ran").exists());
+        assert_eq!(fs::read(&marker).unwrap(), b"existing");
+        assert_eq!(locks(), before);
+    }
+    invoke("install", &["--dry-run", "./local"]);
+    assert!(!root.join("events").exists());
+    assert!(!local.join("ran").exists());
+    assert_eq!(locks(), before);
+}
+
+#[test]
+fn lock_only_install_brackets_publication_with_project_hooks() {
+    for ignored in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            serde_json::json!({
+                "name":"project","version":"1.0.0",
+                "scripts":{"preinstall":"node probe.cjs","install":"node probe.cjs","prepare":"node probe.cjs"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("probe.cjs"),
+            r#"const fs = require('fs')
+const event = process.env.npm_lifecycle_event
+fs.appendFileSync('events', event + ' ' + fs.existsSync('package-lock.json') + '\n')"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args([
+                "install",
+                "--package-lock-only",
+                "--offline",
+                "--silent",
+                "--no-audit",
+                "--no-fund",
+            ])
+            .arg(format!("--ignore-scripts={ignored}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(root.join("package-lock.json").is_file());
+        assert!(!root.join("node_modules").exists());
+        if ignored {
+            assert!(!root.join("events").exists());
+        } else {
+            assert_eq!(
+                fs::read_to_string(root.join("events")).unwrap(),
+                "preinstall false\ninstall true\nprepare true\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn preinstall_can_generate_a_direct_dependency_before_resolution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({
+            "name":"project","version":"1.0.0","dependencies":{"demo":"file:vendor"},
+            "scripts":{"preinstall":"node probe.cjs","install":"node probe.cjs"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const fs = require('fs')
+const event = process.env.npm_lifecycle_event
+if (event === 'preinstall') {
+  fs.mkdirSync('vendor')
+  fs.writeFileSync('vendor/package.json', JSON.stringify({name: 'demo', version: '1.0.0'}))
+}
+const lock = fs.existsSync('package-lock.json')
+const installed = fs.existsSync('node_modules/demo/package.json')
+fs.appendFileSync('events', [event, lock, installed].join(' ') + '\n')"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", root.join("prefix"))
+        .env("npm_config_prefix", root.join("prefix"))
+        .args([
+            "install",
+            "--offline",
+            "--silent",
+            "--no-audit",
+            "--no-fund",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "preinstall false false\ninstall true true\n"
+    );
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+    assert_eq!(lock["packages"]["node_modules/demo"]["link"], true);
+    assert_eq!(lock["packages"]["vendor"]["version"], "1.0.0");
+}
+
+#[test]
+fn clean_install_reloads_owner_scripts_without_mutating_the_frozen_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = serde_json::json!({
+        "name":"project","version":"1.0.0",
+        "scripts":{"preinstall":"node probe.cjs seed","install":"node probe.cjs stale",
+                   "postinstall":"node probe.cjs stale","prepare":"node probe.cjs removed"}
+    });
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"project","version":"1.0.0","hasInstallScript":true}}}"#;
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    let modules = root.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    fs::write(modules.join("old"), b"before").unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const fs = require("fs")
+const pkg = JSON.parse(fs.readFileSync("package.json"))
+const event = process.env.npm_lifecycle_event
+if (event === "preinstall") {
+  if (fs.readdirSync("node_modules").length) process.exit(7)
+  pkg.scripts.install = "node probe.cjs new"
+} else if (event === "install") {
+  pkg.scripts.postinstall = "node probe.cjs fresh"
+  delete pkg.scripts.prepare
+}
+fs.writeFileSync("package.json", JSON.stringify(pkg))
+fs.appendFileSync("events", [event, process.argv[2], process.env.npm_package_name].join(" ") + "\n")"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", root.join("prefix"))
+        .env("npm_config_prefix", root.join("prefix"))
+        .args(["ci", "--offline", "--silent", "--no-audit", "--no-fund"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "preinstall seed project\ninstall new project\npostinstall fresh project\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock
+    );
+    assert!(!modules.join("old").exists());
+}
+
+#[test]
+fn ci_owner_postinstall_failure_leaves_the_verified_tree_and_hidden_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let vendor = root.join("vendor");
+    fs::create_dir(&vendor).unwrap();
+    fs::write(
+        vendor.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({
+            "name":"project","version":"1.0.0","dependencies":{"demo":"file:vendor"},
+            "scripts":{"postinstall":"exit 7","test":"echo unexpected > ran"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let invoke = |cmd: &str, flag: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("PREFIX", root.join("prefix"))
+            .env("npm_config_prefix", root.join("prefix"))
+            .args([
+                cmd,
+                flag,
+                "--offline",
+                "--silent",
+                "--no-audit",
+                "--no-fund",
+            ])
+            .output()
+            .unwrap()
+    };
+    let seed = invoke("install", "--ignore-scripts");
+    assert!(seed.status.success(), "{seed:?}");
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let modules = root.join("node_modules");
+    let hidden = fs::read(modules.join(".package-lock.json")).unwrap();
+    for cmd in ["ci", "cit"] {
+        fs::write(modules.join("old"), b"obsolete").unwrap();
+        let out = invoke(cmd, "--json");
+        assert_eq!(out.status.code(), Some(7), "{cmd} {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], 7);
+        assert_eq!(report["error"]["summary"], "command failed");
+        #[cfg(unix)]
+        assert_eq!(report["error"]["detail"], "sh -c exit 7");
+        assert!(!modules.join("old").exists());
+        assert!(!root.join("ran").exists());
+        assert_eq!(
+            fs::canonicalize(modules.join("demo")).unwrap(),
+            fs::canonicalize(&vendor).unwrap()
+        );
+        assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+        assert_eq!(
+            fs::read(modules.join(".package-lock.json")).unwrap(),
+            hidden
+        );
+    }
+}
+
+#[test]
+fn owner_hook_diagnostics_redact_credentials_before_reporting_the_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let synthetic = "credential-placeholder";
+    let script = format!("node -e \"process.exit(9)\" https://demo:{synthetic}@registry.invalid/");
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({
+            "name":"project","version":"1.0.0","scripts":{"preinstall":script}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", root.join("prefix"))
+        .env("npm_config_prefix", root.join("prefix"))
+        .args(["install", "--json", "--offline", "--no-audit", "--no-fund"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(9));
+    for bytes in [&out.stdout, &out.stderr] {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains(synthetic));
+        assert!(text.contains("https://demo:***@registry.invalid/"));
+    }
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_propagates_owner_termination_after_cleaning_without_printing_json() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        serde_json::json!({
+            "name":"project","version":"1.0.0",
+            "scripts":{"preinstall":"kill -TERM $$","install":"echo unexpected > ran"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"name":"project","version":"1.0.0","hasInstallScript":true}}}"#;
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::write(root.join("node_modules/old"), b"obsolete").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", root.join("prefix"))
+        .env("npm_config_prefix", root.join("prefix"))
+        .args([
+            "ci",
+            "--json",
+            "--silent",
+            "--offline",
+            "--no-audit",
+            "--no-fund",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.signal(), Some(libc::SIGTERM), "{out:?}");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    assert!(!root.join("ran").exists());
+    assert!(!root.join("node_modules/old").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("package-lock.json")).unwrap(),
+        lock
+    );
+}

@@ -47,39 +47,57 @@ impl TagSession {
     }
 }
 
-pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
-    let (cfg, mut fields) = super::config::parse_options(&selection.args)?;
-    let usage =
-        "EUSAGE: mod dist-tag add <package>@<version> [tag] | rm <package> <tag> | ls [package]";
-    let change = match fields.first().map(String::as_str) {
+fn change_for(action: Option<&str>) -> Option<bool> {
+    match action {
         Some("add" | "a" | "set" | "s") => Some(true),
         Some("rm" | "r" | "del" | "d" | "remove") => Some(false),
-        Some("ls" | "list" | "l" | "sl") => {
-            fields.remove(0);
-            None
-        }
         _ => None,
-    };
-    if change.is_some() {
+    }
+}
+
+pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
+    let package_args = super::workspaces::package_args(args)?;
+    let (cfg, mut fields) = super::config::parse_project_if(
+        &package_args,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+        |action| change_for(action).is_none(),
+    )?;
+    let usage =
+        "EUSAGE: mod dist-tag add <package>@<version> [tag] | rm <package> <tag> | ls [package]";
+    let action = fields.first().map(String::as_str);
+    if let Some(change) = change_for(action) {
+        let selection = super::workspaces::select(args)?;
+        if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
+            eprintln!("mod warn dist-tag Ignoring workspaces for specified package");
+        }
+        return run(&cfg, &fields[1..], Some(change), usage);
+    }
+    super::config::log_discovery(&cfg);
+    if matches!(action, Some("ls" | "list" | "l" | "sl")) {
         fields.remove(0);
     }
-    if change.is_none()
-        && selection.workspace_prefix.is_some()
-        && (fields.is_empty() || matches!(fields.as_slice(),[s] if s=="."||s.starts_with(".@")))
+    if fields.is_empty() || matches!(fields.as_slice(),[s] if s=="."||s.starts_with(".@")) {
+        if let Some(selection) = super::workspaces::select_for_package(args, &cfg)? {
+            return list_workspaces(
+                &cfg,
+                selection.targets.into_iter().map(|(name, _)| name),
+                usage,
+                None,
+                &send,
+            );
+        }
+    } else if super::workspaces::requested(args, &cfg)?
+        && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
-        return list_workspaces(
-            &cfg,
-            selection.targets.into_iter().map(|(name, _)| name),
-            usage,
-            None,
-            &send,
-        );
-    }
-    if selection.workspace_prefix.is_some() && cfg.get("loglevel") != Some("silent") {
         eprintln!("mod warn dist-tag Ignoring workspaces for specified package");
     }
-    run(&cfg, &fields, change, usage)
+    let root = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(Path::parent)
+        .unwrap_or(Path::new("."));
+    run_with(&cfg, &fields, None, usage, None, root, &send)
 }
 fn list_workspaces(
     cfg: &Config,

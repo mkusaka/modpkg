@@ -59,7 +59,8 @@ fn dry_run_and_clean_reinstall() {
     run(&["install", "--dry-run"]);
     assert!(!root.join("package-lock.json").exists());
     assert!(!root.join("node_modules").exists());
-    assert!(!root.join("ran").exists());
+    assert_eq!(fs::read_to_string(root.join("ran")).unwrap(), "true");
+    fs::remove_file(root.join("ran")).unwrap();
     run(&["install", "--ignore-scripts"]);
     let lock = root.join("package-lock.json");
     let bytes = fs::read_to_string(&lock).unwrap() + "\n";
@@ -72,9 +73,11 @@ fn dry_run_and_clean_reinstall() {
     assert!(marker.exists());
     run(&["ci", "--dry-run"]);
     assert!(marker.exists());
-    assert!(!root.join("ran").exists());
+    assert_eq!(fs::read_to_string(root.join("ran")).unwrap(), "true");
+    fs::remove_file(root.join("ran")).unwrap();
     run(&["ci", "--ignore-scripts"]);
     assert!(!marker.exists());
+    assert!(!root.join("ran").exists());
     assert_eq!(fs::read_to_string(&lock).unwrap(), bytes);
     assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), pkg);
 }

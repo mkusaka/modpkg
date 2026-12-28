@@ -293,43 +293,85 @@ fn parse(
     validate: bool,
     order: &mut Vec<String>,
 ) -> Result<(Config, Vec<String>), String> {
-    parse_with_loader(args, validate, order, |cli| {
+    parse_with_loader(args, validate, order, |cli, _| {
         Config::load_with_cli(Path::new("."), &cli)
     })
 }
 
-/// Pack resolves local configuration before expanding workspace arguments.
-/// Preserve the invocation directory for relative specs and output paths.
-pub(super) fn parse_pack_options(
+/// Report workspace discovery once, after configuration precedence is known.
+pub(super) fn log_discovery(config: &Config) {
+    use std::io::IsTerminal;
+    let suppress_warnings = matches!(config.get("loglevel"), Some("silent" | "error"));
+    let verbose = matches!(config.get("loglevel"), Some("verbose" | "silly"));
+    let color = config.color_for_tty(std::io::stderr().is_terminal());
+    for message in config.discovery_messages() {
+        let level = if message.starts_with("ignoring workspace config") && !suppress_warnings {
+            "warn"
+        } else if verbose || config.get("loglevel") == Some("info") {
+            "info"
+        } else {
+            continue;
+        };
+        eprintln!(
+            "{} {}",
+            modpkg_cli::display::log_prefix("mod", level, "config", color),
+            modpkg_cli::error_message::terminal(message)
+        );
+    }
+}
+
+/// Resolve project configuration before expanding workspace package specs.
+/// A caller-provided prefix disables implicit parent workspace discovery.
+pub(super) fn parse_project_options(
     args: &[String],
     workspaces: Option<bool>,
     foreground: Option<bool>,
     shell: Option<&str>,
-) -> Result<Config, String> {
-    parse_with_loader(args, true, &mut Vec::new(), |mut cli| {
-        if let Some(enabled) = foreground {
-            cli.insert("foreground-scripts".into(), enabled.to_string());
-        }
-        if let Some(shell) = shell {
-            cli.insert("script-shell".into(), shell.to_owned());
-        }
-        if let Some(enabled) = workspaces {
-            cli.insert("workspaces".into(), enabled.to_string());
-        }
-        if crate::utils::cmd_list::invocation_directory().is_some() {
-            Config::load_with_cli(Path::new("."), &cli)
-        } else {
-            Config::discover_with_cli(Path::new("."), &cli)
-        }
-    })
-    .map(|(config, _)| config)
+) -> Result<(Config, Vec<String>), String> {
+    parse_project_if(args, workspaces, foreground, shell, |_| true)
+}
+
+/// Dispatch mixed read/write commands after option binding. Do not change the
+/// configuration source for a mutation based on a flag value named "ls".
+pub(super) fn parse_project_if(
+    args: &[String],
+    workspaces: Option<bool>,
+    foreground: Option<bool>,
+    shell: Option<&str>,
+    discover: impl FnOnce(Option<&str>) -> bool,
+) -> Result<(Config, Vec<String>), String> {
+    let mut parts = args.splitn(2, |arg| arg == "--");
+    let options = parts.next().unwrap_or_default();
+    let tail = parts.next().unwrap_or_default();
+    let (cfg, mut fields) =
+        parse_with_loader(options, true, &mut Vec::new(), |mut cli, action| {
+            if !discover(action.or_else(|| tail.first().map(String::as_str))) {
+                return Config::load_with_cli(Path::new("."), &cli);
+            }
+            if let Some(enabled) = foreground {
+                cli.insert("foreground-scripts".into(), enabled.to_string());
+            }
+            if let Some(shell) = shell {
+                cli.insert("script-shell".into(), shell.to_owned());
+            }
+            if let Some(enabled) = workspaces {
+                cli.insert("workspaces".into(), enabled.to_string());
+            }
+            if crate::utils::cmd_list::invocation_directory().is_some() {
+                Config::load_with_cli(Path::new("."), &cli)
+            } else {
+                Config::discover_with_cli(Path::new("."), &cli)
+            }
+        })?;
+    fields.extend_from_slice(tail);
+    Ok((cfg, fields))
 }
 
 fn parse_with_loader(
     args: &[String],
     validate: bool,
     order: &mut Vec<String>,
-    load: impl FnOnce(BTreeMap<String, String>) -> std::io::Result<Config>,
+    load: impl FnOnce(BTreeMap<String, String>, Option<&str>) -> std::io::Result<Config>,
 ) -> Result<(Config, Vec<String>), String> {
     let mut unknown = vec![];
     let mut cli = BTreeMap::new();
@@ -484,7 +526,7 @@ fn parse_with_loader(
         cli.insert(key.to_owned(), value.to_owned());
     }
     let all_workspaces = cli.get("workspaces").is_some_and(|v| v == "true");
-    let cfg = load(cli).map_err(|e| e.to_string())?;
+    let cfg = load(cli, fields.first().map(String::as_str)).map_err(|e| e.to_string())?;
     if validate {
         crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
     } else {

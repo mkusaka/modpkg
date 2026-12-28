@@ -3,8 +3,10 @@ use crate::utils::open_url;
 use modpkg_arborist::Arborist;
 use modpkg_libnpmfund::{is_valid_funding, normalize_funding, read_tree_with_options};
 use modpkg_node_semver::SemVer;
-use modpkg_npm_package_arg::npa;
+use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::{Value, json};
+use std::io::IsTerminal;
+use std::path::Path;
 
 mod display;
 
@@ -24,49 +26,63 @@ fn printable(name: &str, pkg: &Value) -> String {
     format!("{name}{version}").escape_default().to_string()
 }
 pub fn fund(args: &[String], json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select_implicit(args)?;
-    let (cfg, fields) = super::config::parse_options(&selection.args)?;
-    let scope = if fields.is_empty() {
-        selection.effective_scope(args, &cfg)?
-    } else {
-        selection.configured_scope(args, &cfg)?
-    };
-    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
-        return Err("EFUNDGLOBAL: `npm fund` does not support global packages".into());
-    }
-    let which = cfg
-        .get("which")
+    let package_args = super::workspaces::package_args(args)?;
+    let (cfg, fields) = super::config::parse_project_options(
+        &package_args,
+        super::workspaces::explicit_switch(args),
+        None,
+        None,
+    )?;
+    super::config::log_discovery(&cfg);
+    let selection = super::workspaces::select_for_package(args, &cfg)?;
+    let which = cfg.get("which")
+        .filter(|v| !matches!(*v, "null" | "false"))
         .map(|v| {
-            v.parse::<usize>()
-                .ok()
-                .filter(|n| *n > 0)
+            // npm validates this option as a Number before parseInt(..., 10).
+            modpkg_config::typed_field::number(v)
+                .and_then(|n| n.as_f64())
+                .filter(|n| *n >= 1.0)
+                .map(|n| n as usize)
                 .ok_or("EFUNDNUMBER: `npm fund [<package-spec>] --which=fundingSourceNumber` must be given a positive integer")
         })
         .transpose()?;
-    let root = selection
-        .workspace_prefix
-        .unwrap_or(super::prefix::local_prefix()?);
-    let tree = Arborist::new(&root)
+    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+        return Err("EFUNDGLOBAL: `npm fund` does not support global packages".into());
+    }
+    let root = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(Path::parent)
+        .ok_or("Missing project configuration path")?;
+    let tree = Arborist::new(root)
         .load_actual()
         .map_err(|e| e.to_string())?;
-    if let [spec] = fields.as_slice() {
-        let selected = scope.dependencies(&tree);
-        let arg = npa(spec, &root).map_err(|e| e.to_string())?;
-        let local = arg
-            .name
-            .as_deref()
-            .and_then(|name| {
+    if let Some(spec) = fields.first().filter(|spec| !spec.is_empty()) {
+        // openFundingUrl searches the complete installed inventory. Only
+        // the funding summary below is filtered by workspace membership.
+        let arg = npa(spec, root).map_err(|e| e.to_string())?;
+        let node = if arg.kind == Kind::Directory {
+            arg.fetch_spec.as_deref().and_then(|path| {
+                tree.inventory.iter().find_map(|(location, node)| {
+                    (super::prefix::node_path(root, location) == Path::new(path)).then_some(node)
+                })
+            })
+        } else {
+            arg.name.as_deref().and_then(|name| {
                 tree.inventory
                     .query("name", Some(name))
-                    .filter(|node| {
-                        selected.as_ref().is_none_or(|set| {
-                            set.contains(node.target.as_deref().unwrap_or(&node.location))
-                        })
-                    })
                     .filter_map(|node| Some((SemVer::parse(node.version.as_deref()?).ok()?, node)))
                     .max_by(|a, b| a.0.cmp(&b.0))
+                    .map(|(_, node)| node)
             })
-            .map(|(_, node)| node.package.clone());
+        };
+        let local = node.map(|node| {
+            node.target
+                .as_deref()
+                .and_then(|target| tree.inventory.get(target))
+                .unwrap_or(node)
+                .package
+                .clone()
+        });
         let pkg = match local {
             Some(pkg) => pkg,
             None => super::repo::metadata(&cfg, spec).unwrap_or_default(),
@@ -118,21 +134,21 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-    if !fields.is_empty() {
-        return Err("EUSAGE: mod fund [package]".into());
-    }
     // npm's summary only applies a nonempty workspaceNames filter.
-    let selected = scope.member_dependencies(&tree);
+    let selected = selection
+        .map(|s| s.configured_scope(args, &cfg))
+        .transpose()?
+        .and_then(|scope| scope.member_dependencies(&tree));
     let info = read_tree_with_options(&tree, root.to_str(), false, selected.as_ref())?;
     if json {
         println!("{}", serde_json::to_string_pretty(&info).unwrap());
     } else {
-        print!(
+        println!(
             "{}",
             display::human(
                 &info,
                 cfg.get("unicode") == Some("true"),
-                matches!(cfg.get("color"), Some("true" | "always"))
+                cfg.color_for_tty(std::io::stdout().is_terminal())
             )
         );
     }

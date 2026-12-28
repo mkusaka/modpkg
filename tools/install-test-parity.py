@@ -1,6 +1,7 @@
 """Compare composite lifecycle dispatch and lockfiles with pinned npm offline."""
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -152,6 +153,179 @@ def exercise(root, command):
             assert (strategy / "package-lock.json").read_bytes() == lock
             assert not (strategy / "node_modules").exists()
             results.append(observed)
+
+    for alias, name in (("it", "install-test"), ("cit", "install-ci-test")):
+        case = root / f"lifecycle-{alias}"
+        case.mkdir()
+        events_in_order = ("preinstall", "install", "postinstall", "pretest", "test", "posttest")
+        hooks = {event: "node probe.cjs" for event in events_in_order}
+        (case / "probe.cjs").write_text(probe)
+        (case / "package.json").write_text(json.dumps(dict(manifest, scripts=hooks)))
+        (case / "package-lock.json").write_text(json.dumps({
+            **manifest, "lockfileVersion": 3, "packages": {"": dict(manifest, hasInstallScript=True)}
+        }))
+        invoke(case, alias)
+        observed = events(case)
+        assert observed == [["project", name, event, None, [], ""] for event in events_in_order], observed
+        results.append(observed)
+
+        for extra in ([], ["--ignore-scripts"]):
+            files = ("package-lock.json", "node_modules/.package-lock.json")
+            before = {path: (case / path).read_bytes() for path in files if (case / path).exists()}
+            invoke(case, alias, "--dry-run", *extra)
+            observed = events(case)
+            expected_events = ["test"] if extra else events_in_order
+            assert observed == [["project", name, event, "true", [], ""]
+                                for event in expected_events], observed
+            after = {path: (case / path).read_bytes() for path in files if (case / path).exists()}
+            assert after == before
+            results.append(observed)
+
+    for ignored in ("true", "false"):
+        case = root / f"lock-only-{ignored}"
+        case.mkdir()
+        hooks = {key: "node probe.cjs" for key in ("preinstall", "install", "prepare")}
+        (case / "package.json").write_text(json.dumps(dict(manifest, scripts=hooks)))
+        (case / "probe.cjs").write_text("""
+            const fs = require('fs')
+            const e = process.env
+            const row = [e.npm_command, e.npm_lifecycle_event, fs.existsSync('package-lock.json')]
+            fs.appendFileSync('events', JSON.stringify(row) + '\\n')
+        """)
+        invoke(case, "install", "--package-lock-only", f"--ignore-scripts={ignored}")
+        if ignored == "false":
+            observed = events(case)
+            assert observed == [["install", event, event != "preinstall"] for event in hooks], observed
+            results.append(observed)
+        else:
+            assert not (case / "events").exists()
+        assert not (case / "node_modules").exists()
+        results.append((case / "package-lock.json").read_bytes())
+
+    generated = root / "generated"
+    generated.mkdir()
+    hooks = {"preinstall": "node probe.cjs", "install": "node probe.cjs"}
+    (generated / "package.json").write_text(json.dumps(dict(
+        manifest, dependencies={"demo": "file:vendor"}, scripts=hooks)))
+    (generated / "probe.cjs").write_text("""
+        const fs = require("fs")
+        const event = process.env.npm_lifecycle_event
+        if (event === "preinstall") {
+            fs.mkdirSync("vendor")
+            fs.writeFileSync("vendor/package.json", JSON.stringify({name: "demo", version: "1.0.0"}))
+        }
+        const row = [event, fs.existsSync("package-lock.json"), fs.existsSync("node_modules/demo/package.json")]
+        fs.appendFileSync("events", JSON.stringify(row) + '\\n')
+    """)
+    invoke(generated, "install")
+    observed = events(generated)
+    assert observed == [["preinstall", False, False], ["install", True, True]], observed
+    assert (generated / "node_modules/demo").samefile(generated / "vendor")
+    results.append((observed, (generated / "package-lock.json").read_bytes(),
+                    (generated / "node_modules/.package-lock.json").read_bytes()))
+
+    preview = root / "preview"
+    vendor = preview / "vendor"
+    vendor.mkdir(parents=True)
+    (vendor / "package.json").write_text(json.dumps(dict(
+        manifest, name="demo", scripts={"install": "node dependency.cjs"})))
+    (vendor / "dependency.cjs").write_text("require('fs').writeFileSync('ran', 'unexpected')")
+    hooks = {event: "node probe.cjs" for event in ("preinstall", "install", "postinstall", "prepare")}
+    (preview / "package.json").write_text(json.dumps(dict(
+        manifest, dependencies={"demo": "file:vendor"}, scripts=hooks)))
+    (preview / "probe.cjs").write_text(probe)
+    invoke(preview, "install", "--ignore-scripts")
+    marker = preview / "node_modules/keep"
+    marker.write_bytes(b"preserve")
+    protected = ("package.json", "package-lock.json", "node_modules/.package-lock.json",
+                 "vendor/package.json", "node_modules/keep")
+    baseline = tuple((preview / path).read_bytes() for path in protected)
+    for operation, flags in (("install", []), ("ci", []), ("install", ["--ignore-scripts"]),
+                             ("ci", ["--ignore-scripts"]), ("install", ["./vendor"])):
+        invoke(preview, operation, "--dry-run", *flags)
+        if flags:
+            assert not (preview / "events").exists()
+        else:
+            observed = events(preview)
+            assert observed == [["project", operation, event, "true", [], ""] for event in hooks], observed
+            results.append(observed)
+        assert not (vendor / "ran").exists()
+        assert (preview / "node_modules/demo").samefile(vendor)
+        assert tuple((preview / path).read_bytes() for path in protected) == baseline
+    results.append(baseline)
+
+    refreshed = root / "refreshed"
+    (refreshed / "node_modules").mkdir(parents=True)
+    (refreshed / "node_modules/old").write_bytes(b"before")
+    stages = {"preinstall": "node probe.cjs seed", "install": "node probe.cjs stale",
+              "postinstall": "node probe.cjs stale", "prepare": "node probe.cjs removed"}
+    (refreshed / "package.json").write_text(json.dumps(dict(manifest, scripts=stages)))
+    frozen = json.dumps({**manifest, "lockfileVersion": 3,
+                         "packages": {"": dict(manifest, hasInstallScript=True)}}).encode()
+    (refreshed / "package-lock.json").write_bytes(frozen)
+    (refreshed / "probe.cjs").write_text("""
+        const fs = require("fs")
+        const pkg = JSON.parse(fs.readFileSync("package.json"))
+        const event = process.env.npm_lifecycle_event
+        if (event === "preinstall") {
+            if (fs.readdirSync("node_modules").length) process.exit(7)
+            pkg.scripts.install = "node probe.cjs new"
+        } else if (event === "install") {
+            pkg.scripts.postinstall = "node probe.cjs fresh"
+            delete pkg.scripts.prepare
+        }
+        fs.writeFileSync("package.json", JSON.stringify(pkg))
+        const row = [event, process.argv[2], process.env.npm_package_name]
+        fs.appendFileSync("events", JSON.stringify(row) + '\\n')
+    """)
+    invoke(refreshed, "ci")
+    observed = events(refreshed)
+    assert observed == [["preinstall", "seed", "project"], ["install", "new", "project"],
+                        ["postinstall", "fresh", "project"]], observed
+    assert (refreshed / "package-lock.json").read_bytes() == frozen
+    assert not (refreshed / "node_modules/old").exists()
+    results.append((observed, (refreshed / "package.json").read_bytes()))
+
+    failed = root / "failed-postinstall"
+    (failed / "vendor").mkdir(parents=True)
+    (failed / "vendor/package.json").write_text(json.dumps(dict(manifest, name="demo")))
+    (failed / "package.json").write_text(json.dumps(dict(
+        manifest, dependencies={"demo": "file:vendor"},
+        scripts={"postinstall": "exit 7", "test": "echo unexpected > ran"})))
+    invoke(failed, "install", "--ignore-scripts")
+    files = ("package-lock.json", "node_modules/.package-lock.json")
+    frozen = tuple((failed / path).read_bytes() for path in files)
+    for alias in ("ci", "cit"):
+        marker = failed / "node_modules/old"
+        marker.write_bytes(b"obsolete")
+        out = subprocess.run(
+            [*command, alias, "--json", "--silent", "--offline", "--no-fund", "--no-audit"],
+            cwd=failed, env=env, capture_output=True, timeout=20)
+        assert out.returncode == 7 and not out.stderr, out
+        report = json.loads(out.stdout)
+        assert report["error"]["code"] == 7 and report["error"]["summary"] == "command failed"
+        if os.name != "nt":
+            assert report["error"]["detail"] == "sh -c exit 7", report
+        results.append(out.stdout)
+        assert not marker.exists() and not (failed / "ran").exists()
+        assert (failed / "node_modules/demo").samefile(failed / "vendor")
+        assert tuple((failed / path).read_bytes() for path in files) == frozen
+    results.append(frozen)
+
+    if os.name == "posix":
+        signalled = root / "signalled"
+        (signalled / "node_modules").mkdir(parents=True)
+        (signalled / "node_modules/old").write_bytes(b"obsolete")
+        hooks = {"preinstall": "kill -TERM $$", "install": "echo unexpected > ran"}
+        (signalled / "package.json").write_text(json.dumps(dict(manifest, scripts=hooks)))
+        (signalled / "package-lock.json").write_bytes(lock)
+        out = subprocess.run(
+            [*command, "ci", "--json", "--silent", "--offline", "--no-fund", "--no-audit"],
+            cwd=signalled, env=env, capture_output=True, timeout=20)
+        assert (out.returncode, out.stdout, out.stderr) == (-signal.SIGTERM, b"", b""), out
+        assert not (signalled / "node_modules/old").exists() and not (signalled / "ran").exists()
+        assert (signalled / "package-lock.json").read_bytes() == lock
+        results.append(out.returncode)
 
     literal = root / "literal"
     local = literal / "local"

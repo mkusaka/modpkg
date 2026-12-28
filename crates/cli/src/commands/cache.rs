@@ -9,7 +9,10 @@ mod npx;
 
 pub fn cache(args: &[String], json: bool) -> Result<(), String> {
     let mut force = false;
-    let rest: Vec<_> = args
+    let mut parts = args.splitn(2, |arg| arg == "--");
+    let rest: Vec<_> = parts
+        .next()
+        .unwrap_or_default()
         .iter()
         .filter(|s| match s.as_str() {
             "--force" | "-f" | "--force=true" => {
@@ -24,7 +27,10 @@ pub fn cache(args: &[String], json: bool) -> Result<(), String> {
         })
         .cloned()
         .collect();
-    let (cfg, rest) = super::config::parse_options(&rest)?;
+    let (cfg, mut rest) = super::config::parse_options(&rest)?;
+    if let Some(literals) = parts.next() {
+        rest.extend_from_slice(literals);
+    }
     if let [action, specs @ ..] = rest.as_slice() {
         match action.as_str() {
             "ls" | "list" => return list(&cfg, specs),

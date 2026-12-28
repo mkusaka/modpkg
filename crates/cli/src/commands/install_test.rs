@@ -27,15 +27,15 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
         args
     };
     let selection = super::workspaces::select_for_scripts(args)?;
-    let cfg = if clean {
-        super::ci::ci_with_config(args)?
-    } else {
-        super::install::install_with_config("install", args)?
-    };
     let command = if clean {
         "install-ci-test"
     } else {
         "install-test"
+    };
+    let cfg = if clean {
+        super::ci::ci_with_config(args, command)?
+    } else {
+        super::install::install_with_config(command, args)?
     };
     super::run_script::run_selected(args, command, selection, &["test".into()], cfg)
 }

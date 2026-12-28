@@ -1,0 +1,42 @@
+"""Regression checks for the incremental and allocation reporting gates."""
+from pathlib import Path
+import runpy
+import unittest
+
+
+probe = runpy.run_path(str(Path(__file__).with_name("check-perf-probes.py")))
+
+
+class Reports(unittest.TestCase):
+    def test_incremental_requires_each_trial_and_control(self):
+        rows = []
+        for phase in ("unchanged", "version", "omit-one", "restore-one",
+                      "alias-omit-one", "alias-restore-one", "shared-omit-one", "shared-restore-one"):
+            control = "mod-restage" if phase.startswith(("alias-", "shared-")) else "mod-serial"
+            for cli in ("npm", "mod", control):
+                rows.append(dict(phase=phase, cli=cli, runs=3, retained_files=8, connections=0,
+                                 samples=[dict(changed_files=8 if cli == "mod-restage" else 0)
+                                          for _ in range(3)]))
+        check = probe["incremental"]
+        check(rows, 3, 4)
+        for bad in (rows[:-1], rows + rows[-1:], rows[:-1] + rows[:1]):
+            self.assertRaises(ValueError, check, bad, 3, 4)
+        self.assertRaises(ValueError, check, rows, 1, 4)
+        self.assertRaises(ValueError, check, rows, 3, 24)
+        rows[-1]["samples"][0]["changed_files"] = 0
+        self.assertRaises(ValueError, check, rows, 3, 4)
+
+    def test_lock_reuse_requires_late_invalidation_and_an_allocation_saving(self):
+        rows = [dict(case="actual_" + case, allocations=10, requested_bytes=100, nodes=4)
+                for case in ("fresh", "reuse", "stale", "late_stale")]
+        rows[1].update(allocations=9, requested_bytes=90)
+        check = probe["actual"]
+        check(rows)
+        self.assertRaises(ValueError, check, rows[:-1])
+        self.assertRaises(ValueError, check, rows + rows[:1])
+        rows[1]["allocations"] = 10
+        self.assertRaises(ValueError, check, rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

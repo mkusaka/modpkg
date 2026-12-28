@@ -5,6 +5,7 @@ use modpkg_npm_pick_manifest::pick_manifest;
 use modpkg_npm_registry_fetch::metadata::latest_packument;
 use modpkg_pacote::registry::pick_options;
 use serde_json::{Map, Value, json};
+use std::io::IsTerminal;
 use std::{collections::HashMap, path::Path};
 
 struct Entry {
@@ -151,6 +152,11 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     let mut omit = vec![];
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
+        if arg == "--" {
+            rest.push(arg.clone());
+            rest.extend(iter.cloned());
+            break;
+        }
         let (key, inline) = match arg.split_once('=') {
             Some((key, value)) => (key, Some(value)),
             None => (arg.as_str(), None),
@@ -173,13 +179,13 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
             _ => rest.push(arg.clone()),
         }
     }
-    let (cfg, names) = super::config::parse_options(&rest)?;
+    let (cfg, names) = super::workspaces::package_options(&rest)?;
     let long = long.unwrap_or_else(|| cfg.get("long") == Some("true"));
     let parseable = parseable.unwrap_or_else(|| cfg.get("parseable") == Some("true"));
     let all = all.unwrap_or_else(|| cfg.get("all") == Some("true"));
     let scope = selection.effective_scope(args, &cfg)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
-    let color = matches!(cfg.get("color"), Some("true" | "always"));
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     if omit.is_empty() {
         omit.extend(cfg.get_all("omit").iter().map(String::as_str));
     }

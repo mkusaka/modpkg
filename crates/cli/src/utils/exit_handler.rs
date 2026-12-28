@@ -44,6 +44,14 @@ pub fn merge_error(
     Value::Object(output)
 }
 
+fn owner_failure(message: &str) -> Option<(i32, &str)> {
+    let (status, command) = message
+        .strip_prefix("ELIFECYCLE: command failed\ncode ")?
+        .split_once("\ncommand ")?;
+    let code = status.parse::<i32>().ok()?;
+    (code > 0 && !command.chars().any(char::is_control)).then_some((code, command))
+}
+
 pub(crate) fn report_shellout_exit(code: i32) {
     let report = json!({"error":{"code":code,"summary":"","detail":""}});
     println!("{report:#}");
@@ -95,7 +103,7 @@ impl ExitHandler {
                 _ if non_directory_open(message).is_some() => non_directory_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
-                _ => 1,
+                _ => owner_failure(message).map_or(1, |(code, _)| code),
             }
         } else {
             if self.shellout && self.status != 0 && self.json && !self.written {
@@ -149,6 +157,26 @@ impl ExitHandler {
         // take effect when config loading itself fails.
         if message.starts_with("Exit prior to config file resolving\ncause\n") {
             eprintln!("{}", error_message::terminal(message));
+            return;
+        }
+        if let Some((code, command)) = owner_failure(message) {
+            let safe = error_message::terminal(command);
+            if self.json && !self.written {
+                let report =
+                    json!({"error":{"code":code,"summary":"command failed","detail":safe}});
+                println!("{report:#}");
+            }
+            if !self.silent {
+                eprintln!("mod error code {code}");
+                if let Ok(cwd) = std::env::current_dir() {
+                    eprintln!(
+                        "mod error path {}",
+                        error_message::terminal(&cwd.to_string_lossy())
+                    );
+                }
+                eprintln!("mod error command failed");
+                eprintln!("mod error command {safe}");
+            }
             return;
         }
         let deprecated = message.contains(" option is deprecated, and cannot be set in this way");

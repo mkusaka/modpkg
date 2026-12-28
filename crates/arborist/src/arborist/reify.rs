@@ -1193,8 +1193,28 @@ impl Arborist {
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
         }
-        let result = modpkg_run_script::run_script_pkg(&opts, package).map_err(io_error)?;
+        // Only CLI owner hooks use foreground signal semantics. The
+        // reify guard defers termination until transaction cleanup.
+        let result = if inherit && self.root_script_diagnostic.is_some() {
+            modpkg_run_script::run_foreground_pkg(&opts, package)
+        } else {
+            modpkg_run_script::run_script_pkg(&opts, package)
+        }
+        .map_err(io_error)?;
         if result.code != 0 {
+            if let Some(render) = self
+                .root_script_diagnostic
+                .filter(|_| inherit && result.signal.is_none())
+            {
+                return Err(Error::new(
+                    "ELIFECYCLE",
+                    format!(
+                        "command failed\ncode {}\ncommand {}",
+                        result.code,
+                        render(&opts, package)
+                    ),
+                ));
+            }
             return Err(Error::new(
                 "ELIFECYCLE",
                 format!("{event} exited with {}", result.code),
@@ -1388,7 +1408,7 @@ impl Arborist {
             }
             self.interrupted(ReifyStep::Build)?;
             self.finish_install(&tree, options)?;
-            self.interrupted(ReifyStep::Committed)?;
+            self.installation_committed(options)?;
             return Ok((tree, true));
         }
         let mut staged = Vec::new();
@@ -1523,7 +1543,13 @@ impl Arborist {
                             return Err(error);
                         }
                         if self.linked {
-                            return Err(Error::new("EPATCHFAILED",format!("Cannot skip the failed patch for {} under install-strategy=linked",node.name)));
+                            return Err(Error::new(
+                                "EPATCHFAILED",
+                                format!(
+                                    "Cannot skip the failed patch for {} under install-strategy=linked",
+                                    node.name
+                                ),
+                            ));
                         }
                         // A failed multi-file patch may have already changed earlier files.
                         // Restore from the same verified source, never from the partial tree.
@@ -1904,7 +1930,7 @@ impl Arborist {
                 finish,
             )?;
             tree.unreviewed_scripts = unreviewed;
-            self.interrupted(ReifyStep::Committed)?;
+            self.installation_committed(options)?;
             return Ok((tree, false));
         }
         let mut active = workspaces.clone();
@@ -1960,7 +1986,7 @@ impl Arborist {
             })?;
             tree.drop_failed_scripts(failed_scripts);
             tree.unreviewed_scripts = unreviewed;
-            self.interrupted(ReifyStep::Committed)?;
+            self.installation_committed(options)?;
             return Ok((tree, false));
         }
         let build = crate::timing::start("reify:build");
@@ -2005,7 +2031,7 @@ impl Arborist {
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
         {
             finish()?;
-            self.interrupted(ReifyStep::Committed)?;
+            self.installation_committed(options)?;
             return Ok((tree, false));
         }
         {
@@ -2026,19 +2052,65 @@ impl Arborist {
         workspace::publish(&self.path, &stage.0, &workspaces, finish)?;
         tree.drop_failed_scripts(failed_scripts);
         tree.unreviewed_scripts = report.unreviewed_scripts;
-        self.interrupted(ReifyStep::Committed)?;
+        self.installation_committed(options)?;
         Ok((tree, false))
     }
 
+    const POST_INSTALL_EVENTS: [&'static str; 6] = [
+        "install",
+        "postinstall",
+        "prepublish",
+        "preprepare",
+        "prepare",
+        "postprepare",
+    ];
+
+    /// npm's CLI runs project hooks even when it skips extraction. Keep
+    /// hook execution separate from the side-effect-free preview APIs.
+    /// Only the owner's manifest can supply scripts, never a lock entry.
+    pub fn run_root_preinstall(&self, options: ReifyOptions) -> Result<(), Error> {
+        if options.ignore_scripts || !options.run_root_scripts {
+            return Ok(());
+        }
+        self.run_project_script(&read_manifest(&self.path)?, "preinstall", options, true)
+    }
+
+    pub fn run_root_postinstall(&self, options: ReifyOptions) -> Result<(), Error> {
+        if options.ignore_scripts || !options.run_root_scripts {
+            return Ok(());
+        }
+        // npm passes a path rather than a cached package to run-script.
+        // Each executed owner hook can add, replace or remove the next
+        // script. Avoid rereading the manifest between absent hooks.
+        let mut package = read_manifest(&self.path)?;
+        for event in Self::POST_INSTALL_EVENTS {
+            let opts = self.script_options(&self.path, event);
+            if modpkg_run_script::script_command(&opts, &package).is_none() {
+                continue;
+            }
+            self.run_project_script(&package, event, options, true)?;
+            if event != "postprepare" {
+                package = read_manifest(&self.path)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn installation_committed(&self, options: ReifyOptions) -> Result<(), Error> {
+        self.interrupted(crate::signal_handling::ReifyStep::Committed)?;
+        // npm ci runs owner post hooks after reify has committed. Failing
+        // dependency hooks still roll back the staged tree before this point.
+        if self.clean_before_scripts {
+            self.run_root_postinstall(options)?;
+        }
+        Ok(())
+    }
+
     fn finish_install(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
-        for event in [
-            "install",
-            "postinstall",
-            "prepublish",
-            "preprepare",
-            "prepare",
-            "postprepare",
-        ] {
+        if self.clean_before_scripts {
+            return Ok(());
+        }
+        for event in Self::POST_INSTALL_EVENTS {
             self.root_script(tree, event, options)?;
         }
         Ok(())

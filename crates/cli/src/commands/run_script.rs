@@ -606,6 +606,17 @@ fn write_log(prefix: &str, title: &str, message: &str) {
     }
 }
 
+// Sanitize before the diagnostic enters an error, log or JSON response.
+// The command is rendered from the actual failed invocation, never from
+// a later package.json read or an expanded child environment.
+pub(super) fn owner_diagnostic(opts: &RunOptions, pkg: &Value) -> String {
+    let clean: String = failure_command(opts, pkg)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    crate::utils::error_message::redact(&clean).into_owned()
+}
+
 struct ScriptFailure {
     code: i32,
     command: String,
