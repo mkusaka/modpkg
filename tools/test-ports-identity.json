@@ -1,0 +1,4 @@
+[
+  ["cli", "test/lib/commands/whoami.js", 38, "npm whoami using mTLS", "src/commands/whoami.rs::username_using_mtls"],
+  ["npm-registry-fetch", "test/auth.js", 465, "certfile and keyfile errors", "src/client_identity.rs::certfile_and_keyfile_errors"]
+]

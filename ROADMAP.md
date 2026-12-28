@@ -762,7 +762,7 @@ membership and supplemental peers.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,584 of 4,730, leaving 146 unmapped.
+literal count is 4,586 of 4,730, leaving 144 unmapped.
 297 dynamic sites have 3,235 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test

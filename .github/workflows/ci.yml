@@ -90,6 +90,9 @@ jobs:
           set -o pipefail
           cargo test --locked --workspace --doc 2>&1 | tee target/port-doc.log
           python3 tools/port-results.py target/port-doc.log --doctests
+      - name: Verify scoped client certificates against a temporary local HTTPS registry
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
+        run: python3 tools/identity-mtls.py target/debug/mod
       - name: Prepare the pinned npm reference
         id: oracle
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

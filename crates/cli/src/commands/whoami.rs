@@ -1,4 +1,4 @@
-//! npm/cli lib/commands/whoami.js and token/basic paths in lib/utils/get-identity.js.
+//! npm/cli lib/commands/whoami.js and lib/utils/get-identity.js.
 use modpkg_npm_registry_fetch::{basic_username, get_with_config, public_metadata};
 use serde_json::Value;
 pub fn whoami(args: &[String], json: bool) -> Result<(), String> {
@@ -83,6 +83,44 @@ mod tests {
         assert_eq!(display(user.clone(), false), "foo");
         assert_eq!(display(user, true), r#""foo""#);
     }
+    // npm/cli test/lib/commands/whoami.js:38
+    #[test]
+    fn username_using_mtls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user.npmrc");
+        let dir = tmp.path().to_string_lossy().replace('\\', "/");
+        let scope = "//registry.invalid/";
+        let pair = format!("{scope}:certfile={dir}/some.cert\n{scope}:keyfile={dir}/some.key\n");
+        std::fs::write(&user, &pair).unwrap();
+        let load = |registry: &str| {
+            let cli = [
+                ("registry".into(), registry.into()),
+                ("userconfig".into(), user.display().to_string()),
+            ];
+            modpkg_config::Config::load_from(tmp.path(), &Default::default(), &cli.into(), None)
+                .unwrap()
+        };
+        let registry = "https://registry.invalid/";
+        let cfg = load(registry);
+        let username = identity_with(&cfg, |url, _| {
+            assert_eq!(url, "https://registry.invalid/-/whoami");
+            Ok(br#"{"username":"foo"}"#.to_vec())
+        })
+        .unwrap();
+        assert_eq!(display(username, false), "foo");
+
+        let denied = |registry: &str| {
+            let cfg = load(registry);
+            let err = identity_with(&cfg, |_, _| panic!("unexpected request")).unwrap_err();
+            assert!(err.starts_with("ENEEDAUTH"));
+        };
+        denied("http://registry.invalid/");
+        denied("https://other.invalid/");
+        denied("https://registry.invalid/other/");
+        std::fs::write(tmp.path().join(".npmrc"), pair).unwrap();
+        denied(registry);
+    }
+
     #[test]
     fn non_string() {
         assert!(

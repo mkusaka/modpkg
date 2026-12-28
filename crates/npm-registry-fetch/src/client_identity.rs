@@ -1,0 +1,119 @@
+//! User-scoped client certificates for the registry identity endpoint.
+//! The TLS identity belongs to one request, never an origin-wide pool.
+use modpkg_config::{Config, Source};
+use std::{
+    fs,
+    io::{self, Error, ErrorKind, Read},
+    path::Path,
+};
+use ureq::tls::{ClientCert, PemItem, PrivateKey, parse_pem};
+use url::{Position, Url};
+
+pub(super) struct Pair<'a> {
+    cert: &'a Path,
+    key: &'a Path,
+}
+
+pub(super) fn scoped<'a>(url: &Url, cfg: &'a Config) -> Option<Pair<'a>> {
+    if url.scheme() != "https" || !url.path().ends_with("/-/whoami") {
+        return None;
+    }
+    let registry = cfg.get("registry")?;
+    if super::endpoint(registry, "-/whoami").ok()?.as_str() != url.as_str() {
+        return None;
+    }
+    let base = super::endpoint(registry, "").ok()?;
+    let scope = &base[Position::BeforeHost..Position::AfterPath];
+    let path = |field: &str| {
+        let name = format!("//{scope}:{field}");
+        if cfg.source(&name) != Some(Source::User) {
+            return None;
+        }
+        let path = Path::new(cfg.get(&name)?);
+        path.is_absolute().then_some(path)
+    };
+    Some(Pair {
+        cert: path("certfile")?,
+        key: path("keyfile")?,
+    })
+}
+
+fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    const LIMIT: u64 = 1024 * 1024;
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    if meta.is_dir() {
+        return Err(Error::new(ErrorKind::IsADirectory, "EISDIR"));
+    }
+    if !meta.is_file() {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid TLS file"));
+    }
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path)?;
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(Error::new(ErrorKind::InvalidData, "TLS file too large"));
+    }
+    Ok(Some(bytes))
+}
+
+impl Pair<'_> {
+    pub(super) fn client(&self) -> io::Result<Option<ClientCert>> {
+        let (Some(cert), Some(key)) = (read(self.cert)?, read(self.key)?) else {
+            return Ok(None);
+        };
+        let invalid = || Error::new(ErrorKind::InvalidData, "invalid TLS identity");
+        let mut chain = Vec::new();
+        for item in parse_pem(&cert) {
+            if let PemItem::Certificate(cert) = item.map_err(|_| invalid())? {
+                chain.push(cert);
+            }
+        }
+        if chain.is_empty() {
+            return Err(invalid());
+        }
+        let key = PrivateKey::from_pem(&key).map_err(|_| invalid())?;
+        Ok(Some(ClientCert::new_with_certs(&chain, key)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // npm-registry-fetch/test/auth.js:465
+    #[test]
+    fn certfile_and_keyfile_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cert = tmp.path().join("my.cert");
+        fs::write(&cert, "my cert").unwrap();
+        let key = tmp.path().join("nosuch.key");
+        let user = tmp.path().join("user.npmrc");
+        let scope = "//my.custom.registry/here/";
+        let registry = format!("https:{scope}");
+        let url = crate::endpoint(&registry, "-/whoami").unwrap();
+        let load = |key: &Path| {
+            let cert = cert.to_string_lossy().replace('\\', "/");
+            let key = key.to_string_lossy().replace('\\', "/");
+            let rc = format!("{scope}:certfile={cert}\n{scope}:keyfile={key}\n");
+            fs::write(&user, rc).unwrap();
+            let cli = [
+                ("registry".into(), registry.clone()),
+                ("userconfig".into(), user.display().to_string()),
+            ];
+            Config::load_from(tmp.path(), &Default::default(), &cli.into(), None).unwrap()
+        };
+        let cfg = load(&key);
+        let pair = scoped(&url, &cfg).unwrap();
+        assert_eq!(pair.cert, cert);
+        assert_eq!(pair.key, key);
+        assert!(pair.client().unwrap().is_none());
+        assert!(crate::get_auth(url.as_str(), &cfg).unwrap().is_none());
+        let cfg = load(tmp.path());
+        let err = scoped(&url, &cfg).unwrap().client().unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::IsADirectory);
+        assert_eq!(err.to_string(), "EISDIR");
+    }
+}

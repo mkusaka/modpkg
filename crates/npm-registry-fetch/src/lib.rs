@@ -1,5 +1,6 @@
 //! Registry transport with scoped credentials and idempotent retries.
 mod auth;
+mod client_identity;
 mod options;
 mod otp;
 pub use options::{GetOptions, get_with_options};
@@ -92,6 +93,7 @@ pub fn public_metadata(raw: &str, c: &Config) -> io::Result<bool> {
     let url = checked_url(raw)?;
     Ok(
         auth::authorization(&url, c)?.is_none()
+            && client_identity::scoped(&url, c).is_none()
             && url.query().is_none()
             && url.fragment().is_none(),
     )
@@ -105,6 +107,26 @@ fn setting(c: &Config, key: &str, default: u64) -> io::Result<u64> {
             .map_err(|_| Error::new(ErrorKind::InvalidInput, format!("invalid {key}")))
     })
 }
+fn load_roots(path: &str) -> io::Result<ureq::tls::RootCerts> {
+    use ureq::tls::{PemItem, RootCerts, parse_pem};
+    let bytes = std::fs::read(path)?;
+    let mut certs = Vec::new();
+    for item in parse_pem(&bytes) {
+        if let PemItem::Certificate(cert) =
+            item.map_err(|_| Error::new(ErrorKind::InvalidData, "Invalid CA bundle"))?
+        {
+            certs.push(cert)
+        }
+    }
+    if certs.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "No certificates in CA bundle",
+        ));
+    }
+    Ok(RootCerts::new_with_certs(&certs))
+}
+
 fn new_agent(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
     let timeout = setting(c, "fetch-timeout", 300_000)?;
     let idle = setting(c, "maxsockets", 15)?.clamp(1, 128) as usize;
@@ -141,27 +163,9 @@ fn new_agent(url: &Url, c: &Config) -> io::Result<ureq::Agent> {
     if url.scheme() == "https"
         && let Some(path) = c.get("cafile")
     {
-        use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
-        let bytes = std::fs::read(path)?;
-        let mut certs = Vec::new();
-        for item in parse_pem(&bytes) {
-            if let PemItem::Certificate(cert) =
-                item.map_err(|_| Error::new(ErrorKind::InvalidData, "Invalid CA bundle"))?
-            {
-                certs.push(cert)
-            }
-        }
-        if certs.is_empty() {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "No certificates in CA bundle",
-            ));
-        }
-        cfg = cfg.tls_config(
-            TlsConfig::builder()
-                .root_certs(RootCerts::new_with_certs(&certs))
-                .build(),
-        );
+        use ureq::tls::TlsConfig;
+        let tls = TlsConfig::builder().root_certs(load_roots(path)?).build();
+        cfg = cfg.tls_config(tls);
     }
     let agent: ureq::Agent = cfg.build().into();
     Ok(agent)
@@ -403,6 +407,15 @@ fn check_remote_headers(
 }
 
 fn request_get(raw: &str, c: &Config, remote: bool) -> io::Result<(Vec<u8>, bool)> {
+    if !remote
+        && raw.ends_with("/-/whoami")
+        && let Some(pair) = client_identity::scoped(&checked_url(raw)?, c)
+    {
+        let options = GetOptions::default();
+        let extra = ExtraHeaders::Identity(pair);
+        return request_with_headers(raw, c, false, None, &options, extra, buffered)
+            .map(|(bytes, _)| (bytes, false));
+    }
     get_buffered(raw, c, remote, None, &GetOptions::default())
         .map(|(bytes, policy)| (bytes, policy.cacheable))
 }
@@ -442,6 +455,7 @@ fn request_with<T>(
 }
 
 enum ExtraHeaders<'a> {
+    Identity(client_identity::Pair<'a>),
     Remote(&'a [(&'a str, &'a str)]),
     Json(Option<&'a str>),
 }
@@ -455,9 +469,10 @@ fn request_with_headers<T>(
     extra: ExtraHeaders<'_>,
     mut consume: impl FnMut(&mut ureq::Body) -> io::Result<Option<T>>,
 ) -> io::Result<(T, metadata::CachePolicy)> {
-    let (headers, validator, full_json) = match extra {
-        ExtraHeaders::Remote(headers) => (headers, None, false),
-        ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata),
+    let (headers, validator, full_json, identity) = match extra {
+        ExtraHeaders::Remote(headers) => (headers, None, false, None),
+        ExtraHeaders::Json(tag) => (&[][..], tag, !options.install_metadata, None),
+        ExtraHeaders::Identity(pair) => (&[][..], None, false, Some(pair)),
     };
     check_remote_headers(raw, c, remote, headers)?;
     if c.offline() {
@@ -472,7 +487,29 @@ fn request_with_headers<T>(
         auth::authorization(&url, c)?
     };
     let read = |key, default| setting(c, key, default);
-    let agent = agent_for(&url, c)?;
+    let agent = if let Some(pair) = &identity {
+        // Never share a client certificate with metadata, redirects, or a
+        // proxy. Only an explicit user CA may override the trust roots.
+        use ureq::tls::TlsConfig;
+        let timeout = read("fetch-timeout", 300_000)?;
+        let mut tls = TlsConfig::builder().client_cert(pair.client()?);
+        if c.source("cafile") == Some(modpkg_config::Source::User)
+            && let Some(path) = c.get("cafile")
+            && std::path::Path::new(path).is_absolute()
+        {
+            tls = tls.root_certs(load_roots(path)?);
+        }
+        ureq::Agent::config_builder()
+            .timeout_global((timeout != 0).then(|| Duration::from_millis(timeout)))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .proxy(None)
+            .tls_config(tls.build())
+            .build()
+            .into()
+    } else {
+        agent_for(&url, c)?
+    };
     let retries = read("fetch-retries", 2)?;
     let factor = read("fetch-retry-factor", 10)?;
     let cap = read("fetch-retry-maxtimeout", 60_000)?;
@@ -569,7 +606,7 @@ fn request_with_headers<T>(
                 let next = current
                     .join(location)
                     .map_err(|_| Error::other("invalid registry redirect"))?;
-                if remote || hop == 5 || url.origin() != next.origin() {
+                if remote || identity.is_some() || hop == 5 || url.origin() != next.origin() {
                     return Err(Error::new(
                         ErrorKind::PermissionDenied,
                         "denied registry redirect",
@@ -579,6 +616,7 @@ fn request_with_headers<T>(
                 continue;
             }
             let cacheable = hop == 0
+                && identity.is_none()
                 && auth.is_none()
                 && (status == 200 || unchanged)
                 && metadata::cacheable(response.headers());

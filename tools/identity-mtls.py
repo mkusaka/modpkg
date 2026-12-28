@@ -1,0 +1,109 @@
+"""Test registry identity with ephemeral, verified, loopback-only mutual TLS."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+def credentials(root):
+    def openssl(*args):
+        subprocess.run(["openssl", *args], cwd=root, check=True, timeout=30,
+                       capture_output=True)
+
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=Fixture CA", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-keyout", "ca.key", "-out", "ca.pem")
+    for name, usages in [
+        ("server", "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1"),
+        ("client", "extendedKeyUsage=clientAuth"),
+    ]:
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={name}",
+                "-keyout", f"{name}.key", "-out", f"{name}.csr")
+        (root / "extensions").write_text(usages + "\n")
+        openssl("x509", "-req", "-days", "1", "-in", f"{name}.csr", "-CA", "ca.pem",
+                "-CAkey", "ca.key", "-CAcreateserial", "-extfile", "extensions",
+                "-out", f"{name}.pem")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(root / "server.pem", root / "server.key")
+    context.load_verify_locations(root / "ca.pem")
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
+class Identity(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        peer = self.connection.getpeercert(binary_form=True)
+        valid = peer == self.server.client and "Authorization" not in self.headers
+        self.server.events.append((self.path, valid))
+        if not valid or self.path != "/team/-/whoami":
+            self.send_error(403)
+        elif self.server.redirect:
+            self.send_response(302)
+            self.send_header("Location", "/unexpected")
+            self.end_headers()
+        else:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"username":"fixture"}')
+
+
+def compare(root, server, binary):
+    project = root / "project"
+    project.mkdir()
+    (project / "package.json").write_text('{"name":"private-fixture","private":true}')
+    user = root / ".npmrc"
+    scope = f"//127.0.0.1:{server.server_port}/team/"
+    common = f"registry=https:{scope}\nfetch-retries=0\nfetch-timeout=3000\n"
+    pair = f"{scope}:certfile={root}/client.pem\n{scope}:keyfile={root}/client.key\n"
+    trust = f"cafile={root}/ca.pem\n"
+    user.write_text(common + pair + trust)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_userconfig=str(user),
+               npm_config_globalconfig=str(root / "global.npmrc"), npm_config_update_notifier="false")
+
+    def run(*args, success=True, received=True):
+        server.events.clear()
+        proc = subprocess.run([binary, "whoami", *args], cwd=project, env=env,
+                              capture_output=True, text=True, timeout=15)
+        assert (proc.returncode == 0) == success, (args, proc.returncode, proc.stderr)
+        assert server.events == ([("/team/-/whoami", True)] if received else []), server.events
+        return proc
+
+    assert run().stdout == "fixture\n"
+    assert json.loads(run("--json").stdout) == "fixture"
+    server.redirect = True
+    assert "denied registry redirect" in run(success=False).stderr
+    server.redirect = False
+    # A checkout must not install a trust anchor for the user's identity.
+    user.write_text(common + pair)
+    (project / ".npmrc").write_text(trust)
+    run(success=False, received=False)
+    # Nor may a checkout select the user's client key and certificate.
+    user.write_text(common + trust)
+    (project / ".npmrc").write_text(pair)
+    assert "ENEEDAUTH" in run(success=False, received=False).stderr
+    print("Verified two mutual TLS identity responses, denied redirects and project overrides")
+
+
+with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Identity) as server:
+    root = Path(directory)
+    context = credentials(root)
+    server.client = ssl.PEM_cert_to_DER_cert((root / "client.pem").read_text())
+    server.events = []
+    server.redirect = False
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        compare(root, server, Path(sys.argv[1]).resolve())
+    finally:
+        server.shutdown()
+        thread.join()
