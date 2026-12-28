@@ -292,14 +292,36 @@ fn install_tree(
     {
         check_global_bins(&target, &pkg.package, previous.as_ref())?;
     }
-    let (tree, _) = arb
+    // The staging tree also contains the current parent and unchanged
+    // siblings. Only the replacements may run lifecycle hooks.
+    let mut staging = options;
+    staging.ignore_scripts |= refresh_nested;
+    let (mut tree, _) = arb
         .reify_parallel(
             Some(ideal),
-            options,
+            staging,
             if cfg.offline() { 1 } else { 8 },
             extract,
         )
         .map_err(|e| e.to_string())?;
+    if refresh_nested && !options.ignore_scripts {
+        let prefix = format!("node_modules/{name}/node_modules/");
+        let modules = dir.join("node_modules").join(&name).join("node_modules");
+        for leaf in &replacements {
+            if !verify_leaf(&modules.join(&leaf.name), &leaf.name, &leaf.wanted)? {
+                return Ok((name, false));
+            }
+        }
+        let report = arb
+            .rebuild_filtered(options, |node, bundled| {
+                !bundled
+                    && node.location.strip_prefix(&prefix).is_some_and(|path| {
+                        replacements.iter().any(|leaf| leaf.name == path)
+                    })
+            })
+            .map_err(|e| e.to_string())?;
+        tree.unreviewed_scripts = report.unreviewed_scripts;
+    }
     if !matches!(cfg.get("loglevel"), Some("silent" | "error"))
         && cfg.get("json") != Some("true")
         && let Some(message) = crate::utils::reify_output::warning(&tree.unreviewed_scripts, true)
@@ -538,7 +560,6 @@ fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, 
     // the top-level version is current. Never rerun its lifecycle here.
     if all
         && wanted == installed
-        && cfg.get("ignore-scripts") == Some("true")
         && next["dependencies"]
             .as_object()
             .is_some_and(|d| !d.is_empty())

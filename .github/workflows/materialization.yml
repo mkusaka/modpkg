@@ -8,6 +8,9 @@ on:
       - 'tools/bench.py'
       - 'tools/bench-incremental.py'
       - 'tools/bench-list.py'
+      - 'tools/bench-host.py'
+      - 'tools/bench-cpu.py'
+      - 'tools/test-bench-cpu.py'
       - 'tools/bench-syscalls.py'
       - 'crates/arborist/src/arborist/load_actual.rs'
       - 'crates/arborist/src/arborist/reify/partial.rs'
@@ -39,6 +42,8 @@ jobs:
       - name: Build the release CLI
         id: release
         run: cargo build --release --locked --bin mod
+      - name: Record the Linux release benchmark environment
+        run: python3 tools/bench-host.py target/release/mod release
       - name: Measure startup of the release CLI
         run: python3 tools/bench-startup.py target/release/mod
       - name: Count filesystem calls for complete installed inventories
@@ -164,6 +169,21 @@ jobs:
           ' "$results"
           {
             echo '### Release rollback and recovery'
+            echo '~~~json'
+            cat "$results"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare offline extraction with one and two logical CPUs
+        if: ${{ !cancelled() && steps.release.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/test-bench-cpu.py
+          results="$RUNNER_TEMP/cpu.jsonl"
+          python3 tools/bench-cpu.py target/release/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            | tee "$results"
+          {
+            echo '### Offline installation with a fixed CPU set'
             echo '~~~json'
             cat "$results"
             echo '~~~'

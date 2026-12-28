@@ -719,11 +719,17 @@ fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
 // lib/npm.js resolves the CLI-only version switch before executing a
 // command. Remove disabled switches too, so they don't become operands.
 pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
-    if !args
-        .iter()
-        .take_while(|s| *s != "--")
-        .any(|arg| arg.starts_with('-') && arg.contains('v'))
-    {
+    // nopt treats a standalone run of two or more hyphens as the
+    // separator. Canonicalize only the first, leaving child argv untouched.
+    let mut has_version = false;
+    for arg in args.iter_mut() {
+        if arg.starts_with("--") && arg.bytes().all(|b| b == b'-') {
+            arg.truncate(2);
+            break;
+        }
+        has_version |= arg.starts_with('-') && arg.contains('v');
+    }
+    if !has_version {
         return false;
     }
     let mut enabled = false;
@@ -1971,6 +1977,11 @@ fn version_lookahead_leaves_opaque_values_and_child_options_intact() {
     assert!(!take_version(&mut args, &mut versions));
     assert_eq!(args, ["x", "--", "tool", "-v"]);
     assert!(!versions);
+    for boundary in ["--", "---", "----"] {
+        let mut args = Vec::from(["run", "mark", boundary, "---", "-v"].map(String::from));
+        assert!(!take_version(&mut args, &mut versions));
+        assert_eq!(args, ["run", "mark", "--", "---", "-v"]);
+    }
     let mut args = Vec::from(["run", "--no-versions", "false", "mark"].map(String::from));
     assert!(!take_version(&mut args, &mut versions));
     assert!(versions);

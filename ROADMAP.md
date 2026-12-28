@@ -25,6 +25,26 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux at 232a5447](https://github.com/mkusaka/modpkg/actions/runs/52267109195/job/161634722848)
+matched 191 definitions, 1,404 option prefixes, 40 shorthands, 2,025
+boolean combinations, 148 config command pairs and 30 resolved paths.
+For a direct tarball URL, each CLI populated a fresh cache. Both CLIs
+installed offline from isolated copies of each cache. All four runs
+matched file contents, modes and public and hidden locks. The job still
+failed on the moved prune test path and a stale binary diff expectation
+despite identical stdout and stderr. Both fixes need a fresh check.
+
+[Windows at 3caba21f](https://github.com/mkusaka/modpkg/actions/runs/52267336874/job/161635475825)
+passed 4,395 of 4,401 Nextest cases. The six failures concern node-gyp
+paths in lifecycle scripts and Windows normalization of user and global
+config paths. These cases require a new Windows run.
+
+[Signed fixture checks](https://github.com/mkusaka/modpkg/actions/runs/52267109195/job/161634723254)
+passed with the optional `sigstore-tuf` feature. The direct HTTPS publish
+path requires explicit identity and issuer policy for signing or verifying
+supplied provenance. This does not demonstrate live publication or
+automatic identity selection.
+
 [Inventory at 8445c1a8](https://github.com/mkusaka/modpkg/actions/runs/52262968342)
 checks literal and dynamic registrations, parent suites, module calls and
 standalone assertions against pinned sources. The ten remaining literal
@@ -639,8 +659,7 @@ expects four requests for five reads, including two bodyless responses,
 one changed document and removal after no-store.
 
 Attestation verification tests use a caller-provided verifier as in the
-mocked upstream fixtures. Native Sigstore trust root management and a
-built-in verifier remain open.
+mocked upstream fixtures. The optional Sigstore provider has separate fixture checks above.
 
 
 A Linux development build using Ohm and Node 24.24.0 installed 16 package
@@ -1096,8 +1115,8 @@ also checks that the callback is never entered.
 
 The two linked-name cases test the normalized read-only projection. A real
 install still rejects the malformed input, as does the checked preview.
-Attestation output uses separate counts and opt-in JSON details. A production
-Sigstore trust provider is still missing. The output tests do not count as
+Attestation output uses separate counts and opt-in JSON details. The optional
+Sigstore provider requires an explicit trust policy. The output tests do not count as
 full upstream attestation coverage.
 
 The unresolved user auth variable case exercises an in-memory repair
@@ -1238,9 +1257,10 @@ boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and 
 Live console interruption during a Windows install still needs verification.
 Structured error reports do not yet drive every exit path. Global update
 planning supports nested repairs in the Arborist API. An unqualified
-global CLI update with scripts disabled can restore missing or replace changed direct leaf
-dependencies of a current package without replacing the parent or siblings.
-Named repairs, nested links, bins and scripts remain open. Link preflight covers existing sources
+global CLI update can stage missing and changed leaf dependencies of a
+current package. Only replacement paths are selected for rebuild. The
+parent and unchanged siblings remain installed. Named repairs, nested
+links, binary links and deeper changes remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global
@@ -1333,8 +1353,8 @@ alternate-root cases. External inspection requires explicit package paths.
 The legacy install-types comparison projects 34 package locations and
 checks versions, registry identities, resolved URLs and link targets.
 The CLI does not install legacy links pointing inside node_modules.
-Provenance previews use an injected verifier in tests. Publishing with
-provenance still needs a production signer and verifier.
+Provenance previews use an injected verifier in tests. Live signing and
+verification still need end-to-end evidence.
 
 ### Linux process startup
 

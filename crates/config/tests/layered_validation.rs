@@ -15,7 +15,7 @@ fn load(full: bool) {
     let home = base.join("user");
     let prefix = base.join("global");
     let builtin = base.join("npm/npmrc");
-    let global = prefix.join("etc/npmrc");
+    let global = prefix.join("etc").join("npmrc");
     let custom = home.join(".npmrc-from-builtin");
     let user = home.join(".npmrc");
     let project_rc = project.join(".npmrc");
@@ -46,7 +46,7 @@ fn load(full: bool) {
         format!(
             "user-config-from-builtin=true\njson=true\ndefault-user-config-in-home=true\n\
              foo=from-custom-userconfig\nglobalconfig={}",
-            global.display()
+            prefix.join("etc/npmrc").display()
         ),
     )
     .unwrap();

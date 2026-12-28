@@ -120,7 +120,19 @@ fn aliases_and_node_gyp_config() {
         r#"{"scripts":{"test":"node print.cjs"}}"#,
     )
     .unwrap();
-    fs::write(dir.path().join("print.cjs"),"console.log(process.env.npm_config_node_gyp, process.env.npm_config_npm_version, process.env.npm_command)").unwrap();
+    fs::write(
+        dir.path().join("print.cjs"),
+        r#"
+const path = require('node:path')
+const fs = require('node:fs')
+const assert = require('node:assert/strict')
+const gyp = process.env.npm_config_node_gyp
+assert.ok(path.isAbsolute(gyp))
+assert.equal(fs.realpathSync(path.dirname(gyp)), fs.realpathSync('.'))
+console.log(path.basename(gyp), process.env.npm_config_npm_version, process.env.npm_command)
+"#,
+    )
+    .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_mod"))
         .current_dir(dir.path())
         .args(["--node-gyp", "custom.js", "-s", "tst"])

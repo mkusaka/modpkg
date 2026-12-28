@@ -209,7 +209,7 @@ impl Config {
             ),
             (
                 "globalconfig".into(),
-                vec![prefix.join("etc/npmrc").to_string_lossy().into_owned()],
+                vec![prefix.join("etc").join("npmrc").to_string_lossy().into_owned()],
             ),
         ]);
         self.layers.insert(Source::Default, defaults);
@@ -278,7 +278,9 @@ impl Config {
         config.paths.insert(Source::User, user.clone());
         config.load_file(Source::User, &user, env, parse, read)?;
         let global = if config.source("globalconfig") == Some(Source::Default) {
-            PathBuf::from(config.get("prefix").unwrap()).join("etc/npmrc")
+            PathBuf::from(config.get("prefix").unwrap())
+                .join("etc")
+                .join("npmrc")
         } else {
             PathBuf::from(config.get("globalconfig").unwrap())
         };

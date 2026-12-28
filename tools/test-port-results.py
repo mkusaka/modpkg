@@ -104,6 +104,11 @@ class PortResults(unittest.TestCase):
             [(crate, tests) for kind, crate, tests, _ in groups
              if kind == "Known difference regression"],
             [(case["crate"], case["rust"]) for case in differences if case["kind"] == "test"])
+        skips = [(case["crate"], case["rust"], 1) for case in differences if case["kind"] == "skip"]
+        self.assertEqual(len(skips), 5)
+        self.assertEqual(ledgers["Upstream skip regression"], skips)
+        self.assertEqual([(crate, tests, count) for kind, crate, tests, count in groups
+                          if kind == "Upstream skip regression"], skips)
         # A matching literal cannot stand in for an unrelated missing target.
         sample = [("Literal", "cli", ["src/utils/error_report.rs::local"], 1),
                   ("Known difference regression", "cli", ["src/main.rs::absent"], 1)]

@@ -18,8 +18,25 @@ fn modules(root: &Path) -> PathBuf {
     })
 }
 fn run(root: &Path, packages: &Value, args: &[&str], global: bool) -> Output {
+    invoke(root, packages, args, global, None)
+}
+
+fn invoke(
+    root: &Path,
+    packages: &Value,
+    args: &[&str],
+    global: bool,
+    oracle: Option<&Path>,
+) -> Output {
     let registry = Registry::start(&json!({"registry":packages}), false);
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+    let mut cmd = match oracle {
+        Some(script) => {
+            let mut node = Command::new("node");
+            node.arg(script);
+            node
+        }
+        None => Command::new(env!("CARGO_BIN_EXE_mod")),
+    };
     for (key, _) in std::env::vars_os() {
         let key_name = key.to_string_lossy().to_ascii_lowercase();
         if key_name.starts_with("npm_") || key_name.ends_with("_proxy") {
@@ -32,7 +49,6 @@ fn run(root: &Path, packages: &Value, args: &[&str], global: bool) -> Output {
         .env("NO_PROXY", "*")
         .args(args)
         .args([
-            "--ignore-scripts",
             "--no-audit",
             "--no-fund",
             "--fetch-retries=0",
@@ -41,6 +57,9 @@ fn run(root: &Path, packages: &Value, args: &[&str], global: bool) -> Output {
             "--cache",
         ])
         .arg(root.join("cache"));
+    if !args.contains(&"--ignore-scripts=false") {
+        cmd.arg("--ignore-scripts");
+    }
     if global {
         cmd.args(["--global", "--prefix"]).arg(root.join("prefix"));
     } else {
@@ -294,6 +313,13 @@ fn global_update_rejects_non_names() {
 
 #[test]
 fn current_global_parent_refreshes_only_changed_nested_leaves() {
+    refresh_leaves(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        refresh_leaves(Some(Path::new(&oracle)));
+    }
+}
+
+fn refresh_leaves(oracle: Option<&Path>) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let parent = modules(root).join("once");
@@ -312,11 +338,11 @@ fn current_global_parent_refreshes_only_changed_nested_leaves() {
     }
     let registry = json!([current, unchanged, {"name":"wrappy","version":"1.0.2"}]);
     for args in [&["update", "--dry-run"][..], &["update", "once"]] {
-        let out = run(root, &registry, args, true);
+        let out = invoke(root, &registry, args, true, oracle);
         assert!(out.status.success(), "{out:?}");
         assert_eq!(version(&wrappy), "1.0.1");
     }
-    let out = run(root, &registry, &["update"], true);
+    let out = invoke(root, &registry, &["update"], true, oracle);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(version(&wrappy), "1.0.2");
     for path in [&parent, &keep] {
@@ -345,4 +371,42 @@ fn current_global_parent_repairs_missing_leaf_without_overwriting_unknown_files(
     let blocked = run(root, &registry, &["update"], true);
     assert!(!blocked.status.success());
     assert_eq!(fs::read_to_string(&leaf).unwrap(), "local");
+}
+
+#[test]
+fn nested_update_runs_only_the_selected_leaf_and_rolls_back_on_failure() {
+    for fail in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let parent = modules(root).join("once");
+        let leaf = parent.join("node_modules/wrappy");
+        let current = json!({
+            "name":"once","version":"1.4.0","dependencies":{"wrappy":"1"},
+            "scripts":{"install":"node -e \"process.exit(17)\""}
+        });
+        write_package(&parent, &current);
+        write_package(&leaf, &json!({"name":"wrappy","version":"1.0.1"}));
+        let hook = if fail {
+            r#"node -e "process.exit(13)""#
+        } else {
+            r#"node -e "require('fs').writeFileSync('ran','leaf')""#
+        };
+        let registry = json!([current, {
+            "name":"wrappy","version":"1.0.2","scripts":{"install":hook}
+        }]);
+        let out = run(
+            root,
+            &registry,
+            &["update", "--ignore-scripts=false", "--allow-scripts=wrappy"],
+            true,
+        );
+        assert_eq!(out.status.success(), !fail, "{out:?}");
+        if fail {
+            assert_eq!(version(&leaf), "1.0.1");
+            assert!(!leaf.join("ran").exists());
+        } else {
+            assert_eq!(version(&leaf), "1.0.2");
+            assert_eq!(fs::read_to_string(leaf.join("ran")).unwrap(), "leaf");
+        }
+    }
 }

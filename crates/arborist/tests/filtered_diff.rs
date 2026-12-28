@@ -169,3 +169,40 @@ fn excluded_parent_blocks_nested_diff_but_not_a_selected_hoist() {
         ]
     );
 }
+
+#[test]
+fn global_diff_checks_prefix_commands_and_nested_local_shims() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let prefix = tmp.path().join("lib");
+    let host = "node_modules/@scope/app";
+    let nested = "node_modules/@scope/app/node_modules/child";
+    for (location, name, bin) in [(host, "@scope/app", "run-app"), (nested, "child", "run-child")] {
+        let path = prefix.join(location);
+        fs::create_dir_all(&path).unwrap();
+        let pkg = json!({"name":name,"version":"1.0.0","bin":{(bin):"cli.js"}});
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(path.join("cli.js"), "").unwrap();
+    }
+    let tree = Arborist::new(&prefix).load_global_actual(|_| true).unwrap();
+    let changed = |path| FilteredDiff::changes_at(&tree, &tree, path, &prefix).unwrap();
+    let shims = |folder: &Path, name: &str| {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join(name), "").unwrap();
+        if cfg!(windows) {
+            fs::write(folder.join(format!("{name}.cmd")), "").unwrap();
+            fs::write(folder.join(format!("{name}.ps1")), "").unwrap();
+        }
+    };
+    let commands = if cfg!(windows) { prefix.clone() } else { tmp.path().join("bin") };
+    shims(&prefix.join("node_modules/.bin"), "run-app");
+    shims(&commands, "run-child");
+    assert!(changed(host));
+    assert!(changed(nested));
+    shims(&commands, "run-app");
+    assert!(!changed(host));
+    assert!(changed(nested));
+    shims(&prefix.join(host).join("node_modules/.bin"), "run-child");
+    assert!(!changed(nested));
+}

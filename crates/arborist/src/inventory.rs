@@ -136,7 +136,8 @@ impl Inventory {
     }
 
     fn spelling_key(node: &Node) -> Option<String> {
-        let std::borrow::Cow::Owned(name) = crate::case_insensitive_map::normalize(&node.name) else {
+        let std::borrow::Cow::Owned(name) = crate::case_insensitive_map::normalize(&node.name)
+        else {
             return None;
         };
         node.in_node_modules()?;
@@ -151,7 +152,9 @@ impl Inventory {
         if self.spellings.is_empty() {
             return exact;
         }
-        let alternate = self.spellings.get(candidate.as_str())
+        let alternate = self
+            .spellings
+            .get(candidate.as_str())
             .and_then(|locations| locations.iter().last())
             .and_then(|location| self.nodes.get_index_of(location.as_ref()));
         if let Some(index) = alternate.filter(|&index| exact.is_none_or(|old| index > old)) {
@@ -172,7 +175,8 @@ impl Inventory {
         // pool retains paths or names once their last index entry is gone.
         let location = Arc::<str>::from(node.location.as_str());
         if let Some(key) = Self::spelling_key(&node) {
-            self.spellings.entry(key)
+            self.spellings
+                .entry(key)
                 .and_modify(|entries| entries.insert(&location))
                 .or_insert_with(|| Locations::One(location.clone()));
         }
@@ -206,7 +210,11 @@ impl Inventory {
     pub fn delete(&mut self, location: &str) -> Option<Node> {
         let node = self.nodes.shift_remove(location)?;
         if let Some(key) = Self::spelling_key(&node) {
-            if self.spellings.get_mut(&key).is_some_and(|entries| entries.remove_last(location)) {
+            if self
+                .spellings
+                .get_mut(&key)
+                .is_some_and(|entries| entries.remove_last(location))
+            {
                 self.spellings.remove(&key);
             }
         }

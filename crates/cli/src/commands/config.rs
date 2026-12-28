@@ -1,5 +1,5 @@
 //! Port of npm/cli lib/commands/config.js.
-use modpkg_config::{Config, Source, valid_option};
+use modpkg_config::{Config, Source, typed_field::timestamp, valid_option};
 mod deprecated;
 mod editor;
 mod fix;
@@ -583,6 +583,13 @@ fn list(cfg: &Config, json: bool) -> Result<(), String> {
                 }
             }
         }
+        // Both list modes pass Dates through JSON.stringify. Do not
+        // rewrite the stored setting used for dependency resolution.
+        if let Some(Value::String(before)) = layer.get_mut("before")
+            && let Some(date) = timestamp(before).and_then(chrono::DateTime::from_timestamp_millis)
+        {
+            *before = date.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        }
         for (key, value) in layer {
             let version = source == Source::Default && key == "npm-version";
             if !(valid_option(&key) || version || legacy_auth(&key)) || cfg.interpolated(&key) {
@@ -697,15 +704,31 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
         changes.insert(key.to_owned(), value.to_owned());
     }
     cfg.save(source, &changes).map_err(|e| e.to_string())?;
-    if let Some(value) = changes.get("access")
-        && !matches!(value.as_str(), "" | "public" | "restricted" | "null")
-        && value.chars().all(|c| c.is_ascii_alphabetic())
-        && value.len() <= 24
-    {
+    if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        return Ok(());
+    }
+    for (key, value) in &changes {
+        let Some(choices) = modpkg_config::typed_field::npm_choices(key) else {
+            continue;
+        };
+        if value.is_empty() || choices.contains(&value.as_str()) {
+            continue;
+        }
+        // Invalid values are untrusted. Show only short, plain choice names.
+        let display = if value.len() <= 24 && value.bytes().all(|b| b.is_ascii_alphabetic()) {
+            format!("{value:?}")
+        } else {
+            "(protected)".to_owned()
+        };
         eprintln!(
-            "mod warn invalid config access={value:?} set in {}",
+            "mod warn invalid config {key}={display} set in {}",
             source_description(cfg, source)
         );
+        eprintln!(
+            "mod warn invalid config Must be one of: {}",
+            choices.join(", ")
+        );
+        eprintln!("mod warn config omitting invalid config values");
     }
     Ok(())
 }

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 fn typed_fields() {
     let cwd = std::env::current_dir().unwrap();
     let home = cwd.join("home/user");
+    // Node path.resolve normalizes mixed separators on Windows.
+    let expected_home = cwd.join("home").join("user");
     let env = BTreeMap::from([("foo".to_owned(), "bar".to_owned())]);
     let parser = Parser {
         env: &env,
@@ -25,7 +27,11 @@ fn typed_fields() {
         ("global", json!([]), json!([])),
         ("omit", json!([" dev "]), json!(["dev"])),
         ("omit", json!("dev\n\noptional"), json!(["dev", "optional"])),
-        ("userconfig", json!("~/foo"), json!(home.join("foo"))),
+        (
+            "userconfig",
+            json!("~/foo"),
+            json!(expected_home.join("foo")),
+        ),
         ("userconfig", json!("foo"), json!(cwd.join("foo"))),
         ("maxsockets", json!("1234"), json!(1234)),
         ("umask", json!("0888"), json!("0888")),
@@ -45,6 +51,6 @@ fn typed_fields() {
     };
     assert_eq!(
         windows.parse("userconfig", json!(r"~\foo")),
-        Field::Value(json!(home.join("foo")))
+        Field::Value(json!(expected_home.join("foo")))
     );
 }

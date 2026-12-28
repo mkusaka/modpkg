@@ -738,3 +738,50 @@ fn deprecated_sets_reject_empty_values_and_leave_the_file_unchanged() {
     ok(tmp.path(), &["delete", "production"]);
     assert_eq!(fs::read_to_string(&rc).unwrap(), "tag=original\n");
 }
+
+#[test]
+fn list_dates_use_utc_milliseconds() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (flag, input, iso) in [
+        ("--before", "2025", "2025-01-01T00:00:00.000Z"),
+        ("--enjoy-by", "2025-02", "2025-02-01T00:00:00.000Z"),
+        (
+            "--before",
+            "2026-01-01T02:00:00.001+09:00",
+            "2025-12-31T17:00:00.001Z",
+        ),
+    ] {
+        let raw = ok(tmp.path(), &["ls", "--json", flag, input]);
+        let json: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(json["before"], iso);
+        let long = ok(tmp.path(), &["ls", "--long", flag, input]);
+        let line = format!("before = {iso:?}");
+        assert!(long.lines().any(|l| l == line), "{long}");
+    }
+}
+
+#[test]
+fn set_choice_validation_uses_the_npm_definition() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rc = tmp.path().join(".npmrc");
+    for value in ["restricted", "public", "private", "null"] {
+        let result = invoke(tmp.path(), &["set", &format!("access={value}")]);
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+    }
+    let result = invoke(tmp.path(), &["set", "access=foo"]);
+    assert!(result.status.success());
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(
+        stderr,
+        format!(
+            "mod warn invalid config access=\"foo\" set in {}\n\
+             mod warn invalid config Must be one of: null, restricted, public, private\n\
+             mod warn config omitting invalid config values\n",
+            rc.display()
+        )
+    );
+    assert_eq!(fs::read_to_string(&rc).unwrap(), "access=foo\n");
+}

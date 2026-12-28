@@ -564,6 +564,8 @@ def offline_argv(root, command, registry):
     commands.extend([
         ["-y", "false", "x", "--", "argv-probe", *forwarded],
         ["--no-yes", "x", "--", "argv-probe", *forwarded],
+        ["x", "---", "argv-probe", *forwarded],
+        ["exec", "----", "argv-probe", *forwarded],
         ["--json", "false", "x", "--", "argv-probe", *forwarded],
         ["x", "-c=argv-probe " + " ".join(forwarded)],
         ["-c=argv-probe " + " ".join(forwarded), "x"],
@@ -1265,11 +1267,39 @@ def version_boundaries(root):
                             (["mark", "--versions", "false"], []),
                             (["mark", "--versions", "--no-versions"], []),
                             (["--version", "false", "mark"], []),
-                            (["mark", "--", "--version"], ["--version"])):
+                            (["mark", "--", "--version"], ["--version"]),
+                            (["mark", "---", "--version"], ["--version"]),
+                            (["mark", "----", "---", "-v"], ["---", "-v"]),
+                            (["mark", "--", "----", "--version"], ["----", "--version"])):
             assert run("--silent", "run", *args) == ""
             assert json.loads(marker.read_text()) == child, (command, args)
     assert tables[0] == tables[1], tables
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
+
+
+def config_set_choices(root):
+    """Compare config set's choice validation, logs, and persisted raw setting."""
+    root.mkdir()
+    rc = root / "config.ini"
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_userconfig=str(rc), npm_config_offline="true",
+               npm_config_update_notifier="false")
+    for field, quiet in (("access=private", False), ("access=foo", False),
+                         ("auth-type=foo", False), ("install-strategy=foo", False),
+                         ("access=foo", True)):
+        args = ["config", "set", field]
+        if quiet:
+            args.insert(0, "--silent")
+        logs = []
+        for command in (oracle, [binary]):
+            rc.unlink(missing_ok=True)
+            out = subprocess.run([*command, *args], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and out.stdout == "", out
+            assert rc.read_bytes() == (field + "\n").encode(), (args, rc.read_bytes())
+            logs.append(out.stderr)
+        assert logs[0].replace("npm warn ", "mod warn ") == logs[1], (args, logs)
+        assert bool(logs[0]) == (field.endswith("=foo") and not quiet), (args, logs)
 
 
 def config_load_options(root):
@@ -1329,6 +1359,22 @@ def config_json_types(root):
             actual = {key: doc[key] for key in expected}
             assert actual == expected, (command, source, actual)
     print("Matched npm JSON types for six CLI and project settings", flush=True)
+    for flag, raw, iso in (
+        ("--before", "2025", "2025-01-01T00:00:00.000Z"),
+        ("--enjoy-by", "2025-02", "2025-02-01T00:00:00.000Z"),
+        ("--before", "2026-01-01T02:00:00.001+09:00", "2025-12-31T17:00:00.001Z"),
+    ):
+        for mode in ("--json", "--long"):
+            for command in (oracle, [binary]):
+                out = subprocess.run([*command, "config", "ls", mode, flag, raw],
+                                     cwd=root, env=env, capture_output=True, text=True, timeout=15)
+                assert out.returncode == 0 and not out.stderr, (command, raw, out.stderr)
+                if mode == "--json":
+                    assert json.loads(out.stdout)["before"] == iso, (command, raw)
+                else:
+                    rows = [line for line in out.stdout.splitlines() if line.startswith("before = ")]
+                    assert rows == [f'before = "{iso}"'], (command, raw, rows)
+    print("Matched npm config list timestamps in JSON and long output", flush=True)
 
 
 def config_path_bases(root):
@@ -1444,6 +1490,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     config_path_bases(Path(alias_root) / "paths")
     config_json_types(Path(alias_root) / "config-json")
     config_load_options(Path(alias_root) / "config-load")
+    config_set_choices(Path(alias_root) / "config-set")
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")

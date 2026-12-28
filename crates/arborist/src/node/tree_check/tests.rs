@@ -237,7 +237,10 @@ fn normalized_children() {
         // The fast lookup used by edge resolution must agree with the
         // public children map for either spelling on every platform.
         for name in [first, second] {
-            assert_eq!(tree.resolve("", name).as_deref(), Some(winner.location.as_str()));
+            assert_eq!(
+                tree.resolve("", name).as_deref(),
+                Some(winner.location.as_str())
+            );
         }
         assert_eq!(winner.version(), "2.0.0");
         assert_eq!(winner.name, second);
@@ -310,4 +313,18 @@ fn linked_project_root_and_global_top_stop_peer_placement() {
     tree.inventory.global_root = Some(std::sync::Arc::new(PathBuf::from("prefix")));
     assert_eq!(placement(&tree, consumer, "peer"), consumer);
     assert_eq!(error(&tree), None);
+}
+
+#[test]
+fn global_bin_paths_follow_the_linked_prefix_target() {
+    let mut tree = linked_root();
+    let loc = "data/lib/node_modules/foo";
+    tree.inventory.add(Node::new(loc, json!({"bin":{"foo":"foo.js"}})).unwrap());
+    let node = tree.inventory.get(loc).unwrap();
+    let project = Path::new("prefix");
+    let global = tree.bin_paths(node, project, true).unwrap();
+    let folder = if cfg!(windows) { "data/lib" } else { "data/bin" };
+    assert_eq!(global[0], project.join(folder).join("foo"));
+    let local = tree.bin_paths(node, project, false).unwrap();
+    assert_eq!(local[0], project.join("data/lib/node_modules/.bin/foo"));
 }

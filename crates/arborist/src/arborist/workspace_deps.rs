@@ -140,22 +140,28 @@ impl Tree {
         let Some(root) = self.root() else {
             return IndexSet::new();
         };
-        let members: HashSet<_> = root
-            .edges_out
-            .values()
-            .filter(|edge| edge.kind == EdgeType::Workspace)
-            .filter_map(|edge| edge.to.as_deref())
-            .collect();
         let mut selected = IndexSet::new();
+        let mut visited = HashSet::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
+            // treeverse marks a node visited when popped, not when queued.
+            // A second path can therefore visit an already queued sibling
+            // before the siblings that follow it in the root manifest.
+            if !visited.insert(node.location.as_str()) {
+                continue;
+            }
             for edge in node.edges_out.values() {
-                if let Some(to) = edge.to.as_deref() {
-                    if !members.contains(to) && selected.insert(to) {
-                        if let Some(dep) = self.inventory.get(to) {
-                            pending.push(dep);
-                        }
-                    }
+                let Some(dep) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+                    continue;
+                };
+                pending.push(dep);
+                let location = dep.location.as_str();
+                if !selected.contains(location) && !self.is_workspace(dep)
+                    && dep.edges_in.iter().any(|(from, _)| {
+                        from.is_empty() || selected.contains(from.as_str())
+                    })
+                {
+                    selected.insert(location);
                 }
             }
         }

@@ -164,7 +164,7 @@ impl Tree {
         modpkg_bin_links::get_paths(
             &project.join(&node.location),
             &source.package,
-            global && base.is_empty(),
+            global && self.inventory.get(base).is_some_and(|parent| self.is_project_root(parent)),
             global,
         )
     }

@@ -43,7 +43,8 @@ def check(binary, oracle, root):
         npm = run(["node", oracle, *args])
         native = run([binary, *args])
         if (npm.returncode or native.returncode or npm.stdout != native.stdout
-                or ("+pixel-2.0.0" in native.stdout) != (flag == "--diff-text")):
+                or npm.stderr != native.stderr or "image.png" not in npm.stdout
+                or "+pixel-2.0.0" in npm.stdout):
             raise AssertionError((args, npm.stdout, native.stdout, npm.stderr, native.stderr))
     print("Matched six binary diff option combinations")
 
@@ -57,6 +58,18 @@ def check(binary, oracle, root):
         result = run([*command, "--logs-dir", folder, "--logs-max=1", "--version"])
         if result.returncode or list(folder.iterdir()) != [existing] or existing.read_bytes() != b"original":
             raise AssertionError((label, "version command changed log files", result.returncode))
+
+    probe = root / "script-config"
+    probe.mkdir()
+    (probe / "package.json").write_text(json.dumps({
+        "name": "script-config", "version": "1.0.0", "scripts": {"test": "node probe.cjs"}}))
+    (probe / "probe.cjs").write_text("console.log(process.env.npm_config_node_gyp)\n")
+    for command in (["node", oracle], [binary]):
+        result = subprocess.run([*command, "--node-gyp", "custom.js", "-s", "tst"],
+                                cwd=probe, env=env, text=True, capture_output=True, timeout=30)
+        if result.returncode or result.stdout != str(probe / "custom.js") + "\n" or result.stderr:
+            raise AssertionError((command, result.returncode, result.stdout, result.stderr))
+    print("Matched absolute node-gyp script path through the test alias")
 
     # Missing scripts must not run a lifecycle or create project metadata.
     def missing(command, args, limit=0):

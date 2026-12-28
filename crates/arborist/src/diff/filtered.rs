@@ -107,7 +107,7 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
         return Ok(true);
     }
     let bins = ideal
-        .bin_paths(b, dir, false)
+        .bin_paths(b, dir, ideal.inventory.global_root.is_some())
         .map_err(|e| Error::new("EIO", e.to_string()))?;
     Ok(bins.iter().any(|path| !path.exists()))
 }

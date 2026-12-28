@@ -432,12 +432,17 @@ fn child_resolution_tracks_the_latest_spelling_without_changing_package_identity
     };
     check(&tree, Some("node_modules/tool"), None);
     for loc in ["node_modules/Tool", "node_modules/TOOL"] {
-        tree.inventory.add(Node::new(loc, json!({"version":"1.0.0"})).unwrap());
+        tree.inventory
+            .add(Node::new(loc, json!({"version":"1.0.0"})).unwrap());
         tree.reload_edges().unwrap();
         check(&tree, Some(loc), Some("INVALID"));
     }
     for (remove, next, error) in [
-        ("node_modules/TOOL", Some("node_modules/Tool"), Some("INVALID")),
+        (
+            "node_modules/TOOL",
+            Some("node_modules/Tool"),
+            Some("INVALID"),
+        ),
         ("node_modules/Tool", Some("node_modules/tool"), None),
         ("node_modules/tool", None, Some("MISSING")),
     ] {
@@ -460,7 +465,10 @@ fn nearest_case_variant_shadows_exact_ancestor_and_preserves_parent_spelling() {
     assert_eq!(tree.edge_error(outer), Some("INVALID"));
     let host = tree.inventory.get("node_modules/Host").unwrap();
     let inner = &host.edges_out["@scope/tool"];
-    assert_eq!(inner.to.as_deref(), Some("node_modules/Host/node_modules/@Scope/TOOL"));
+    assert_eq!(
+        inner.to.as_deref(),
+        Some("node_modules/Host/node_modules/@Scope/TOOL")
+    );
     assert_eq!(tree.edge_error(inner), Some("INVALID"));
 
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
@@ -487,9 +495,12 @@ fn nearest_case_variant_shadows_exact_ancestor_and_preserves_parent_spelling() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(expected, json!([
-            [outer.to, tree.edge_error(outer)],
-            [inner.to, tree.edge_error(inner)]
-        ]));
+        assert_eq!(
+            expected,
+            json!([
+                [outer.to, tree.edge_error(outer)],
+                [inner.to, tree.edge_error(inner)]
+            ])
+        );
     }
 }
