@@ -369,7 +369,13 @@ fn visit_archive(reader: impl io::Read, dest: &Path, mode: ArchiveMode) -> io::R
 // npm/cli 7acc3775 node-tar pax.js: OldExtendedHeader uses byte lengths,
 // permits '=' inside values and merges successive records in order.
 // tar-rs handles ordinary PAX headers but leaves the old 'X' flag to us.
-fn old_pax_path(bytes: &[u8], path: &mut Option<String>) -> io::Result<()> {
+#[derive(Default)]
+struct OldPax {
+    path: Option<String>,
+    size: Option<u64>,
+}
+
+fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
     for line in String::from_utf8_lossy(bytes).split('\n') {
         let Some((length, fields)) = line.split_once(' ') else {
             continue;
@@ -380,11 +386,16 @@ fn old_pax_path(bytes: &[u8], path: &mut Option<String>) -> io::Result<()> {
         let Some((key, value)) = fields.split_once('=') else {
             continue;
         };
+        let value = value.split('\0').next().unwrap_or_default();
         match key {
-            "path" => *path = Some(value.split('\0').next().unwrap_or_default().to_owned()),
-            // The streaming reader already uses the physical header's size.
-            // Do not silently extract bytes with a conflicting interpretation.
-            "size" | "type" | "linkpath" | "mode" => {
+            "path" => pending.path = Some(value.to_owned()),
+            "size" => {
+                let size = value
+                    .parse()
+                    .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid old PAX size"))?;
+                pending.size = Some(size);
+            }
+            "type" | "linkpath" | "mode" => {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
                     "unsupported old PAX member override",
@@ -425,7 +436,7 @@ fn visit_entries(
     let mut conflicts = Vec::new();
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
-    let mut old_long_path = None;
+    let mut pending = OldPax::default();
     let mut skipped_special = false;
     for entry in archive.entries()? {
         let mut entry = match entry {
@@ -454,17 +465,22 @@ fn visit_entries(
             let mut bytes = vec![0; size as usize];
             io::Read::read_exact(&mut entry, &mut bytes)?;
             if kind.as_byte() == b'X' {
-                old_pax_path(&bytes, &mut old_long_path)?;
+                old_pax_records(&bytes, &mut pending)?;
             } else {
                 let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-                old_long_path = Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
+                pending.path = Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
             }
             continue;
         }
         if kind.is_pax_global_extensions() {
             continue;
         }
-        let long_path = old_long_path.take();
+        // tar-rs has already delimited the physical body. Accept a repeated
+        // size only when it agrees, before any bytes reach the destination.
+        if pending.size.take().is_some_and(|size| size != entry.size()) {
+            return Err(Error::new(ErrorKind::InvalidData, "conflicting old PAX size"));
+        }
+        let long_path = pending.path.take();
         if kind.is_hard_link() || kind.is_symlink() {
             continue;
         }
@@ -908,19 +924,41 @@ mod tests {
 
     #[test]
     fn old_pax_records_require_byte_lengths_and_preserve_the_last_path() {
-        let mut path = None;
-        old_pax_path(b"15 path=before\n1 path=bad\n", &mut path).unwrap();
-        assert_eq!(path.as_deref(), Some("before"));
-        old_pax_path("17 path=a=é.txt\n".as_bytes(), &mut path).unwrap();
-        assert_eq!(path.as_deref(), Some("a=é.txt"));
-        assert!(old_pax_path(b"10 size=1\n", &mut path).is_err());
+        let mut pending = OldPax::default();
+        old_pax_records(b"15 path=before\n1 path=bad\n", &mut pending).unwrap();
+        assert_eq!(pending.path.as_deref(), Some("before"));
+        old_pax_records("17 path=a=é.txt\n".as_bytes(), &mut pending).unwrap();
+        assert_eq!(pending.path.as_deref(), Some("a=é.txt"));
+        old_pax_records(b"10 size=1\n10 size=9\n", &mut pending).unwrap();
+        assert_eq!(pending.size, Some(9));
+        assert!(old_pax_records(b"11 size=-1\n", &mut pending).is_err());
+    }
+
+    #[test]
+    fn old_pax_records_reject_conflicting_sizes_before_writing() {
+        let mut archive = tar::Builder::new(Vec::new());
+        for (flag, data) in [(b'X', "10 size=4\n"), (b'0', "abc")] {
+            let mut header = tar::Header::new_ustar();
+            header.set_entry_type(tar::EntryType::new(flag));
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, "package/entry", data.as_bytes())
+                .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive.into_inner().unwrap();
+        let error = extract_files(&bytes, dir.path()).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
     fn old_gnu_path_names_one_member_and_uses_normal_ignore_rules() {
         let mut archive = tar::Builder::new(Vec::new());
         for (name, flag, payload) in [
-            ("package/pax", b'X', "35 path=package/old=pax/.gitignore\n"),
+            ("package/pax", b'X', "10 size=9\n"),
+            ("package/path", b'X', "35 path=package/old=pax/.gitignore\n"),
             ("package/pax-fallback", b'0', "old rules"),
             ("package/meta", b'N', "package/docs/.gitignore\0"),
             ("package/fallback", b'0', "rules"),

@@ -151,6 +151,37 @@ fn bin_after_name_prompt() {
     );
 }
 
+// npm/init-package-json v9.0.0 lib/default-input.js uses directory entries
+// for both suggestions, irrespective of file type or directory order.
+#[test]
+fn bin_and_test_script_suggestions_match_readdir_names() {
+    let f = Fixture::new("demo");
+    f.file("bin/beta.js", "");
+    fs::create_dir(f.root.join("bin/alpha.js")).unwrap();
+    assert_eq!(f.yes(&[])["bin"], json!({"demo":"bin/alpha.js"}));
+
+    for (entry, command) in [
+        ("tap", "tap test/*.js"),
+        ("expresso", "expresso test"),
+        ("mocha", "mocha"),
+    ] {
+        f.file(&format!("node_modules/{entry}"), "");
+        assert_eq!(f.yes(&[])["scripts"]["test"], command);
+    }
+    let settings = f.config(&[], &[]);
+    let pkg = prepare(&f.root, &settings, true, |label, current| {
+        if label == "test command" {
+            assert_eq!(current, "mocha");
+            return Ok("custom".into());
+        }
+        Ok(String::new())
+    })
+    .unwrap();
+    assert_eq!(pkg.content["scripts"]["test"], "custom");
+    f.existing(json!({"scripts":{"test":"existing"}}));
+    assert_eq!(f.yes(&[])["scripts"]["test"], "existing");
+}
+
 #[test]
 fn dependencies() {
     let name = "tap-testdir-dependencies-existing-dependencies";

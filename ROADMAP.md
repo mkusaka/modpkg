@@ -29,8 +29,9 @@ test oracle. User-authored scripts may invoke tools of their choice.
 matched all 28,800 subset and 44,544 validRange cases at node-semver
 10745038. [Archive replay](https://github.com/mkusaka/modpkg/actions/runs/52405832631)
 also matched the legacy PAX path override, including a literal equals
-sign, ignore-file renaming and the following ordinary file. Old PAX
-size, type, link and mode overrides remain unsupported.
+sign, ignore-file renaming and the following ordinary file. For old PAX sizes the reader now accepts a repeated physical size and
+rejects a contradictory value before writing the file. The size change
+still needs pinned replay. Type, link and mode overrides remain unsupported.
 
 [Windows and macOS replay on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069412)
 matched lowdb, actions/checkout and jquery across three installation

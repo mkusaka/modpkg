@@ -29,16 +29,6 @@ fn entry_names(dir: &Path) -> Vec<String> {
     files
 }
 
-fn first_bin(dir: &Path) -> Option<String> {
-    fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|s| s.ends_with(".js"))
-        .min()
-}
-
 // The upstream defaults use JavaScript's logical OR for manifest fields.
 fn missing_default(value: &Value) -> bool {
     matches!(value, Value::Null | Value::Bool(false)) || value == "" || value.as_f64() == Some(0.0)
@@ -131,7 +121,9 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     }
     if pkg["bin"].is_null()
         && !dir.join("bin").is_symlink()
-        && let Some(bin) = first_bin(&dir.join("bin"))
+        && let Some(bin) = entry_names(&dir.join("bin"))
+            .into_iter()
+            .find(|name| name.ends_with(".js"))
     {
         // Normalize the shorthand only once the prompt has chosen a name.
         pkg["bin"] = format!("bin/{bin}").into();
@@ -153,16 +145,20 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         pkg["directories"] = Value::Object(directories);
     }
     if pkg["scripts"].is_null() {
-        let mut command = NO_TEST;
-        for (framework, cmd) in [
-            ("tap", "tap test/*.js"),
-            ("expresso", "expresso test"),
-            ("mocha", "mocha"),
-        ] {
-            if dir.join("node_modules").join(framework).is_dir() {
-                command = cmd
-            }
-        }
+        // Like the bin suggestion, match readdir names without stat or
+        // case folding, even on a case-insensitive filesystem.
+        let command = fs::read_dir(dir.join("node_modules"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| match entry.file_name().to_str()? {
+                "mocha" => Some((3, "mocha")),
+                "expresso" => Some((2, "expresso test")),
+                "tap" => Some((1, "tap test/*.js")),
+                _ => None,
+            })
+            .max_by_key(|&(priority, _)| priority)
+            .map_or(NO_TEST, |(_, command)| command);
         pkg["scripts"] = json!({"test":command});
     }
     if missing_default(&pkg["repository"])

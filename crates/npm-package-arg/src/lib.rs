@@ -162,6 +162,9 @@ fn parse(arg: &str, base: &Path, in_alias: bool) -> Result<PackageSpec, Error> {
 }
 
 pub fn resolve(name: Option<&str>, spec: &str, base: &Path) -> Result<PackageSpec, Error> {
+    // npm-package-arg e63b9418: Result checks the name for truthiness
+    // before both constructing raw and calling setName.
+    let name = name.filter(|n| !n.is_empty());
     let raw = name.map_or_else(|| spec.to_owned(), |n| format!("{n}@{spec}"));
     resolve_inner(name, spec, base, &raw, false)
 }
@@ -456,4 +459,33 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
         result.push_str(url);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_treats_only_the_empty_name_as_absent() {
+        let base = Path::new(".");
+        for (spec, kind) in [
+            ("1.0.0", Kind::Version),
+            ("^1", Kind::Range),
+            ("latest", Kind::Tag),
+            ("npm:foo@^1", Kind::Alias),
+            ("", Kind::Range),
+        ] {
+            let result = resolve(Some(""), spec, base).unwrap();
+            assert_eq!(result, resolve(None, spec, base).unwrap());
+            assert_eq!(result.kind, kind);
+            assert_eq!(result.raw, spec);
+            assert_eq!(result.raw_spec, spec);
+            assert_eq!(result.name, None);
+        }
+        let tag = resolve(Some(""), "bad tag", base).unwrap_err();
+        assert_eq!(tag.code, "EINVALIDTAGNAME");
+        assert_eq!(tag, resolve(None, "bad tag", base).unwrap_err());
+        let name = resolve(Some(" "), "1.0.0", base).unwrap_err();
+        assert_eq!(name.code, "EINVALIDPACKAGENAME");
+    }
 }

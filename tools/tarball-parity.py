@@ -94,7 +94,7 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
         if special:
             # node-tar's OldGnuLongPath overrides just the following header.
             long_path = b"package/" + b"docs/" * 20 + b".gitignore\0"
-            old_pax = b"35 path=package/old=pax/.gitignore\n"
+            old_pax = b"35 path=package/old=pax/.gitignore\n10 size=9\n"
             for name, kind, data in (("pax-meta", b"X", old_pax),
                                      ("pax-fallback", b"0", b"old rules"),
                                      ("after-pax", b"0", b"ordinary"),

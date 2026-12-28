@@ -536,11 +536,12 @@ impl crate::Tree {
         // even when the target folder itself already has that name.
         for (target, name) in aliased_targets {
             // A frozen link inherits its target's inferred directory name.
-            // Do not promote that fallback to a declared package name.
+            // A workspace already has a canonical target before aliases
+            // resolve. Keep the name chosen by meta_from_node in both cases.
             if self
                 .inventory
                 .get(target)
-                .is_some_and(|node| node.unnamed_local)
+                .is_some_and(|node| node.unnamed_local || self.is_workspace(node))
             {
                 continue;
             }
@@ -631,6 +632,44 @@ impl crate::Tree {
 #[cfg(test)]
 mod projection {
     use super::*;
+
+    // npm/cli 7acc3775 shrinkwrap.js metaFromNode uses the target's own
+    // name and realpath for an existing workspace, even on a fresh install.
+    #[test]
+    fn fresh_aliases_preserve_workspace_names_and_name_ordinary_targets() {
+        use serde_json::json;
+
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"proj","workspaces":["ws/*"],"dependencies":{"app":"*"}},
+                "ws/app":{"version":"1.0.0","dependencies":{
+                    "alias-core":"file:../core",
+                    "alias-more":"file:../tools",
+                    "alias-kit":"file:../../kit"
+                }},
+                "ws/core":{"version":"1.0.0"},
+                "ws/tools":{"name":"more","version":"1.0.0"},
+                "kit":{"name":"kit","version":"1.0.0"},
+                "node_modules/app":{"link":true,"resolved":"ws/app"},
+                "node_modules/core":{"link":true,"resolved":"ws/core"},
+                "node_modules/more":{"link":true,"resolved":"ws/tools"},
+                "node_modules/alias-core":{"link":true,"resolved":"ws/core"},
+                "node_modules/alias-more":{"link":true,"resolved":"ws/tools"},
+                "node_modules/alias-kit":{"link":true,"resolved":"kit"}
+            }
+        }))
+        .unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        // Project the same resolved graph without replaying existing links.
+        tree.original = None;
+        for data in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+            let packages = &data["packages"];
+            assert_eq!(packages["ws/core"], json!({"version":"1.0.0"}));
+            assert_eq!(packages["ws/tools"]["name"], "more");
+            assert_eq!(packages["kit"]["name"], "kit");
+        }
+    }
 
     #[test]
     fn hidden_projection_keeps_header_and_rejects_invalid_root_metadata() {
