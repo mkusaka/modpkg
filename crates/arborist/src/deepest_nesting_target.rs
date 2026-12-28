@@ -6,6 +6,12 @@ impl Tree {
         self.inventory.global_root.is_some() && node.in_node_modules() == Some("")
     }
 
+    // Node::is_top handles physical roots. The global prefix belongs to
+    // the inventory, so its direct children are also peer-set boundaries.
+    pub(crate) fn is_top_for_peers(&self, node: &Node) -> bool {
+        node.is_top() || self.is_global_top(node)
+    }
+
     // Workspaces may have another workspace between them and the project
     // root. A literal node_modules split skips that placement candidate.
     // Keep ordinary installed packages on the direct parent lookup path.

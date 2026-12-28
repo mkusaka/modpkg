@@ -19,11 +19,16 @@ fn registry_tags_require_a_remote_resolution() {
                 "node_modules/foo":{"version":"1.2.3","resolved":resolved},
                 "node_modules/alias":{"name":"foo","version":"1.2.3","resolved":resolved}
             }
-        })).unwrap();
+        }))
+        .unwrap();
         let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
         for name in ["foo", "alias"] {
             let edge = &tree.root().unwrap().edges_out[name];
-            assert_eq!(tree.edge_valid(edge), valid, "{name} resolved to {resolved}");
+            assert_eq!(
+                tree.edge_valid(edge),
+                valid,
+                "{name} resolved to {resolved}"
+            );
             assert_eq!(tree.edge_error(edge), (!valid).then_some("INVALID"));
         }
     }

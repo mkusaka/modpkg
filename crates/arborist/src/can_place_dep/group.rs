@@ -104,7 +104,7 @@ impl Check<'_> {
             return simple(if current.is_some() { Replace } else { Ok });
         }
         if let Some(declared) = target.edges_out.get(&edge.name) {
-            if declared.peer() && !target.is_top() {
+            if declared.peer() && !self.tree.is_top_for_peers(target) {
                 return simple(Conflict);
             }
             if current.is_none()

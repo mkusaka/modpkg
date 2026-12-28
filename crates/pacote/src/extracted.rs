@@ -209,7 +209,7 @@ fn compare(mut content: VerifiedContent, dest: &Path, strict: bool) -> io::Resul
     {
         super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
     } else {
-        let reader = flate2::bufread::GzDecoder::new(reader);
+        let reader = super::ArchiveDecoder::new(reader);
         super::visit_archive(reader, dest, super::ArchiveMode::Compare(strict))?
     };
     let mut dirs = HashSet::new();

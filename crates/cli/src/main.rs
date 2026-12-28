@@ -108,7 +108,7 @@ fn warn_non_ascii_dash(args: &[String]) {
 
 fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    if utils::cmd_list::take_version(&mut args) {
+    if utils::cmd_list::take_version(&mut args, &mut exit.versions) {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }

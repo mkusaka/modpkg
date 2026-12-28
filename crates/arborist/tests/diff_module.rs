@@ -131,7 +131,8 @@ fn root_metadata_is_not_a_package_change() {
     let project = |version| {
         let lock = Shrinkwrap::from_json(json!({
             "lockfileVersion":3,"packages":{"":{"name":"project","version":version}}
-        })).unwrap();
+        }))
+        .unwrap();
         Arborist::load_from_shrinkwrap(lock, None).unwrap()
     };
     let dir = tempfile::tempdir().unwrap();
@@ -159,16 +160,22 @@ fn addition_uses_the_ideal_bundle_graph_without_a_lock_hint() {
     }));
     let dir = tempfile::tempdir().unwrap();
     let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
-    assert_eq!(diff.added, [
-        "node_modules/host",
-        "node_modules/host/node_modules/unrelated",
-        "node_modules/project-child",
-    ]);
-    assert_eq!(diff.unchanged, [
-        "node_modules/host/node_modules/direct",
-        "node_modules/host/node_modules/shared",
-        "packages/member/node_modules/local",
-    ]);
+    assert_eq!(
+        diff.added,
+        [
+            "node_modules/host",
+            "node_modules/host/node_modules/unrelated",
+            "node_modules/project-child",
+        ]
+    );
+    assert_eq!(
+        diff.unchanged,
+        [
+            "node_modules/host/node_modules/direct",
+            "node_modules/host/node_modules/shared",
+            "packages/member/node_modules/local",
+        ]
+    );
     assert!(diff.changed.is_empty());
     assert!(diff.removed.is_empty());
 }

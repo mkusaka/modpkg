@@ -1103,6 +1103,7 @@ def version_boundaries(root):
         "require('fs').writeFileSync('marker', JSON.stringify(process.argv.slice(2)))")
     env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
                npm_config_offline="true", npm_config_update_notifier="false")
+    tables = []
     for command in (oracle, [binary]):
         def run(*args):
             marker.unlink(missing_ok=True)
@@ -1116,13 +1117,22 @@ def version_boundaries(root):
         for args in (["run", "mark", "--version"], ["--v", "run", "mark"],
                      ["rum", "-v", "mark"], ["run", "--no-version", "false", "mark"],
                      ["exec", "--call", "node mark.cjs", "--version=true"],
-                     ["--versions", "--version"], ["run", "--version", "true", "mark"]):
+                     ["--versions", "--version"], ["run", "--version", "true", "mark"],
+                     ["run", "mark", "-sv"], ["--no-no-version", "run", "mark"],
+                     ["--No-version=false", "run", "mark"]):
             assert run(*args) == version and not marker.exists(), (command, args)
+        tables.append(run("--versions", "--json"))
+        for options in (["--versions", "true"], ["--no-versions", "false"],
+                        ["--no-no-versions"], ["--versions=false", "--versions=true"]):
+            assert run("run", "mark", "--json", *options) == tables[-1] and not marker.exists()
         for args, child in ((["mark", "-v", "--version=false"], []),
+                            (["mark", "--versions", "false"], []),
+                            (["mark", "--versions", "--no-versions"], []),
                             (["--version", "false", "mark"], []),
                             (["mark", "--", "--version"], ["--version"])):
             assert run("--silent", "run", *args) == ""
             assert json.loads(marker.read_text()) == child, (command, args)
+    assert tables[0] == tables[1], tables
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
 
 

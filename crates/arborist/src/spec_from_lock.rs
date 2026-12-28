@@ -58,7 +58,10 @@ mod tests {
             return json!({});
         };
         let mut out = serde_json::to_value(spec).unwrap();
-        assert_eq!(out.as_object_mut().unwrap().shift_remove("subSpec"), Some(Value::Null));
+        assert_eq!(
+            out.as_object_mut().unwrap().shift_remove("subSpec"),
+            Some(Value::Null)
+        );
         out["hosted"] = json!(spec.hosted);
         let normalize = |value: &str| {
             let mut text = value.replace('\\', "/");
@@ -116,14 +119,19 @@ mod tests {
         let file = "file:x-1.2.3.tgz";
         let path = "/path/to/x-1.2.3.tgz";
         let directory = "file:../some/path";
-        let mut expected_cases = serde_json::from_str::<Vec<Value>>(
-            include_str!("../tests/fixtures/spec-from-lock.json")
-        ).unwrap().into_iter();
+        let mut expected_cases = serde_json::from_str::<Vec<Value>>(include_str!(
+            "../tests/fixtures/spec-from-lock.json"
+        ))
+        .unwrap()
+        .into_iter();
         let mut check = |name: &str, lock: Value, expected: &str, kind: Kind| {
             let actual = spec_from_lock(name, &lock, &cwd).unwrap();
             assert_eq!(actual.kind, kind);
             assert_eq!(actual.raw_spec, expected);
-            assert_eq!(snapshot(Some(&actual), &cwd), expected_cases.next().unwrap());
+            assert_eq!(
+                snapshot(Some(&actual), &cwd),
+                expected_cases.next().unwrap()
+            );
             assert_eq!(actual, resolve(Some(name), expected, &cwd).unwrap());
         };
         let pin = json!({"version":"1.2.3","integrity":"integral"});
@@ -152,7 +160,10 @@ mod tests {
         });
         let invalid = spec_from_lock("really bad and invalid", &bad, &cwd);
         assert!(invalid.is_none());
-        assert_eq!(snapshot(invalid.as_ref(), &cwd), expected_cases.next().unwrap());
+        assert_eq!(
+            snapshot(invalid.as_ref(), &cwd),
+            expected_cases.next().unwrap()
+        );
         assert_eq!(expected_cases.next(), None);
     }
 }

@@ -18,7 +18,11 @@ fn global_top_is_a_peer_placement_boundary() {
     }
     let provider = root.join(app).join("node_modules/provider");
     fs::create_dir_all(&provider).unwrap();
-    fs::write(provider.join("package.json"), r#"{"name":"provider","version":"1.0.0"}"#).unwrap();
+    fs::write(
+        provider.join("package.json"),
+        r#"{"name":"provider","version":"1.0.0"}"#,
+    )
+    .unwrap();
     let arb = Arborist::new(root);
     let project = arb.load_actual().unwrap();
     let global = arb.load_global_actual(|_| true).unwrap();
@@ -27,7 +31,10 @@ fn global_top_is_a_peer_placement_boundary() {
     assert_eq!(project.edge_error(request), Some("PEER LOCAL"));
     for start in [app, plugin] {
         let peer = &global.inventory.get(start).unwrap().edges_out["provider"];
-        assert_eq!(peer.to.as_deref(), Some("node_modules/@tools/app/node_modules/provider"));
+        assert_eq!(
+            peer.to.as_deref(),
+            Some("node_modules/@tools/app/node_modules/provider")
+        );
         assert!(global.edge_valid(peer));
         assert_eq!(global.edge_error(peer), None);
         let local_target = project.deepest_nesting_target(start, "provider").unwrap();
@@ -35,7 +42,13 @@ fn global_top_is_a_peer_placement_boundary() {
         let global_target = global.deepest_nesting_target(start, "provider").unwrap();
         assert_eq!(global_target.location, app);
     }
-    assert_eq!(global.deepest_nesting_target(plugin, "other").unwrap().location, plugin);
+    assert_eq!(
+        global
+            .deepest_nesting_target(plugin, "other")
+            .unwrap()
+            .location,
+        plugin
+    );
 }
 
 #[test]
@@ -43,13 +56,16 @@ fn failed_consumer_does_not_keep_shared_optional_dependency_alive() {
     let tree = Arborist::build_ideal_tree(
         json!({"name":"root","optionalDependencies":{"a":"1","b":"1"}}),
         |edge| match edge.name.as_str() {
-            "a" => Ok(json!({"name":"a","version":"1.0.0","dependencies":{"missing":"1","shared":"1"}})),
+            "a" => Ok(
+                json!({"name":"a","version":"1.0.0","dependencies":{"missing":"1","shared":"1"}}),
+            ),
             "b" => Ok(json!({"name":"b","version":"1.0.0","dependencies":{"shared":"1"}})),
             "shared" => Ok(json!({"name":"shared","version":"1.0.0"})),
             "missing" => Err(Error::new("E404", "missing fixture")),
             _ => panic!("unexpected request {edge:?}"),
         },
-    ).unwrap();
+    )
+    .unwrap();
     let a = tree.inventory.get("node_modules/a").unwrap();
     let b = tree.inventory.get("node_modules/b").unwrap();
     assert!(a.inert());
@@ -61,4 +77,47 @@ fn failed_consumer_does_not_keep_shared_optional_dependency_alive() {
     assert!(omitted.contains(&b.location));
     assert!(omitted.contains(shared));
     assert_eq!(omitted.len(), 2);
+}
+
+#[test]
+fn global_peer_sets_and_replacements_respect_the_prefix() {
+    use modpkg_arborist::{CanPlaceDep, Node, Placement, Shrinkwrap};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+    let app = "node_modules/app";
+    let other = "node_modules/other";
+    for (path, package) in [
+        (app, json!({"name":"app","version":"1.0.0","peerDependencies":{"other":"1","missing":"*"}})),
+        (other, json!({"name":"other","version":"1.0.0"})),
+    ] {
+        fs::create_dir_all(root.join(path)).unwrap();
+        fs::write(root.join(path).join("package.json"), package.to_string()).unwrap();
+    }
+    let arb = Arborist::new(root);
+    let project = arb.load_actual().unwrap();
+    let global = arb.load_global_actual(|_| true).unwrap();
+    let replacement = Node::new(other, json!({"name":"other","version":"2.0.0"})).unwrap();
+    assert!(project.can_replace_with(other, &replacement, &["app"]));
+    assert!(!global.can_replace_with(other, &replacement, &["app"]));
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{"":{"name":"candidate"},"node_modules/missing":{"version":"1.0.0"}}
+    })).unwrap();
+    let group = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let dep = group.inventory.get("node_modules/missing").unwrap();
+    let policy = CanPlaceDep::default();
+    for (tree, result) in [(&project, Placement::Conflict), (&global, Placement::Ok)] {
+        let target = tree.inventory.get(app).unwrap();
+        let edge = &target.edges_out["missing"];
+        assert_eq!(policy.check(tree, target, edge, dep), result);
+        let report = policy.check_group(tree, target, edge, &group, |_| false).unwrap();
+        assert_eq!(report.placement, result);
+        let entries = tree.peer_entry_sets(other);
+        let direct = entries.iter().any(|(edge, members)| {
+            edge.from == app && edge.name == "other" && members.contains(other)
+        });
+        assert_eq!(direct, result == Placement::Ok);
+    }
 }

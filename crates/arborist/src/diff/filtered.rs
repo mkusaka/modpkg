@@ -115,16 +115,20 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
 // bundler. A workspace is a top node but is not the project root.
 fn has_bundle_ancestor(tree: &Tree, node: &Node) -> bool {
     node.location.match_indices("/node_modules/").any(|(i, _)| {
-        tree.inventory.get(&node.location[..i]).is_some_and(|parent| {
-            parent.package.get("bundleDependencies").is_some()
-                || parent.package.get("bundledDependencies").is_some()
-        })
+        tree.inventory
+            .get(&node.location[..i])
+            .is_some_and(|parent| {
+                parent.package.get("bundleDependencies").is_some()
+                    || parent.package.get("bundledDependencies").is_some()
+            })
     })
 }
 
 fn in_dependency_bundle(tree: &Tree, node: &Node) -> bool {
     has_bundle_ancestor(tree, node)
-        && tree.bundler(&node.location).is_some_and(|owner| !owner.location.is_empty())
+        && tree
+            .bundler(&node.location)
+            .is_some_and(|owner| !owner.location.is_empty())
 }
 
 // npm transfers direct and transitive bundled children to an unchanged

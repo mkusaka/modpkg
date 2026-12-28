@@ -692,10 +692,39 @@ change is the elimination of retained-file rewrites.
 
 Partial publication currently covers Linux offline installs with
 `--ignore-scripts` and a single dev package transition among flat,
-exactly pinned registry dependencies. Every existing package must pass
+registry dependencies with SHA-512 pins. Supported direct declarations
+include exact versions and satisfying semver ranges. Every existing package must pass
 registry checks, archive integrity, file comparison and mode checks.
 Unsupported inputs continue through normal staging. The transaction
 uses exclusive directory moves and a hidden lock exchange. The
 [rollback tests](../crates/arborist/src/arborist/reify/partial.rs) cover
 interrupted additions and removals, stale plans and conflicting changes
 to the package or lock during recovery.
+
+[Same-runner comparison with bounded verification](https://github.com/mkusaka/modpkg/actions/runs/52261335321/job/161615676831)
+rotated the order of npm, default mod and mod with
+`--maxsockets=1` across three trials. All three used separate caches.
+Verification uses the extraction worker budget with a ceiling of four
+concurrent snapshots. Both native settings retained 48 production
+files, made no network connections during edits and recorded 16 output
+blocks for omission and 152 for restoration.
+
+| Filesystem | Edit | npm ms | mod one worker ms | mod default ms |
+| --- | --- | ---: | ---: | ---: |
+| ext4 | Omit one | 237.46 | 11.53 | 8.62 |
+| ext4 | Restore one | 246.54 | 11.41 | 8.49 |
+| XFS | Omit one | 239.15 | 11.37 | 8.33 |
+| XFS | Restore one | 246.19 | 11.41 | 8.44 |
+
+These medians describe the complete install command on a small Linux
+fixture. A different package mix, worker budget or filesystem may change
+the balance between verification time and saved writes.
+
+[The nested-file replay](https://github.com/mkusaka/modpkg/actions/runs/52261722183/job/161617014464)
+also passed on both filesystems. Each retained package stored its asset
+under `lib/data` with a caret production range and a tilde dev range in
+the project manifest. This untimed pass checked same-length corruption,
+an executable bit, a hardlink, a symlink, restricted directory permissions
+and a redirected parent directory. The repaired project matched npm and
+the external directory stayed intact. The dependency graph remained
+flat. Nested node_modules still require ordinary staging.

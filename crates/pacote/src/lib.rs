@@ -181,15 +181,40 @@ pub fn archive_error_code(error: &io::Error) -> &'static str {
 }
 
 struct ArchiveDecoder<R> {
-    gzip: GzDecoder<R>,
+    gzip: Option<GzDecoder<R>>,
     failure: Option<ErrorKind>,
+}
+
+impl<R: io::BufRead> ArchiveDecoder<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            gzip: Some(GzDecoder::new(reader)),
+            failure: None,
+        }
+    }
 }
 
 impl<R: io::BufRead> io::Read for ArchiveDecoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.gzip.read(buf).inspect_err(|error| {
-            self.failure = Some(error.kind());
-        })
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        // Node gunzip treats consecutive members as one byte stream. Keep the
+        // same tar reader and unpacked-size limit even across header splits.
+        while let Some(member) = self.gzip.as_mut() {
+            let count = member.read(buf).inspect_err(|error| {
+                self.failure = Some(error.kind());
+            })?;
+            if count != 0 {
+                return Ok(count);
+            }
+            let mut reader = self.gzip.take().unwrap().into_inner();
+            // A zero after the last member starts gzip padding.
+            if !matches!(reader.fill_buf()?.first(), None | Some(0)) {
+                self.gzip = Some(GzDecoder::new(reader));
+            }
+        }
+        Ok(0)
     }
 }
 
@@ -202,10 +227,7 @@ fn unpack(mut reader: impl io::BufRead, dest: &Path) -> io::Result<HashSet<PathB
         }
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
     }
-    let mut decoder = ArchiveDecoder {
-        gzip: GzDecoder::new(reader),
-        failure: None,
-    };
+    let mut decoder = ArchiveDecoder::new(reader);
     // tar may wrap read errors in a header or entry error. Preserve that
     // context, but do not classify malformed tar headers as zlib failures.
     let result = visit_archive(&mut decoder, dest, ArchiveMode::Extract);
@@ -333,6 +355,35 @@ mod tests {
         data[size - 8] ^= 1;
         assert_eq!(classify(&data), "Z_DATA_ERROR");
         assert_eq!(classify(&compress(&[1; 1024])), "ETAR");
+    }
+
+    #[test]
+    fn concatenated_members_share_a_tar_stream_and_validate_each_trailer() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_size(5);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/item", &b"hello"[..])
+            .unwrap();
+        let raw = tar.into_inner().unwrap();
+        let mut data = Vec::new();
+        for part in [&raw[..200], &[], &raw[200..514], &raw[514..]] {
+            let mut member = GzEncoder::new(&mut data, Compression::fast());
+            member.write_all(part).unwrap();
+            member.finish().unwrap();
+        }
+        let size = data.len();
+        data.extend([0; 8]);
+        let dir = tempfile::tempdir().unwrap();
+        extract(&data, dir.path()).unwrap();
+        assert_eq!(fs::read(dir.path().join("item")).unwrap(), b"hello");
+        data[size - 8] ^= 1;
+        let other = tempfile::tempdir().unwrap();
+        let err = extract(&data, other.path()).unwrap_err();
+        assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
     }
 
     #[test]

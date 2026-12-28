@@ -515,7 +515,10 @@ fn query_keeps_non_boolean_inline_operands_as_keys() {
         for operand in ["0", "unused-key"] {
             let arg = format!("{flag}={operand}");
             let value = ok(tmp.path(), &["get", key, &arg]);
-            assert_eq!(value.trim(), format!("{key}={enabled}\n{operand}=undefined"));
+            assert_eq!(
+                value.trim(),
+                format!("{key}={enabled}\n{operand}=undefined")
+            );
         }
     }
 }

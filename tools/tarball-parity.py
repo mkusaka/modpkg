@@ -1,5 +1,6 @@
 """Compare offline extraction of ordinary tar formats, file modes and ignore rules."""
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -127,11 +128,26 @@ def reject_install(root, command, route):
 def replay(mod, npm):
     mask = -1 if os.name == "nt" else 0o022
     valid = archive(tarfile.USTAR_FORMAT, True)
+    # A gzip member can end in a tar header or part-way through file data.
+    raw = archive(tarfile.USTAR_FORMAT, False)
+    members = b"".join(gzip.compress(chunk, mtime=0)
+                       for chunk in (raw[:200], b"", raw[200:1541], raw[1541:]))
+    for kind, payload in (("concatenated", members), ("zero-padded", members + bytes(32))):
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = install(Path(tmp) / "npm", npm, payload, mask, "sample.tgz")
+            actual = install(Path(tmp) / "mod", mod, payload, mask, "sample.tgz")
+            if actual != expected:
+                raise AssertionError((kind, [name for name in expected.keys() | actual.keys()
+                                             if expected.get(name) != actual.get(name)]))
+            print(kind, "gzip members match including hidden lock")
+    damaged = bytearray(members)
+    damaged[-8] ^= 1
     corrupt = bytearray(valid)
     corrupt[-8] ^= 1
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("invalid-gzip", CORRUPT_GZIP),
                           ("bad-gzip-crc", bytes(corrupt)),
+                          ("bad-final-member-crc", bytes(damaged)),
                           ("truncated-gzip", valid[:-4])]:
         with tempfile.TemporaryDirectory() as tmp:
             codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True)

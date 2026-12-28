@@ -233,10 +233,14 @@ impl crate::Tree {
         })
     }
 
-    pub(crate) fn peer_local(&self, edge: &Edge, source: &crate::Node, target: &crate::Node) -> bool {
+    pub(crate) fn peer_local(
+        &self,
+        edge: &Edge,
+        source: &crate::Node,
+        target: &crate::Node,
+    ) -> bool {
         edge.peer()
-            && !source.is_top()
-            && !self.is_global_top(source)
+            && !self.is_top_for_peers(source)
             && target.in_node_modules() == Some(source.location.as_str())
     }
 

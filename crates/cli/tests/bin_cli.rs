@@ -210,10 +210,27 @@ fn cli_version_short_circuits_before_script_execution() {
         &["run", "--no-version", "false", "mark"],
         &["exec", "--call", "node mark.cjs", "--version=true"],
         &["--versions", "--version"],
+        &["run", "mark", "-sv"],
+        &["--no-no-version", "run", "mark"],
+        &["--No-version=false", "run", "mark"],
     ] {
         assert_eq!(run(args).trim(), env!("CARGO_PKG_VERSION"), "{args:?}");
         assert!(!marker.exists(), "{args:?}");
     }
+    for options in [
+        &["--versions", "true"][..],
+        &["--no-versions", "false"],
+        &["--no-no-versions"],
+    ] {
+        let mut args = vec!["run", "mark", "--json"];
+        args.extend_from_slice(options);
+        let table: serde_json::Value = serde_json::from_str(&run(&args)).unwrap();
+        assert!(table["npm"].is_string());
+        assert!(!marker.exists(), "{args:?}");
+    }
+    run(&["run", "mark", "--versions", "false"]);
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "[]");
+    fs::remove_file(&marker).unwrap();
     run(&["run", "mark", "-v", "--version=false"]);
     assert_eq!(fs::read_to_string(&marker).unwrap(), "[]");
     run(&["run", "mark", "--", "--version"]);

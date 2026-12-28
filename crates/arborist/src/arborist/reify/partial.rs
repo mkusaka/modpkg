@@ -53,6 +53,53 @@ fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<
     Some(())
 }
 
+fn top_level(name: &str) -> bool {
+    if let Some(scoped) = name.strip_prefix('@') {
+        return scoped
+            .split_once('/')
+            .is_some_and(|(scope, leaf)| valid_part(scope) && valid_part(leaf));
+    }
+    valid_part(name)
+}
+
+// A retained scope is a structural directory, never an installation target.
+// Reject redirects, empty scopes and unaccounted children before comparison.
+fn installed_packages(
+    current: &Path,
+    stamps: &mut BTreeMap<PathBuf, Stamp>,
+) -> Option<BTreeSet<String>> {
+    let mut entries = BTreeSet::new();
+    for name in names(current)? {
+        if name == LOCK {
+            continue;
+        }
+        let Some(scope) = name.strip_prefix('@') else {
+            entries.insert(name);
+            continue;
+        };
+        if !valid_part(scope) {
+            return None;
+        }
+        let path = current.join(&name);
+        let metadata = path.symlink_metadata().ok()?;
+        if !metadata.is_dir() || metadata.mode() & 0o7777 != 0o755 {
+            return None;
+        }
+        let children = names(&path)?;
+        if children.is_empty() {
+            return None;
+        }
+        stamps.insert(path, metadata_stamp(&metadata));
+        for child in children {
+            if !valid_part(&child) {
+                return None;
+            }
+            entries.insert(format!("{name}/{child}"));
+        }
+    }
+    Some(entries)
+}
+
 fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>) -> Option<()> {
     let mut content = verify(node)?;
     let pin = modpkg_ssri::Integrity::parse(node.package["integrity"].as_str()?).ok()?;
@@ -150,8 +197,7 @@ impl Plan {
             return None;
         }
         stamps.insert(hidden.clone(), stamp(&hidden)?);
-        let mut entries = names(&current)?;
-        entries.remove(LOCK);
+        let mut entries = installed_packages(&current, &mut stamps)?;
         let mut previous = IndexSet::new();
         let mut retained = Vec::new();
         let mut change = None;
@@ -164,8 +210,7 @@ impl Plan {
                 (Value::String(spec), Value::Null) | (Value::Null, Value::String(spec)) => spec,
                 _ => return None,
             };
-            if !valid_part(name)
-                || name.starts_with('@')
+            if !top_level(name)
                 || loc != format!("node_modules/{name}")
                 || node.target.is_some()
                 || node.package_name() != name.as_str()
@@ -191,7 +236,9 @@ impl Plan {
                 retained.push((node, path));
             }
             if present == omitted
-                && (dev.is_null() || change.replace((name.clone(), !present)).is_some())
+                && (name.starts_with('@')
+                    || dev.is_null()
+                    || change.replace((name.clone(), !present)).is_some())
             {
                 return None;
             }
@@ -329,6 +376,32 @@ mod tests {
             stamps: BTreeMap::from([(current.clone(), stamp(&current).unwrap())]),
         };
         (root, current, staged, plan)
+    }
+
+    #[test]
+    fn a_scope_can_only_be_retained_beneath_a_real_parent() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        for name in ["@scope/", "@scope", "@scope/../x", "@s/a/b", "@/pkg", "a/b"] {
+            assert!(!top_level(name), "{name}");
+        }
+        assert!(top_level("@scope/pkg"));
+        let root = tempfile::tempdir().unwrap();
+        let scope = root.path().join("@scope");
+        fs::create_dir_all(scope.join("pkg")).unwrap();
+        fs::set_permissions(&scope, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut stamps = BTreeMap::new();
+        assert_eq!(
+            installed_packages(root.path(), &mut stamps).unwrap(),
+            BTreeSet::from(["@scope/pkg".to_owned()])
+        );
+        assert!(stamps.contains_key(&scope));
+        let external = tempfile::tempdir().unwrap();
+        fs::create_dir(external.path().join("pkg")).unwrap();
+        fs::remove_dir_all(&scope).unwrap();
+        symlink(external.path(), &scope).unwrap();
+        assert!(installed_packages(root.path(), &mut stamps).is_none());
+        assert!(external.path().join("pkg").is_dir());
     }
 
     #[test]

@@ -69,6 +69,9 @@ def registry(names, size, asset="asset.bin"):
             server.payloads["/" + name] = json.dumps({
                 "name": name, "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": manifest}
             }).encode()
+            if name.startswith("@"):
+                for separator in ("%2f", "%2F"):
+                    server.payloads["/" + name.replace("/", separator)] = server.payloads["/" + name]
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -94,6 +97,8 @@ def run(args, *, nested=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
+    if nested:
+        names[-1] = "@fixture/" + names[-1]
     optional = "only-development"
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
                     devDependencies={optional: "~1.0.0" if nested else spec})

@@ -718,29 +718,41 @@ fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
 
 // lib/npm.js resolves the CLI-only version switch before executing a
 // command. Remove disabled switches too, so they don't become operands.
-pub fn take_version(args: &mut Vec<String>) -> bool {
-    if !args.iter().take_while(|s| *s != "--").any(|arg| {
-        arg.starts_with("-v") || arg.starts_with("--v") || arg.starts_with("--no-version")
-    }) {
+pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
+    if !args
+        .iter()
+        .take_while(|s| *s != "--")
+        .any(|arg| arg.starts_with('-') && arg.contains('v'))
+    {
         return false;
     }
     let mut enabled = false;
     let mut read = 0;
     let mut write = 0;
     while read < args.len() && args[read] != "--" {
+        if args[read].starts_with('-')
+            && args[read].contains('v')
+            && let Some(flags) = modpkg_config::expand_cli_group(&args[read])
+        {
+            args.splice(read..=read, flags);
+        }
         let arg = args[read].as_str();
         let (flag, value) = arg
             .split_once('=')
             .map_or((arg, None), |(key, value)| (key, Some(value)));
-        let negated = match flag {
-            "-v" | "--v" | "--version" => Some(false),
-            "--no-version" => Some(true),
-            _ => None,
+        let switch = match flag {
+            "-v" | "--v" => Some(("version", false)),
+            _ => flag.strip_prefix("--").map(modpkg_cli::npx::npm_negation),
         };
-        if let Some(negated) = negated {
+        if let Some((key @ ("version" | "versions"), negated)) = switch {
             let operand = value.or_else(|| args.get(read + 1).map(String::as_str));
             let boolean = operand.filter(|v| matches!(*v, "true" | "false"));
-            enabled = (boolean != Some("false")) != negated;
+            let selected = (boolean != Some("false")) != negated;
+            if key == "versions" {
+                *versions = selected;
+            } else {
+                enabled = selected;
+            }
             read += 1 + usize::from(value.is_none() && boolean.is_some());
             continue;
         }
@@ -1640,7 +1652,10 @@ fn leading_boolean_operands_stay_with_their_command_family() {
     for flag in ["-a", "--a"] {
         assert_eq!(parse(&[flag, "list"]), ["ls", "--all"]);
         assert_eq!(parse(&["ls", flag, "false"]), ["ls", "--all=false"]);
-        assert_eq!(parse(&["run", "test", "--", flag]), ["run", "test", "--", flag]);
+        assert_eq!(
+            parse(&["run", "test", "--", flag]),
+            ["run", "test", "--", flag]
+        );
     }
     for (alias, cmd) in [("i", "install"), ("ci", "ci"), ("rum", "run")] {
         assert_eq!(
@@ -1887,12 +1902,18 @@ fn bare_unknown_flags_leave_command_specific_validation_in_control() {
 #[cfg(test)]
 #[test]
 fn version_lookahead_leaves_opaque_values_and_child_options_intact() {
+    let mut versions = false;
     for flag in ["--registry", "--prefix", "--call", "--browser", "--message"] {
         let mut args = Vec::from(["run", flag, "--version", "test"].map(String::from));
-        assert!(!take_version(&mut args));
+        assert!(!take_version(&mut args, &mut versions));
         assert_eq!(args, ["run", flag, "--version", "test"]);
     }
     let mut args = Vec::from(["x", "-v", "--no-version", "--", "tool", "-v"].map(String::from));
-    assert!(!take_version(&mut args));
+    assert!(!take_version(&mut args, &mut versions));
     assert_eq!(args, ["x", "--", "tool", "-v"]);
+    assert!(!versions);
+    let mut args = Vec::from(["run", "--no-versions", "false", "mark"].map(String::from));
+    assert!(!take_version(&mut args, &mut versions));
+    assert!(versions);
+    assert_eq!(args, ["run", "mark"]);
 }

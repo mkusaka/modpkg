@@ -212,7 +212,7 @@ impl Tree {
                 .inventory
                 .get(parent)
                 .ok_or_else(|| Error::new("ENOENT", parent))?;
-            if target.is_top() || !target.edges_out.get(&edge.name).is_some_and(Edge::peer) {
+            if self.is_top_for_peers(target) || !target.edges_out.get(&edge.name).is_some_and(Edge::peer) {
                 let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {

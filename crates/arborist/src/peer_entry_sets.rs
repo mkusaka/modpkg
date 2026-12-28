@@ -43,7 +43,7 @@ impl Tree {
             for (from, name) in &self.inventory.nodes[peer].edges_in {
                 let source = &self.inventory.nodes[from];
                 let edge = &source.edges_out[name];
-                if self.edge_valid(edge) && (!edge.peer() || source.is_top()) {
+                if self.edge_valid(edge) && (!edge.peer() || self.is_top_for_peers(source)) {
                     let subset = self.peer_closure(peer, false);
                     if subset.contains(location) {
                         entries.push((edge, subset));

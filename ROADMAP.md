@@ -1152,7 +1152,8 @@ unchanged.
 
 Direct TAP skip and todo sites are also reported separately without subtracting
 them from either denominator. Of the 32 files, 28 exercise direct assertions
-and 4 are helpers in `tools/top-level-ports.json`. The ledger tracks 196 standalone calls
+and 4 are helpers in `tools/top-level-ports.json`. The [validated inventory](https://github.com/mkusaka/modpkg/actions/runs/52262534222/job/161619684164)
+tracks 196 standalone calls
 by pinned revision, line, column and TAP method. This includes two child-process
 invocations. Their Rust counterparts use injected platform and PATH inputs.
 A mapping is a reviewed correspondence, not a

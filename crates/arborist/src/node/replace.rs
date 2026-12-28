@@ -43,7 +43,7 @@ impl Tree {
             let consumer = &self.inventory.nodes[from];
             let edge = &consumer.edges_out[name];
             if edge.peer()
-                && !current.is_top()
+                && !self.is_top_for_peers(current)
                 && consumer.in_node_modules() == current.in_node_modules()
                 && ignore_peers.contains(&consumer.name.as_str())
             {
@@ -52,7 +52,7 @@ impl Tree {
             if self.satisfied_by(edge, replacement) {
                 continue;
             }
-            if consumer.is_top() && consumer.location != location {
+            if self.is_top_for_peers(consumer) && consumer.location != location {
                 return false;
             }
             // Only compute the private dependency closure on a conflict.
