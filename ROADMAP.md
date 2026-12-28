@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[All 261 script-disabled comparisons on 3efe2343](https://github.com/mkusaka/modpkg/actions/runs/52299311446)
+matched the corresponding rows on 07569d79. [The expanded workspace
+matrix on e113e817](https://github.com/mkusaka/modpkg/actions/runs/52300885326/job/161747209759)
+matched 82 of 88 conditions. Six combinations of linked workspace
+selection and omission left orphan store entries despite identical
+lockfiles. Verify the installed paths after excluding omitted owner
+edges from workspace traversal.
+
 [Workspace comparison on 9f82c7c3](https://github.com/mkusaka/modpkg/actions/runs/52299761497/job/161743448643)
 passed all 193 Rust tests and 76 full comparisons, including the test
 for preserving an explicit dependency on an unselected workspace. The

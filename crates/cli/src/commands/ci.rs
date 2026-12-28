@@ -525,10 +525,11 @@ pub(super) fn reify_selected(
         }
         Ok(())
     };
+    let install_strategy = strategy(cfg)?;
     let mut arb = script_arborist(cfg, command)?
         .with_ideal_directories(ideal.as_ref())
         .with_install_links(cfg.get("install-links") == Some("true"))
-        .with_install_strategy(strategy(cfg)?)
+        .with_install_strategy(install_strategy)
         .with_strict_peer_deps(strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
@@ -567,7 +568,12 @@ pub(super) fn reify_selected(
             frozen = arb.load_virtual_for_install().map_err(|e| e.to_string())?;
             &frozen
         };
-        if let Some(paths) = scope.dependencies(tree) {
+        let omit = if install_strategy == modpkg_arborist::InstallStrategy::Linked {
+            options.omit
+        } else {
+            modpkg_arborist::Flags::default()
+        };
+        if let Some(paths) = scope.dependencies_with_omit(tree, omit) {
             let mut selected: std::collections::HashSet<String> = tree
                 .inventory
                 .iter()
@@ -585,7 +591,7 @@ pub(super) fn reify_selected(
             // diff, but leave any surviving unselected consumers alone.
             if ideal.is_some()
                 && let Some(previous) = &actual
-                && let Some(old) = scope.dependencies(previous)
+                && let Some(old) = scope.dependencies_with_omit(previous, omit)
             {
                 if command == "install" {
                     selected.extend(tree.removed_workspace_packages(previous, &scope.requested));
@@ -625,7 +631,7 @@ pub(super) fn reify_selected(
     let mut missing_bins = std::collections::HashSet::new();
     if !dry
         && !quiet
-        && strategy(cfg)? != modpkg_arborist::InstallStrategy::Linked
+        && install_strategy != modpkg_arborist::InstallStrategy::Linked
         && let (Some(before), Some(after)) = (&actual, &ideal)
     {
         for (loc, node) in after.inventory.iter() {
@@ -724,7 +730,7 @@ pub(super) fn reify_selected(
     // Quiet and lock-only previews bypass the diff. Surface linked metadata
     // errors that would prevent the corresponding physical installation.
     let skip_diff = lock_preview || dry && quiet;
-    if skip_diff && strategy(cfg)? == modpkg_arborist::InstallStrategy::Linked {
+    if skip_diff && install_strategy == modpkg_arborist::InstallStrategy::Linked {
         let inert = tree.inert(options).map_err(|e| e.to_string())?;
         tree.isolated_tree_with_options(&arb.path, options, &inert)
             .map_err(|e| e.to_string())?;
@@ -773,7 +779,7 @@ pub(super) fn reify_selected(
                     .as_ref()
                     .is_some_and(|locations| locations.contains(loc))
         };
-        if strategy(cfg)? == modpkg_arborist::InstallStrategy::Linked {
+        if install_strategy == modpkg_arborist::InstallStrategy::Linked {
             // Store keys include absolute file: paths. Use the same base
             // as the physical reifier, including Windows verbatim prefixes.
             let base = cwd.canonicalize().map_err(|e| e.to_string())?;

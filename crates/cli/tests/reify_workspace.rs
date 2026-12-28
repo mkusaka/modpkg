@@ -444,3 +444,48 @@ fn linked_root_inclusion_preserves_an_existing_unselected_member_link() {
         assert_eq!(actual, replay(Some(path)));
     }
 }
+
+#[test]
+fn omitted_workspace_edge_does_not_stage_a_store_package_for_an_unselected_owner() {
+    let p = Project::new(
+        json!({"dependencies":{"abbrev":"1.1.1"},"workspaces":["packages/*"]}),
+        &[(
+            "a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"semver":"7.3.2"},
+                "optionalDependencies":{"abbrev":"1.1.1"}}),
+        )],
+    );
+    p.run(&["install", "--package-lock-only"]);
+    let root = p.dir.path();
+    let public = fs::read(root.join("package-lock.json")).unwrap();
+    let args = [
+        "ci",
+        "--install-strategy=linked",
+        "-w",
+        "a",
+        "--omit=optional",
+    ];
+    p.run(&args);
+    assert!(root.join("packages/a/node_modules/semver").is_symlink());
+    p.version("packages/a/node_modules/abbrev", None);
+    p.version("node_modules/abbrev", None);
+    let store = root.join("node_modules/.store");
+    let installed = || {
+        fs::read_dir(&store).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .join("node_modules/abbrev/package.json")
+                .is_file()
+        })
+    };
+    assert!(!installed());
+    let hidden = root.join("node_modules/.package-lock.json");
+    let scoped = fs::read(&hidden).unwrap();
+    p.run(&[&args[..], &["--include-workspace-root"]].concat());
+    assert!(installed());
+    assert!(root.join("node_modules/abbrev").is_symlink());
+    p.version("packages/a/node_modules/abbrev", None);
+    assert_eq!(fs::read(hidden).unwrap(), scoped);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
+}

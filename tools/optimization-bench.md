@@ -163,6 +163,34 @@ startup, host selection, native package resolution and process creation.
 This trial does not separate their individual costs. Use the launcher
 column for the user-facing installed command on this host.
 
+#### Linux host detection
+
+[Job 161743447762 on 9f82c7c3](https://github.com/mkusaka/modpkg/actions/runs/52299761460/job/161743447762)
+ran Node 24.24.0 and a Rust 1.100.1 release on a four-CPU AMD EPYC 7763
+runner. Without instrumentation, installed `--version` took a median
+36.284 ms and its native executable took 1.567 ms.
+
+The [component probe](bench-launcher.cjs) preloaded timing hooks into
+fresh Node processes running the installed `--version` entry point.
+It compared the default report with Node's `--report-exclude-network`
+and `--report-exclude-env` options together. Every trial checked the exact
+binary path, output and presence or absence of both report sections.
+Only durations and presence flags were recorded. Each setup used two
+warmups and 31 alternating pairs. The second setup added 128 synthetic
+environment variables with 128-byte values. Each cell gives medians in
+milliseconds for the default / reduced report.
+
+| Added variables | getReport | Native spawn and execution | Total with preload | Pairs with lower total |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.746 / 1.596 | 3.079 / 3.142 | 36.420 / 36.630 | 15 of 31 |
+| 128 | 1.840 / 1.598 | 3.275 / 3.279 | 38.974 / 38.698 | 14 of 31 |
+
+Report generation improved in all 62 pairs. The median within-pair
+changes in total time were +0.205 and +0.330 ms, respectively. These
+differ from subtracting the separate medians above. Total time also
+includes Node startup, module loading, instrumentation and exit. Keep
+the existing libc check and leave runtime report settings untouched.
+
 ## PERF-017 allocator
 
 The allocator command needs a glibc executable and system jemalloc in one

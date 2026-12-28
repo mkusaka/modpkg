@@ -455,6 +455,16 @@ impl Scope {
         &self,
         tree: &'a modpkg_arborist::Tree,
     ) -> Option<std::collections::HashSet<&'a str>> {
+        self.dependencies_with_omit(tree, modpkg_arborist::Flags::default())
+    }
+
+    // An isolated diff is filtered after npm removes omitted edges from
+    // workspace and project owners. Registry packages keep their own edges.
+    pub(super) fn dependencies_with_omit<'a>(
+        &self,
+        tree: &'a modpkg_arborist::Tree,
+        omit: modpkg_arborist::Flags,
+    ) -> Option<std::collections::HashSet<&'a str>> {
         use modpkg_arborist::EdgeType;
         if self.enabled && self.names.is_empty() {
             return None;
@@ -468,8 +478,18 @@ impl Scope {
             .collect();
         let mut selected = std::collections::HashSet::new();
         let mut pending = vec![root];
+        let omit_edges = omit.dev || omit.peer || omit.optional;
         while let Some(node) = pending.pop() {
+            let owner = omit_edges
+                && (node.location.is_empty() || workspaces.contains(node.location.as_str()));
             for edge in node.edges_out.values().filter(|edge| self.accepts(edge)) {
+                if owner
+                    && (omit.dev && edge.kind == EdgeType::Dev
+                        || omit.peer && edge.peer()
+                        || omit.optional && edge.optional())
+                {
+                    continue;
+                }
                 let loc = if edge.kind == EdgeType::Workspace {
                     edge.spec.strip_prefix("file:")
                 } else {

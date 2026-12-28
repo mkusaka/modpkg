@@ -299,6 +299,13 @@ pub(super) fn compare_file<R: io::Read>(
     Ok(())
 }
 
+#[cfg(all(
+    test,
+    target_os = "linux",
+    not(any(target_arch = "sparc", target_arch = "sparc64"))
+))]
+mod replay;
+
 #[cfg(test)]
 mod tests {
     use super::*;
