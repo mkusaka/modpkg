@@ -98,12 +98,20 @@ impl Node {
         // Edge detaches the old request before inserting a new one. A later
         // declaration changes both precedence and traversal order.
         let mut names = crate::case_insensitive_map::Spellings::default();
+        // Node._loadDeps partitions peers before creating any edges.
+        // Filter in source order so optional peers follow every required
+        // peer without allocating copies of either declaration group.
+        let peer_meta = self.package["peerDependenciesMeta"].as_object();
         for (field, kind) in [
             ("peerDependencies", Peer),
+            ("peerDependencies", PeerOptional),
             ("dependencies", Prod),
             ("optionalDependencies", Optional),
             ("devDependencies", Dev),
         ] {
+            if kind == PeerOptional && peer_meta.is_none_or(serde_json::Map::is_empty) {
+                continue;
+            }
             if kind == Dev && !self.is_top() {
                 continue;
             }
@@ -111,13 +119,14 @@ impl Node {
                 continue;
             };
             for (name, spec) in deps {
-                let kind = if kind == Peer
-                    && self.package["peerDependenciesMeta"][name]["optional"] == true
-                {
-                    PeerOptional
-                } else {
-                    kind
-                };
+                if matches!(kind, Peer | PeerOptional) {
+                    let optional = peer_meta
+                        .and_then(|meta| meta.get(name))
+                        .is_some_and(|meta| meta["optional"] == true);
+                    if optional != (kind == PeerOptional) {
+                        continue;
+                    }
+                }
                 let spec = spec
                     .as_str()
                     .ok_or_else(|| Error::new("EINVALIDSPEC", format!("invalid {field}.{name}")))?;

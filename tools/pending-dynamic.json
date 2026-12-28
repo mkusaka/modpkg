@@ -35,23 +35,6 @@
     ]
   },
   {
-    "crate": "arborist",
-    "file": "test/audit-report.js",
-    "line": 394,
-    "name": "`omit=[${omit.join(',')}]`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "omit=[]",
-      "omit=[dev]",
-      "omit=[optional]",
-      "omit=[dev,optional]",
-      "omit=[peer]",
-      "omit=[peer,dev]",
-      "omit=[peer,dev,optional]"
-    ]
-  },
-  {
     "crate": "cli",
     "file": "test/bin/npm-shim.js",
     "line": 41,
@@ -125,33 +108,6 @@
       "pwsh runs the shim by name only",
       "wsl bash runs the shim by name only",
       "wsl bash runs the shim by name only"
-    ]
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/dist-tag.js",
-    "line": 480,
-    "name": "`${provider} uses NPM_ID_TOKEN for exchange`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "gitlab uses NPM_ID_TOKEN for exchange",
-      "circleci uses NPM_ID_TOKEN for exchange"
-    ]
-  },
-  {
-    "crate": "cli",
-    "file": "test/lib/commands/dist-tag.js",
-    "line": 572,
-    "name": "`${testCase.name} preserves fallback credentials`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "no CI preserves fallback credentials",
-      "missing GitHub OIDC permissions preserves fallback credentials",
-      "GitHub identity token request failure preserves fallback credentials",
-      "token exchange failure preserves fallback credentials",
-      "token exchange response missing token preserves fallback credentials"
     ]
   },
   {

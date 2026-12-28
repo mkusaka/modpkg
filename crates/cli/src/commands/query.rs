@@ -92,7 +92,15 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             "--global" | "-g" | "--location=global" => global = true,
             "--prefix" => prefix = Some(args.next().ok_or("EUSAGE: missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
+            "--" => {
+                if selector.is_none() {
+                    selector = args.next().map(String::as_str);
+                }
+                break;
+            }
+            "--json" | "--no-json" | "--json=true" | "--json=false" => (),
             "--package-lock-only" | "--package-lock-only=true" => frozen = true,
+            "--no-package-lock-only" | "--package-lock-only=false" => frozen = false,
             "--expect-results" | "--expect-results=true" => expected = Some(true),
             "--no-expect-results" | "--expect-results=false" => expected = Some(false),
             flag if flag == "--expect-result-count"

@@ -10035,5 +10035,88 @@
         "rust": "config:src/oidc/tests.rs::reuse_options_by_source"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/audit-report.js",
+    "line": 394,
+    "expression": "`omit=[${omit.join(',')}]`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "omit=[]",
+        "rust": "tests/audit_omit_flags.rs::omit_none"
+      },
+      {
+        "name": "omit=[dev]",
+        "rust": "tests/audit_omit_flags.rs::omit_dev"
+      },
+      {
+        "name": "omit=[optional]",
+        "rust": "tests/audit_omit_flags.rs::omit_optional"
+      },
+      {
+        "name": "omit=[dev,optional]",
+        "rust": "tests/audit_omit_flags.rs::omit_dev_optional"
+      },
+      {
+        "name": "omit=[peer]",
+        "rust": "tests/audit_omit_flags.rs::omit_peer"
+      },
+      {
+        "name": "omit=[peer,dev]",
+        "rust": "tests/audit_omit_flags.rs::omit_peer_dev"
+      },
+      {
+        "name": "omit=[peer,dev,optional]",
+        "rust": "tests/audit_omit_flags.rs::omit_peer_dev_optional"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/dist-tag.js",
+    "line": 480,
+    "expression": "`${provider} uses NPM_ID_TOKEN for exchange`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "gitlab uses NPM_ID_TOKEN for exchange",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::use_supplied_identity"
+      },
+      {
+        "name": "circleci uses NPM_ID_TOKEN for exchange",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::use_supplied_identity"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/dist-tag.js",
+    "line": 572,
+    "expression": "`${testCase.name} preserves fallback credentials`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "no CI preserves fallback credentials",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::fallback_after_exchange_failure"
+      },
+      {
+        "name": "missing GitHub OIDC permissions preserves fallback credentials",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::fallback_after_exchange_failure"
+      },
+      {
+        "name": "GitHub identity token request failure preserves fallback credentials",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::fallback_after_exchange_failure"
+      },
+      {
+        "name": "token exchange failure preserves fallback credentials",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::fallback_after_exchange_failure"
+      },
+      {
+        "name": "token exchange response missing token preserves fallback credentials",
+        "rust": "src/commands/dist_tag/exchange_tests.rs::fallback_after_exchange_failure"
+      }
+    ]
   }
 ]

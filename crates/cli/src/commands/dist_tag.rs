@@ -1,9 +1,52 @@
 //! Distribution tag commands from npm/cli lib/commands/dist-tag.js.
+use modpkg_config::{
+    Config,
+    oidc::{Exchange, Identity, Options, SharedConfig},
+};
 use modpkg_npm_package_arg::{Kind, npa, resolve};
 use modpkg_npm_registry_fetch::{delete, get_with_config, put_json};
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
-use std::path::Path;
+use std::{cell::RefCell, path::Path, rc::Rc};
+
+/// CI identity resolution is supplied by the caller. Never implicitly
+/// forward process credentials to a registry selected by project config.
+trait IdentitySource {
+    fn identity(&self) -> Identity<'_>;
+    fn request(&self, audience: &str) -> Option<String>;
+    fn exchange(&self, url: &str, identity: &str) -> std::io::Result<Option<String>>;
+}
+
+#[derive(Default)]
+struct TagSession {
+    exchange: Exchange,
+}
+
+impl TagSession {
+    fn authorize(
+        &mut self,
+        config: &Config,
+        name: &str,
+        escaped: &str,
+        source: &dyn IdentitySource,
+    ) -> Result<SharedConfig, String> {
+        let registry = config.registry_for(name);
+        let mut endpoint = super::ping::endpoint(registry, "")?;
+        endpoint.set_path(&format!("/-/npm/v1/oidc/token/exchange/package/{escaped}"));
+        let cfg = Rc::new(RefCell::new(config.clone()));
+        let opts: Options = Rc::new(RefCell::new(config.flat_at(0)));
+        self.exchange.run(
+            &cfg,
+            &opts,
+            registry,
+            source.identity(),
+            |audience| source.request(audience),
+            |token| source.exchange(endpoint.as_str(), token),
+        );
+        Ok(cfg)
+    }
+}
+
 pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
     let selection = super::workspaces::select(args)?;
     let (cfg, mut fields) = super::config::parse_options(&selection.args)?;
@@ -45,6 +88,16 @@ fn run(
     fields: &[String],
     change: Option<bool>,
     usage: &str,
+) -> Result<(), String> {
+    run_with(cfg, fields, change, usage, None)
+}
+
+fn run_with(
+    cfg: &Config,
+    fields: &[String],
+    change: Option<bool>,
+    usage: &str,
+    identity: Option<(&mut TagSession, &dyn IdentitySource)>,
 ) -> Result<(), String> {
     let dry_run = cfg.get("dry-run") == Some("true");
     let verbose = matches!(cfg.get("loglevel"), Some("verbose" | "silly"));
@@ -113,6 +166,11 @@ fn run(
             super::deprecate::check_registry(cfg, &url)?;
         }
     }
+    let authorized = identity
+        .map(|(session, source)| session.authorize(cfg, name, escaped, source))
+        .transpose()?;
+    let active = authorized.as_ref().map(|config| config.borrow());
+    let cfg = active.as_deref().unwrap_or(cfg);
     let tags = fetch_tags(url.as_str(), cfg, name).inspect_err(|_| {
         if change.is_none() && cfg.get("loglevel") != Some("silent") {
             list_error(&spec);
@@ -211,3 +269,6 @@ fn list_error(spec: &modpkg_npm_package_arg::PackageSpec) {
     }
     eprintln!("mod error dist-tag ls }}");
 }
+
+#[cfg(test)]
+mod exchange_tests;

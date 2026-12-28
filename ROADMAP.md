@@ -40,6 +40,8 @@ commands per project. All 261 public locks and 256 present hidden locks
 matched byte for byte. Both tools omitted the hidden lock on the other
 five production runs. [Repeating all three modes on bd411a3](https://github.com/mkusaka/modpkg/actions/runs/52228991192)
 produced the same 261 result rows, including every tree and lock digest.
+[The c07483d comparison](https://github.com/mkusaka/modpkg/actions/runs/52231057010)
+reproduced all 261 rows again.
 These comparisons cover paths, entry types, modes,
 file contents and link targets, excluding ownership and timestamps.
 
@@ -721,13 +723,16 @@ updated test checks both root and nested ordering against npm's Arborist.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,575 of 4,730, leaving 155 unmapped.
-294 dynamic sites have 3,220 reviewed cases tracked separately.
-Of 310 dynamic sites, 16 are unreviewed and 2 are partial with 2 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 35 test
-inputs across 13 active sites, including 2 in partial groups.
+literal count is 4,579 of 4,730, leaving 151 unmapped.
+297 dynamic sites have 3,234 reviewed cases tracked separately.
+Of 310 dynamic sites, 13 are unreviewed and 2 are partial with 2 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 21 test
+inputs across 10 active sites, including 2 in partial groups.
 The OIDC utility tests use injected identity and registry responses. They
-cover transient config and option restoration, not live provider integration.
+cover transient config and option restoration. Tag tests exercise loopback
+GET, PUT and DELETE with an injected identity source. Live provider wiring
+remains open. Omit tests replay anonymized flag distributions with synthetic
+registry responses.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
 All 75 have mappings, including recursive force and legacy-peer variants.

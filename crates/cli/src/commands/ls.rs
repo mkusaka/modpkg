@@ -159,9 +159,17 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
             continue;
         }
         match arg.as_str() {
-            "--long" | "-l" => long = true,
-            "--parseable" | "-p" => parseable = true,
-            "--all" | "-a" => all = true,
+            "--" => {
+                filters.extend(iter.map(String::as_str));
+                break;
+            }
+            "--json" | "--no-json" | "--json=true" | "--json=false" | "--silent" | "-s" => (),
+            "--long" | "--long=true" | "-l" => long = true,
+            "--no-long" | "--long=false" => long = false,
+            "--parseable" | "--parseable=true" | "-p" => parseable = true,
+            "--no-parseable" | "--parseable=false" => parseable = false,
+            "--all" | "--all=true" | "-a" => all = true,
+            "--no-all" | "--all=false" => all = false,
             "--global" | "-g" | "--location=global" => global = true,
             "--prefix" => global_prefix = Some(iter.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => global_prefix = Some(&s[9..]),
@@ -169,8 +177,10 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
             "--unicode" | "--unicode=true" => display.ascii = false,
             "--color" | "--color=always" | "--color=true" => display.color = true,
             "--no-color" | "--color=false" => display.color = false,
-            "--link" => link_only = true,
-            "--package-lock-only" => lock_only = true,
+            "--link" | "--link=true" => link_only = true,
+            "--no-link" | "--link=false" => link_only = false,
+            "--package-lock-only" | "--package-lock-only=true" => lock_only = true,
+            "--no-package-lock-only" | "--package-lock-only=false" => lock_only = false,
             "--install-strategy" => {
                 strategy = Some(
                     iter.next()

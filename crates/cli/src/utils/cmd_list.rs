@@ -288,6 +288,7 @@ fn takes_value(arg: &str) -> bool {
                 | "--save-prefix"
                 | "--lockfile-version"
                 | "--viewer"
+                | "--expect-result-count"
         )
 }
 
@@ -392,9 +393,28 @@ fn project_boolean(flag: &str) -> bool {
         )
 }
 
+fn inspection_boolean(flag: &str) -> bool {
+    matches!(
+        flag.strip_prefix("--no-")
+            .or_else(|| flag.strip_prefix("--")),
+        Some(
+            "json"
+                | "all"
+                | "long"
+                | "parseable"
+                | "unicode"
+                | "link"
+                | "package-lock-only"
+                | "expect-results"
+                | "workspaces"
+                | "include-workspace-root"
+        )
+    )
+}
+
 // Bind boolean values once before diagnostics and command dispatch. A
 // value-taking option and the child's argument tail are both opaque.
-fn project_options(args: &mut Vec<String>, run: bool) {
+fn project_options(args: &mut Vec<String>, run: bool, inspect: bool) {
     let mut read = 0;
     let mut write = 0;
     let mut skip_value = false;
@@ -411,9 +431,14 @@ fn project_options(args: &mut Vec<String>, run: bool) {
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
-        let color = run && matches!(flag.as_str(), "--color" | "--no-color");
+        let color = (run || inspect) && matches!(flag.as_str(), "--color" | "--no-color");
+        let boolean = if inspect {
+            inspection_boolean(flag)
+        } else {
+            project_boolean(flag)
+        };
         let bind = !opaque
-            && (color || project_boolean(flag))
+            && (color || boolean)
             && args.get(read + 1).is_some_and(|s| {
                 if color {
                     color_operand(s)
@@ -440,7 +465,7 @@ fn project_options(args: &mut Vec<String>, run: bool) {
         if !opaque
             && let Some(option) = args[write].strip_prefix("--no-")
             && let Some((key, value)) = option.split_once('=')
-            && matches!(key, "workspaces" | "include-workspace-root")
+            && (matches!(key, "workspaces" | "include-workspace-root") || inspect)
             && matches!(value, "true" | "false")
         {
             args[write] = format!("--{key}={}", value == "false");
@@ -493,7 +518,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         expand_prefix(&mut args[i..]);
         let a = &mut args[i];
         modpkg_config::normalize_cli_flag(a)?;
-        if project_boolean(a) {
+        if project_boolean(a) || inspection_boolean(a) {
             i += 1;
             if args
                 .get(i)
@@ -502,11 +527,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 first_value.get_or_insert(i);
                 let flag = args[i - 1].as_str();
                 long_only &= matches!(flag, "--long" | "--no-long");
-                selectors_only &= matches!(
-                    flag.strip_prefix("--no-")
-                        .or_else(|| flag.strip_prefix("--")),
-                    Some("production" | "optional" | "dev")
-                );
+                let selector = flag
+                    .strip_prefix("--no-")
+                    .or_else(|| flag.strip_prefix("--"));
+                selectors_only &= inspection_boolean(flag)
+                    || matches!(selector, Some("production" | "optional" | "dev"));
                 i += 1;
             }
             continue;
@@ -531,7 +556,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
             // Values can themselves be commands (e.g. --package run x).
             // Consume the pair before looking up aliases or exec's child boundary.
-            "--package" | "--call" | "-c" => i += 2,
+            "--package" | "--call" | "-c" | "--expect-result-count" => i += 2,
             s if init_operand(s) => i += 2,
             s if install_operand(s) => {
                 leading_install.get_or_insert(i);
@@ -578,13 +603,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     };
     if let Some(index) = leading_install
         && !installation(family)
+        && !matches!(family, Some("ls" | "ll" | "explain" | "query"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
     let usage = (usage_only.is_some() || first_value.is_some())
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
-    // Separated color operands are consumed only by the lifecycle dispatcher.
+    let inspect = matches!(family, Some("ls" | "ll" | "explain" | "query"));
     if let Some(index) = leading_color
+        && !inspect
         && !matches!(family, Some("run" | "test" | "start" | "stop" | "restart"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -602,7 +629,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let pkg = family == Some("pkg");
     // ls and explain consume selector operands directly. Leave the pair
     // intact and keep unrelated boolean flags on their prior path.
-    let selectors = selectors_only && matches!(family, Some("ls" | "ll" | "explain"));
+    let selectors = selectors_only && inspect;
     let help = long_only && family == Some("help");
     if !usage
         && !help
@@ -703,8 +730,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 args.drain(range);
             }
         }
-        if run || install || pkg {
-            project_options(args, run);
+        if run || install || pkg || inspect {
+            project_options(args, run, inspect);
         }
         if command == "pkg" {
             normalize_pkg(args)?;

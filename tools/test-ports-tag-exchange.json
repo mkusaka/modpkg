@@ -1,0 +1,6 @@
+[
+  ["cli", "test/lib/commands/dist-tag.js", 408, "list uses the exchanged token", "src/commands/dist_tag/exchange_tests.rs::list_with_exchange"],
+  ["cli", "test/lib/commands/dist-tag.js", 430, "add uses the exchanged token for GET and PUT", "src/commands/dist_tag/exchange_tests.rs::add_with_exchange"],
+  ["cli", "test/lib/commands/dist-tag.js", 453, "remove uses the exchanged token for GET and DELETE", "src/commands/dist_tag/exchange_tests.rs::remove_with_exchange"],
+  ["cli", "test/lib/commands/dist-tag.js", 500, "custom scoped registry uses its audience and auth key", "src/commands/dist_tag/exchange_tests.rs::scoped_exchange"]
+]

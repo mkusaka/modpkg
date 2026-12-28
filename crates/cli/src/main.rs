@@ -203,6 +203,13 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if cmd == "help-search" {
             return commands::help::help_search(tail);
         }
+        if matches!(cmd.as_str(), "ls" | "list" | "ll") {
+            return commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written);
+        }
+        if cmd == "query" {
+            exit.status = commands::query::query(tail, exit.json)?;
+            return Ok(());
+        }
         if matches!(cmd.as_str(), "explain" | "why") {
             // Keep the raw operands, including literals after --, and share
             // the exit handler's last-option-wins JSON selection.
@@ -294,19 +301,12 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         }
         [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
-        [a, rest @ ..] if a == "query" => {
-            let code = commands::query::query(rest, json)?;
-            exit.status = code;
-        }
         [a, rest @ ..] if matches!(a.as_str(), "prefix" | "root") => {
             commands::prefix::display(rest, a == "root")?
         }
         [a, ..] if matches!(a.as_str(), "get" | "set") => commands::config::config(&args, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
             commands::outdated::outdated(rest, json)?
-        }
-        [a, rest @ ..] if matches!(a.as_str(), "ls" | "list" | "ll") => {
-            commands::ls::ls(rest, json, a == "ll", &mut exit.written)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "view" | "info" | "show" | "v") => {
             commands::view::view(rest, json)?

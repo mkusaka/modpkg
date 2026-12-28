@@ -60,3 +60,95 @@ fn prefer_workspace_version() {
     assert_eq!(edge.spec, "file:foo");
     assert!(ideal.edge_valid(edge));
 }
+
+// npm/cli workspaces/arborist/lib/node.js _loadDeps creates two groups
+// before Node.addEdgeOut or CIMap can observe any peer declarations.
+fn declarations(node: &Node) -> Vec<(&str, EdgeType, &str)> {
+    node.edges_out
+        .values()
+        .map(|edge| (edge.name.as_str(), edge.kind, edge.spec.as_str()))
+        .collect()
+}
+
+#[test]
+fn interleaved_peers_keep_order_within_each_group() {
+    use EdgeType::*;
+    let package = json!({
+        "peerDependencies":{"z":"1","y":"2","x":"3","w":"4"},
+        "peerDependenciesMeta":{
+            "x":{"optional":true}, "y":{"optional":false}, "z":{"optional":true}
+        },
+        "dependencies":{"p":"5"},
+        "optionalDependencies":{"o":"6"},
+        "devDependencies":{"d":"7"}
+    });
+    let node = Node::new("", package.clone()).unwrap();
+    assert_eq!(node.package, package);
+    assert_eq!(
+        declarations(&node),
+        [
+            ("y", Peer, "2"),
+            ("w", Peer, "4"),
+            ("z", PeerOptional, "1"),
+            ("x", PeerOptional, "3"),
+            ("p", Prod, "5"),
+            ("o", Optional, "6"),
+            ("d", Dev, "7"),
+        ]
+    );
+}
+
+#[test]
+fn peer_metadata_precedes_case_insensitive_replacement() {
+    use EdgeType::*;
+    let package = json!({
+        "peerDependencies":{"Mix":"1","a":"2","mix":"3","b":"4","c":"5"},
+        "peerDependenciesMeta":{"Mix":{"optional":true},"b":{"optional":true}},
+        "dependencies":{"B":"6","a":"7"}
+    });
+    let node = Node::new("", package).unwrap();
+    assert_eq!(
+        declarations(&node),
+        [
+            ("c", Peer, "5"),
+            ("Mix", PeerOptional, "1"),
+            ("B", Prod, "6"),
+            ("a", Prod, "7"),
+        ]
+    );
+}
+
+#[test]
+fn override_changes_peer_spec_without_reordering_the_group() {
+    use EdgeType::*;
+    let lock = modpkg_arborist::Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"fixture", "dependencies":{"consumer":"1"},
+                "overrides":{"consumer":{"opt":"2.0.0"}}},
+            "node_modules/consumer":{
+                "version":"1.0.0",
+                "peerDependencies":{"opt":"1.x","required":"*"},
+                "peerDependenciesMeta":{"opt":{"optional":true}}
+            },
+            "node_modules/opt":{"version":"2.0.0"},
+            "node_modules/required":{"version":"1.0.0"}
+        }
+    }))
+    .unwrap();
+    let mut tree = modpkg_arborist::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let check_override = |tree: &modpkg_arborist::Tree| {
+        let node = tree.inventory.get("node_modules/consumer").unwrap();
+        assert_eq!(
+            declarations(node),
+            [("required", Peer, "*"), ("opt", PeerOptional, "2.0.0")]
+        );
+        let opt = &node.edges_out["opt"];
+        assert_eq!(opt.raw_spec, "1.x");
+        assert_eq!(opt.to.as_deref(), Some("node_modules/opt"));
+        assert!(tree.edge_valid(opt));
+    };
+    check_override(&tree);
+    tree.reload_edges().unwrap();
+    check_override(&tree);
+}
