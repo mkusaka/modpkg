@@ -26,6 +26,8 @@ parser.add_argument("--check-roadmap", action="store_true",
                     help="Check the reviewed counts in ROADMAP.md against the pinned sources")
 output.add_argument("--module-details", action="store_true",
                     help="List candidate TAP calls outside registrations, including standalone files")
+output.add_argument("--reports-dir", type=Path,
+                    help="Write pending, module and suite details as JSON lines with the summary")
 args = parser.parse_args()
 
 
@@ -559,16 +561,9 @@ if args.check_roadmap:
                 f"calls have Rust selectors across {len(mixed_files):,} mixed files.")
     if expected not in " ".join(roadmap.split()):
         raise ValueError(f"Update ROADMAP.md from the current module inventory: {expected}")
-if args.module_details:
-    for file in files:
-        if not file.get("outside_calls"):
-            continue
-        print(json.dumps({"crate": file["crate"], "file": file["file"],
-                          "revision": file["revision"], "calls": file["outside_calls"]}))
-elif args.suite_details:
-    for suite in suite_calls:
-        print(json.dumps(suite))
-elif args.pending or args.pending_details:
+
+
+def pending_records():
     for file in files:
         if "top_level" in file:
             continue
@@ -577,12 +572,37 @@ elif args.pending or args.pending_details:
                 continue
             if "cases" in record and not record.get("remaining"):
                 continue
-            if args.pending_details:
-                print(json.dumps({"crate": file["crate"], "file": file["file"],
-                                  "revision": file["revision"], **record}))
-                continue
-            print(json.dumps([file["crate"], file["file"], record.get("line"),
-                              record.get("name"), record["status"]]))
+            yield {"crate": file["crate"], "file": file["file"], "revision": file["revision"], **record}
+
+
+def module_records():
+    for file in files:
+        if file.get("outside_calls"):
+            yield {"crate": file["crate"], "file": file["file"],
+                   "revision": file["revision"], "calls": file["outside_calls"]}
+
+
+def write_records(records, stream):
+    for record in records:
+        print(json.dumps(record), file=stream)
+
+
+if args.reports_dir:
+    args.reports_dir.mkdir(parents=True, exist_ok=True)
+    for name, records in [("pending", pending_records()), ("module", module_records()), ("suite", suite_calls)]:
+        with (args.reports_dir / f"{name}.jsonl").open("w", encoding="utf-8") as stream:
+            write_records(records, stream)
+
+if args.module_details:
+    write_records(module_records(), sys.stdout)
+elif args.suite_details:
+    write_records(suite_calls, sys.stdout)
+elif args.pending_details:
+    write_records(pending_records(), sys.stdout)
+elif args.pending:
+    for record in pending_records():
+        print(json.dumps([record["crate"], record["file"], record.get("line"),
+                          record.get("name"), record["status"]]))
 elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
                           upstream_inactive=upstream_inactive,

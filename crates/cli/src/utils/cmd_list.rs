@@ -1050,23 +1050,10 @@ pub fn take_version(args: &mut Vec<String>, versions: &mut bool) -> bool {
 // Look through consecutive typed options before routing a config command.
 // Stop at the first positional, even when "get" occurs in a child's argv.
 fn config_after_flags(args: &[String]) -> bool {
-    use modpkg_cli::npx::{boolean_operand, completion_takes_value, string_flag};
-
-    let mut iter = args.iter().peekable();
-    while let Some(flag) = iter.next() {
-        if !flag.starts_with('-') || matches!(flag.as_str(), "--" | "-") {
-            return matches!(deref(flag), Some("config" | "get"));
-        }
-        if !flag.contains('=') {
-            let _ = iter.next_if(|value| {
-                *value != "--"
-                    && (boolean_operand(flag, value)
-                        || (completion_takes_value(flag)
-                            && (!string_flag(flag) || !value.starts_with('-') || *value == "-")))
-            });
-        }
-    }
-    false
+    matches!(
+        modpkg_cli::npx::first_positional(args).and_then(deref),
+        Some("config" | "get")
+    )
 }
 
 // nopt parses a negated [null, String] option as a boolean with an
@@ -1239,8 +1226,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 leading_path.get_or_insert(i);
                 i += 1;
             }
-            "-s" | "--silent" | "--long" | "-l" | "--timing" | "--no-timing" | "--dry-run" => {
-                i += 1
+            "-s" | "--silent" | "--long" | "-l" | "--dry-run" => i += 1,
+            "--timing" | "--no-timing" => {
+                i += 1;
+                if args
+                    .get(i)
+                    .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
+                {
+                    i += 1;
+                }
             }
             "--message" | "-m" => {
                 leading_read.get_or_insert(i);

@@ -22,6 +22,11 @@ jq -r '.files[] | select(.crate=="cli") | .file as $path |
   .records[] | select(.status=="unmapped") | [$path,.line,.name] | @tsv' test-inventory.json
 ```
 
+CI uses `--check-roadmap --reports-dir "$RUNNER_TEMP/ports"` to generate
+the summary and all three detail reports from one parse of the pinned
+sources. The files `pending.jsonl`, `module.jsonl` and `suite.jsonl`
+have the same records and ordering as the individual detail commands.
+
 ## Reading the counts
 
 Each test declaration is a **source site**. The parser recognizes bare

@@ -248,9 +248,20 @@ pub(super) fn script_free_additions(
             return None;
         }
         if let Some(old) = actual.inventory.get(location) {
+            // A newer offer need not displace a satisfying sibling in a
+            // named repair. The retention plan separately checks the
+            // installed version against every request before moving it.
             if !node.package["bin"].is_null()
-                || old.version != node.version
                 || !ordinary_manifest(&old.package)
+                || (old.version != node.version
+                    && (!same_incoming(old, node)
+                        || !registry_requests(actual, old)
+                        || !staged_package(ideal, node)
+                        || !old.package["bin"].is_null()
+                        || !old.package["man"].is_null()
+                        || !node.package["man"].is_null()
+                        || !script_free(&old.package, None)
+                        || !script_free(&node.package, None)))
             {
                 return None;
             }
@@ -377,7 +388,8 @@ pub(super) fn partial_script_free(
         let path = format!("{prefix}{name}");
         let old = actual.inventory.get(&path)?;
         let new = ideal.inventory.get(&path)?;
-        if !registry_requests(actual, old)
+        if old.version != new.version
+            || !registry_requests(actual, old)
             || !staged_package(ideal, new)
             || !script_free(&new.package, None)
             || !same_runtime_entries(&new.package, &leaf.dependencies)

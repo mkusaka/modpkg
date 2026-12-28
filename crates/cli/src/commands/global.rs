@@ -343,12 +343,17 @@ fn install_tree(
         let mut placement = retained::Placement::new();
         let named_complete = matches!(refresh, Refresh::NamedComplete);
         // The legacy update-all comparison accepts independent leaves.
-        // Shared siblings need the same complete graph checks even when
-        // scripts have been disabled explicitly.
+        // Shared siblings and missing requests need the same graph
+        // checks even when scripts have been disabled explicitly.
         let plain_parent = (!options.ignore_scripts
             || (matches!(refresh, Refresh::All)
                 && actual.inventory.iter().any(|(location, node)| {
-                    location.starts_with(&prefix) && !node.edges_out.is_empty()
+                    (location.starts_with(&prefix) && !node.edges_out.is_empty())
+                        || (location == top
+                            && node
+                                .edges_out
+                                .values()
+                                .any(|edge| edge.prod() && edge.to.is_none()))
                 })))
             && name != "npm"
             && previous
@@ -434,7 +439,6 @@ fn install_tree(
         if plain_parent && matches!(refresh, Refresh::All) {
             checked_leaves = retained::script_free_leaves(&target, &top, &actual, &ideal);
             if checked_leaves.is_none()
-                && !options.ignore_scripts
                 && !plain_addition
                 && let Some((installed, added, order)) =
                     retained::partial_script_free(&target, &top, &actual, &ideal)
@@ -1174,6 +1178,22 @@ fn refresh_children(
     result.map(|()| true)
 }
 
+// npm reports a versionless change for a dangling package link even
+// when reification leaves the same relative target. Check only existence,
+// never a linked manifest. Other spellings can require rewriting the link.
+fn report_dangling_link(path: &Path, name: &str, report: &mut Report) {
+    if cfg!(unix)
+        && let Some(dir) = path.parent()
+        && let Ok(raw) = fs::read_link(path)
+        && raw.is_relative()
+        && modpkg_npm_package_arg::node_relative(dir, &dir.join(&raw))
+            .is_ok_and(|normalized| normalized.as_os_str() == raw.as_os_str())
+        && matches!(path.try_exists(), Ok(false))
+    {
+        report.repair(path, name, None);
+    }
+}
+
 fn update_one(
     cfg: &Config,
     base: &Path,
@@ -1187,10 +1207,12 @@ fn update_one(
     if modules.is_symlink() || target.parent().is_some_and(Path::is_symlink) {
         return Err("EINVALIDLOCATION: unexpected symlink".into());
     }
-    // Named updates skip global links, just as installed_names does.
-    // Inspect the entry itself without loading the linked project.
+    // Never install into a linked project.
     match target.symlink_metadata() {
-        Ok(meta) if meta.is_symlink() && !all => return Ok(false),
+        Ok(meta) if meta.is_symlink() && !all => {
+            report_dangling_link(&target, name, report);
+            return Ok(false);
+        }
         Ok(meta) if meta.is_symlink() => return Err("EINVALIDLOCATION: unexpected symlink".into()),
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -1347,6 +1369,14 @@ pub(super) fn installed_names(
     modules: &Path,
     verify_manifest: bool,
 ) -> Result<Vec<String>, String> {
+    scan_installed_names(modules, verify_manifest, None)
+}
+
+fn scan_installed_names(
+    modules: &Path,
+    verify_manifest: bool,
+    mut report: Option<&mut Report>,
+) -> Result<Vec<String>, String> {
     if modules.is_symlink() {
         return Err("EINVALIDLOCATION: unexpected symlink".into());
     }
@@ -1358,7 +1388,17 @@ pub(super) fn installed_names(
     while let Some((dir, scope)) = pending.pop() {
         for entry in fs::read_dir(dir).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
-            if !entry.file_type().map_err(io_error)?.is_dir() {
+            let kind = entry.file_type().map_err(io_error)?;
+            if !kind.is_dir() {
+                if kind.is_symlink()
+                    && let Some(output) = report.as_deref_mut()
+                    && let Ok(part) = entry.file_name().into_string()
+                {
+                    let name = format!("{scope}{part}");
+                    if super::link::check(&name).is_ok() {
+                        report_dangling_link(&entry.path(), &name, output);
+                    }
+                }
                 continue;
             }
             let Ok(part) = entry.file_name().into_string() else {
@@ -1611,7 +1651,7 @@ pub(super) fn run_with_config(
         if specs.is_empty() {
             let names = {
                 let _preparing = modpkg_arborist::timing::start_user_requests();
-                installed_names(&base.join("node_modules"), true)?
+                scan_installed_names(&base.join("node_modules"), true, Some(&mut report))?
             };
             for name in names {
                 update_one(&cfg, &base, &name, true, &mut report)?;

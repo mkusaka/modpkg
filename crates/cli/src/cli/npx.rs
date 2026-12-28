@@ -138,6 +138,26 @@ pub fn npm_shorthand(key: &str) -> &'static [&'static str] {
     }
 }
 
+/// Locate a command or subcommand without treating known flag operands
+/// as commands. A separator ends option lookahead.
+pub fn first_positional(args: &[String]) -> Option<&str> {
+    let mut iter = args.iter().peekable();
+    while let Some(flag) = iter.next() {
+        if !flag.starts_with('-') || matches!(flag.as_str(), "--" | "-") {
+            return Some(flag);
+        }
+        if !flag.contains('=') {
+            let _ = iter.next_if(|value| {
+                *value != "--"
+                    && (boolean_operand(flag, value)
+                        || (completion_takes_value(flag)
+                            && (!string_flag(flag) || !value.starts_with('-') || *value == "-")))
+            });
+        }
+    }
+    None
+}
+
 /// Determine which words are option values without expanding or executing
 /// the command line. Shell completion only needs the remaining positionals.
 pub fn completion_takes_value(flag: &str) -> bool {

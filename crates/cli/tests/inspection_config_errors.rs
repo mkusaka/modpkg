@@ -1597,3 +1597,153 @@ fn ls_parses_filters_only_until_an_installed_node_matches() {
         "EINVALIDPACKAGENAME"
     );
 }
+
+#[test]
+fn ls_long_reports_missing_human_descriptions_before_filtering() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("node_modules/demo");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for kind in ["dependencies", "optionalDependencies"] {
+        let mut app = json!({"name":"app","version":"1.0.0","devDependencies":{"demo":"1"}});
+        app[kind] = json!({"absent":"1"});
+        fs::write(root.join("package.json"), app.to_string()).unwrap();
+        let args = ["ls", "--long", "demo"];
+        let output = invoke(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            root,
+            &args,
+            1,
+            false,
+        );
+        assert!(output.stdout.is_empty());
+        let expected = "Cannot read properties of undefined (reading 'description')";
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap().trim(),
+            format!("mod error {expected}")
+        );
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            let reference = invoke(npm, root, &args, 1, false);
+            assert!(reference.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8(reference.stderr)
+                    .unwrap()
+                    .lines()
+                    .next()
+                    .unwrap(),
+                format!("npm error {expected}")
+            );
+        }
+        let status = i32::from(kind == "dependencies");
+        let rendered = checked(root, &["ls", "--long", "--parseable"], status);
+        assert!(String::from_utf8(rendered).unwrap().contains("demo@1.0.0"));
+    }
+    assert!(!checked(root, &["ls", "--long", "--omit=optional"], 0).is_empty());
+}
+
+#[test]
+fn explain_linked_workspace_indexes_only_physical_links_by_package_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".npmrc"), "install-strategy=linked\n").unwrap();
+    let target = root.join("packages/demo");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(
+        target.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let locations = |spec| {
+        let data: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["why", "--json", spec], 0)).unwrap();
+        data.into_iter()
+            .map(|item| item["location"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(locations("demo"), ["packages/demo"]);
+    assert_eq!(locations("demo@^1"), ["packages/demo", "node_modules/demo"]);
+    assert_eq!(locations("node_modules/demo"), ["node_modules/demo"]);
+    let link = root.join("node_modules/demo");
+    assert!(!link.exists());
+    fs::create_dir(root.join("node_modules")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&target, &link).unwrap();
+    assert_eq!(locations("demo"), ["node_modules/demo", "packages/demo"]);
+}
+
+#[test]
+fn inspection_invalid_install_strategy_falls_back_to_project_after_repetitions() {
+    let tmp = workspace();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(root.join(".npmrc"), "install-strategy=linked\n").unwrap();
+    let args = [
+        "ls",
+        "--json",
+        "--install-strategy",
+        "hoisted",
+        "--install-strategy=bad",
+    ];
+    let output = invoke(
+        Command::new(env!("CARGO_BIN_EXE_mod")),
+        &root,
+        &args,
+        0,
+        false,
+    );
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["dependencies"]["lib"]["version"], "1.0.0");
+    let warnings = String::from_utf8(output.stderr).unwrap();
+    assert!(warnings.contains("install-strategy=\"bad\""), "{warnings}");
+    assert!(
+        warnings.contains("Must be one of: hoisted, nested, shallow, linked"),
+        "{warnings}"
+    );
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(std::path::absolute(oracle).unwrap());
+        let reference = invoke(npm, &root, &args, 0, false);
+        assert_eq!(output.stdout, reference.stdout);
+        assert_eq!(
+            warnings,
+            String::from_utf8(reference.stderr)
+                .unwrap()
+                .replace("npm warn ", "mod warn ")
+        );
+    }
+    for (args, count) in [
+        (&["query", ".workspace", "--install-strategy=bad"][..], 1),
+        (&["query", ".workspace", "--no-install-strategy"][..], 1),
+        (
+            &["query", ".workspace", "--no-install-strategy=hoisted"][..],
+            0,
+        ),
+        (
+            &[
+                "query",
+                ".workspace",
+                "--install-strategy=linked",
+                "--install-strategy=hoisted",
+            ][..],
+            0,
+        ),
+        (&["why", "lib@1", "--json", "--install-strategy=bad"][..], 2),
+    ] {
+        let data: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, args, 0)).unwrap();
+        assert_eq!(data.len(), count, "{args:?}");
+    }
+}

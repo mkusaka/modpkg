@@ -351,6 +351,58 @@ fn named_link_update(installed: &str) {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn named_global_update_reports_a_dangling_relative_link_without_replacing_it() {
+    dangling_relative_update(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_all_reports_a_dangling_relative_link_without_replacing_it() {
+    dangling_relative_update(false);
+}
+
+#[cfg(unix)]
+fn dangling_relative_update(named: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("prefix");
+    let link = modules(root).join("outer");
+    let entry = json!({"name":"outer","path":link});
+    let expected = json!({
+        "added":0,"add":[],"removed":0,"remove":[],"changed":1,
+        "change":[{"from":entry,"to":entry}],"funding":0,"audited":0,
+    });
+    let registry = json!([{"name":"outer","version":"1.0.0"}]);
+    let exercise = |oracle: Option<&Path>| {
+        fs::create_dir_all(modules(root)).unwrap();
+        std::os::unix::fs::symlink("../missing", &link).unwrap();
+        for dry in [true, false] {
+            let mut args = vec!["update", "--long", "--json"];
+            if named {
+                args.push("outer");
+            }
+            if dry {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report, expected);
+            assert_eq!(fs::read_link(&link).unwrap(), Path::new("../missing"));
+            assert!(!link.try_exists().unwrap());
+        }
+    };
+    exercise(None);
+    if let Some(script) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let saved = root.join("mod-prefix");
+        fs::rename(&prefix, &saved).unwrap();
+        exercise(Some(Path::new(&script)));
+        compare_prefix(&saved, &prefix);
+    }
+}
+
 #[test]
 fn named_global_update_rejects_a_linked_scope_directory() {
     let tmp = tempfile::tempdir().unwrap();
@@ -3878,6 +3930,39 @@ fn named_update_reports_fresh_additions_by_placement_before_path_order() {
 }
 
 #[test]
+fn named_update_keeps_an_older_sibling_of_a_missing_leaf_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("outer", &["keep", "tool"])],
+        &["tool"],
+        &["keep"],
+        true,
+    );
+}
+
+#[test]
+fn named_update_repairs_an_older_owners_missing_leaf_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("keep", &["tool"])],
+        &["tool"],
+        &["keep"],
+        true,
+    );
+}
+
+#[test]
+fn named_update_restores_a_leaf_shared_with_an_older_owner_with_scripts_enabled() {
+    grouped_update_with_options(
+        &["keep"],
+        &[("outer", &["keep", "tool"]), ("keep", &["tool"])],
+        &["tool"],
+        &["keep"],
+        true,
+    );
+}
+
+#[test]
 fn named_update_restores_a_missing_script_free_leaf_with_scripts_enabled() {
     grouped_update_with_options(&[], &[("outer", &["tool"])], &["tool"], &[], true);
 }
@@ -4079,6 +4164,30 @@ fn update_all_refreshes_the_owner_of_a_missing_hoisted_script_free_leaf() {
         &["tool"],
         &[],
         true,
+        false,
+    );
+}
+
+#[test]
+fn update_all_restores_a_missing_sibling_with_scripts_disabled() {
+    run_grouped_update(
+        &["keep"],
+        &[("outer", &["keep", "tool"])],
+        &["tool"],
+        &[],
+        false,
+        false,
+    );
+}
+
+#[test]
+fn update_all_restores_a_missing_hoist_with_scripts_disabled() {
+    run_grouped_update(
+        &["keep"],
+        &[("keep", &["tool"])],
+        &["tool"],
+        &[],
+        false,
         false,
     );
 }

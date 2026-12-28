@@ -114,7 +114,8 @@ impl InspectionOptions {
             return Ok(true);
         }
         let list = matches!(key, "include" | "omit");
-        let scalar = matches!(key, "only" | "also");
+        let nullable_scalar = matches!(key, "only" | "also");
+        let scalar = nullable_scalar || key == "install-strategy";
         if !list && !scalar && !matches!(key, "production" | "optional" | "dev" | "install-links") {
             return Ok(false);
         }
@@ -169,13 +170,13 @@ impl InspectionOptions {
                 positional(extra);
             }
             let enabled = (boolean != Some("false")) != negated;
-            if scalar && !enabled {
+            if nullable_scalar && !enabled {
                 cli.insert(key.into(), "null".into());
                 return Ok(true);
             }
             enabled.to_string()
         } else {
-            if scalar && next == Some("false") {
+            if nullable_scalar && next == Some("false") {
                 cli.insert(key.into(), "null".into());
                 return Ok(true);
             }
@@ -379,7 +380,6 @@ pub fn ls(
     let mut options = InspectionOptions::default();
     let mut global = false;
     let mut global_prefix = None;
-    let mut strategy = None;
     let mut filters = Vec::new();
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -400,16 +400,6 @@ pub fn ls(
             }
             "--prefix" => global_prefix = Some(iter.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => global_prefix = Some(&s[9..]),
-            "--install-strategy" => {
-                strategy = Some(
-                    iter.next()
-                        .ok_or("EUSAGE: missing install strategy")?
-                        .as_str(),
-                )
-            }
-            s if s.starts_with("--install-strategy=") => {
-                strategy = s.split_once('=').map(|(_, value)| value)
-            }
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported ls option {s}")),
             s => filters.push(s),
         }
@@ -471,7 +461,7 @@ pub fn ls(
         (arb.load_actual().map_err(|e| e.to_string())?, false)
     };
     let install_links = config.get("install-links") == Some("true");
-    let linked = strategy.or_else(|| config.get("install-strategy")) == Some("linked");
+    let linked = config.get("install-strategy") == Some("linked");
     if !lock_only && !global_tree && linked {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
@@ -739,6 +729,13 @@ pub fn ls(
                     label.push_str(&format!(" -> {}", relative.display()));
                 }
             } else if let Some(e) = edge {
+                // ls.js getHumanOutputItem reads the missing node's package
+                // before positional filtering, including optional edges.
+                if long && !parseable && !json {
+                    return Err(
+                        "Cannot read properties of undefined (reading 'description')".into(),
+                    );
+                }
                 let first_missing = !std::mem::replace(&mut seen_missing, true);
                 let optional = if e.optional() { "OPTIONAL " } else { "" };
                 let message = display.paint(

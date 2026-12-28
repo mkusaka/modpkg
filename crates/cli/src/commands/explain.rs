@@ -53,7 +53,6 @@ pub fn explain(
     let selection = super::workspaces::select_inspection(input)?;
     let mut args = Vec::new();
     let mut prefix = None;
-    let mut strategy = None;
     let mut cli = std::collections::BTreeMap::new();
     let mut options = super::ls::InspectionOptions::default();
     let mut iter = selection.args.iter().peekable();
@@ -83,15 +82,7 @@ pub fn explain(
             }
             _ => {}
         }
-        if arg == "--install-strategy" {
-            strategy = Some(
-                iter.next()
-                    .ok_or("EUSAGE: missing install strategy")?
-                    .as_str(),
-            );
-        } else if let Some(value) = arg.strip_prefix("--install-strategy=") {
-            strategy = Some(value);
-        } else if arg.starts_with('-') {
+        if arg.starts_with('-') {
             return Err("EUSAGE: explain <package-spec> ...".into());
         } else {
             args.push(arg.as_str());
@@ -132,7 +123,11 @@ pub fn explain(
         arborist.load_actual()
     }
     .map_err(|e| e.to_string())?;
-    if !global_tree && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+    // Arborist's packageName index covers the loaded inventory. Synthetic
+    // workspace links are appended after indexing and participate only
+    // in location lookups and full inventory scans for version ranges.
+    let indexed_len = tree.inventory.iter().len();
+    if !global_tree && config.get("install-strategy") == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }
@@ -161,7 +156,9 @@ pub fn explain(
         } else {
             explain_location(&tree, &root, cwd, arg)
         };
-        for (location, node) in tree.inventory.iter() {
+        let nodes = tree.inventory.iter();
+        let limit = if by_name { indexed_len } else { nodes.len() };
+        for (location, node) in nodes.take(limit) {
             if allowed.as_ref().is_some_and(|set| !set.contains(location)) {
                 continue;
             }

@@ -44,6 +44,19 @@ modes and file bytes. Unexpected children retain their literal paths.
 The lowdb check also requires all 27 named tests, zero skips and
 matching post-test project files. Both changes await a fresh CI run.
 
+On [34de779](https://github.com/mkusaka/modpkg/commit/34de77939a720efd8ae6025e0c99ff0020f6614a16f451c424c35e426591b220),
+Linux stable Clippy passed with warnings denied and 71 selected Nextest
+cases passed after integrating concurrent changes. The earlier selection
+passed 360 cases before the rebase. The selections overlap.
+
+The upstream CI job now produces its summary and detailed reports in
+one pass over the pinned sources. The pending, outside-call and suite
+reports matched the independent commands byte for byte (14, 50 and 38
+records respectively). The 14 pending registrations include nine
+behavior differences and five explicit skips. No mapping credit changed.
+The [dependency flag comparison](https://github.com/mkusaka/modpkg/actions/runs/52381805466)
+also passed in CI on e5727ee.
+
 The [checkout test comparison on 7c9b42b](https://github.com/mkusaka/modpkg/actions/runs/52379842850/job/162018044313)
 matched all 128 named Jest assertions in ten suites. Its post-test file
 comparison failed with 108 differences. Checkout creates UUID filenames
@@ -2545,8 +2558,22 @@ directory also matched reverse placement order when path order differed.
 For both single and grouped repairs, an install hook omitted from
 registry metadata aborted publication and left the prefix unchanged.
 
-Dangling package links, deeper conflicting branches and mixed
-script-enabled repairs remain open.
+In three more local runs the registry started offering a newer
+satisfying version after the npm install. A named repair retained the
+older sibling and its edits in the direct, hoisted and shared cases.
+By contrast, update-all refreshed an existing sibling when restoring
+a missing direct or hoisted dependency. Both reports and the complete
+prefix matched npm in those two cases and with no installed children.
+For complete graphs, npm also changed sibling event order across
+runs with shared, hoisted or cyclic requests. The tests compare the
+parent first and every child record, and require the native preview
+and write to follow one fixed order.
+
+On Unix, a dangling global link with an already normalized relative
+target produces a versionless change record without installing into
+the target. Absolute links that npm rewrites, dangling child links,
+deeper conflicting branches and mixed script-enabled repairs remain
+open.
 
 Link preflight covers existing sources and validates save targets
 before requesting absent registry names.

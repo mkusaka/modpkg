@@ -92,7 +92,7 @@ fn url_option(key: &str) -> bool {
 // These definitions use nopt scalar validators. Preserve invalid
 // operands for final validation after all overrides are known.
 fn validated_scalar(key: &str) -> bool {
-    url_option(key) || matches!(key, "init-version" | "init.version" | "umask")
+    url_option(key) || matches!(key, "before" | "init-version" | "init.version" | "umask")
 }
 
 // A no- prefix selects boolean parsing even when the definition itself
@@ -261,13 +261,17 @@ fn read_flag_ordered(
             .or_else(|| iter.next_if(|arg| *arg != "--").map(String::as_str))
             .unwrap_or("true");
         let value = match flag {
-            "https-proxy" if raw == "false" => "null".to_owned(),
+            "https-proxy" | "before" if raw == "false" => "null".to_owned(),
             _ if url_option(flag) => {
                 url::Url::parse(raw).map_or_else(|_| raw.to_owned(), String::from)
             }
             _ => raw.to_owned(),
         };
         cli.insert(flag.into(), value);
+        return Ok(true);
+    }
+    if flag == "logs-dir" && inline == Some("") {
+        cli.insert(flag.into(), ".".into());
         return Ok(true);
     }
     if modpkg_config::typed_field::npm_path(flag)
@@ -464,12 +468,31 @@ fn parse_with_loader(
                     continue;
                 }
                 "-ws" | "--workspaces" | "--no-workspaces" => {
-                    let enabled =
-                        boolean_operand(inline, &mut iter)? != (flag == "--no-workspaces");
+                    // nopt treats workspaces as [null, Boolean]. A null
+                    // operand resets inherited selection, even after no-.
+                    let value = if inline == Some("null")
+                        || (inline.is_none() && iter.next_if(|s| *s == "null").is_some())
+                    {
+                        "null".to_owned()
+                    } else {
+                        let enabled = if matches!(action, Some("get" | "list" | "ls"))
+                            && let Some(extra) = inline
+                            && !matches!(extra, "true" | "false")
+                            && !extra.starts_with('-')
+                        {
+                            // An attached non-boolean is a separate literal
+                            // key; do not consume a following option value.
+                            fields.push(extra.to_owned());
+                            true
+                        } else {
+                            boolean_operand(inline, &mut iter)?
+                        };
+                        (enabled != (flag == "--no-workspaces")).to_string()
+                    };
                     if !cli.contains_key("workspaces") {
                         order.push("workspaces".into());
                     }
-                    cli.insert("workspaces".into(), enabled.to_string());
+                    cli.insert("workspaces".into(), value);
                     continue;
                 }
                 _ => {}
@@ -519,7 +542,8 @@ fn parse_with_loader(
                 }
                 let path = modpkg_config::typed_field::npm_path(key);
                 if (list || choices.is_some() || validated_scalar(key) || path)
-                    && (flag != key || (inline.is_none() && iter.peek().is_none()))
+                    && (flag != key
+                        || (inline.is_none() && iter.peek().is_none_or(|arg| *arg == "--")))
                 {
                     let repeated = cli.contains_key(key);
                     if !repeated {
@@ -552,7 +576,8 @@ fn parse_with_loader(
                     if let Some(raw) = literal {
                         value.push_str(raw);
                     } else if !enabled
-                        && (key == "https-proxy" || choices.is_some_and(|c| c.contains(&"null")))
+                        && (matches!(key, "https-proxy" | "before")
+                            || choices.is_some_and(|c| c.contains(&"null")))
                     {
                         value.push_str("null");
                     } else {
@@ -1359,6 +1384,11 @@ pub(super) fn infinite_number(raw: &str) -> Option<&'static str> {
 }
 
 pub(super) fn invalid_requirement(key: &str, value: &str) -> Option<String> {
+    // Date.parse also accepts legacy dates outside the ISO/RFC forms used
+    // for rendering. Only reject operands that cannot contain a date here.
+    if key == "before" && value != "null" && !value.bytes().any(|b| b.is_ascii_digit()) {
+        return Some("one of: null, valid Date string".into());
+    }
     if matches!(key, "omit" | "include") {
         return (!(matches!(value, "dev" | "optional" | "peer")
             || (key == "include" && value == "prod")))

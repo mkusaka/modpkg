@@ -57,6 +57,14 @@ impl Diagnostics {
         let mut dirs = Vec::new();
         // The library can finish a timed load without dispatching a command.
         let has_command = args.first().is_some_and(|arg| !arg.starts_with('-'));
+        let config_read = match args.first().map(String::as_str) {
+            Some("get") => true,
+            Some("config") => matches!(
+                modpkg_cli::npx::first_positional(args.get(1..end).unwrap_or_default()),
+                Some("get" | "ls" | "list")
+            ),
+            _ => false,
+        };
         let mut i = usize::from(has_command);
         while i < end {
             let (flag, value) = args[i]
@@ -77,33 +85,45 @@ impl Diagnostics {
             match flag {
                 "--timing" | "--no-timing" => {
                     let enabled = match value {
+                        None if i < end && matches!(args[i].as_str(), "true" | "false") => {
+                            i += 1;
+                            args[i - 1] == "true"
+                        }
                         None | Some("true") => true,
                         Some("false") => false,
+                        // Config reads keep the non-boolean as a positional.
+                        Some(_) if config_read => true,
                         _ => return Err("EUSAGE: invalid timing value".into()),
                     };
                     self.timing = enabled == (flag == "--timing");
+                    if config_read {
+                        continue;
+                    }
                 }
                 "--logs-dir" => {
-                    directory = Some(PathBuf::from(
-                        take()
-                            .filter(|s| !s.is_empty() && !s.starts_with('-'))
-                            .ok_or("EUSAGE: missing logs directory")?,
-                    ))
+                    directory = take()
+                        .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                        .map(PathBuf::from);
+                    if config_read {
+                        continue;
+                    }
+                    if directory.is_none() {
+                        return Err("EUSAGE: missing logs directory".into());
+                    }
                 }
                 "--logs-max" => {
-                    let limit = take()
-                        .and_then(|s| s.parse::<isize>().ok())
-                        .ok_or("EUSAGE: invalid logs-max")?;
-                    self.retention = Some(limit);
-                    // Apply retention while keeping the CLI value visible
-                    // to config get and the lifecycle environment.
+                    let limit = take().and_then(|s| s.parse::<isize>().ok());
+                    // Config reads need the original operand for nopt number
+                    // coercion and diagnostics. Only integer limits may prune logs.
+                    if config_read {
+                        self.retention = limit;
+                        continue;
+                    }
+                    self.retention = Some(limit.ok_or("EUSAGE: invalid logs-max")?);
                     if matches!(
                         args.first().map(String::as_str),
-                        Some("get" | "run" | "test" | "start" | "stop" | "restart")
-                    ) || (args.first().is_some_and(|cmd| cmd == "config")
-                        && (args.get(1).is_some_and(|arg| arg == "get")
-                            || args.get(i).is_some_and(|arg| arg == "get")))
-                    {
+                        Some("run" | "test" | "start" | "stop" | "restart")
+                    ) {
                         continue;
                     }
                 }

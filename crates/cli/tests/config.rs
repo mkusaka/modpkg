@@ -1268,6 +1268,31 @@ fn config_workspace_dispatch_uses_bound_options_and_preserves_error_order() {
 }
 
 #[test]
+fn nullable_workspace_overrides_preserve_explicit_selectors_and_requested_keys() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "workspaces=true\n").unwrap();
+    for flags in [
+        &["--workspaces=null"][..],
+        &["--no-workspaces", "null"],
+        &["--workspaces", "null"],
+    ] {
+        let mut args = vec!["get", "workspaces"];
+        args.extend_from_slice(flags);
+        assert_eq!(ok(root, &args), "null\n");
+        args.extend(["-w", "member", "--silent", "--json"]);
+        let out = invoke(root, &args);
+        assert_eq!(out.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOWORKSPACES");
+    }
+    assert_eq!(
+        ok(root, &["get", "workspaces", "--no-workspaces=tag", "false"]),
+        "workspaces=false\ntag=latest\nfalse=undefined\n"
+    );
+}
+
+#[test]
 fn config_list_operands_keep_literal_short_options() {
     let tmp = tempfile::tempdir().unwrap();
     for (key, flag, value) in [
@@ -1733,5 +1758,110 @@ fn replacement_host_cli_values_remain_strings_in_config_list() {
         let raw = ok(tmp.path(), &args);
         let list: Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(list["replace-registry-host"], expected, "{flags:?}");
+    }
+}
+
+#[test]
+fn config_before_reset_overrides_and_invalid_dates_reveal_inherited_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join(".npmrc"), "before=2024-08-01\n").unwrap();
+    for flags in [
+        &["--no-before"][..],
+        &["--before=false"],
+        &["--enjoy-by=false"],
+        &["--before=2025", "--no-before"],
+    ] {
+        let mut args = vec!["ls", "--json"];
+        args.extend_from_slice(flags);
+        let out = invoke(tmp.path(), &args);
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        let list: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(list.get("before"), Some(&Value::Null));
+    }
+    for (flag, value) in [("--before", "true"), ("--before=never", "\"never\"")] {
+        let out = invoke(tmp.path(), &["ls", "--json", flag]);
+        assert!(out.status.success());
+        let list: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(list["before"], "2024-08-01T00:00:00.000Z");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            stderr,
+            format!(
+                "mod warn invalid config before={value} set in command line options\nmod warn invalid config Must be one of: null, valid Date string\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn diagnostic_settings_remain_visible_to_get_and_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path().join("project");
+    for (raw, expected) in [
+        ("--logs-max=0x10", "16\n"),
+        ("--logs-max=2e1", "20\n"),
+        ("--logs-max=1.5", "1.5\n"),
+        ("--logs-max=Infinity", "Infinity\n"),
+        ("--logs-max", "1\n"),
+    ] {
+        assert_eq!(ok(tmp.path(), &["get", "logs-max", raw]), expected);
+    }
+    let list = ok(
+        tmp.path(),
+        &["--logs-max=0", "--json", "ls", "--logs-dir=./logs"],
+    );
+    let config: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(config["logs-max"], 0);
+    assert_eq!(
+        config["logs-dir"],
+        cwd.join("logs").to_string_lossy().as_ref()
+    );
+    let result = invoke(tmp.path(), &["get", "logs-max", "--logs-max=bad"]);
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"10\n");
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("Must be numeric value")
+    );
+}
+
+#[test]
+fn timing_uses_the_same_explicit_boolean_for_dispatch_and_config() {
+    for (flag, operand, expected) in [
+        ("--timing", "false", false),
+        ("--timing", "true", true),
+        ("--no-timing", "false", true),
+        ("--no-timing", "true", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args([
+                flag,
+                operand,
+                "config",
+                "get",
+                "timing",
+                "--silent",
+                "--logs-dir=logs",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("{expected}\n")
+        );
+        let timed = fs::read_dir(tmp.path().join("logs")).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with("-timing.json")
+        });
+        assert_eq!(timed, expected);
     }
 }

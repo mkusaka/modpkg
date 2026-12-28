@@ -2789,6 +2789,12 @@ def config_workspace_sources(root):
         ("workspace[]=pkg", ["get", "tag", "--location=global"], 0),
         ("workspaces=true", ["get", "tag", "--silent", "--json"], 1),
         ("workspaces=true", ["get", "tag", "--no-workspaces"], 0),
+        ("workspaces=true", ["get", "workspaces", "--workspaces=null"], 0),
+        ("workspaces=true", ["get", "workspaces", "--no-workspaces", "null"], 0),
+        ("", ["get", "workspaces", "--no-workspaces=tag", "false"], 0),
+        ("", ["get", "workspaces", "--workspaces=tag", "--no-workspaces"], 0),
+        ("", ["get", "workspaces", "--workspaces=tag", "--silent", "--json"], 1),
+        ("workspace[]=pkg", ["get", "workspaces", "--workspaces=null", "--silent", "--json"], 1),
     ):
         (project / ".npmrc").write_text(f"tag=from-project\nproxy=false\n{setting}\n")
         results = []
@@ -2821,6 +2827,54 @@ def config_path_operands(root):
             assert out.returncode == 0, (key, option, out)
             results.append((out.stdout, out.stderr.replace("npm warn ", "mod warn ")))
         assert results[0] == results[1], (key, option, results)
+
+
+def config_diagnostic_options(root):
+    """Process logging must not hide options from subsequent config reads."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for args in (["get", "timing", "--timing", "true", "--silent"],
+                 ["get", "timing", "--no-timing", "false", "--silent"],
+                 ["get", "timing", "--timing=false", "--silent"],
+                 ["get", "timing", "--timing=tag", "--silent"],
+                 ["get", "logs-max", "--logs-max=bad"], ["get", "logs-max", "--logs-max"],
+                 ["get", "logs-max", "--logs-max=0x10"], ["get", "logs-max", "--logs-max=1.5"],
+                 ["get", "logs-max", "--logs-max=Infinity"], ["get", "logs-dir", "--logs-dir"],
+                 ["get", "logs-dir", "--logs-dir="], ["get", "logs-dir", "--logs-dir=./logs"],
+                 ["--logs-max=0", "--json", "ls", "--logs-dir=./logs"]):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", *args], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0, (args, out.stderr)
+            value = out.stdout
+            if "--json" in args:
+                listing = json.loads(value)
+                value = (listing["logs-max"], listing["logs-dir"])
+            results.append((value, out.stderr.replace("npm warn ", "mod warn ")))
+        assert results[0] == results[1], (args, results)
+
+
+def config_before_overrides(root):
+    """A nullable date reset differs from an invalid or missing date operand."""
+    root.mkdir(parents=True)
+    (root / "package.json").write_text("{}")
+    (root / ".npmrc").write_text("before=2024-08-01\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for flags in (["--before=false"], ["--enjoy-by=false"], ["--no-before"],
+                  ["--no-before=false"], ["--before"], ["--before="], ["--before=never"],
+                  ["--before=2025", "--no-before"], ["--no-before", "--before=2025-02"],
+                  ["--before=bad", "--before=null"]):
+        results = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, "config", "ls", "--json", *flags], cwd=root,
+                                 env=env, capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0, (flags, out.stderr)
+            results.append((json.loads(out.stdout)["before"], out.stderr.replace("npm warn ", "mod warn ")))
+        assert results[0] == results[1], (flags, results)
 
 
 def config_replace_host(root):
@@ -3202,7 +3256,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     import traceback
     failed = []
     for check in (config_switches, config_path_bases, config_json_types, cache_clean_diagnostics,
-                  config_path_operands, config_replace_host, config_lockfile_version, config_load_options, config_invalid_reads,
+                  config_path_operands, config_diagnostic_options, config_before_overrides, config_replace_host, config_lockfile_version, config_load_options, config_invalid_reads,
                   config_workspace_sources, config_unknown_reads, config_usage_errors,
                   config_warning_order, config_set_choices,
                   config_array_types, config_derived_fields, config_editor_args, config_write_order,

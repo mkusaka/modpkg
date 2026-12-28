@@ -45,7 +45,6 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
 
 pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let selection = super::workspaces::select_query(input)?;
-    let mut strategy = None;
     let mut global = false;
     let mut prefix = None;
     let mut cli = std::collections::BTreeMap::new();
@@ -84,16 +83,6 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
                 || matches!(s, "--offline" | "--prefer-offline") =>
             {
                 registry_flags.push(s.to_string());
-            }
-            "--install-strategy" => {
-                strategy = Some(
-                    args.next()
-                        .ok_or("EUSAGE: missing install strategy")?
-                        .as_str(),
-                )
-            }
-            s if s.starts_with("--install-strategy=") => {
-                strategy = s.split_once('=').map(|(_, v)| v)
             }
             "--global" | "-g" | "--location=global" => {
                 global = true;
@@ -185,7 +174,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     } else {
         root
     };
-    let strategy = strategy.or_else(|| config.get("install-strategy"));
+    let strategy = config.get("install-strategy");
     if !global_tree && !frozen && strategy == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
