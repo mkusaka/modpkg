@@ -3,7 +3,9 @@ use modpkg_cli::entry::shim::{Bin, Call, Host, configured_prefix};
 use std::{cell::Cell, ffi::OsString, fs, path::Path};
 
 fn literal_args() -> Vec<String> {
-    ["install", "--save-dev", "a b", ""].map(String::from).into()
+    ["install", "--save-dev", "a b", ""]
+        .map(String::from)
+        .into()
 }
 
 fn cli_path(bin: Bin) -> &'static str {

@@ -943,7 +943,12 @@ returned 1, and neither rejection changed the public lock.
 cover inspecting an unverified manifest without authorizing its resolution,
 interleaved exec flags, and the optional signed audit fixture.
 
-The reviewed literal count is 4,700 of 4,730, leaving 30 unmapped.
+[Remote packument parity](https://github.com/mkusaka/modpkg/actions/runs/52256135264)
+checks the complete request header subset and both snapshots with one
+request across anonymous and named fetchers. The JS launcher passes its
+Node version. A standalone binary identifies itself as modpkg.
+
+The reviewed literal count is 4,701 of 4,730, leaving 29 unmapped.
 302 dynamic sites have 3,248 reviewed cases tracked separately.
 Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test

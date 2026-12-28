@@ -1,0 +1,9 @@
+[
+  [
+    "pacote",
+    "test/remote.js",
+    53,
+    "packument",
+    "tests/remote.rs::mirror_session_reuses_remote_packument_across_names"
+  ]
+]

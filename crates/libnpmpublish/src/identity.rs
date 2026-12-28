@@ -51,9 +51,25 @@ fn prepare<P: Publisher + ?Sized>(
     {
         return Err("ENOTSUP: provenance publishing is unavailable".into());
     }
+    let (active, inferred) = exchange_options(base.as_str(), config, opts.verifies_file(), package);
+    if inferred {
+        return Err("ENOTSUP: automatic provenance signing is unavailable".into());
+    }
+    authorize(&active, &target, opts.stage, false)?;
+    Ok((active, target))
+}
+
+// Keep provenance inference and the exchange credential local to one package.
+// The upload path independently checks the signing or verification policy.
+fn exchange_options<P: Publisher + ?Sized>(
+    registry: &str,
+    config: &Config,
+    has_file: bool,
+    package: PackageIdentity<'_, P>,
+) -> (Config, bool) {
     let shared = SharedConfig::new(config.clone().into());
     let temporary = oidc::Options::default();
-    if opts.verifies_file() {
+    if has_file {
         // Keep the path private. Exchange only needs to know a file was supplied.
         temporary
             .borrow_mut()
@@ -63,7 +79,7 @@ fn prepare<P: Publisher + ?Sized>(
     exchange.publish(
         &shared,
         &temporary,
-        base.as_str(),
+        registry,
         package.identity,
         package.sigstore_available,
         package.publisher,
@@ -72,14 +88,13 @@ fn prepare<P: Publisher + ?Sized>(
         .borrow()
         .get("provenance")
         .and_then(|v| v.as_bool());
-    if inferred == Some(true) {
-        return Err("ENOTSUP: automatic provenance signing is unavailable".into());
-    }
     let active = shared.borrow().clone();
     drop(exchange);
-    authorize(&active, &target, opts.stage, false)?;
-    Ok((active, target))
+    (active, inferred == Some(true))
 }
 
 #[cfg(all(test, feature = "sigstore-tuf"))]
 mod supplied;
+
+#[cfg(test)]
+mod upstream;

@@ -40,9 +40,10 @@ impl Node {
             {
                 return Some(extract(&self.name, &source));
             }
-        } else if let Some(name) = self.package["name"].as_str().filter(|s| !s.is_empty())
-            && let Some(version) = self.version.as_deref().filter(|s| !s.is_empty())
-        {
+        } else if let (Some(name), Some(version)) = (
+            self.package["name"].as_str().filter(|s| !s.is_empty()),
+            self.version.as_deref().filter(|s| !s.is_empty()),
+        ) {
             return Some(extract(name, version));
         }
         warn(concat!(

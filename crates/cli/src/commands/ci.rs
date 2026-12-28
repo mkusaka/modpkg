@@ -328,7 +328,12 @@ fn extract_with_cache(
                     |_, url| {
                         if !modpkg_npm_registry_fetch::in_registry(registry, url) {
                             return extract_with_cache(
-                                cfg, root, &hydrated, dest, cache, directories,
+                                cfg,
+                                root,
+                                &hydrated,
+                                dest,
+                                cache,
+                                directories,
                             );
                         }
                         let sri = pkg["integrity"]

@@ -135,7 +135,9 @@ pub fn registry_account<'a>(
     let (reg_key, auth_key, foreign) = if let Some((key, field)) = auth_setting(&url, config) {
         (key, field, false)
     } else {
-        let setting = spec.and_then(scope_setting).filter(|s| config.get(s).is_some());
+        let setting = spec
+            .and_then(scope_setting)
+            .filter(|s| config.get(s).is_some());
         let name = setting.as_deref().unwrap_or("registry");
         if config.interpolated(name) {
             return None;
@@ -317,7 +319,10 @@ mod scoped {
         let here = "//scope-host.com/scope/host/";
         let other = "//other-scope-registry.com/other/scope/";
         let mut opts = BTreeMap::from([
-            ("registry".into(), "https://registry.example.com/some/path/".into()),
+            (
+                "registry".into(),
+                "https://registry.example.com/some/path/".into(),
+            ),
             ("@scope:registry".into(), format!("https:{here}")),
             ("@other-scope:registry".into(), format!("https:{other}")),
             (format!("{here}:_authToken"), "c0ffee".into()),
