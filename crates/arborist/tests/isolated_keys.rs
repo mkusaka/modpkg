@@ -645,3 +645,66 @@ fn linked_local_aliases_serialize_physical_targets_without_dev_flags() {
         }
     }
 }
+
+// npm/cli 7acc3775 createIsolatedTree gives the local owner its own
+// workspace proxy even though it is not listed in project.workspaces.
+#[test]
+fn linked_local_owner_uses_physical_metadata_for_its_aliased_child() {
+    use modpkg_arborist::{InstallStrategy, ReifyOptions};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let packages = json!({
+        "":{"name":"proj","version":"1.0.0","workspaces":["ws/*"],"dependencies":{"app":"*"}},
+        "node_modules/app":{"resolved":"ws/app","link":true},
+        "ws/app":{"version":"1.0.0","dependencies":{"kit":"file:../../kit"}},
+        "node_modules/kit":{"resolved":"kit","link":true},
+        "kit":{"version":"1.0.0","dependencies":{"alias-child":"file:../child"}},
+        "node_modules/alias-child":{"resolved":"child","link":true},
+        "child":{"name":"child","version":"1.0.0"}
+    });
+    for (loc, name) in [
+        ("", "proj"),
+        ("ws/app", "app"),
+        ("kit", "kit"),
+        ("child", "child"),
+    ] {
+        let mut manifest = packages[loc].clone();
+        manifest["name"] = name.into();
+        let dir = root.join(loc);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+    }
+    let lock = json!({
+        "name":"proj","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":packages
+    });
+    let path = root.join("package-lock.json");
+    let public = serde_json::to_vec(&lock).unwrap();
+    fs::write(&path, &public).unwrap();
+    for omit in [false, true] {
+        let options = ReifyOptions {
+            ignore_scripts: true,
+            omit: Flags {
+                dev: omit,
+                optional: omit,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Arborist::new(root)
+            .with_install_strategy(InstallStrategy::Linked)
+            .reify_with_options(options, |_, _| panic!("unexpected extraction"))
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), public);
+        let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+        let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+        let entries = &hidden["packages"];
+        assert_eq!(entries["child"], json!({"version":"1.0.0"}));
+        assert_eq!(entries["kit"], packages["kit"]);
+        let slot = "kit/node_modules/child";
+        assert_eq!(entries[slot], json!({"resolved":"child","link":true}));
+        assert!(root.join(slot).is_symlink());
+        assert!(entries.get("node_modules/alias-child").is_none());
+    }
+}

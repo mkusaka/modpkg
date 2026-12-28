@@ -306,9 +306,12 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
     if matches!(op, "^" | "~") || (op.is_empty() && p.precision < 3) {
         let idx = match op {
             "^" => {
-                if v.major > 0 {
+                // replaceCaret compares the captured strings to '0' before
+                // loose parsing normalizes leading zeros in the bounds.
+                let mut fields = s.split('.');
+                if fields.next() != Some("0") {
                     1
-                } else if v.minor > 0 {
+                } else if fields.next() != Some("0") {
                     2
                 } else {
                     3

@@ -474,7 +474,7 @@ pub(super) fn run_selected(
                     println!("{prefix}{}:{}", listing_text(name), listing_text(command));
                 }
             } else {
-                let color = flags.env.get("COLOR").is_some_and(|v| v == "1");
+                let color = cfg.color_for_tty(std::io::stdout().is_terminal());
                 list(&pkg, &scripts, color);
                 if !last {
                     println!();

@@ -214,9 +214,10 @@ impl Layout<'_> {
             let Some(node) = tree.inventory.get(owner) else {
                 continue;
             };
-            if !owner.is_empty() && !tree.is_workspace(node) {
-                continue;
-            }
+            // A planned local directory can itself own an aliased file:
+            // dependency. Only the root and real workspaces contribute
+            // metadata for targets outside the physical plan.
+            let include_unlinked = owner.is_empty() || tree.is_workspace(node);
             for edge in node.edges_out.values() {
                 if edge.workspace() || !edge.spec.starts_with("file:") {
                     continue;
@@ -231,7 +232,8 @@ impl Layout<'_> {
                     continue;
                 };
                 let loc = target.location.as_str();
-                if target.is_top()
+                if (include_unlinked || plan.workspaces.contains(loc))
+                    && target.is_top()
                     && !target.inert()
                     && !tree.is_workspace(target)
                     && !loc.is_empty()

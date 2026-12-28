@@ -254,7 +254,15 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     // On Windows canonicalize would introduce verbatim path prefixes.
     #[cfg(unix)]
     let cwd = if global {
-        cwd.canonicalize().map_err(|e| e.to_string())?
+        let real = cwd.canonicalize().map_err(|e| e.to_string())?;
+        // npm/cli load-actual.js returns a Link for an aliased global root.
+        // Its children are empty. Only --all and named selectors consult
+        // the inventory, which also contains the link target's children.
+        if !all && names.is_empty() && real != cwd {
+            output(Vec::new(), json, long, parseable, color);
+            return Ok(());
+        }
+        real
     } else {
         cwd
     };

@@ -441,6 +441,8 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
     header = tarfile.TarInfo("package/package.json")
     header.size = 1025
     block = header.tobuf(format=tarfile.USTAR_FORMAT)
+    corrupt_block = bytes([block[0] ^ 1]) + block[1:] + bytes(1024)
+    nameless = tarfile.TarInfo("").tobuf(format=tarfile.USTAR_FORMAT) + bytes(1024)
     for have, needed, buffered in ((16, 1536, 16), (513, 1023, 0)):
         truncated = block + bytes(have)
         summary = f"TAR_BAD_ARCHIVE: Truncated input (needed {needed} more bytes, only {buffered} available)"
@@ -473,6 +475,13 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("bad-v7-checksum", bad_sum),
                           ("short-v7-header", legacy[:300]),
+                          ("bad-ustar-checksum", corrupt_block),
+                          ("bad-ustar-checksum-gzip", gzip.compress(corrupt_block, mtime=0)),
+                          ("short-ustar-header", block[:300]),
+                          ("short-ustar-gzip", gzip.compress(block[:300], mtime=0)),
+                          ("nameless", nameless),
+                          ("nameless-gzip", gzip.compress(nameless, mtime=0)),
+                          ("not-tar-gzip", gzip.compress(b"garbage" * 150, mtime=0)),
                           ("nul-padded-text", b"not a package" + bytes(2048)),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
                           ("end-blocks-only", gzip.compress(bytes(1024), mtime=0)),
@@ -493,6 +502,8 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("truncated-name", bytes([31, 139, 8, 8, 0, 0, 0, 0, 0, 255, 65])),
                           ("truncated-gzip", valid[:-4])]:
         if kind in ("not-tar", "bad-v7-checksum", "short-v7-header", "nul-padded-text",
+                    "bad-ustar-checksum", "bad-ustar-checksum-gzip", "short-ustar-header",
+                    "short-ustar-gzip", "nameless", "nameless-gzip", "not-tar-gzip",
                     "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
         elif kind in ("truncated-name", "truncated-gzip", "truncated-stored", "truncated-counts"):

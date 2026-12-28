@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux archive checks on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069420/job/162096839466)
+passed the Git subdirectory test that failed on cdcef732. The fetcher
+rejects ambiguous raw subdirectory attributes before using the shorter
+path returned by npm-package-arg. The same job passed 21 remote tests,
+including V7 with and without a supplied integrity pin. Offline ci
+matched npm's error code, summary, detail and unchanged public lock for
+two truncated member lengths in both plain and gzip-compressed tar.
+[The earlier Linux job](https://github.com/mkusaka/modpkg/actions/runs/52400976921/job/162089076510)
+matched eight local directory installations and replays, including
+optional and development omissions. That job had one Nextest failure
+in 5,720 cases, the Git case above.
+
 [Full installation comparison on 8fbf4e0d](https://github.com/mkusaka/modpkg/actions/runs/52397054352)
 matched 87 pinned projects in each of three modes (`ci`, `install` and
 `ci --omit=dev`). All 261 public lockfiles matched. The hidden lock matched

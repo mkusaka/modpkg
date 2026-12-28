@@ -129,7 +129,13 @@ fn compare_scope(
     inherited: Option<(&str, &str)>,
 ) -> Value {
     let temp = tempfile::tempdir().unwrap();
-    compare_at(temp.path(), args, requests, status, inherited)
+    // macOS temporary roots can start with the /var -> /private/var
+    // alias. Exercise the ordinary Node here and the Link separately.
+    #[cfg(unix)]
+    let root = temp.path().canonicalize().unwrap();
+    #[cfg(not(unix))]
+    let root = temp.path().to_owned();
+    compare_at(&root, args, requests, status, inherited)
 }
 
 fn compare_at(
@@ -229,6 +235,11 @@ fn global_locations_use_the_real_store_under_a_symlinked_prefix() {
     let store = temp.path().join("actual");
     fs::create_dir(&store).unwrap();
     std::os::unix::fs::symlink(&store, temp.path().join("store")).unwrap();
+    // Link.children is empty, but explicit names use inventory edgesIn.
+    assert_eq!(compare_at(temp.path(), &[], &[], 0, None), json!({}));
+    let named = compare_at(temp.path(), &["child"], &["child"], 1, None);
+    assert_eq!(named["child"]["wanted"], "1.1.0");
+    assert_eq!(named["child"]["dependent"], "parent");
     let data = compare_at(temp.path(), &["--all"], &["child", "parent"], 1, None);
     let child = store.join("lib/node_modules/parent/node_modules/child");
     let expected = child.canonicalize().unwrap();

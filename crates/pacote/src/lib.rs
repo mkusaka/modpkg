@@ -314,20 +314,35 @@ fn unpack(
     mode: ArchiveMode,
 ) -> io::Result<ArchiveContents> {
     let prefix = reader.fill_buf()?;
-    if !prefix.starts_with(&[0x1f, 0x8b]) {
-        if plain_tar(prefix, mode.is_checkout()) {
-            return visit_archive(reader, dest, mode);
+    let checkout = mode.is_checkout();
+    let mut saw_entry = false;
+    let result = if prefix.starts_with(&[0x1f, 0x8b]) {
+        let mut decoder = ArchiveDecoder::new(reader)?;
+        let result = visit_entries(&mut decoder, dest, mode, &mut saw_entry);
+        // Preserve decoder diagnostics even before the first tar header.
+        if let Some(kind) = decoder.failure {
+            return result.map_err(|e| Error::new(e.kind(), GzipError(e, kind)));
+        }
+        result
+    } else if plain_tar(prefix, checkout) {
+        visit_entries(reader, dest, mode, &mut saw_entry)
+    } else {
+        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+    };
+    // node-tar parse.js reports TAR_BAD_ARCHIVE when no usable header
+    // was seen. Preserve later errors and checkout diagnostics.
+    if !checkout && !saw_entry {
+        if let Err(e) = &result
+            && !matches!(
+                e.kind(),
+                ErrorKind::Other | ErrorKind::InvalidData | ErrorKind::UnexpectedEof
+            )
+        {
+            return result;
         }
         return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
     }
-    let mut decoder = ArchiveDecoder::new(reader)?;
-    // tar may wrap read errors in a header or entry error. Preserve that
-    // context, but do not classify malformed tar headers as zlib failures.
-    let result = visit_archive(&mut decoder, dest, mode);
-    match (result, decoder.failure) {
-        (Err(e), Some(kind)) => Err(Error::new(e.kind(), GzipError(e, kind))),
-        (result, _) => result,
-    }
+    result
 }
 
 enum ArchiveMode {
@@ -344,12 +359,20 @@ impl ArchiveMode {
     }
 }
 
+// Git callers have already selected a decoder and need the original
+// checkout error even if the first entry could not be read.
+fn visit_archive(reader: impl io::Read, dest: &Path, mode: ArchiveMode) -> io::Result<()> {
+    let mut saw_entry = false;
+    visit_entries(reader, dest, mode, &mut saw_entry).map(drop)
+}
+
 // Comparison uses the same name normalization, entry policy and decode limits
 // as extraction. Never create, remove or repair files while comparing.
-fn visit_archive(
+fn visit_entries(
     reader: impl io::Read,
     dest: &Path,
     mut mode: ArchiveMode,
+    saw_entry: &mut bool,
 ) -> io::Result<ArchiveContents> {
     let mut archive = tar::Archive::new(reader);
     let mut remaining = 1024_u64 * 1024 * 1024;
@@ -359,11 +382,13 @@ fn visit_archive(
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
     let mut old_long_path = None;
-    let mut saw_entry = false;
     let mut skipped_special = false;
     for entry in archive.entries()? {
         let mut entry = entry?;
-        saw_entry = true;
+        if !*saw_entry && !mode.is_checkout() && entry.path_bytes().is_empty() {
+            return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+        }
+        *saw_entry = true;
         let kind = entry.header().entry_type();
         // npm/cli 7acc3775, node-tar parse.js: OldGnuLongPath ('N')
         // supplies the next member's path. tar-rs only folds 'L' itself.
@@ -585,11 +610,6 @@ fn visit_archive(
     if io::copy(&mut trailer, &mut io::sink())? > remaining {
         return Err(Error::other("unpacked size limit exceeded"));
     }
-    // node-tar reports TAR_BAD_ARCHIVE when the stream ends without a
-    // header. Check after draining so gzip trailer errors take precedence.
-    if !saw_entry && !mode.is_checkout() {
-        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
-    }
     Ok(ArchiveContents { files, conflicts })
 }
 #[cfg(test)]
@@ -692,7 +712,18 @@ mod tests {
         header.set_mode(0o644);
         tar.append_data(&mut header, "package/item", &b"hello"[..])
             .unwrap();
-        let data = compress(&tar.into_inner().unwrap());
+        let mut plain = tar.into_inner().unwrap();
+        let data = compress(&plain);
+        plain[0] ^= 1;
+        for broken in [&plain[..300], &plain[..512]] {
+            let gzip = compress(broken);
+            for bytes in [broken, gzip.as_slice()] {
+                let error = extract(bytes, dir.path()).unwrap_err();
+                assert_eq!(error.to_string(), "unrecognized archive");
+                assert_eq!(archive_error_code(&error), "ETAR");
+                assert!(!dir.path().join("item").exists());
+            }
+        }
         extract(&data, dir.path()).unwrap();
         assert_eq!(std::fs::read(dir.path().join("item")).unwrap(), b"hello");
         let mut data = compress(&[0; 1024]);

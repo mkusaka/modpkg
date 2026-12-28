@@ -20,6 +20,41 @@ fn every_option_combination_retains_the_original_range_inputs() {
     }
 }
 
+// Extend npm/node-semver 10745038 test/fixtures/range-parse.js:133-134
+// with the loose numeric spellings handled by classes/range.js replaceCaret.
+#[test]
+fn caret_bounds_distinguish_literal_and_padded_zero_components() {
+    let loose = Options {
+        loose: true,
+        include_prerelease: false,
+    };
+    for (input, upper, inside) in [
+        ("^0.0.1-beta", "0.0.2", "0.0.1"),
+        ("^0.00.1-beta", "0.1.0", "0.0.2"),
+        ("^00.0.1-beta", "1.0.0", "0.1.0"),
+    ] {
+        let range = Range::parse_with(input, loose).unwrap();
+        assert_eq!(range.to_string(), format!(">=0.0.1-beta <{upper}-0"));
+        assert!(range.test(&SemVer::parse(inside).unwrap()));
+        assert!(!satisfies_with(upper, input, loose));
+    }
+    let all = Options {
+        include_prerelease: true,
+        ..loose
+    };
+    let spec = "^00.02.x";
+    assert_eq!(
+        valid_range_with(spec, all).as_deref(),
+        Some(">=0.2.0-0 <1.0.0-0")
+    );
+    assert!(satisfies_with("0.3.0-rc.1", spec, all));
+    assert!(!satisfies_with("0.3.0-rc.1", spec, loose));
+    assert!(!satisfies_with("1.0.0-rc.1", spec, all));
+    for invalid in ["^0.00.1-beta", "^00.0.1-beta", spec] {
+        assert_eq!(valid_range(invalid), None);
+    }
+}
+
 #[test]
 fn range_constructor_from_range_or_comparator() {
     for options in [

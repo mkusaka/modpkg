@@ -2827,7 +2827,7 @@ fn exec_reports_workspace_filters_before_running_the_command() {
 fn listing_directory_operands_use_the_tree_root_and_lexical_link_target() {
     let tmp = workspace();
     let root = tmp.path().canonicalize().unwrap();
-    let member = root.join("packages/lib");
+    let member = root.join("packages").join("lib");
     let cwd = member.join("src");
     let lock = json!({"lockfileVersion":3,"packages":{
         "":{"name":"app","version":"1.0.0","workspaces":["packages/*"]},
@@ -2856,8 +2856,10 @@ fn listing_directory_operands_use_the_tree_root_and_lexical_link_target() {
     std::os::windows::fs::symlink_dir(&member, &link).unwrap();
     #[cfg(not(windows))]
     let absolute = member;
+    // Use the same expanded root spelling as the working directory.
+    // The operand must still name the member itself, not its symlink.
     #[cfg(windows)]
-    let absolute = tmp.path().join("packages/lib");
+    let absolute = Path::new(member.to_str().unwrap().trim_start_matches(r"\\?\"));
     let args = ["list", "--no-package-lock-only", absolute.to_str().unwrap()];
     let listing: serde_json::Value = serde_json::from_slice(&checked(&root, &args, 0)).unwrap();
     assert_eq!(listing["dependencies"]["lib"]["version"], "1.0.0");
@@ -2887,7 +2889,7 @@ fn file_operands_and_root_requests_match_actual_public_and_hidden_lock_urls() {
         r#"{"name":"lib","version":"1.0.0"}"#,
     )
     .unwrap();
-    let absolute = root.join("art/lib.tgz");
+    let absolute = root.join("art").join("lib.tgz");
     let url = format!("file:{}", absolute.display());
     let named = format!("lib@{url}");
     let read = |args: &[&str], status| {
