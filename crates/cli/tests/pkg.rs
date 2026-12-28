@@ -346,3 +346,34 @@ fn projected_object_layout_and_depth() {
         "meta = {\n  a: { b: { c: { d: 1 } } }\n}\nlabels = { '$custom': true, 'a-b': false }\n"
     );
 }
+
+#[test]
+fn invalid_pkg_projections_leave_the_original_manifest_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("package.json");
+    let original = r#"{"name":"demo","keywords":["a"],"scripts":{"test":"echo test"}}"#;
+    std::fs::write(&path, original).unwrap();
+    for (action, field, code) in [
+        ("get", "keywords[]", "EINVALIDSYNTAX"),
+        ("set", "name.extra=1", "EOVERRIDEVALUE"),
+        ("set", "keywords.style=1", "ENOADDPROP"),
+        ("set", "scripts[]=1", "ENOAPPEND"),
+        ("set", "constructor=1", "EFORBIDDENKEY"),
+    ] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(dir.path()).args(["pkg", action, "--json"]);
+        if action == "set" {
+            cmd.arg("first=1");
+        }
+        let out = cmd.arg(field).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], code);
+        let summary = report["error"]["summary"].as_str().unwrap();
+        assert!(!summary.starts_with(code));
+        let terminal = String::from_utf8(out.stderr).unwrap();
+        let expected = format!("mod error code {code}\nmod error {summary}\n");
+        assert!(terminal.starts_with(&expected), "{terminal}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
+}

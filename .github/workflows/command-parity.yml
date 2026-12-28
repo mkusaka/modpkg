@@ -41,6 +41,14 @@ on:
       - 'crates/arborist/tests/audit_transitive.rs'
       - 'crates/arborist/tests/audit_lockfiles.rs'
       - 'crates/cli/src/utils/cmd_list.rs'
+      - 'crates/cli/src/utils/queryable.rs'
+      - 'crates/cli/src/commands/pkg.rs'
+      - 'crates/cli/src/commands/pkg/**'
+      - 'crates/cli/src/commands/prefix.rs'
+      - 'crates/cli/tests/pkg.rs'
+      - 'crates/cli/tests/queryable.rs'
+      - 'crates/cli/tests/prefix.rs'
+      - 'crates/cli/tests/npm_loading.rs'
       - 'crates/cli/src/commands/profile/**'
       - 'crates/cli/src/commands/token/**'
       - 'crates/cli/src/commands/login/**'
@@ -115,7 +123,7 @@ jobs:
           cargo test --locked -p modpkg-pacote --test remote --test registry
       - name: Check audit, terminal prompts and command exit behavior
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test ideal_global --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_defaults --test install_lifecycle --test run_upstream --test log_file --test npm_dispatch --test arborist_module --test bin_cli --test update_notifier --test diff --test diff_upstream --test help --test npm_shim --test npm_launcher --test cache --test cache_file --test cache_file_policy --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test unknown_command
+        run: cargo test --locked -p modpkg-cli --no-fail-fast --test config --test token_upstream --test registry_accounts --test ideal_global --test publish_scoped --test unpublish --test unpublish_upstream --test login_terminal --test audit --test audit_repair --test audit_transitive --test exec --test npx_cli --test completion --test run --test run_defaults --test install_lifecycle --test run_upstream --test log_file --test npm_dispatch --test arborist_module --test bin_cli --test update_notifier --test diff --test diff_upstream --test help --test npm_shim --test npm_launcher --test cache --test cache_file --test cache_file_policy --test remote_tarball --test exec_upstream --test exec_directories --test exit_handler --test base_cmd --test npm_loading --test prefix --test pkg --test queryable --test unknown_command
       - name: Compare global updates and removals with pinned npm
         if: ${{ !cancelled() }}
         run: |
@@ -129,7 +137,7 @@ jobs:
         run: cargo test --locked -p modpkg-npm-registry-fetch 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::run_script::did_you_mean::' 'utils::cmd_list::' commands::ci::process_contract commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
+        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::run_script::did_you_mean::' 'utils::cmd_list::' 'commands::pkg::inspect::' commands::ci::process_contract commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
       - name: Check exec argument preparation
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture

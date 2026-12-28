@@ -201,6 +201,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         if matches!(cmd.as_str(), "prefix" | "root") {
             return commands::prefix::display(tail, cmd == "root");
         }
+        if cmd == "pkg" {
+            return commands::pkg::execute(tail, exit.json);
+        }
         if utils::cmd_list::checks_cli_options(cmd) {
             let unknown = utils::cmd_list::cli_unknowns(cmd, tail);
             if !unknown.is_empty() {
@@ -212,9 +215,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
                     }
                 })?;
             }
-        }
-        if cmd == "pkg" {
-            return commands::pkg::execute(tail, exit.json);
         }
         if cmd == "completion" {
             return commands::completion::completion(tail);

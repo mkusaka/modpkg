@@ -345,6 +345,30 @@ impl Arborist {
             if !actual.starts_with(root)
                 && (path.is_symlink() || matches!(&links, LinkPolicy::Inspect(_)))
             {
+                // Repeated linked installs encounter the sibling published
+                // by the previous invocation. Revalidate the caller's grant
+                // and exact slot before reading the manifest. Never traverse
+                // the sibling's node_modules or infer access from a lock.
+                if self.linked
+                    && matches!(&links, LinkPolicy::Local)
+                    && global.is_none()
+                    && let Some(dirs) = &self.directories
+                    && let Some(name) = actual.file_name().and_then(|s| s.to_str())
+                    && path.file_name() == actual.file_name()
+                    && actual.parent() == root.parent()
+                {
+                    let target = format!("../{name}");
+                    if dirs.allows_location(root, &target)
+                        && dirs.sibling(&target).is_some_and(|(_, dir)| dir == actual)
+                    {
+                        let node = load_fs_node(&location, &actual, Some(&target))?;
+                        if !node.errors.is_empty() || node.package["name"] != name {
+                            return Err(Error::new("EINVALIDLOCATION", location));
+                        }
+                        inventory.add(node);
+                        continue;
+                    }
+                }
                 let node = links.external_link(root, &location, &actual)?;
                 inventory.add(node);
                 continue;

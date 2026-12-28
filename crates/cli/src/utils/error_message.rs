@@ -52,6 +52,23 @@ pub fn missing_lstat(message: &str) -> Option<&str> {
         .strip_suffix('\'')
 }
 
+// npm prints these codes on a separate terminal line. The JSON summary
+// contains only the message and does not repeat the code.
+pub(super) fn separate_code(code: &str) -> bool {
+    matches!(
+        code,
+        "EUNKNOWNCONFIG"
+            | "ENOWORKSPACES"
+            | "EPKGGLOBAL"
+            | "EINVALIDSYNTAX"
+            | "EOVERRIDEVALUE"
+            | "ENOAPPEND"
+            | "ENOADDPROP"
+            | "ENOQUERYABLEOBJ"
+            | "EFORBIDDENKEY"
+    )
+}
+
 pub fn describe(message: &str) -> (&str, String) {
     if missing_lstat(message).is_some() {
         return (
@@ -69,7 +86,7 @@ pub fn describe(message: &str) -> (&str, String) {
     match code {
         "EBADPLATFORM" => summary.split_once('\n').map_or((summary, String::new()),|(top,detail)|(top,detail.to_owned())),
         "E404" => not_found(summary),
-        "EUNKNOWNCONFIG" | "ENOWORKSPACES" | "EPKGGLOBAL" => (summary, String::new()),
+        _ if separate_code(code) => (summary, String::new()),
         "EUSAGE" if summary.contains("\n\nUsage:\n") => (summary, String::new()),
         "E401" | "ENOAUDIT" | "ERMARGS" | "EUPDATEARGS" => (summary, String::new()),
         "ENEEDAUTH" => (summary, "You need to authorize this machine using `mod login`".into()),

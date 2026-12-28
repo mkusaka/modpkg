@@ -1,5 +1,6 @@
 //! Port of @npmcli/map-workspaces/lib/index.js. See LICENSE.md.
 use globset::{GlobBuilder, GlobMatcher};
+use icu_collator::Collator;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 use std::{
@@ -109,8 +110,41 @@ struct Pattern {
     parts: Vec<Segment>,
 }
 
+// globset understands brace alternatives. Translate minimatch's one-of
+// extglob when it occupies one segment and each choice can be represented
+// literally as a brace arm. Keep nested expressions and classes intact.
+fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.contains("@(") {
+        return source.into();
+    }
+    let mut result = String::with_capacity(source.len());
+    for (index, segment) in source.split('/').enumerate() {
+        if index > 0 {
+            result.push('/');
+        }
+        let Some(body) = segment.strip_prefix("@(").and_then(|s| s.strip_suffix(')')) else {
+            result.push_str(segment);
+            continue;
+        };
+        if body.contains(['(', ')', '[', ']', '{', '}', ','])
+            || body.contains("**")
+            || body.split('|').any(str::is_empty)
+        {
+            result.push_str(segment);
+        } else if body.contains('|') {
+            result.push('{');
+            result.push_str(&body.replace('|', ","));
+            result.push('}');
+        } else {
+            result.push_str(body);
+        }
+    }
+    result.into()
+}
+
 impl Pattern {
     fn new(source: &str) -> Result<Self, Error> {
+        let source = one_of_segments(source);
         let mut pattern = source.trim_end_matches('/');
         // Consecutive terminal globstars have only one parent boundary.
         while let Some(prefix) = pattern.strip_suffix("/**") {
@@ -197,11 +231,22 @@ pub struct WorkspaceParent(Pattern);
 
 impl WorkspaceParent {
     pub fn new(filter: &str) -> Result<Self, Error> {
-        let normalized = filter
-            .trim_end_matches(['/', '\\'])
-            .trim_start_matches("./")
-            .replace('\\', "/");
-        Pattern::new(&format!("{normalized}/*")).map(Self)
+        // minimatch coalesces slash runs but retains explicit dot segments.
+        let mut pattern = String::with_capacity(filter.len() + 2);
+        for ch in filter.chars() {
+            if matches!(ch, '/' | '\\') {
+                if !pattern.ends_with('/') {
+                    pattern.push('/');
+                }
+            } else {
+                pattern.push(ch);
+            }
+        }
+        if !pattern.ends_with('/') {
+            pattern.push('/');
+        }
+        pattern.push('*');
+        Pattern::new(&pattern).map(Self)
     }
 
     pub fn is_match(&self, relative: &Path) -> bool {
@@ -418,20 +463,24 @@ fn map_with_reader(
         if !patterns.negated.iter().any(|n| n.ignore_match(&key))
             && patterns.patterns.iter().any(|p| p.directory_match(&key))
         {
-            matches.push((key, entry.into_path()));
+            // Only the first matching pattern affects insertion order.
+            let order = patterns
+                .patterns
+                .iter()
+                .position(|p| p.directory_match(&key) || p.prefix_match(&key, false));
+            matches.push((order, key, entry.into_path()));
         }
     }
-    // Only the first matching pattern affects insertion order. Read each
-    // manifest once, including when multiple patterns share a prefix.
-    matches.sort_by_cached_key(|(key, _)| {
-        let order = patterns
-            .patterns
-            .iter()
-            .position(|p| p.directory_match(key) || p.prefix_match(key, false));
-        (order, key.to_lowercase())
-    });
+    // map-workspaces sorts glob results with localeCompare('en') before
+    // grouping by declaration. Virtual maps keep the lockfile's key order.
+    if matches.len() > 1 {
+        let locale = icu_locale_core::locale!("en");
+        let collator = Collator::try_new(locale.into(), Default::default())
+            .expect("compiled English collation data");
+        matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| collator.compare(&a.1, &b.1)));
+    }
     let mut seen = IndexMap::<String, IndexSet<PathBuf>>::new();
-    for (_, path) in &matches {
+    for (_, _, path) in &matches {
         let manifest = path.join("package.json");
         if manifest.is_symlink()
             && !manifest

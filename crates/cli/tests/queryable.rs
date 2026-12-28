@@ -174,3 +174,19 @@ fn forbidden_keys() {
         }
     }
 }
+
+#[test]
+fn missing_paths_stop_before_append_and_unpaired_brackets_are_literal() {
+    let mut data = json!({"name":"demo","list":[{"name":"one"}]});
+    assert_eq!(
+        project(&data, &["missing[]", "list[4].value[]", "name"]),
+        json!({"name":"demo"})
+    );
+    assert!(query(&data, &["list[]".into()]).is_err());
+    let key = "scripts.test[unit";
+    setter(&mut data, key, Some(json!("node test")), false).unwrap();
+    assert_eq!(data["scripts"]["test[unit"], "node test");
+    assert_eq!(project(&data, &[key]), json!({(key):"node test"}));
+    setter(&mut data, key, None, false).unwrap();
+    assert_eq!(data["scripts"], json!({}));
+}

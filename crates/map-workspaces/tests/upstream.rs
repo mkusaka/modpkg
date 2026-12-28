@@ -269,8 +269,8 @@ fn readding_a_workspace_preserves_the_exclusion_after_a_splice() {
         fs::write(member.join("package.json"), "{}").unwrap();
     }
     for (gap, expected) in [
-        (false, json!([["b","packages/b"]])),
-        (true, json!([["a","packages/a"],["b","packages/b"]])),
+        (false, json!([["b", "packages/b"]])),
+        (true, json!([["a", "packages/a"], ["b", "packages/b"]])),
     ] {
         let mut patterns = vec!["packages/*", "!packages/a"];
         if gap {
@@ -284,4 +284,47 @@ fn readding_a_workspace_preserves_the_exclusion_after_a_splice() {
         snapshot("discovery", disk, &expected, cwd);
         snapshot("lockfile", virtual_map, &expected, cwd);
     }
+}
+
+#[test]
+fn disk_uses_english_path_order_and_virtual_preserves_lockfile_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path();
+    let root = json!({"workspaces":["packages/z","packages/*"]});
+    let mut lock = json!({"packages":{"":root}});
+    for name in ["a.a", "a-a", "a_a", "z"] {
+        let key = format!("packages/{name}");
+        let member = cwd.join(&key);
+        fs::create_dir_all(&member).unwrap();
+        fs::write(member.join("package.json"), "{}").unwrap();
+        lock["packages"][key] = json!({});
+    }
+    let disk = map_workspaces(&root, cwd, &[]).unwrap();
+    let virtual_map = map_virtual(&lock, cwd).unwrap();
+    let names = |map: Workspaces| map.into_keys().collect::<Vec<_>>();
+    assert_eq!(names(disk), ["z", "a_a", "a-a", "a.a"]);
+    assert_eq!(names(virtual_map), ["z", "a.a", "a-a", "a_a"]);
+}
+
+#[test]
+fn one_of_extglobs_match_the_same_workspace_segments_on_disk_and_in_locks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cwd = tmp.path();
+    let root = json!({"workspaces":["@(apps|packages)/@(web|api)", "!@(apps|packages)/api"]});
+    let mut lock = json!({"packages":{"":root}});
+    for group in ["apps", "other", "packages"] {
+        for member in ["api", "web", "worker"] {
+            let key = format!("{group}/{member}");
+            let dir = cwd.join(&key);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":format!("{group}-{member}")});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            lock["packages"][key] = pkg;
+        }
+    }
+    let expected = json!([["apps-web", "apps/web"], ["packages-web", "packages/web"]]);
+    let disk = map_workspaces(&root, cwd, &[]).unwrap();
+    let virtual_map = map_virtual(&lock, cwd).unwrap();
+    snapshot("discovery", disk, &expected, cwd);
+    snapshot("lockfile", virtual_map, &expected, cwd);
 }

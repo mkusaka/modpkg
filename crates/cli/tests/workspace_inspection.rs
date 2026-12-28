@@ -855,3 +855,116 @@ fn overlapping_workspace_exclusions_do_not_broaden_command_scope() {
         }
     }
 }
+
+#[test]
+fn workspace_output_orders_paths_by_english_collation_within_each_pattern() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let project = json!({"name":"team","workspaces":["packages/z","packages/*"]});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    for (path, name) in [
+        ("a.a", "dot"),
+        ("a-a", "dash"),
+        ("a_a", "underscore"),
+        ("z", "last"),
+    ] {
+        let dir = root.join("packages").join(path);
+        fs::create_dir_all(&dir).unwrap();
+        let package = json!({"name":name,"description":path});
+        fs::write(dir.join("package.json"), package.to_string()).unwrap();
+    }
+    let read = |mut cmd: Command| {
+        let result = cmd
+            .current_dir(root)
+            .args(["pkg", "get", "description", "--workspaces"])
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let actual = read(Command::new(env!("CARGO_BIN_EXE_mod")));
+    assert_eq!(actual, "last z\nunderscore a_a\ndash a-a\ndot a.a\n");
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(oracle);
+        assert_eq!(actual, read(npm));
+    }
+}
+
+#[test]
+fn one_of_extglobs_select_workspace_declarations_and_parent_filters() {
+    let temp = fixture();
+    let root = temp.path();
+    let project = json!({"name":"team","workspaces":["@(apps|packages|tools)/*","!packages/b"]});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    for name in ["apps", "tools", "other"] {
+        let dir = root.join(name).join("child");
+        fs::create_dir_all(&dir).unwrap();
+        let package = json!({"name":name});
+        fs::write(dir.join("package.json"), package.to_string()).unwrap();
+    }
+    for (flag, names) in [
+        ("--workspaces", vec!["a", "apps", "tools"]),
+        ("--workspace=@(apps|packages)", vec!["a", "apps"]),
+        ("--workspace=@(tools)", vec!["tools"]),
+    ] {
+        let args = ["pkg", "get", "name", flag];
+        let mut expected = json!({});
+        for name in names {
+            expected[name] = json!({"name":name});
+        }
+        let actual = listing(root, Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+        assert_eq!(actual, expected, "{flag}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, listing(root, npm, &args), "{flag}");
+        }
+    }
+}
+
+#[test]
+fn workspace_parent_filters_keep_explicit_dot_components() {
+    let temp = fixture();
+    let root = temp.path();
+    let project = json!({"name":"team","workspaces":["direct","packages/*"]});
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    fs::create_dir(root.join("direct")).unwrap();
+    fs::write(root.join("direct/package.json"), r#"{"name":"app"}"#).unwrap();
+    let read = |mut command: Command, filter: &str, expected: Option<&Value>| {
+        let result = command
+            .current_dir(root)
+            .args(["pkg", "get", "name", "--json"])
+            .arg(format!("--workspace={filter}"))
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .output()
+            .unwrap();
+        if let Some(expected) = expected {
+            assert!(result.status.success(), "{filter}: {result:?}");
+            let value: Value = serde_json::from_slice(&result.stdout).unwrap();
+            assert_eq!(&value, expected, "{filter}");
+        } else {
+            assert!(!result.status.success(), "{filter}: {result:?}");
+            let err = String::from_utf8_lossy(&result.stderr);
+            assert!(err.contains("No workspaces found"), "{filter}: {result:?}");
+        }
+    };
+    let direct = json!({"app":{"name":"app"}});
+    let nested = json!({"a":{"name":"a"},"b":{"name":"b"}});
+    for (filter, expected) in [
+        ("./", Some(&direct)),
+        ("./packages", Some(&nested)),
+        (".//packages//", Some(&nested)),
+        ("././packages", None),
+    ] {
+        read(Command::new(env!("CARGO_BIN_EXE_mod")), filter, expected);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            read(npm, filter, expected);
+        }
+    }
+}

@@ -167,9 +167,9 @@ impl ExitHandler {
                 eprintln!("mod error enoent");
                 return;
             }
-            let coded = text.split_once(": ").filter(|(code, _)| {
-                matches!(*code, "ENOWORKSPACES" | "EUNKNOWNCONFIG" | "EPKGGLOBAL")
-            });
+            let coded = text
+                .split_once(": ")
+                .filter(|(code, _)| error_message::separate_code(code));
             if coded.is_some() || deprecated || message.starts_with("Missing script: ") {
                 let text = if let Some((code, summary)) = coded {
                     eprintln!("mod error code {code}");

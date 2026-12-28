@@ -18,52 +18,68 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
         .workspace_prefix
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
-    let config = modpkg_config::Config::load(prefix).map_err(|e| e.to_string())?;
-    let mut global = config.get("global") == Some("true");
-    let mut global_location = config.get("location") == Some("global");
-    let mut json = json || config.get("json") == Some("true");
-    let mut force = config.get("force") == Some("true");
+    let mut cli = std::collections::BTreeMap::new();
     let mut literal = false;
-    let mut loglevel = false;
-    let mut location = false;
-    let mut unknown_option = false;
+    let mut next: Option<&str> = None;
+    let mut unsupported = false;
     selection.args.retain(|arg| {
         if literal {
             return true;
         }
-        if std::mem::take(&mut loglevel) {
+        if let Some(key) = next.take() {
+            cli.insert(key.to_owned(), arg.clone());
             return false;
         }
-        if std::mem::take(&mut location) {
-            global_location = arg == "global";
-            unknown_option |= !matches!(arg.as_str(), "global" | "user" | "project");
-            return false;
-        }
-        match arg.as_str() {
-            "--" => literal = true,
-            "--location" => location = true,
-            "--location=global" => global_location = true,
-            "--location=user" | "--location=project" => global_location = false,
-            "--json" | "--json=true" | "--no-json=false" => json = true,
-            "--json=false" | "--no-json" | "--no-json=true" => json = false,
-            "--force=true" | "-f" | "--force" | "--no-force=false" => force = true,
-            "--force=false" | "--no-force" | "--no-force=true" => force = false,
-            "-g" | "--global" | "--global=true" => global = true,
-            "--global=false" | "--no-global" => global = false,
-            "--silent" | "-s" => (),
-            "--loglevel" => loglevel = true,
-            flag if flag.starts_with("--loglevel=") => (),
+        let (key, value) = match arg.as_str() {
+            "--" => {
+                literal = true;
+                return false;
+            }
+            "--location" | "--loglevel" => {
+                next = Some(if arg == "--location" {
+                    "location"
+                } else {
+                    "loglevel"
+                });
+                return false;
+            }
+            flag if flag.starts_with("--location=") => ("location", &flag[11..]),
+            flag if flag.starts_with("--loglevel=") => ("loglevel", &flag[11..]),
+            "--silent" | "-s" => ("loglevel", "silent"),
+            "--json" | "--json=true" | "--no-json=false" => ("json", "true"),
+            "--json=false" | "--no-json" | "--no-json=true" => ("json", "false"),
+            "--force=true" | "-f" | "--force" | "--no-force=false" => ("force", "true"),
+            "--force=false" | "--no-force" | "--no-force=true" => ("force", "false"),
+            "-g" | "--global" | "--global=true" => ("global", "true"),
+            "--global=false" | "--no-global" => ("global", "false"),
+            "--strict-npmrc" | "--strict-npmrc=true" | "--no-strict-npmrc=false" => {
+                ("strict-npmrc", "true")
+            }
+            "--no-strict-npmrc" | "--no-strict-npmrc=true" | "--strict-npmrc=false" => {
+                ("strict-npmrc", "false")
+            }
             _ => {
-                unknown_option |= arg.starts_with('-');
+                unsupported |= arg.starts_with('-');
                 return true;
             }
-        }
+        };
+        cli.insert(key.to_owned(), value.to_owned());
         false
     });
-    if global || global_location {
+    let config = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    let unknown = crate::utils::cmd_list::cli_unknowns("pkg", args);
+    crate::base_cmd::validate_cli(&config, &unknown, |message| eprintln!("mod warn {message}"))?;
+    if config.get("global") == Some("true") || config.get("location") == Some("global") {
         return Err("EPKGGLOBAL: There's no package.json file to manage on global mode".into());
     }
-    if unknown_option || location {
+    let json = config.get("json") == Some("true") || (json && !cli.contains_key("json"));
+    let force = config.get("force") == Some("true");
+    if unsupported
+        || next.is_some()
+        || cli
+            .get("location")
+            .is_some_and(|v| !matches!(v.as_str(), "global" | "user" | "project"))
+    {
         return Err(super::help::usage_error("pkg", "Unsupported pkg option"));
     }
     let selection = selection

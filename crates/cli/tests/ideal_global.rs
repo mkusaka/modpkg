@@ -487,17 +487,19 @@ fn global_leaf_refresh_does_not_infer_approval_from_staged_metadata() {
 
 #[test]
 fn current_global_parent_refreshes_deep_conflicting_leaves() {
-    let actual = conflicting_leaves(None);
-    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
-        let expected = conflicting_leaves(Some(Path::new(&oracle)));
-        compare_prefix(
-            &actual.path().join("prefix"),
-            &expected.path().join("prefix"),
-        );
+    for installed in ["1.4.0", "1.3.1"] {
+        let actual = conflicting_leaves(None, installed);
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let expected = conflicting_leaves(Some(Path::new(&oracle)), installed);
+            compare_prefix(
+                &actual.path().join("prefix"),
+                &expected.path().join("prefix"),
+            );
+        }
     }
 }
 
-fn conflicting_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
+fn conflicting_leaves(oracle: Option<&Path>, installed: &str) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let parent = modules(root).join("outer");
@@ -511,13 +513,21 @@ fn conflicting_leaves(oracle: Option<&Path>) -> tempfile::TempDir {
     let current = json!({"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}});
     let pinned = json!({"name":"wrappy","version":"2.0.0"});
     write_package(&parent, &outer);
-    write_package(&once, &current);
+    let mut previous = current.clone();
+    previous["version"] = installed.into();
+    write_package(&once, &previous);
     write_package(&shared, &pinned);
     write_package(&leaf, &json!({"name":"wrappy","version":"1.0.1"}));
     fs::write(once.join("local"), "keep").unwrap();
     let registry = json!([outer, current, {"name":"wrappy","version":"1.0.2"}, pinned]);
+    let preview = invoke(root, &registry, &["update", "--dry-run"], true, oracle);
+    assert!(preview.status.success(), "{preview:?}");
+    assert_eq!(version(&once), installed);
+    assert_eq!(version(&leaf), "1.0.1");
+    assert!(once.join("local").exists());
     let out = invoke(root, &registry, &["update"], true, oracle);
     assert!(out.status.success(), "{out:?}");
+    assert_eq!(version(&once), "1.4.0");
     assert_eq!(version(&leaf), "1.0.2", "{out:?}");
     assert_eq!(version(&shared), "2.0.0");
     assert!(!once.join("local").exists());

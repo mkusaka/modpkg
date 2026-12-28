@@ -238,7 +238,10 @@ pub(super) fn select_at(
                 None
             };
             for (name, path) in &members {
-                let candidate = relative_path(relative_from, path);
+                let mut candidate = relative_path(relative_from, path);
+                if filter.starts_with("./") {
+                    candidate = Path::new(".").join(candidate).into();
+                }
                 if name == filter
                     || path == &target
                     || raw.as_ref().is_some_and(|glob| glob.is_match(&candidate))

@@ -151,11 +151,49 @@ fn external_link_does_not_build_ignored_or_unrelated_scripts() {
             ..Default::default()
         };
         let before = fs::read(ext.join("package.json")).unwrap();
-        for _ in 0..2 {
-            install_with(&arb, &[], options).unwrap();
+        for pass in 1..=2 {
+            install_with(&arb, &[], options)
+                .unwrap_or_else(|err| panic!("{event} pass {pass}: {err:?}"));
             check_link(&root.join("packages/ws-a/node_modules/ext-pkg"), &ext);
             assert_eq!(fs::read(ext.join("package.json")).unwrap(), before);
             assert!(!ext.join("ran").exists());
         }
     }
+}
+
+#[test]
+fn installed_sibling_requires_a_fresh_grant_and_rejects_retargeting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mono");
+    let ext = tmp.path().join("ext-pkg");
+    let other = tmp.path().join("other");
+    workspace(&root, "file:../../../ext-pkg");
+    for package_dir in [&ext, &other] {
+        package(package_dir, &json!({"name":"ext-pkg","version":"1.0.0"}));
+    }
+    let fresh = || Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+    let mut arb = fresh();
+    arb.authorize_directory("file:../ext-pkg").unwrap();
+    install(&arb, &[]).unwrap();
+    let link = root.join("packages/ws-a/node_modules/ext-pkg");
+    check_link(&link, &ext);
+    assert_eq!(fresh().load_actual().unwrap_err().code, "EINVALIDLOCATION");
+    let tree = arb.load_actual().unwrap();
+    let node = tree
+        .inventory
+        .get("packages/ws-a/node_modules/ext-pkg")
+        .unwrap();
+    assert_eq!(node.target.as_deref(), Some("../ext-pkg"));
+    #[cfg(unix)]
+    {
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        fs::remove_dir(&link).unwrap();
+        std::os::windows::fs::symlink_dir(&other, &link).unwrap();
+    }
+    assert_eq!(arb.load_actual().unwrap_err().code, "EINVALIDLOCATION");
+    check_link(&link, &other);
 }

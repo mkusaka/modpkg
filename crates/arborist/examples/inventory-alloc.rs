@@ -529,7 +529,10 @@ fn extraction_paths() {
                 r#"{"name":"paths","version":"1.0.0"}"#
             );
             for (index, name) in files.iter().skip(1).enumerate() {
-                assert_eq!(fs::read(dest.path().join(name)).unwrap(), index.to_le_bytes());
+                assert_eq!(
+                    fs::read(dest.path().join(name)).unwrap(),
+                    index.to_le_bytes()
+                );
             }
         }
     }

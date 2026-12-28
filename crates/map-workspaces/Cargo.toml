@@ -12,6 +12,8 @@ revision = "5efc5e303d8837f23921813f2f2810ce36e0f1e4"
 
 [dependencies]
 globset = "0.4"
+icu_collator = "2.4"
+icu_locale_core = "2.4"
 indexmap = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
 walkdir = "2"

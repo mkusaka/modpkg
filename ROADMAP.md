@@ -25,6 +25,23 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The command comparison at 2893f09b](https://github.com/mkusaka/modpkg/actions/runs/52291248758/job/161716457379)
+matched the missing-prefix diagnostic, global install and update reports,
+the bare global project link, workspace errors and pkg output. Its
+empty-directory usage test failed because the new default tried to load
+a nonexistent manifest. Keep the usage error for that case.
+[macOS at 757907b6](https://github.com/mkusaka/modpkg/actions/runs/52290676275/job/161713193151)
+passed 4,624 of 4,625 Nextest cases and all 18 additional comparisons.
+An existing linked sibling was rejected on replay. Rechecking the
+explicit directory grant must never grant traversal into the sibling.
+
+[Linux at 089e49e8](https://github.com/mkusaka/modpkg/actions/runs/52289850601/job/161710433241)
+passed 4,718 Nextest cases, 67 additional comparisons and the two mapped
+compile-fail examples. The npm search formatter matched the native
+short and long results on the upstream fixtures. [Workspace checks at
+757907b6](https://github.com/mkusaka/modpkg/actions/runs/52290676208/job/161713193054)
+passed 169 tests and 68 complete comparisons including hidden locks.
+
 [Linux at 089e49e8](https://github.com/mkusaka/modpkg/actions/runs/52289850675)
 again matched all 87 projects in all 261 conditions with the same
 per-project summaries as eefc6bbf. [The command job](https://github.com/mkusaka/modpkg/actions/runs/52289850725/job/161712815498)

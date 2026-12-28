@@ -292,6 +292,14 @@ fn install_tree(
             && ideal.inventory.get(&top).is_some_and(|node| {
                 node.package["integrity"].is_string() && node.package["bin"].is_null()
             })
+            // Determine completeness before walking changes. A parent and
+            // its nested leaf may both change in one staged replacement.
+            && ideal.inventory.iter().all(|(path, node)| {
+                !path.starts_with(&prefix)
+                    || (node.target.is_none()
+                        && node.errors.is_empty()
+                        && actual.inventory.get(path).is_some())
+            })
             && actual.inventory.iter().all(|(path, node)| {
                 !path.starts_with(&prefix)
                     || (node.target.is_none()
@@ -350,7 +358,8 @@ fn install_tree(
                     || parent.package["name"] != part
                     || parent.version.is_none()
                     || ideal.inventory.get(&ancestor).is_none_or(|wanted| {
-                        wanted.version != parent.version || wanted.package["name"] != part
+                        (!refresh_parent && wanted.version != parent.version)
+                            || wanted.package["name"] != part
                     })
                 {
                     return Ok((name, false));
@@ -367,7 +376,6 @@ fn install_tree(
             {
                 return Ok((name, false));
             }
-            refresh_parent &= installed.is_some();
             replacements.push(LeafUpdate {
                 path: child.to_owned(),
                 name: leaf.to_owned(),
@@ -975,6 +983,10 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let inferred;
     if specs.is_empty() && cmd == "install" {
         // npm install -g with no operands links the current project.
+        // An empty directory still has no package to request.
+        if !Path::new("package.json").try_exists().map_err(io_error)? {
+            return Err("EUSAGE: Usage: mod install -g <package>".into());
+        }
         inferred = ".".to_owned();
         specs.push(&inferred);
     } else if specs.is_empty() && cmd == "uninstall" {

@@ -1475,6 +1475,8 @@ name = "modpkg-map-workspaces"
 version = "0.1.0"
 dependencies = [
  "globset",
+ "icu_collator",
+ "icu_locale_core",
  "indexmap",
  "serde_json",
  "tempfile",

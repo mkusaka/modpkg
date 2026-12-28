@@ -138,6 +138,36 @@ def check(binary, oracle, root):
             raise AssertionError((args, expected, actual))
     print("Matched global pkg errors without modifying the manifest")
 
+    data = b'{"name":"demo","keywords":["a"],"scripts":{"test":"echo test"}}'
+    manifest.write_bytes(data)
+    try:
+        for action, field in (("get", "keywords[]"), ("set", "name.extra=1"), ("set", "keywords.style=1"),
+                              ("set", "scripts[]=1"), ("set", "constructor=1")):
+            for flags in ([], ["--json"]):
+                args = ["pkg", action, *(["first=1"] if action == "set" else []), field, *flags]
+                code, out, err = missing(["node", oracle], args)
+                expected = (code, out, err.replace("npm error", "mod error"))
+                actual = missing([binary], args)
+                if actual != expected or code != 1 or manifest.read_bytes() != data:
+                    raise AssertionError((args, expected, actual))
+    finally:
+        manifest.write_bytes(original)
+    print("Matched 10 invalid package projection errors and verified no partial edits")
+
+    try:
+        manifest.write_text('{"name":"demo","scripts":{"test[unit":"node test"},"list":[1]}')
+        for fields in (["missing[]", "name"], ["list[4].value[]", "name"], ["scripts.test[unit"]):
+            args = ["pkg", "get", "--json", *fields]
+            npm = run(["node", oracle, *args])
+            native = run([binary, *args])
+            expected = npm.returncode, npm.stdout, npm.stderr
+            actual = native.returncode, native.stdout, native.stderr
+            if actual != expected or npm.returncode or not npm.stdout:
+                raise AssertionError((args, expected, actual))
+    finally:
+        manifest.write_bytes(original)
+    print("Matched missing package paths and unpaired literal brackets")
+
     env["npm_config_userconfig"] = str(root / "user.npmrc")
     project_rc = root / ".npmrc"
     project_rc.write_text("unrecognized-option=private-value\n")
@@ -151,10 +181,18 @@ def check(binary, oracle, root):
                 actual = missing([binary], args)
                 if actual != expected or "private-value" in actual[1] + actual[2]:
                     raise AssertionError((args, expected, actual))
+        for args in (["pkg", "get", "name"], ["--strict-npmrc", "true", "pkg", "set", "name=changed"],
+                     ["pkg", "get", "name", "--strict-npmrc", "--unknown-key=private-value", "--json"],
+                     ["pkg", "--no-strict-npmrc", "get", "name", "-s"]):
+            code, out, err = missing(["node", oracle], args)
+            expected = (code, out, err.replace("npm error", "mod error").replace("npm warn", "mod warn"))
+            actual = missing([binary], args)
+            if actual != expected or "private-value" in actual[1] + actual[2] or manifest.read_bytes() != original:
+                raise AssertionError((args, expected, actual))
     finally:
         project_rc.unlink()
         del env["npm_config_userconfig"]
-    print("Matched 10 config warnings, errors and workspace precedence checks")
+    print("Matched 14 config warnings, errors and workspace precedence checks")
 
     for alias in ("run", "run-script", "rum"):
         for flags in ([], ["--json"], ["--json", "--silent"], ["--if-present"]):

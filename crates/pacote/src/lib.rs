@@ -92,13 +92,19 @@ fn cached_by_digest(
     }
     Ok(data)
 }
+// Bound reservations from extended tar headers. This is only a hint,
+// so longer paths still go through the same validation and can grow.
+fn path_buffer(relative: &Path) -> PathBuf {
+    PathBuf::with_capacity(relative.as_os_str().len().min(256))
+}
+
 fn stripped(path: &Path) -> io::Result<PathBuf> {
     let mut parts = path.components();
     let bad = || Error::new(ErrorKind::InvalidData, "invalid tarball path");
     if !matches!(parts.next(), Some(Component::Normal(_) | Component::CurDir)) {
         return Err(bad());
     }
-    let mut out = PathBuf::new();
+    let mut out = path_buffer(parts.as_path());
     for part in parts {
         let Component::Normal(name) = part else {
             return Err(bad());
@@ -120,7 +126,7 @@ fn ensure_dirs(dest: &Path, relative: &Path, dirs: &mut HashSet<PathBuf>) -> io:
     if relative.as_os_str().is_empty() || dirs.contains(relative) {
         return Ok(());
     }
-    let mut current = PathBuf::new();
+    let mut current = path_buffer(relative);
     for part in relative.components() {
         current.push(part);
         if !dirs.contains(&current) {
@@ -408,6 +414,22 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let err = extract(&data, other.path()).unwrap_err();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+    }
+
+    #[test]
+    fn nested_paths_still_normalize_and_validate_beyond_the_capacity_hint() {
+        let deep = "directory/".repeat(32);
+        let expected = PathBuf::from(format!("{deep}entry.js"));
+        let archive = format!("package/{deep}././entry.js");
+        assert_eq!(stripped(Path::new(&archive)).unwrap(), expected);
+        assert_eq!(stripped(Path::new("package/")).unwrap(), Path::new(""));
+        for tail in ["../file", "drive:part", "../.."] {
+            let path = format!("package/{deep}{tail}");
+            assert_eq!(
+                stripped(Path::new(&path)).unwrap_err().kind(),
+                ErrorKind::InvalidData
+            );
+        }
     }
 
     #[test]

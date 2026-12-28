@@ -1,38 +1,42 @@
 // Port of the getter and setter from npm/cli lib/utils/queryable.js.
 use serde_json::{Map, Value};
 
-fn parse_keys(mut key: &str, append: bool) -> Result<Vec<&str>, String> {
+// None represents npm's append symbol, distinct from a literal empty key.
+// Getters reject it only if traversal actually reaches that component.
+fn parse_keys(mut key: &str) -> Vec<Option<&str>> {
     let mut parts = Vec::new();
     key = key.trim();
+    let mut brackets = true;
     // An initial bracket has no preceding property to index.
     if key.starts_with('[')
         && !key.starts_with("[]")
         && let Some(end) = key.find(']')
     {
-        parts.push(&key[..=end]);
+        parts.push(Some(&key[..=end]));
         key = key[end + 1..].strip_prefix('.').unwrap_or(&key[end + 1..]);
     }
     while !key.is_empty() {
-        if let Some(rest) = key.strip_prefix('[') {
-            let (k, tail) = rest
-                .split_once(']')
-                .ok_or("EINVALIDSYNTAX: unmatched bracket")?;
-            if k.is_empty() && !append {
-                return Err(
-                    "EINVALIDSYNTAX: Empty brackets are not valid syntax for retrieving values."
-                        .into(),
-                );
-            }
-            parts.push(k);
+        if brackets
+            && let Some(rest) = key.strip_prefix('[')
+            && let Some((k, tail)) = rest.split_once(']')
+        {
+            parts.push((!k.is_empty()).then_some(k));
             key = tail;
         } else {
-            let i = key.find(['.', '[']).unwrap_or(key.len());
-            parts.push(&key[..i]);
+            let mut i = key.find(['.', '[']).unwrap_or(key.len());
+            if key[i..].starts_with('[') {
+                // Unpaired brackets belong to the property itself.
+                brackets = brackets && key[i..].contains(']');
+                if !brackets {
+                    i = key.find('.').unwrap_or(key.len());
+                }
+            }
+            parts.push(Some(&key[..i]));
             key = &key[i..];
         }
         key = key.strip_prefix('.').unwrap_or(key);
     }
-    Ok(parts)
+    parts
 }
 
 fn property_index(key: &str) -> Option<usize> {
@@ -93,7 +97,10 @@ pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
         let mut cur = data;
         let mut text;
         let mut label = String::new();
-        for k in parse_keys(field, false)? {
+        for part in parse_keys(field) {
+            let k = part.ok_or(
+                "EINVALIDSYNTAX: Empty brackets are not valid syntax for retrieving values.",
+            )?;
             let next = if let Some(items) = cur.as_array() {
                 // Number(k) classifies the query, but JS property lookup
                 // still uses k verbatim. "01" is not the index "1".
@@ -134,19 +141,20 @@ pub fn setter(
     force: bool,
 ) -> Result<(), String> {
     validate(data)?;
-    let keys = parse_keys(key, true)?;
+    let keys = parse_keys(key);
     if keys.is_empty() || keys.len() > 120 {
         return Err("EINVALIDSYNTAX: invalid property depth".into());
     }
     // Reject invalid paths before constructing any intermediate keys.
-    for &k in &keys {
+    for &k in keys.iter().flatten() {
         if matches!(k, "__proto__" | "prototype" | "constructor") {
             return Err(format!("EFORBIDDENKEY: Forbidden key: \"{k}\""));
         }
     }
     let mut current = data;
     let mut sparse_budget = 100_000usize;
-    for (position, k) in keys.iter().copied().enumerate() {
+    for (position, part) in keys.iter().copied().enumerate() {
+        let k = part.unwrap_or_default();
         let last = position + 1 == keys.len();
         let index = numeric_key(k)
             .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= usize::MAX as f64)

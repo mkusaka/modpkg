@@ -137,3 +137,32 @@ fn path_commands_validate_configuration_after_workspace_selection() {
         assert!(!err.contains("bad-cli-key"));
     }
 }
+
+#[test]
+fn pkg_applies_strict_npmrc_before_editing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("package.json");
+    let original = r#"{"name":"demo"}"#;
+    fs::write(&path, original).unwrap();
+    fs::write(dir.path().join(".npmrc"), "unknown-field=private-value").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .env("npm_config_userconfig", dir.path().join("user.npmrc"))
+        .args(["--strict-npmrc", "true", "pkg", "set", "name=changed"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("EUNKNOWNCONFIG") && err.contains("unknown-field"));
+    assert!(!err.contains("private-value"));
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+
+    let out = run(
+        "unknown-field=private-value\nstrict-npmrc=true\n",
+        &["pkg", "--no-strict-npmrc", "get", "name"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let warning = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(warning.matches("unknown-field").count(), 1);
+}
