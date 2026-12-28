@@ -682,6 +682,11 @@ fn upload(
     tag: &str,
     access: &str,
 ) -> Result<(), String> {
+    // Reject a mismatched signed artifact before contacting the packument
+    // endpoint. Ordinary publishes defer metadata allocation until after GET.
+    let payload = opts.verifies_file()
+        .then(|| build_metadata(base, archive, opts, tag, access))
+        .transpose()?;
     // npm publish --force skips the version lookup. Destination, access,
     // identity and private-package checks have already run in endpoint().
     if !opts.force || opts.stage {
@@ -694,7 +699,10 @@ fn upload(
                 && archive.manifest["publishConfig"]["tag"].is_null(),
         )?;
     }
-    let payload = build_metadata(base, archive, opts, tag, access)?;
+    let payload = match payload {
+        Some(bytes) => bytes,
+        None => build_metadata(base, archive, opts, tag, access)?,
+    };
     let bytes = upload_metadata(target, config, &payload, opts.stage).map_err(|e| e.to_string())?;
     if opts.stage {
         let reply: Value =

@@ -566,6 +566,25 @@ def offline_argv(root, command, registry):
             assert result.returncode == 0 and json.loads(result.stdout) == forwarded, result
         boundaries[tuple(args)] = (result.returncode, result.stdout,
                                    result.stderr.replace("npm notice run ", "mod notice run "))
+    # Restrict the probe to known options. Never print unrelated config.
+    (root / "show.cjs").write_text("""
+        const keys = ['yes', 'dry_run', 'save', 'package_lock_only', 'offline',
+                      'parseable', 'json', 'ignore_scripts', 'prefer_offline']
+        console.log(JSON.stringify(keys.map(key => process.env['npm_config_' + key])))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_registry=registry,
+               npm_config_update_notifier="false")
+    for switches in (["--yes=false", "--dry-run", "--no-save", "--package-lock-only"],
+                     ["--yes", "-p", "--json", "--ignore-scripts", "--prefer-offline"],
+                     ["--offline", "false", "--no-yes", "false", "--no-save", "false"]):
+        args = ["x", *switches, "--call", "node show.cjs"]
+        result = subprocess.run(command + args, cwd=root, env=env,
+                                timeout=20, text=True, capture_output=True)
+        assert result.returncode == 0, result
+        assert not (root / "package-lock.json").exists()
+        boundaries[tuple(args)] = (json.loads(result.stdout),
+                                   result.stderr.replace("npm notice run ", "mod notice run "))
     return outputs, boundaries
 
 

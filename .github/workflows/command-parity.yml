@@ -54,8 +54,10 @@ jobs:
       - name: Verify signed fixtures using the optional Sigstore TUF client
         run: cargo test --locked -p modpkg-cli --features sigstore-tuf --bin mod 'signatures::'
       - name: Test supplied provenance validation
+        if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-libnpmpublish --features sigstore-tuf
       - name: Lint the optional provider
+        if: ${{ !cancelled() }}
         run: cargo clippy --locked -p modpkg-cli --features sigstore-tuf --bin mod -- -D warnings
   compare:
     runs-on: ubuntu-latest

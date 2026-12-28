@@ -21,6 +21,16 @@ pub fn publish_with_identity<P: Publisher + ?Sized>(
     registry: (&str, &Config),
     package: PackageIdentity<'_, P>,
 ) -> Result<Report, String> {
+    let (active, target) = prepare(root, opts, registry, package)?;
+    publish_package(root, opts, workspaces, Some((registry.0, &active)), Some(&target))
+}
+
+fn prepare<P: Publisher + ?Sized>(
+    root: &Path,
+    opts: &Options,
+    registry: (&str, &Config),
+    package: PackageIdentity<'_, P>,
+) -> Result<(Config, url::Url), String> {
     let (raw, config) = registry;
     let (manifest, _, _) = check_manifest(root, opts)?;
     if manifest["name"] != package.name {
@@ -60,6 +70,8 @@ pub fn publish_with_identity<P: Publisher + ?Sized>(
     let active = shared.borrow().clone();
     drop(exchange);
     authorize(&active, &target, opts.stage, false)?;
-    let destination = Some((raw, &active));
-    publish_package(root, opts, workspaces, destination, Some(&target))
+    Ok((active, target))
 }
+
+#[cfg(all(test, feature = "sigstore-tuf"))]
+mod supplied;

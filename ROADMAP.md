@@ -1353,3 +1353,8 @@ passed the initial eleven npm x argument cases, eight npx rewrite cases and
 structured revoke output. JSON and parseable reports identify the revoked
 records only after the batch succeeds. Active listings and previews still
 mask full identifiers. The remaining token differences are tracked separately.
+
+[Linux at df0c2e7b](https://github.com/mkusaka/modpkg/actions/runs/52252673036/job/161587379973)
+passed 4,462 Nextest cases, 63 pinned reference checks, Clippy, doctests,
+packed CLI and monorepo comparisons. This is a Linux result, not the combined
+cross-platform coverage report.

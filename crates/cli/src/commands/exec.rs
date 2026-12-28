@@ -52,15 +52,12 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         let original = rest;
         if let Some((key, enabled, width)) = crate::utils::cmd_list::exec_switch(rest) {
             rest = &rest[width..];
-            match key {
-                "yes" => yes = Some(enabled),
-                // Execution needs a materialized tree and a saved cache manifest.
-                // Project write options never govern the isolated npx cache.
-                "save" | "package-lock-only" | "dry-run" => (),
-                _ => {
-                    cli.insert(key.into(), enabled.to_string());
-                }
+            // Export the caller's switches to the child. The cache still
+            // materializes and saves its own tree regardless of project flags.
+            if key == "yes" {
+                yes = Some(enabled);
             }
+            cli.insert(key.into(), enabled.to_string());
             continue;
         }
         rest = tail;

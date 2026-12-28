@@ -68,6 +68,32 @@ fn local_bins_and_packages() {
 }
 
 #[test]
+fn child_receives_project_switches_without_writing_project_files() {
+    let tmp = fixture();
+    fs::write(
+        tmp.path().join("show.cjs"),
+        "const e = process.env; console.log(JSON.stringify([e.npm_config_yes,
+         e.npm_config_dry_run, e.npm_config_save, e.npm_config_package_lock_only]))",
+    )
+    .unwrap();
+    let out = run(
+        tmp.path(),
+        &[
+            "--yes=false",
+            "--dry-run",
+            "--no-save",
+            "--package-lock-only",
+            "--call",
+            "node show.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let vars = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
+    assert_eq!(vars, serde_json::json!(["", "true", "", "true"]));
+    assert!(!tmp.path().join("package-lock.json").exists());
+}
+
+#[test]
 fn missing_and_invalid_inputs_do_not_execute() {
     let tmp = fixture();
     for args in [

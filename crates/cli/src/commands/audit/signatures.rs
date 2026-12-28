@@ -24,6 +24,20 @@ pub(super) fn trusted_root(offline: bool) -> Result<Vec<u8>, String> {
         .ok_or_else(|| "ETUF: Sigstore trusted root target is missing".into())
 }
 
+// Public key endpoints can return a short explanation for a service
+// failure. Never echo authenticated replies, URLs, identifiers or headers.
+fn public_failure(body: &Value) -> Option<&str> {
+    let detail = body["error"].as_str()?;
+    let mut words = detail.split(' ');
+    if detail.len() > 96 || !detail.contains(' ') || !words.all(|word| {
+        (1..=16).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_alphabetic())
+            && !matches!(word.to_ascii_lowercase().as_str(), "bearer" | "basic" | "token" | "password" | "secret")
+    }) {
+        return None;
+    }
+    Some(detail)
+}
+
 fn registry_keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
     let url = super::super::ping::endpoint(registry, "-/npm/v1/keys")?;
     if cfg.offline() {
@@ -34,7 +48,18 @@ fn registry_keys(cfg: &Config, registry: &str) -> Result<Vec<Value>, String> {
         Err(e) if e.to_string().starts_with("E404:") || e.to_string().starts_with("E400:") => {
             return Ok(vec![]);
         }
-        Err(e) => return Err(e.to_string()),
+        Err(e) => {
+            if let Some(http) = e.get_ref().and_then(|error| {
+                error.downcast_ref::<modpkg_npm_registry_fetch::errors::HttpError>()
+            }) && http.status.is_server_error()
+                && modpkg_npm_registry_fetch::public_metadata(url.as_str(), cfg).unwrap_or(false)
+                && let Some(body) = http.json()
+                && let Some(detail) = public_failure(&body)
+            {
+                return Err(format!("{}: {detail}", http.code));
+            }
+            return Err(e.to_string());
+        }
     };
     let mut doc: Value =
         serde_json::from_slice(&body).map_err(|_| "Invalid registry key response")?;
@@ -424,5 +449,19 @@ mod tests {
             results.attestation_summary("verified", true).unwrap(),
             "2 packages have verified attestations"
         );
+    }
+}
+
+#[test]
+fn key_failure_suppresses_unsafe_details() {
+    for detail in [
+        "Bearer credential",
+        "token abc",
+        "https://example.test",
+        "npm_fixture",
+        "keys broke\nsecond line",
+        "private@example.test",
+    ] {
+        assert_eq!(public_failure(&json!({"error":detail})), None);
     }
 }
