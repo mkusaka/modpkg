@@ -225,6 +225,29 @@ impl Pattern {
     }
 }
 
+/// Match a complete inventory path without filesystem traversal. This uses
+/// the same minimatch segment and dot rules as virtual workspace discovery.
+pub struct PathPattern(Pattern);
+
+impl PathPattern {
+    pub fn new(pattern: &str) -> Result<Self, Error> {
+        let compiled = Pattern::new(pattern).or_else(|err| {
+            // minimatch leaves unmatched braces literal. A selector parser
+            // may have consumed the comma and everything following it.
+            if pattern.contains(['{', '}']) {
+                Pattern::new(&pattern.replace('{', "[{]").replace('}', "[}]"))
+            } else {
+                Err(err)
+            }
+        })?;
+        Ok(Self(compiled))
+    }
+
+    pub fn is_match(&self, key: &str) -> bool {
+        self.0.full.is_match(key) && self.0.visible(key, true)
+    }
+}
+
 /// A parent selector from npm/cli lib/utils/get-workspaces.js. Like
 /// minimatch, a wildcard cannot consume a hidden workspace or ancestor.
 pub struct WorkspaceParent(Pattern);
@@ -681,6 +704,19 @@ mod tests {
         assert!(!visited(json!(["**", "!target/**"])).contains(&root.join("target")));
         assert!(visited(json!(["**", "!target"])).contains(&root.join("target/debug")));
         assert!(visited(json!(["**", ".git/pkg"])).contains(&root.join(".git/pkg")));
+    }
+
+    #[test]
+    fn inventory_path_patterns_apply_dot_rules_to_each_extglob_arm() {
+        let pattern = super::PathPattern::new("packages/@(lib|.tools|*)").unwrap();
+        assert!(pattern.is_match("packages/lib"));
+        assert!(pattern.is_match("packages/other"));
+        assert!(pattern.is_match("packages/.tools"));
+        assert!(!pattern.is_match("packages/.skip"));
+        assert!(!pattern.is_match("packages/lib/deep"));
+        let literal = super::PathPattern::new("packages/{lib").unwrap();
+        assert!(literal.is_match("packages/{lib"));
+        assert!(!literal.is_match("packages/lib"));
     }
 
     #[test]

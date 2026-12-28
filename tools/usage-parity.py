@@ -323,14 +323,14 @@ def check(binary, oracle, root):
 
     local = clean / "local"
     local.mkdir()
-    (local / "package.json").write_text('{"name":"local","version":"1.0.0"}')
     (clean / "package.json").write_text(json.dumps({
         "name": "app", "version": "1.0.0", "dependencies": {"local": "file:local"},
     }))
     stale = json.dumps({"name": "app", "lockfileVersion": 3,
                         "packages": {"": {"name": "app", "version": "1.0.0"}}})
     lock = clean / "package-lock.json"
-    for content, flag in ((stale, "--no-install-links"), (stale, "--install-links"), ("{", "--dry-run")):
+
+    def check_stale(content, flag):
         lock.write_text(content)
         for mode in ([], ["--silent", "--json"]):
             args = ["ci", "--ignore-scripts", "--no-fund", "--no-audit", flag, *mode]
@@ -339,7 +339,42 @@ def check(binary, oracle, root):
             actual = missing([binary], args, cwd=clean)
             if code != 1 or actual != expected or lock.read_text() != content or kept.read_text() != "kept":
                 raise AssertionError((args, expected, actual))
-    print("Matched 6 malformed and stale local lock errors before cleanup")
+
+    for version in ({"version": "1.0.0"}, {}):
+        (local / "package.json").write_text(json.dumps({"name": "local", **version}))
+        for flag in ("--no-install-links", "--install-links"):
+            check_stale(stale, flag)
+    for content in (
+        "{",
+        json.dumps({"lockfileVersion": 99, "packages": {"": {}}}),
+        json.dumps({"lockfileVersion": 3, "packages": {"": {}, "node_modules/demo": None}}),
+        json.dumps({"lockfileVersion": 3, "packages": 42}),
+    ):
+        check_stale(content, "--dry-run")
+    print("Matched 16 malformed and stale local lock errors before cleanup")
+
+    (clean / "package.json").unlink()
+    lock.unlink()
+    (clean / "npm-shrinkwrap.json").write_text(stale)
+    for content, extra, status in (
+        (None, [], 1),
+        ("{", [], 1),
+        (stale, [], 1),
+        ('{"lockfileVersion":3,"packages":{"":{}}}', [], 254),
+        ('{"lockfileVersion":3,"packages":{"":{}}}', ["--dry-run"], 0),
+    ):
+        if content is not None:
+            lock.write_text(content)
+        for flags in (["--json"], ["--json", "--silent"]):
+            args = ["ci", "--ignore-scripts", "--no-fund", "--no-audit", *extra, *flags]
+            code, out, err = expected_missing_file(args, cwd=clean)
+            expected = (code, clean_usage(out), clean_usage(err))
+            actual = missing([binary], args, cwd=clean)
+            if code != status or actual != expected or kept.read_text() != "kept":
+                raise AssertionError((args, expected, actual))
+            assert not (clean / "package.json").exists()
+            assert (lock.read_text() if lock.exists() else None) == content
+    print("Matched 10 manifest-free ci diagnostics and previews before cleanup")
 
     shell_root = root / "absent-shell"
     shell_root.mkdir()

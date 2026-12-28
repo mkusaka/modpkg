@@ -342,6 +342,7 @@ impl ExitHandler {
             if coded.is_some()
                 || deprecated
                 || message.starts_with("As of npm@5, the npm cache self-heals ")
+                || message.starts_with("No workspaces found:\n")
                 || message.starts_with("Missing script: ")
                 || message.starts_with("command failed\nsignal ")
             {

@@ -4885,39 +4885,137 @@ fn update_all_replaces_a_shared_invalid_scoped_leaf_once_with_scripts_enabled() 
     invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Shared);
 }
 
+#[test]
+fn named_update_replaces_an_invalid_hoist_with_scripts_enabled() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Hoist);
+}
+
+#[test]
+fn update_all_replaces_an_invalid_hoist_with_scripts_enabled() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::Hoist);
+}
+
+#[test]
+fn named_update_replaces_an_invalid_hoist_in_a_scope_with_scripts_enabled() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Hoist);
+}
+
+#[test]
+fn update_all_replaces_an_invalid_hoist_in_a_scope_with_scripts_enabled() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::Hoist);
+}
+
+#[test]
+fn named_update_retains_an_older_owner_of_a_shared_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::OlderOwner);
+}
+
+#[test]
+fn named_update_retains_an_older_owner_of_a_shared_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::OlderOwner);
+}
+
+#[test]
+fn named_update_rechecks_a_new_offer_for_an_older_owner_of_a_shared_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::OlderOwnerHook);
+}
+
+#[test]
+fn named_update_preserves_a_broader_request_for_a_shared_invalid_leaf() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::Broad);
+}
+
+#[test]
+fn named_update_preserves_a_broader_request_for_a_shared_invalid_scoped_leaf() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::Broad);
+}
+
+#[test]
+fn update_all_reports_the_valid_sibling_of_an_invalid_leaf_with_scripts_disabled() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::DisabledSibling);
+}
+
+#[test]
+fn update_all_reports_the_valid_sibling_of_an_invalid_scoped_leaf_with_scripts_disabled() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::DisabledSibling);
+}
+
+#[test]
+fn update_all_reports_a_missing_sibling_of_an_invalid_leaf_with_scripts_disabled() {
+    invalid_script_free_leaf("tool", false, InvalidFixture::DisabledMissing);
+}
+
+#[test]
+fn update_all_reports_a_missing_sibling_of_an_invalid_scoped_leaf_with_scripts_disabled() {
+    invalid_script_free_leaf("@scope/tool", false, InvalidFixture::DisabledMissing);
+}
+
+#[test]
+fn named_update_replaces_an_invalid_hoist_with_scripts_disabled() {
+    invalid_script_free_leaf("tool", true, InvalidFixture::DisabledHoist);
+}
+
+#[test]
+fn named_update_replaces_an_invalid_hoist_in_a_scope_with_scripts_disabled() {
+    invalid_script_free_leaf("@scope/tool", true, InvalidFixture::DisabledHoist);
+}
+
 enum InvalidFixture {
     Single,
     Shared,
+    Broad,
+    Hoist,
     Disabled,
+    DisabledSibling,
+    DisabledMissing,
+    DisabledHoist,
     Hook,
     Sibling,
     SiblingHook,
     Older,
     OlderHook,
+    OlderOwner,
+    OlderOwnerHook,
     Missing,
     MissingHook,
 }
 
 fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
-    let older = matches!(fixture, InvalidFixture::Older | InvalidFixture::OlderHook);
-    let shared = matches!(fixture, InvalidFixture::Shared);
+    let older_owner = matches!(
+        fixture,
+        InvalidFixture::OlderOwner | InvalidFixture::OlderOwnerHook
+    );
+    let older = older_owner || matches!(fixture, InvalidFixture::Older | InvalidFixture::OlderHook);
+    let hoist = matches!(
+        fixture,
+        InvalidFixture::Hoist | InvalidFixture::DisabledHoist
+    );
+    let broad = matches!(fixture, InvalidFixture::Broad);
+    let shared = older_owner || hoist || broad || matches!(fixture, InvalidFixture::Shared);
     let sibling = older
         || shared
         || matches!(
             fixture,
-            InvalidFixture::Sibling | InvalidFixture::SiblingHook
+            InvalidFixture::Sibling | InvalidFixture::SiblingHook | InvalidFixture::DisabledSibling
         );
     let missing = matches!(
         fixture,
-        InvalidFixture::Missing | InvalidFixture::MissingHook
+        InvalidFixture::Missing | InvalidFixture::MissingHook | InvalidFixture::DisabledMissing
     );
-    let scripts = !matches!(fixture, InvalidFixture::Disabled);
+    let scripts = !matches!(
+        fixture,
+        InvalidFixture::Disabled
+            | InvalidFixture::DisabledSibling
+            | InvalidFixture::DisabledMissing
+            | InvalidFixture::DisabledHoist
+    );
     let hook = matches!(
         fixture,
         InvalidFixture::Hook
             | InvalidFixture::SiblingHook
             | InvalidFixture::MissingHook
             | InvalidFixture::OlderHook
+            | InvalidFixture::OlderOwnerHook
     );
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -4925,9 +5023,13 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
     if sibling || missing {
         outer["dependencies"]["keep"] = json!("1");
     }
+    if hoist {
+        outer["dependencies"].as_object_mut().unwrap().remove(name);
+    }
     let mut keep = json!({"name":"keep","version":"1.0.0"});
     if shared {
-        keep["dependencies"] = json!({(name):"1"});
+        let range = if broad { "*" } else { "1" };
+        keep["dependencies"] = json!({(name):range});
     }
     let offered = if older { "1.1.0" } else { "1.0.0" };
     let mut next = keep.clone();
@@ -4958,7 +5060,9 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
         );
     }
     let parent = modules(root).join("outer");
-    let child = parent.join("node_modules").join(name);
+    let child = parent
+        .join("node_modules")
+        .join(name.split('/').collect::<PathBuf>());
     let current = json!({"name":"outer","version":"1.0.0","path":parent});
     let mut expected = json!({
         "added":0,"add":[],"removed":0,"remove":[],"funding":0,"audited":0,
@@ -4967,7 +5071,7 @@ fn invalid_script_free_leaf(name: &str, named: bool, fixture: InvalidFixture) {
             "to":{"name":name,"version":"1.0.0","path":child}
         }]
     });
-    let kept = parent.join("node_modules/keep");
+    let kept = parent.join("node_modules").join("keep");
     if missing {
         expected["added"] = json!(1);
         expected["add"] = json!([{"name":"keep","version":"1.0.0","path":kept}]);

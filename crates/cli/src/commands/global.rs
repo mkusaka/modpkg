@@ -343,26 +343,32 @@ fn install_tree(
         let mut placement = retained::Placement::new();
         let named_complete = matches!(refresh, Refresh::NamedComplete);
         // The legacy update-all comparison accepts independent leaves.
-        // Shared or scoped siblings and missing requests require graph
-        // checks even when scripts have been disabled explicitly.
-        let ignored_invalid_scope = options.ignore_scripts
+        // Shared or scoped siblings and missing or invalid requests
+        // require graph checks even when scripts have been disabled.
+        // Otherwise the parent can be replaced without reporting
+        // same-version siblings that the swap also refreshes.
+        let ignored_invalid_request = options.ignore_scripts
             && matches!(&refresh, Refresh::Named(repairs) if repairs.iter().any(|(from, key)| {
-                from == &top && key.starts_with('@') && actual.inventory.get(from)
-                    .and_then(|node| node.edges_out.get(key))
-                    .is_some_and(|edge| actual.edge_error(edge) == Some("INVALID"))
+                let direct_owner = from.strip_prefix(&prefix)
+                    .is_some_and(|owner| retained::direct_slot(owner, true));
+                ((from == &top && key.starts_with('@')) || direct_owner)
+                    && actual.inventory.get(from)
+                        .and_then(|node| node.edges_out.get(key))
+                        .is_some_and(|edge| actual.edge_error(edge) == Some("INVALID"))
             }));
         let plain_parent = (!options.ignore_scripts
-            || ignored_invalid_scope
+            || ignored_invalid_request
             || (matches!(refresh, Refresh::All)
                 && actual.inventory.iter().any(|(location, node)| {
                     location
                         .strip_prefix(&prefix)
                         .is_some_and(|child| child.starts_with('@') || !node.edges_out.is_empty())
                         || (location == top
-                            && node
-                                .edges_out
-                                .values()
-                                .any(|edge| edge.prod() && edge.to.is_none()))
+                            && node.edges_out.values().any(|edge| {
+                                edge.prod()
+                                    && (edge.to.is_none()
+                                        || actual.edge_error(edge) == Some("INVALID"))
+                            }))
                 })))
             && name != "npm"
             && previous
@@ -457,8 +463,7 @@ fn install_tree(
             }
             script_free_replacement = checked_leaves.is_some();
         }
-        if (!options.ignore_scripts || ignored_invalid_scope)
-            && plain_parent
+        if plain_parent
             && !script_free_replacement
             && !plain_addition
             && preserve.is_none()
@@ -766,7 +771,7 @@ fn install_tree(
                     report.details.remove(Package {
                         name: &old.name,
                         version: old.version.as_deref(),
-                        path: &base.join(path),
+                        path: &report::native_path(&base.join(path)),
                     });
                     report.removal(1);
                 }
@@ -1044,7 +1049,7 @@ fn plan_removal(
             details.remove(Package {
                 name: &node.name,
                 version: node.version.as_deref(),
-                path: &base.join(location),
+                path: &report::native_path(&base.join(location)),
             });
             count += 1;
         }
@@ -1052,7 +1057,7 @@ fn plan_removal(
     details.remove(Package {
         name,
         version: pkg["version"].as_str(),
-        path: &path,
+        path: &report::native_path(&path),
     });
     paths.push(path);
     Ok(count)

@@ -148,7 +148,8 @@ pub struct ExecContext<'a> {
     pub missing_shell: Option<fn(&Path, &Path) -> String>,
 }
 
-fn launch(
+/// Start an already prepared npx script and preserve explicit shell diagnostics.
+pub fn launch(
     opts: &RunOptions,
     pkg: &Value,
     missing_shell: Option<fn(&Path, &Path) -> String>,

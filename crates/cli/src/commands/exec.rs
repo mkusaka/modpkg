@@ -228,7 +228,10 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             }
         }
     }
-    if call.is_some() != rest.is_empty() || call == Some("") {
+    let call = call.filter(|value| !value.is_empty());
+    if (call.is_some() && !rest.is_empty())
+        || (call.is_none() && rest.is_empty() && !packages.is_empty())
+    {
         return Err(super::help::usage_error("exec", ""));
     }
     // A failed explicit chdir must never execute against the caller's tree.
@@ -313,7 +316,53 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 None
             },
         };
-        let code = if missing {
+        let code = if call.is_none() && rest.is_empty() {
+            use std::io::IsTerminal;
+            let ci = std::env::var_os("CI").is_none_or(|v| v != "false")
+                && [
+                    "CI",
+                    "GITHUB_ACTIONS",
+                    "CI_APP_ID",
+                    "CI_BUILD_ID",
+                    "CI_BUILD_NUMBER",
+                    "CI_NAME",
+                    "CONTINUOUS_INTEGRATION",
+                    "BUILD_NUMBER",
+                    "RUN_ID",
+                ]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+            modpkg_libnpmexec::interactive(
+                opts,
+                std::io::stdin().is_terminal(),
+                ci,
+                cfg.color_for_tty(std::io::stdout().is_terminal()),
+                |message| {
+                    if let Some(warning) = message.strip_prefix("warn exec ") {
+                        if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+                            let color = cfg.color_for_tty(std::io::stderr().is_terminal());
+                            let prefix =
+                                modpkg_cli::display::log_prefix("mod", "warn", "exec", color);
+                            eprintln!("{prefix} {warning}");
+                        }
+                    } else {
+                        println!("{message}");
+                    }
+                },
+                |shell| {
+                    if let Some(notice) = context.notice {
+                        notice(
+                            shell
+                                .script_shell
+                                .as_deref()
+                                .and_then(|p| p.to_str())
+                                .unwrap_or("sh"),
+                        );
+                    }
+                    modpkg_libnpmexec::launch(shell, &project, context.missing_shell)
+                },
+            )?
+        } else if missing {
             let implicit = packages.is_empty();
             let specs = if implicit { &rest[..1] } else { &packages };
             if specs.iter().all(|raw| {

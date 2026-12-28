@@ -178,7 +178,17 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let workspace_root = tree
         .root()
         .is_some_and(|n| n.package.get("workspaces").is_some());
-    let view = tree.query_view(frozen).map_err(|e| e.to_string())?;
+    let warn = |message: &str| {
+        if !matches!(config.get("loglevel"), Some("silent" | "error")) {
+            let color = config.color_for_tty(std::io::stderr().is_terminal());
+            let prefix = modpkg_cli::display::log_prefix("mod", "warn", "query", color);
+            eprintln!("{prefix} {message}");
+        }
+    };
+    let view = tree
+        .query_view(frozen)
+        .map_err(|e| e.to_string())?
+        .with_warnings(&warn);
     let mut seen = HashMap::<String, (usize, u8)>::new();
     let mut values = vec![];
     for (workspace, path) in &selection.targets {
@@ -378,13 +388,6 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         modpkg_cli::display::pretty_json(&values).map_err(|e| e.to_string())?
     );
     let actual = values.len();
-    let warn = |message: String| {
-        if !matches!(config.get("loglevel"), Some("silent" | "error")) {
-            let color = config.color_for_tty(std::io::stderr().is_terminal());
-            let prefix = modpkg_cli::display::log_prefix("mod", "warn", "query", color);
-            eprintln!("{prefix} {message}");
-        }
-    };
     if let Some(number) = count
         && expected.is_none()
         && number != Some(actual as f64)
@@ -395,12 +398,12 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
             Some(n) => buffer.format(n),
             None => "null",
         };
-        warn(format!("Expected {count} result{plural}, got {actual}"));
+        warn(&format!("Expected {count} result{plural}, got {actual}"));
         return Ok(1);
     }
     if expected == Some(values.is_empty()) {
         let no = if actual == 0 { "" } else { "no " };
-        warn(format!("Expected {no}results, got {actual}"));
+        warn(&format!("Expected {no}results, got {actual}"));
         return Ok(1);
     }
     Ok(0)

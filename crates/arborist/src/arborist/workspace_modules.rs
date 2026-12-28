@@ -194,7 +194,7 @@ fn invalid(path: &Path) -> Error {
     Error::new("EINVALIDLOCATION", path.display().to_string())
 }
 
-fn directory(path: &Path) -> Result<bool, Error> {
+pub(super) fn directory(path: &Path) -> Result<bool, Error> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_dir() => Ok(true),
         Ok(_) => Err(invalid(path)),

@@ -703,7 +703,7 @@ impl RootScripts<'_> {
 
 pub(super) fn reify_selected(
     cfg: &modpkg_config::Config,
-    ideal: Option<modpkg_arborist::Tree>,
+    mut ideal: Option<modpkg_arborist::Tree>,
     mut hooks: RootScripts<'_>,
     quiet: bool,
     command: &str,
@@ -725,13 +725,38 @@ pub(super) fn reify_selected(
     } else {
         match modpkg_package_json::PackageJson::load(Path::new(".")) {
             Ok(package) => package.content,
-            Err(error)
-                if command == "ci"
-                    && error.starts_with("ENOENT:")
-                    && !Path::new("package-lock.json").exists()
-                    && !Path::new("npm-shrinkwrap.json").exists() =>
-            {
-                return Err(missing_lock_error());
+            Err(error) if command == "ci" && error.starts_with("ENOENT:") => {
+                // npm checks the virtual root against an empty ideal manifest
+                // before workspace cleanup or owner hooks read package.json.
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                let client = Arborist::new(&cwd);
+                let locked = client
+                    .load_virtual_for_install()
+                    .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))?;
+                if let Some(root) = locked.root().filter(|n| !n.version().is_empty()) {
+                    let name = modpkg_arborist::node::detached::folder_name(&cwd)
+                        .unwrap_or_else(|| root.name.clone());
+                    return Err(stale_lock_error(&[format!(
+                        "Invalid: lock file's {name}@{} does not satisfy {name}@",
+                        root.version()
+                    )]));
+                }
+                if cfg.get("dry-run") != Some("true") || !options.ignore_scripts {
+                    return Err(crate::utils::error_message::missing_manifest(
+                        &cwd.join("package.json"),
+                    ));
+                }
+                // A read-only preview has no owner dependencies or scripts.
+                // Do not use package metadata from the lock as a manifest.
+                let empty = serde_json::json!({});
+                ideal = Some(
+                    client
+                        .build_ideal_tree_at(empty.clone(), None, &[], |edge| {
+                            Err(Error::new("EFETCH", &edge.name))
+                        })
+                        .map_err(|e| e.to_string())?,
+                );
+                empty
             }
             Err(error) => return Err(error),
         }
@@ -787,8 +812,8 @@ pub(super) fn reify_selected(
     let dry = cfg.get("dry-run") == Some("true");
     // npm's packageLockOnly path validates the ideal graph but skips
     // loadActual and diffTrees. Do not report physical actions for it.
-    let lock_preview = dry && cfg.get("package-lock-only") == Some("true");
-    let actual = if lock_preview {
+    let lock_only = (dry || command == "ci") && cfg.get("package-lock-only") == Some("true");
+    let actual = if lock_only {
         None
     } else if dry {
         arb.load_actual_for_diff()
@@ -805,8 +830,8 @@ pub(super) fn reify_selected(
             tree
         } else {
             frozen = arb.load_virtual_for_install().map_err(|e| {
-                if command == "ci" && e.code == "ENOLOCK" {
-                    missing_lock_error()
+                if command == "ci" {
+                    crate::utils::validate_lockfile::explain(&arb, e, cfg)
                 } else {
                     e.to_string()
                 }
@@ -943,7 +968,10 @@ pub(super) fn reify_selected(
             };
             // Avoid walking installed payloads when the command cannot
             // provide offline comparison snapshots.
-            if command == "install" && cfg.offline() && options.ignore_scripts {
+            if lock_only {
+                arb.reify_frozen_lock_only(options, fetch)
+                    .map(|tree| (tree, false))
+            } else if command == "install" && cfg.offline() && options.ignore_scripts {
                 arb.reify_parallel_verified(tree, options, limit, extract, verified, fetch)
             } else {
                 arb.reify_parallel_with_reuse(tree, options, limit, extract, fetch)
@@ -975,7 +1003,7 @@ pub(super) fn reify_selected(
     }
     // Quiet and lock-only previews bypass the diff. Surface linked metadata
     // errors that would prevent the corresponding physical installation.
-    let skip_diff = lock_preview || dry && quiet;
+    let skip_diff = dry && (lock_only || quiet);
     if skip_diff && install_strategy == modpkg_arborist::InstallStrategy::Linked {
         let inert = tree.inert(options).map_err(|e| e.to_string())?;
         tree.isolated_tree_with_options(&arb.path, options, &inert)
@@ -1018,7 +1046,7 @@ pub(super) fn reify_selected(
     let mut added = 0;
     let mut changed = 0;
     let mut removed = 0;
-    if !unchanged && !lock_preview {
+    if !unchanged && !lock_only {
         let _diff = dry.then(modpkg_arborist::timing::start_diff_trees);
         let inert = dry
             .then(|| tree.inert(options))
@@ -1291,7 +1319,11 @@ pub(super) fn reify_selected(
     if json {
         let mut result = reify_output::json_summary(add, remove, change, audited, funding, audit);
         reify_output::include_scripts(&mut result, &tree.unreviewed_scripts, &cwd);
-        hooks.report(format_args!("{result}"));
+        if command == "ci" {
+            hooks.report(format_args!("{result:#}"));
+        } else {
+            hooks.report(format_args!("{result}"));
+        }
     } else {
         hooks.report(format_args!(
             "{}",

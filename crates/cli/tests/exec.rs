@@ -215,6 +215,17 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
             "No workspaces found"
         };
         assert!(message.contains(expected), "{args:?}: {message}");
+        if expected == "No workspaces found" {
+            let selector = if args.contains(&"missing") {
+                "missing"
+            } else {
+                "true"
+            };
+            assert_eq!(
+                message.replace("\r\n", "\n"),
+                format!("mod error No workspaces found:\nmod error   --workspace={selector}\n")
+            );
+        }
     }
 }
 
@@ -959,5 +970,49 @@ fn absent_prefix_never_executes_or_edits_in_the_callers_directory() {
         assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
         assert!(!root.join("absent").exists());
         assert!(!root.join("ran").exists());
+    }
+}
+
+// libnpmexec no-arguments case through the CLI.
+#[cfg(unix)]
+#[test]
+fn no_arguments_inherit_stdin_and_shell_status_without_a_tty() {
+    use std::{io::Write, process::Stdio};
+    let tmp = fixture();
+    fs::write(
+        tmp.path().join("package.json"),
+        r#"{"name":"app","workspaces":["child"]}"#,
+    )
+    .unwrap();
+    let child = tmp.path().join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(child.join("package.json"), r#"{"name":"child"}"#).unwrap();
+    for (args, shell, cwd) in [
+        (&[][..], "sh", tmp.path()),
+        (&["--"][..], "sh", tmp.path()),
+        (&["--call="][..], "sh", tmp.path()),
+        (&["--script-shell=/bin/sh"][..], "/bin/sh", tmp.path()),
+        (&["--workspace=child"][..], "sh", child.as_path()),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .arg("exec")
+            .args(args)
+            .env("CI", "true")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        command.stdin.take().unwrap().write_all(b"echo \"$npm_command $npm_package_name $npm_lifecycle_event $npm_lifecycle_script\"\npwd -P\nexit 17\n").unwrap();
+        let out = command.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(17), "{args:?} {out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!(
+                "exec app npx {shell}\n{}\n",
+                cwd.canonicalize().unwrap().display()
+            )
+        );
     }
 }

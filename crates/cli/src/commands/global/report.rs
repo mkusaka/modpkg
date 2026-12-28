@@ -4,7 +4,37 @@ use crate::utils::reify_output::{
     summary,
 };
 use modpkg_config::Config;
-use std::{path::Path, time::Instant};
+use std::{borrow::Cow, path::Path, time::Instant};
+
+// Arborist inventory keys use forward slashes even on Windows. Convert
+// only the public report, keeping the lexical paths used for filesystem
+// checks and rollback untouched.
+pub(super) fn native_path(path: &Path) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    if let Some(text) = path.to_str()
+        && text.contains('/')
+    {
+        return Cow::Owned(text.replace('/', "\\").into());
+    }
+    Cow::Borrowed(path)
+}
+
+#[cfg(test)]
+#[test]
+fn nested_scoped_locations_use_native_separators() {
+    let mixed = Path::new("root").join("node_modules/@scope/tool/node_modules/leaf");
+    let expected: std::path::PathBuf = [
+        "root",
+        "node_modules",
+        "@scope",
+        "tool",
+        "node_modules",
+        "leaf",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(native_path(&mixed).as_os_str(), expected.as_os_str());
+}
 
 pub(super) struct Report {
     start: Instant,
@@ -31,6 +61,8 @@ impl Report {
     }
 
     pub fn record(&mut self, path: &Path, name: &str, old: Option<&str>, version: Option<&str>) {
+        let native = native_path(path);
+        let path = native.as_ref();
         let ideal = Package {
             path,
             name,
@@ -50,8 +82,9 @@ impl Report {
     }
 
     pub fn repair(&mut self, path: &Path, name: &str, version: Option<&str>) {
+        let native = native_path(path);
         let package = Package {
-            path,
+            path: native.as_ref(),
             name,
             version,
         };

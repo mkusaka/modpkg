@@ -2388,3 +2388,179 @@ fn query_type_preserves_case_and_uses_only_the_first_selector_value() {
         assert_eq!(names, expected, "{selector}");
     }
 }
+
+#[test]
+fn query_type_propagates_malformed_incoming_requests_even_for_unknown_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/a");
+    fs::create_dir_all(&dep).unwrap();
+    fs::write(
+        dep.join("package.json"),
+        r#"{"name":"a","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for (request, code) in [
+        ("workspace:*", "EUNSUPPORTEDPROTOCOL"),
+        ("not a tag", "EINVALIDTAGNAME"),
+    ] {
+        let manifest = json!({"name":"app","version":"1.0.0","dependencies":{"a":request}});
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        for selector in [":type(registry)", ":type(bogus)"] {
+            let report: serde_json::Value =
+                serde_json::from_slice(&checked(root, &["query", selector], 1)).unwrap();
+            assert_eq!(report["error"]["code"], code);
+            assert!(
+                report["error"]["summary"]
+                    .as_str()
+                    .unwrap()
+                    .contains(request)
+            );
+        }
+    }
+}
+
+#[test]
+fn query_path_uses_one_of_extglobs_and_the_first_selector_argument() {
+    let tmp = dependency_project();
+    for (selector, expected) in [
+        (":path(node_modules/@(dev|prod))", vec!["dev", "prod"]),
+        (":path(node_modules/dev,node_modules/prod)", vec!["dev"]),
+        (":path(node_modules/{dev,prod})", vec![]),
+        (":path(**/opt)", vec!["opt"]),
+    ] {
+        let items: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(tmp.path(), &["query", selector], 0)).unwrap();
+        let names = items
+            .iter()
+            .map(|item| item["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(names, expected, "{selector}");
+    }
+}
+
+#[test]
+fn query_type_does_not_classify_shared_production_nodes_by_optional_peer_edges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"demo","version":"1.0.0","dependencies":{"a":"1","b":"1","c":"1"}});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    let mut lock = json!({"lockfileVersion":3,"packages":{"":app}});
+    for name in ["a", "b", "c"] {
+        let location = format!("node_modules/{name}");
+        let mut package = json!({"name":name,"version":"1.0.0"});
+        if name == "a" {
+            package["peerDependencies"] = json!({"b":"1","c":"1"});
+            package["peerDependenciesMeta"] = json!({"b":{"optional":true}});
+        }
+        let dir = root.join(&location);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), package.to_string()).unwrap();
+        lock["packages"][location] = package;
+    }
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    for extra in [None, Some("--package-lock-only")] {
+        for (selector, expected) in [(".peer", vec!["c"]), (".optional", vec![])] {
+            let mut args = vec!["query", selector];
+            args.extend(extra);
+            let items: Vec<serde_json::Value> =
+                serde_json::from_slice(&checked(root, &args, 0)).unwrap();
+            let names = items
+                .iter()
+                .map(|item| item["name"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn query_semver_warning_respects_selector_evaluation_and_log_level() {
+    let tmp = dependency_project();
+    let root = tmp.path();
+    for (selector, flag, warnings) in [
+        (":semver()", "--color=always", 1),
+        (":semver", "--no-color", 1),
+        ("#missing:semver()", "--no-color", 1),
+        (":semver(),:semver()", "--no-color", 2),
+        (":semver()", "--loglevel=error", 0),
+        (":semver(1)", "--no-color", 0),
+    ] {
+        let args = ["query", selector, flag];
+        let actual = invoke(
+            Command::new(env!("CARGO_BIN_EXE_mod")),
+            root,
+            &args,
+            0,
+            false,
+        );
+        let stderr = String::from_utf8(actual.stderr).unwrap();
+        assert_eq!(
+            stderr
+                .matches("usage of :semver() with no parameters is deprecated")
+                .count(),
+            warnings,
+            "{args:?}"
+        );
+        assert_eq!(stderr.contains('\x1b'), flag == "--color=always");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            let reference = invoke(npm, root, &args, 0, false);
+            assert_eq!(actual.stdout, reference.stdout, "{args:?}");
+            let expected = String::from_utf8(reference.stderr)
+                .unwrap()
+                .replace("npm warn ", "mod warn ")
+                .replace("\x1b[1mnpm\x1b[22m", "\x1b[1mmod\x1b[22m");
+            assert_eq!(stderr, expected, "{args:?}");
+        }
+    }
+}
+
+#[test]
+fn explain_uses_strict_semver_for_wildcards_and_explicit_prereleases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = json!({"name":"demo","version":"1.0.0","dependencies":{"pre":"1.0.0-beta.1","ok":"1.0.0","empty":"*"}});
+    fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+    for name in ["pre", "ok", "empty"] {
+        let path = root.join("node_modules").join(name);
+        fs::create_dir_all(&path).unwrap();
+        let mut package = json!({"name":name});
+        if name != "empty" {
+            package["version"] = manifest["dependencies"][name].clone();
+        }
+        fs::write(path.join("package.json"), package.to_string()).unwrap();
+    }
+    for spec in ["pre@*", "empty@*", "ok@01.0.0"] {
+        compare(
+            root,
+            &["why", spec, "--json"],
+            Some(&format!("No dependencies found matching {spec}")),
+        );
+    }
+    for (args, name) in [
+        (vec!["explain", "pre@>=1.0.0-beta.0", "--json"], "pre"),
+        (vec!["why", "pre@*", "ok@*", "--json"], "ok"),
+    ] {
+        let data: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(root, &args, 0)).unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0]["name"], name);
+    }
+}
+
+#[test]
+fn explain_resolves_empty_inventory_keys_before_relative_paths() {
+    let tmp = dependency_project();
+    let nested = tmp.path().join("src/nested");
+    fs::create_dir_all(&nested).unwrap();
+    let real = tmp.path().canonicalize().unwrap();
+    let expected = real.to_str().unwrap().trim_start_matches(r"\\?\");
+    for arg in ["", "/", r"\\"] {
+        let data: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&nested, &["why", arg, "--json"], 0)).unwrap();
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0]["location"], expected);
+    }
+}

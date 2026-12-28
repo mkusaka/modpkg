@@ -4,12 +4,14 @@ use modpkg_arborist::{Arborist, Error, Inventory, Node};
 use serde_json::Value;
 use std::{fs, path::Path};
 
+// Node.version returns an empty string for an unversioned manifest.
+// Use the resolved version field for links to local packages.
+fn version(node: &Node) -> &str {
+    node.version.as_deref().unwrap_or_default()
+}
+
 fn id(node: &Node) -> String {
-    format!(
-        "{}@{}",
-        node.name,
-        node.version.as_deref().unwrap_or("undefined")
-    )
+    format!("{}@{}", node.name, version(node))
 }
 
 fn validate_lockfile(locked: &Inventory, ideal: &Inventory) -> Vec<String> {
@@ -19,7 +21,7 @@ fn validate_lockfile(locked: &Inventory, ideal: &Inventory) -> Vec<String> {
             errors.push(format!("Missing: {} from lock file", id(entry)));
             continue;
         };
-        if entry.version != lock.version {
+        if version(entry) != version(lock) {
             errors.push(format!(
                 "Invalid: lock file's {} does not satisfy {}",
                 id(lock),
@@ -118,6 +120,15 @@ fn cached_diagnostics(arb: &Arborist, cfg: &modpkg_config::Config) -> Result<Vec
 pub fn explain(arb: &Arborist, error: Error, cfg: &modpkg_config::Config) -> String {
     match error.code {
         "ENOLOCK" => crate::commands::ci::missing_lock_error(),
+        // npm ci turns loadVirtual failures into the same usage error as
+        // an absent lock. Keep errors from other files (e.g. package.json).
+        "EINVALIDLOCK" | "ELOCKFILEVERSION"
+            if arb
+                .load_virtual_for_install()
+                .is_err_and(|e| e.code == error.code) =>
+        {
+            crate::commands::ci::missing_lock_error()
+        }
         "EJSONPARSE"
             if modpkg_arborist::Shrinkwrap::load(&arb.path)
                 .is_err_and(|e| e.code == "EJSONPARSE") =>

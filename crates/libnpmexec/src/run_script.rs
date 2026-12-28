@@ -144,7 +144,14 @@ pub fn interactive(
         output(&prompt);
     }
     let shell = opts.script_shell.as_ref().unwrap().clone();
-    opts.cmd = Some(command(&shell, false, &mut opts)?);
+    // npm uses the default shell name verbatim as npm_lifecycle_script.
+    // Keep quoting for custom executable paths with shell metacharacters.
+    opts.cmd = Some(match shell.to_str() {
+        Some(name @ ("sh" | "/bin/sh" | "/bin/bash" | "bash" | "cmd" | "cmd.exe")) => {
+            name.to_owned()
+        }
+        _ => command(&shell, false, &mut opts)?,
+    });
     opts.args.clear();
     run(&opts)
 }

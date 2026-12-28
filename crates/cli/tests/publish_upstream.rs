@@ -376,7 +376,7 @@ fn single_workspace() {
         false,
     );
     assert!(
-        err.contains("No workspaces found:\n  --workspace=workspace-x"),
+        err.contains("mod error No workspaces found:\nmod error   --workspace=workspace-x"),
         "{err}"
     );
 }

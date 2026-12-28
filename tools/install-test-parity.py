@@ -440,6 +440,52 @@ def exercise(root, command):
             assert after == before
             results.append(observed)
 
+    for operation, existing, flags in (
+        ("ci", False, []),
+        ("ci", True, ["--omit=dev", "--no-package-lock"]),
+        ("cit", True, []),
+        ("ci", True, ["--dry-run"]),
+    ):
+        case = root / f"frozen-{operation}-{existing}-{len(flags)}"
+        local = case / "local"
+        local.mkdir(parents=True)
+        modules = case / "node_modules"
+        hidden = modules / ".package-lock.json"
+        if existing:
+            modules.mkdir()
+            (modules / "old").write_text("kept")
+            hidden.write_bytes(b"previous")
+        child = {"name": "local", "version": "1.0.0"}
+        (local / "package.json").write_text(json.dumps(dict(child, scripts={"install": "echo bad > ran"})))
+        hooks = {key: "node probe.cjs" for key in ("preinstall", "install", "test")}
+        package = dict(manifest, devDependencies={"local": "file:local"})
+        (case / "package.json").write_text(json.dumps(dict(package, scripts=hooks)))
+        (case / "probe.cjs").write_text("""
+            const fs = require("fs")
+            const seen = ["old", ".package-lock.json", "local"].map(p => fs.existsSync("node_modules/" + p))
+            const row = [process.env.npm_lifecycle_event, ...seen]
+            fs.appendFileSync("events", JSON.stringify(row) + "\\n")
+        """)
+        lock = case / "package-lock.json"
+        before = json.dumps(dict(manifest, lockfileVersion=3, packages={
+            "": dict(package, hasInstallScript=True), "local": dict(child, dev=True, hasInstallScript=True),
+            "node_modules/local": {"resolved": "local", "link": True},
+        })).encode()
+        lock.write_bytes(before)
+        invoke(case, operation, "--package-lock-only", *flags)
+        observed = events(case)
+        dry = "--dry-run" in flags
+        assert observed == [[name, dry, existing and (dry or name != "preinstall"), False]
+                            for name in hooks if name != "test" or operation == "cit"], observed
+        assert lock.read_bytes() == before and not (local / "ran").exists()
+        assert modules.exists() == existing
+        if existing:
+            assert sorted(p.name for p in modules.iterdir()) == ([".package-lock.json", "old"] if dry
+                                                                 else [".package-lock.json"])
+            if dry:
+                assert hidden.read_bytes() == b"previous"
+        results.append((observed, hidden.read_bytes() if existing else None))
+
     for ignored in ("true", "false"):
         case = root / f"lock-only-{ignored}"
         case.mkdir()

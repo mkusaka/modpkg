@@ -143,7 +143,7 @@ pub(super) enum Predicate<'a> {
     Attr,
     Type(Kind),
     Registry,
-    Never,
+    UnknownType,
     Id(String),
 }
 
@@ -160,7 +160,7 @@ impl<'a> Predicate<'a> {
             attr.split_once('=')
                 .map_or_else(String::new, |(_, v)| unquote(v))
         } else if token.starts_with(['"', '\'']) {
-            return Ok(Self::Never);
+            return Ok(Self::UnknownType);
         } else {
             unquote(token.strip_prefix(['#', '.']).unwrap_or(token))
         };
@@ -175,7 +175,7 @@ impl<'a> Predicate<'a> {
             "directory" => Self::Type(Kind::Directory),
             "file" => Self::Type(Kind::File),
             "git" => Self::Type(Kind::Git),
-            _ => Self::Never,
+            _ => Self::UnknownType,
         })
     }
 
@@ -197,7 +197,6 @@ impl<'a> Predicate<'a> {
             ".bundled" => Self::Bundled,
             ".prod" => Self::Prod,
             ".dev" | ".optional" | ".peer" => Self::EdgeType,
-            ":semver" if args.is_empty() => Self::Any,
             ":semver" => Self::Semver(super::attribute::SemverFilter::parse(args)?),
             ":attr" => Self::Attr,
             ":type" => Self::request_type(args)?,

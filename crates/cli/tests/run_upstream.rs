@@ -258,8 +258,9 @@ fn workspace_listing() {
 fn missing_workspaces() {
     let t = workspaces();
     assert!(
-        failure(t.path(), &["run", "-w", "foo", "-w", "bar"])
-            .contains("No workspaces found:\n  --workspace=foo --workspace=bar")
+        failure(t.path(), &["run", "-w", "foo", "-w", "bar"]).contains(
+            "mod error No workspaces found:\nmod error   --workspace=foo --workspace=bar"
+        )
     );
     manifest(t.path(), json!({"name":"foo","version":"1.0.0"}));
     assert!(failure(t.path(), &["run", "--workspaces"]).contains("No workspaces found!"));

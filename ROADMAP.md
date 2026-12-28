@@ -25,6 +25,26 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+Linux stable Nextest passed 669 selected cases on 7c84e21 (231 filtered
+out). Its [workspace flag](https://github.com/mkusaka/modpkg/actions/runs/52392201744)
+and [Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52392201819)
+jobs passed. Other cancelled checks do not count as passes.
+
+A subsequent Linux Ohm build matched npm 12.2.3 on 26 frozen input
+comparisons, including malformed and stale locks, unversioned local
+dependencies and absent project manifests. Four more lock-only ci and
+install-ci-test runs matched lifecycle behavior and hidden lock bytes.
+An empty directory reports EUSAGE, while a valid unversioned lock without
+a manifest reports ENOENT. The stable suite caught two obsolete ENOENT
+expectations for the empty directory, which were checked against npm.
+
+Piped input to argument-free exec matched npm's output and status 17
+for the default command, a separator, an explicit shell, a workspace and
+an empty call. The terminal comparison matched the default prompt and
+the CI warning. Workspace prompt text and forced colors need a separate
+replay. An unavailable offline executable can still produce a local
+ENOENT diagnostic where npm reports ENOTCACHED.
+
 [Nested restarts on a5e4a29d](https://github.com/mkusaka/modpkg/actions/runs/52392263881/job/162059521846)
 matched npm 12.2.3 on hook order, start-only suppression and forwarding
 arguments after a nested separator. This comparison checks the executable
@@ -2823,6 +2843,15 @@ child beside an installed sibling, npm changed the order of those
 two records between preview and write. Tests compare both observed
 orders for npm and enforce one fixed native order. An unexpected
 install hook on a missing sibling left the prefix unchanged.
+
+Another 28 npm-installed prefixes covered invalid leaves with a newer
+sibling offer (4), shared requests (4), hoists (4), a newer owner (2),
+and a broader owner range (2), plus ignored-script cases with valid
+siblings, missing siblings or hoists (12). Every dry run left the
+prefix intact and every final prefix matched. Both long JSON reports
+matched exactly in 23 cases. In the other five, scoped update-all
+reports differed only in sibling order. The tests require deterministic
+native output and compare npm against the observed full reports.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons

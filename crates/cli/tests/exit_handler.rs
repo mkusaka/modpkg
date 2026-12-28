@@ -22,11 +22,11 @@ fn standard_error() {
     assert_eq!(out.status.code(), Some(1));
     let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(parsed["error"]["summary"].is_string());
-    assert_eq!(parsed["error"]["code"], "ENOENT");
-    assert_eq!(
-        parsed["error"]["detail"],
-        "This is related to mod not being able to find a file.\n"
-    );
+    assert_eq!(parsed["error"]["code"], "EUSAGE");
+    assert!(parsed["error"]["summary"].as_str().unwrap().starts_with(
+        "The `mod ci` command can only install with an existing\npackage-lock.json with lockfileVersion >= 1."
+    ));
+    assert_eq!(parsed["error"]["detail"], "");
 }
 #[test]
 fn merged_buffers() {
@@ -276,7 +276,7 @@ fn failed_log_writes() {
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("ENOENT")
+        err.contains("mod error code EUSAGE")
             && err.contains("error writing to the directory")
             && err.contains("timing could not write timing file"),
         "{err}"

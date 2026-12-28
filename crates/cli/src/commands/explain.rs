@@ -1,19 +1,31 @@
 //! npm/cli lib/commands/explain.js and the node and edge explain methods.
 use modpkg_arborist::{Arborist, Flags, Node, node::explain::Explainer};
 use modpkg_cli::error_report::explain_eresolve::explain_node;
+use modpkg_node_semver::{Range, SemVer};
 use modpkg_npm_package_arg::{Kind, npa};
 use serde_json::json;
 use std::{collections::HashSet, io::IsTerminal, path::Path};
 
-fn matches_spec(node: &Node, spec: &str) -> bool {
-    // Valid bare names and filesystem locations have already been handled.
-    // The remaining selector must parse as a version or range.
-    npa(spec, Path::new(".")).is_ok_and(|s| {
-        matches!(s.kind, Kind::Version | Kind::Range)
-            && s.name.is_some()
-            && s.name.as_deref() == node.declared_name()
-            && node.dep_valid(&s.raw_spec)
-    })
+enum Selector<'a> {
+    Name(&'a str),
+    Location(String),
+    Version(String, Range),
+}
+
+impl Selector<'_> {
+    fn matches(&self, location: &str, node: &Node) -> bool {
+        match self {
+            Self::Name(name) => node.declared_name() == Some(*name),
+            Self::Location(path) => location == path,
+            Self::Version(name, range) => {
+                node.declared_name() == Some(name.as_str())
+                    && node.package["version"]
+                        .as_str()
+                        .and_then(|v| SemVer::parse(v).ok())
+                        .is_some_and(|v| range.test(&v))
+            }
+        }
+    }
 }
 
 fn explain_location(
@@ -24,7 +36,9 @@ fn explain_location(
 ) -> Option<String> {
     let normalized = arg.replace('\\', "/");
     let direct = normalized.trim_end_matches('/');
-    if !direct.is_empty() && tree.inventory.get(direct).is_some() {
+    // The empty location is the root inventory key. Check it before
+    // resolving filesystem paths relative to a nested invocation directory.
+    if tree.inventory.get(direct).is_some() {
         return Some(direct.to_owned());
     }
     let absolute = super::workspaces::resolved_filter(cwd, &normalized);
@@ -151,10 +165,22 @@ pub fn explain(
         // inventory key, then a path resolved against the original cwd.
         // Stay lexical here so that a symlink selects the link itself.
         let by_name = modpkg_validate_npm_package_name::validate(arg).valid_for_old_packages;
-        let loc = if by_name {
-            None
+        let selector = if by_name {
+            Selector::Name(arg)
+        } else if let Some(path) = explain_location(&tree, &root, cwd, arg) {
+            Selector::Location(path)
         } else {
-            explain_location(&tree, &root, cwd, arg)
+            // Explain.getNodesByVersion uses strict semver.satisfies, not
+            // dependency validation's wildcard shortcut or loose parsing.
+            // Parse once, even when the same package has many physical copies.
+            let Ok(spec) = npa(arg, &root) else { continue };
+            if !matches!(spec.kind, Kind::Version | Kind::Range) {
+                continue;
+            }
+            let (Some(name), Ok(range)) = (spec.name, Range::parse(&spec.raw_spec)) else {
+                continue;
+            };
+            Selector::Version(name, range)
         };
         let nodes = tree.inventory.iter();
         let limit = if by_name { indexed_len } else { nodes.len() };
@@ -162,14 +188,7 @@ pub fn explain(
             if allowed.as_ref().is_some_and(|set| !set.contains(location)) {
                 continue;
             }
-            let matched = if by_name {
-                node.declared_name() == Some(arg)
-            } else if let Some(loc) = &loc {
-                location == loc.as_str()
-            } else {
-                matches_spec(node, arg)
-            };
-            if !matched || !selected.insert(location) {
+            if !selector.matches(location, node) || !selected.insert(location) {
                 continue;
             }
             let mut result = explain.command_node(location)?;

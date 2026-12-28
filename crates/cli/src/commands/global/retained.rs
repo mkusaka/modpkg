@@ -333,7 +333,7 @@ pub(super) fn script_free_archive(pkg: &Value, dir: &Path, planned: &Node) -> bo
         }
 }
 
-/// A flat set of direct production leaves can contain invalid requests.
+/// A flat set of production leaves can contain invalid requests.
 /// Keep the valid siblings for named updates. Validate all remaining
 /// requests and both physical trees before retiring any package.
 pub(super) fn invalid_script_free_leaves(
@@ -355,8 +355,24 @@ pub(super) fn invalid_script_free_leaves(
     let mut added = Leaves::new();
     let mut invalid = false;
     let mut names = BTreeSet::new();
-    for (name, before) in &root.edges_out {
-        let after = next.edges_out.get(name)?;
+    // A direct production owner can also request an invalid hoist
+    // absent from the parent manifest. Visit each physical slot once.
+    // checked_invalid_requests validates every edge, not just the
+    // first requester chosen as the representative below.
+    let mut requests: BTreeMap<_, _> = root.edges_out.keys().map(|name| (name, top)).collect();
+    for edge in root.edges_out.values() {
+        let Some(owner) = edge.to.as_deref().and_then(|to| actual.inventory.get(to)) else {
+            continue;
+        };
+        for (name, child) in &owner.edges_out {
+            if actual.edge_error(child) == Some("INVALID") {
+                requests.entry(name).or_insert(owner.location.as_str());
+            }
+        }
+    }
+    for (name, from) in requests {
+        let before = actual.inventory.get(from)?.edges_out.get(name)?;
+        let after = ideal.inventory.get(from)?.edges_out.get(name)?;
         let path = format!("{prefix}{name}");
         let new = ideal.inventory.get(&path)?;
         if !direct_slot(name, true)
@@ -366,7 +382,7 @@ pub(super) fn invalid_script_free_leaves(
             || before.override_key.is_some()
             || before.spec != after.spec
             || !names.insert(name.to_ascii_lowercase())
-            || !registry_request(ideal, new, top, name)
+            || !registry_request(ideal, new, from, name)
             || !staged_package(ideal, new)
             || !script_free(&new.package, None)
         {
@@ -411,7 +427,7 @@ pub(super) fn invalid_script_free_leaves(
                     require_unpinned: true,
                 }
             }
-            None if registry_request(actual, old, top, name) => {
+            None if registry_request(actual, old, from, name) => {
                 if old.version == new.version {
                     Action::Keep
                 } else {
@@ -449,9 +465,10 @@ pub(super) fn invalid_script_free_leaves(
     Some((leaves, added, order))
 }
 
-// An invalid direct leaf may be shared by other installed direct
-// packages. Each requester must retain its version, declaration and
-// physical destination. staged_package verifies every ideal request.
+// An invalid flat leaf may be shared by other installed direct
+// packages. Each requester must still satisfy the same direct request
+// and retain its declarations and physical destinations. staged_package
+// verifies every ideal request, including any newer owner offer.
 fn checked_invalid_requests(
     prefix: &str,
     root: &Node,
@@ -473,18 +490,15 @@ fn checked_invalid_requests(
     let Some(deps) = old.package["dependencies"].as_object() else {
         return false;
     };
-    old.version == new.version
-        && old.edges_in.len() == 1
+    old.edges_in.len() == 1
+        && registry_request(actual, old, &root.location, old.package_name())
         && deps.len() == old.edges_out.len()
         && deps.len() == new.edges_out.len()
         && same_runtime_entries(&old.package, &old.package["dependencies"])
         && same_runtime_entries(&new.package, &old.package["dependencies"])
         && deps.iter().all(|(name, spec)| {
-            let (Some(direct), Some(before), Some(after)) = (
-                root.edges_out.get(name),
-                old.edges_out.get(name),
-                new.edges_out.get(name),
-            ) else {
+            let (Some(before), Some(after)) = (old.edges_out.get(name), new.edges_out.get(name))
+            else {
                 return false;
             };
             before.prod()
@@ -492,10 +506,20 @@ fn checked_invalid_requests(
                 && before.raw_spec == before.spec
                 && spec.as_str() == Some(before.spec.as_str())
                 && before.spec == after.spec
-                && before.to == direct.to
+                && before.to.as_deref() == Some(format!("{prefix}{name}").as_str())
                 && before.to == after.to
-                && actual.edge_error(direct) == Some("INVALID")
-                && actual.edge_error(before) == Some("INVALID")
+                && root.edges_out.get(name).is_none_or(|direct| {
+                    before.to == direct.to && actual.edge_error(direct) == Some("INVALID")
+                })
+                // A broader sibling range may accept both versions.
+                // Only the direct invalid request selects that replacement.
+                && match actual.edge_error(before) {
+                    Some("INVALID") => true,
+                    None if root.edges_out.contains_key(name) => before.to.as_deref()
+                        .and_then(|path| actual.inventory.get(path))
+                        .is_some_and(|target| registry_request(actual, target, &old.location, name)),
+                    _ => false,
+                }
         })
 }
 

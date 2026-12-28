@@ -58,6 +58,7 @@ pub struct QueryItem<'a> {
 
 struct Query<'a> {
     tree: &'a Tree,
+    warn: &'a (dyn Fn(&str) + Sync),
     items: Vec<QueryItem<'a>>,
     children: Vec<Set>,
     parents: Vec<Set>,
@@ -140,6 +141,7 @@ impl Tree {
         };
         Ok(QueryView {
             tree: self,
+            warn: &|_| {},
             flags,
             bundled: self.bundled_locations(),
         })
@@ -148,11 +150,18 @@ impl Tree {
 
 pub struct QueryView<'a> {
     tree: &'a Tree,
+    warn: &'a (dyn Fn(&str) + Sync),
     flags: indexmap::IndexMap<&'a str, Flags>,
     bundled: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> QueryView<'a> {
+    /// Send warnings at evaluation time, including nested selector calls.
+    pub fn with_warnings(mut self, warn: &'a (dyn Fn(&str) + Sync)) -> Self {
+        self.warn = warn;
+        self
+    }
+
     pub fn query_with_providers_at(
         &self,
         selector: &str,
@@ -273,6 +282,7 @@ impl<'a> QueryView<'a> {
         };
         let q = Query {
             tree,
+            warn: self.warn,
             items,
             children,
             parents,
@@ -422,6 +432,8 @@ impl Query<'_> {
                         continue;
                     }
                     if key == ":path" {
+                        // fixupPaths stringifies only the first selector.
+                        let args = split(args)?[0];
                         if !args.is_empty() {
                             if !targetless.is_empty() {
                                 return Err(undefined_property("replace"));
@@ -437,16 +449,13 @@ impl Query<'_> {
                             });
                             let absolute = self.project.as_deref().filter(|_| relative.is_none());
                             let path_value = relative.unwrap_or(&path_value);
-                            let pattern = globset::GlobBuilder::new(path_value)
-                                .literal_separator(true)
-                                .build()
-                                .map_err(|e| Error::new("EQUERYNOSELECTOR", e.to_string()))?
-                                .compile_matcher();
+                            let pattern = modpkg_map_workspaces::PathPattern::new(path_value)
+                                .map_err(|e| Error::new("EQUERYNOSELECTOR", e.message))?;
                             current.retain(|i| {
                                 let n = &self.items[*i].node;
                                 let path = n.target.as_deref().unwrap_or(&n.location);
                                 if let Some(project) = absolute {
-                                    pattern.is_match(resolve_location(Some(project), path))
+                                    pattern.is_match(&resolve_location(Some(project), path))
                                 } else if path.is_empty() {
                                     path_value.is_empty()
                                 } else {
@@ -454,6 +463,10 @@ impl Query<'_> {
                                 }
                             });
                         }
+                        continue;
+                    }
+                    if key == ":semver" && args.trim().is_empty() {
+                        (self.warn)("usage of :semver() with no parameters is deprecated");
                         continue;
                     }
                     let predicate = Predicate::parse(key, args)?;
@@ -577,20 +590,21 @@ impl Query<'_> {
                             Predicate::Attr => {
                                 !attribute::attributes(package()?.as_ref(), token)?.is_empty()
                             }
-                            Predicate::Never => false,
-                            Predicate::Type(_) | Predicate::Registry => {
-                                n.edges_in.iter().any(|(from, name)| {
+                            Predicate::Type(_) | Predicate::Registry | Predicate::UnknownType => {
+                                // typePseudo parses every incoming request, including
+                                // those following a successful match and unknown types.
+                                let mut found = false;
+                                for (from, name) in &n.edges_in {
                                     let edge = &self.tree.inventory.nodes[from].edges_out[name];
-                                    resolve(Some(name), &edge.spec, Path::new(".")).is_ok_and(
-                                        |spec| {
-                                            if let Predicate::Type(kind) = &predicate {
-                                                spec.kind == *kind
-                                            } else {
-                                                spec.registry == Some(true)
-                                            }
-                                        },
-                                    )
-                                })
+                                    let spec = resolve(Some(name), &edge.spec, Path::new("."))
+                                        .map_err(|e| Error::new(e.code, e.message))?;
+                                    found |= match &predicate {
+                                        Predicate::Type(kind) => spec.kind == *kind,
+                                        Predicate::Registry => spec.registry == Some(true),
+                                        _ => false,
+                                    };
+                                }
+                                found
                             }
                             Predicate::Id(id) => {
                                 n.name == *id
@@ -628,10 +642,13 @@ impl Query<'_> {
             if flag
                 || item.node.edges_in.iter().any(|(from, name)| {
                     let e = &self.tree.inventory.nodes[from].edges_out[name];
+                    // edgeIsType compares edge.type, not the broader
+                    // optional/peer accessors. peerOptional is a distinct
+                    // declaration when the node also has a production path.
                     match key {
-                        ".peer" => e.peer(),
+                        ".peer" => e.kind == EdgeType::Peer,
                         ".dev" => e.kind == EdgeType::Dev,
-                        _ => e.optional(),
+                        _ => e.kind == EdgeType::Optional,
                     }
                 })
             {

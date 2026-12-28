@@ -2932,6 +2932,13 @@ fn local_lock_diagnostics_count_the_link_and_its_target_before_cleaning() {
         assert_eq!(fs::read_to_string(&lock).unwrap(), stale);
         assert!(!root.join("local/ran").exists());
     }
+    fs::write(root.join("local/package.json"), r#"{"name":"local"}"#).unwrap();
+    for (option, count) in [("--no-install-links", 2), ("--install-links", 1)] {
+        let message = "Missing: local@ from lock file";
+        let error = failure(root, &[option], message);
+        assert_eq!(error.matches(message).count(), count);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), stale);
+    }
     fs::write(&lock, "{").unwrap();
     failure(root, &[], "package-lock.json with lockfileVersion >= 1");
     assert_eq!(fs::read_to_string(&lock).unwrap(), "{");
@@ -2954,4 +2961,106 @@ fn stale_lock_without_offline_metadata_reports_the_missing_request() {
     );
     assert!(error.contains("request to https://registry.invalid/@demo%2fnew failed: cache mode is 'only-if-cached' but no cached response is available."), "{error}");
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
+}
+
+#[test]
+fn clean_install_wraps_virtual_lock_loading_failures() {
+    let tmp = fixture();
+    let lock = tmp.path().join("package-lock.json");
+    for invalid in [
+        json!({"lockfileVersion":99,"packages":{"":{}}}),
+        json!({"lockfileVersion":3,"packages":{"":{},"node_modules/demo":null}}),
+        json!({"lockfileVersion":3,"packages":42}),
+    ] {
+        let content = invalid.to_string();
+        fs::write(&lock, &content).unwrap();
+        let stderr = failure(
+            tmp.path(),
+            &[],
+            "package-lock.json with lockfileVersion >= 1",
+        );
+        assert!(stderr.contains("code EUSAGE"), "{stderr}");
+        assert_eq!(fs::read_to_string(&lock).unwrap(), content);
+    }
+}
+
+#[test]
+fn absent_owner_manifest_still_checks_the_lock_before_cleanup() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::remove_file(root.join("package.json")).unwrap();
+    let lock = root.join("package-lock.json");
+    let folder = root.file_name().unwrap().to_str().unwrap();
+    failure(
+        root,
+        &[],
+        &format!("Invalid: lock file's {folder}@1.0.0 does not satisfy {folder}@"),
+    );
+    fs::rename(&lock, root.join("npm-shrinkwrap.json")).unwrap();
+    failure(root, &[], "package-lock.json with lockfileVersion >= 1");
+    fs::write(&lock, "{").unwrap();
+    failure(root, &[], "package-lock.json with lockfileVersion >= 1");
+    let content =
+        r#"{"lockfileVersion":3,"packages":{"":{"scripts":{"preinstall":"echo fail > ran"}}}}"#;
+    fs::write(&lock, content).unwrap();
+    failure(root, &[], "Could not read package.json");
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ci", "--offline", "--dry-run", "--ignore-scripts"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(!root.join("package.json").exists());
+    assert!(!root.join("ran").exists());
+    assert_eq!(fs::read_to_string(&lock).unwrap(), content);
+    assert_eq!(
+        fs::read_to_string(root.join("node_modules/test-file")).unwrap(),
+        "should not be removed"
+    );
+}
+
+#[test]
+fn lock_only_validates_before_cleanup_without_fetching_packages() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let lock = root.join("package-lock.json");
+    let modules = root.join("node_modules");
+    let original = fs::read(&lock).unwrap();
+    fs::write(&lock, "{").unwrap();
+    failure(root, &["--package-lock-only"], "code EUSAGE");
+    fs::write(&lock, &original).unwrap();
+    fs::write(modules.join(".package-lock.json"), "old").unwrap();
+    for flags in [
+        &["ci", "--offline", "--package-lock-only", "--dry-run"][..],
+        &[
+            "ci",
+            "--offline",
+            "--package-lock-only",
+            "--no-package-lock",
+        ][..],
+    ] {
+        let report = invoke(root, flags);
+        for key in ["added", "removed", "changed"] {
+            assert_eq!(report[key], 0);
+        }
+        assert!(!modules.join("abbrev").exists());
+        assert_eq!(fs::read(&lock).unwrap(), original);
+        if flags.contains(&"--dry-run") {
+            assert!(modules.join("test-file").is_file());
+            assert_eq!(
+                fs::read_to_string(modules.join(".package-lock.json")).unwrap(),
+                "old"
+            );
+        }
+    }
+    assert!(!modules.join("test-file").exists());
+    let hidden = read(root, "node_modules/.package-lock.json");
+    assert_eq!(
+        hidden["packages"]["node_modules/abbrev"]["version"],
+        "1.0.0"
+    );
+    fs::remove_dir_all(&modules).unwrap();
+    invoke(root, &["ci", "--offline", "--package-lock-only"]);
+    assert!(!modules.exists());
+    assert_eq!(fs::read(&lock).unwrap(), original);
 }

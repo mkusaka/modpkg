@@ -361,6 +361,43 @@ impl Arborist {
         self.read_frozen_tree(options, true)
     }
 
+    /// npm ci still validates and cleans the project with packageLockOnly,
+    /// but Arborist skips the diff and package extraction. The hidden lock
+    /// describes the complete ideal tree if node_modules already exists.
+    pub fn reify_frozen_lock_only(
+        &self,
+        options: ReifyOptions,
+        mut fetch: impl FnMut(&crate::Edge) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        use crate::signal_handling::ReifyStep;
+        self.interrupted(ReifyStep::Prepare)?;
+        let mut tree = self.preview_frozen_tree(options)?;
+        tree.inflate_legacy(&[], &mut fetch, self.legacy_warnings);
+        let root = tree
+            .root()
+            .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?;
+        let declared = workspace::workspace_paths(root);
+        let inert = tree.inert(options)?;
+        let mut hidden = tree.hidden_lockfile()?;
+        if self.linked {
+            let base = self.path.canonicalize().map_err(io_error)?;
+            let layout = tree.isolated_tree_with_options(&base, options, &inert)?;
+            hidden = linked::Layout::hidden_for(&tree, &layout, &hidden)?;
+        }
+        workspace::clean(&self.path, &declared)?;
+        self.root_script(&tree, "preinstall", options)?;
+        // A hook may have removed or redirected the directory. Check it
+        // again before writing, and never follow a replacement symlink.
+        let modules = self.path.join("node_modules");
+        if workspace::directory(&modules)? {
+            let reference = fs::read(self.path.join("package.json")).map_err(io_error)?;
+            Tree::write_hidden(&hidden, &modules, &reference)?;
+        }
+        self.interrupted(ReifyStep::Committed)?;
+        self.run_root_postinstall(options)?;
+        Ok(tree)
+    }
+
     // npm ci validates the ideal inventory against the lock. Changes to
     // registry edges are possible without new resolutions when every new
     // requirement is satisfied by a reachable package at the root.
