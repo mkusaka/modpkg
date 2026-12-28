@@ -261,3 +261,25 @@ fn global_children_are_tops() {
     assert!(ptr::eq(tree.top_node(bar, true).unwrap(), package));
     assert_eq!(tree.top_node(bar, false).unwrap().location, "");
 }
+
+#[test]
+fn omit_dev_follows_the_linked_project_root_but_stops_at_global_children() {
+    use crate::{Flags, ReifyOptions};
+
+    let mut tree = linked_root();
+    let target = Node::new("data/lib", json!({
+        "name":"lib","devDependencies":{"foo":"1"}
+    })).unwrap();
+    tree.inventory.add(target);
+    tree.reload_edges().unwrap();
+    let child = "data/lib/node_modules/foo";
+    let flags = tree.calc_dep_flags(Flags::default());
+    assert!(flags[child].dev && !flags[child].extraneous);
+    let options = ReifyOptions {
+        omit: Flags { dev: true, ..Default::default() },
+        ..Default::default()
+    };
+    assert!(tree.inert(options).unwrap().contains(child));
+    tree.inventory.global_root = Some(std::sync::Arc::new(PathBuf::from("prefix")));
+    assert!(!tree.inert(options).unwrap().contains(child));
+}

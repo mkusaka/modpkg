@@ -50,20 +50,12 @@ impl Tree {
         if !flags.should_omit(omit) {
             return false;
         }
-        if location.is_empty() {
-            return true;
-        }
-        if location.starts_with("node_modules/") {
-            // Node.top stops at a direct child of the global prefix
-            // (globalTop), even though the prefix itself isProjectRoot.
-            return self.inventory.global_root.is_none();
-        }
-        location
-            .split_once("/node_modules/")
-            .is_some_and(|(top, _)| {
-                self.inventory
-                    .get(top)
-                    .is_some_and(|node| !node.unnamed_local && self.is_workspace(node))
+        // The project can itself be a link. Node.top stops at a direct
+        // child of the global prefix but follows ordinary parents all the
+        // way to the root target or owning workspace.
+        self.top_node(location, self.inventory.global_root.is_some())
+            .is_some_and(|top| {
+                self.is_project_root(top) || (!top.unnamed_local && self.is_workspace(top))
             })
     }
 

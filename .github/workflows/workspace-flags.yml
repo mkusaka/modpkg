@@ -8,6 +8,9 @@ on:
       - 'tools/workspace-flags.py'
       - 'crates/arborist/src/calc_dep_flags.rs'
       - 'crates/arborist/src/node.rs'
+      - 'crates/arborist/src/inventory.rs'
+      - 'crates/arborist/src/arborist/load_virtual.rs'
+      - 'crates/arborist/tests/node_graph.rs'
       - 'crates/arborist/src/arborist/prune.rs'
       - 'crates/arborist/src/arborist/prune/**'
       - 'crates/arborist/src/diff/filtered.rs'
@@ -43,6 +46,8 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-arborist --test node_graph
           cargo test --locked -p modpkg-arborist --test isolated_omit --test filtered_diff --test prune_selected --test pruner
           cargo test --locked -p modpkg-arborist --lib omitted_tests
       - name: Check workspace flags and complete offline installations

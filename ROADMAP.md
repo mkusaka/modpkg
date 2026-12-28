@@ -40,11 +40,14 @@ passed 4,360 Nextest cases, the 20 repeated lock takeovers and both mapped
 compile-fail doctests. The package smoke test then failed on the launcher
 environment. [The revised Linux smoke check](https://github.com/mkusaka/modpkg/actions/runs/52261335189/job/161615677172)
 verifies the Node version and inherited keys without logging their values.
-Windows must also pass the corrected check.
+[Windows at 8445c1a8](https://github.com/mkusaka/modpkg/actions/runs/52262968362/job/161621111040)
+passed the corrected package smoke check. Two separate Nextest failures
+remained in that run, covering log retention and the diff shorthand.
 
-[The command comparison at 10fe459c](https://github.com/mkusaka/modpkg/actions/runs/52262534237/job/161619684325)
-matched all 68 canonical usage pages before the native guidance, allowing
-the executable name to change. It checked routing for 503 spellings including
+[The command comparison at 2838f4c5](https://github.com/mkusaka/modpkg/actions/runs/52265106565/job/161628101883)
+matched usage for all 68 canonical commands, 56 aliases and 11 stage and
+trust subcommands before the native guidance, allowing the executable
+name to change. It checked routing for 503 spellings including
 56 aliases and 64 ambiguous inputs. This does not establish runtime parity
 for every command and option.
 
