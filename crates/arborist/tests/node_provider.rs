@@ -52,6 +52,62 @@ fn link(tree: &Tree, location: &str, target: &str) -> Node {
     link
 }
 
+// Project test/node.js.test.cjs onto the shared graph fields. TAP repeats
+// nodes in its inventory, children and fsChildren. Check each inventory
+// record once, keeping filesystem children and links distinct.
+fn snapshot(
+    tree: &Tree,
+    bundled_in: usize,
+    metas: &[(&str, usize, &str, &str)],
+    alias: Option<&str>,
+) {
+    let row = |location: &str, incoming: usize, outgoing: &[&str], pin: Option<&str>| {
+        let current = node(tree, location);
+        assert_eq!(current.location, location);
+        assert!(current.errors.is_empty());
+        assert!(!current.inert());
+        assert_eq!(current.edges_in.len(), incoming, "{location}");
+        let mut names: Vec<_> = current.edges_out.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, outgoing, "{location}");
+        assert!(current.target.is_none());
+        let pkg = &current.package;
+        for (key, legacy) in [("resolved", "_resolved"), ("integrity", "_integrity")] {
+            let value = pkg[key].as_str().or_else(|| pkg[legacy].as_str());
+            assert_eq!(value, pin, "{location} {key}");
+        }
+    };
+    assert_eq!(
+        tree.inventory.iter().len(),
+        8 + metas.len() + usize::from(alias.is_some())
+    );
+    row(
+        "",
+        0,
+        &[
+            "bundled", "dev", "missing", "optMissing", "optional", "overlap", "prod",
+        ],
+        None,
+    );
+    row(PROD, 1, &["meta", "peer"], Some("prod"));
+    row(FOO, 0, &["meta"], None);
+    row("node_modules/bundled", bundled_in, &["meta"], Some("bundled"));
+    row("node_modules/dev", 1, &[], Some("dev"));
+    row("node_modules/optional", 1, &[], Some("opt"));
+    row("node_modules/peer", 1, &[], Some("peer"));
+    row("node_modules/extraneous", 0, &[], Some("extraneous"));
+    for &(path, incoming, outgoing, pin) in metas {
+        row(path, incoming, &[outgoing], Some(pin));
+    }
+    if let Some(path) = alias {
+        let link = node(tree, path);
+        assert_eq!(link.name, "metameta");
+        assert_eq!(link.target.as_deref(), Some(TOP));
+        assert!(link.edges_in.is_empty());
+        assert!(link.edges_out.is_empty());
+    }
+}
+
 fn run(metadata: bool) -> Tree {
     let mut tree = fixture(metadata);
     let root = tree.root().unwrap();
@@ -91,7 +147,10 @@ fn run(metadata: bool) -> Tree {
         Some(META)
     );
 
+    // test/node.js:194,198
+    snapshot(&tree, 2, &[(META, 2, "bundled", "meta")], None);
     assert_eq!(tree.reparent(META, "").unwrap(), TOP);
+    snapshot(&tree, 2, &[(TOP, 3, "bundled", "meta")], None);
     assert_eq!(node(&tree, TOP).version(), "1.2.3");
     let root = tree.root().unwrap();
     assert!(ptr::eq(tree.parent_of(TOP).unwrap(), root));
@@ -124,6 +183,13 @@ fn run(metadata: bool) -> Tree {
     assert_eq!(tree.ancestry(TOP).last().unwrap().location, "");
     assert_eq!(tree.parent_of(TOP).unwrap().location, "");
     assert!(tree.inventory.has(target));
+    // test/node.js:244
+    snapshot(
+        &tree,
+        2,
+        &[(TOP, 1, "bundled", "meta"), (META, 2, "asdf", "newMeta")],
+        Some(&alias_loc),
+    );
     let old = tree.replace_with_child(TOP, META).unwrap();
     assert!(old.in_node_modules().is_none());
     assert!(!tree.inventory.has(&old));
@@ -137,10 +203,21 @@ fn run(metadata: bool) -> Tree {
     assert_eq!(moved.target().location, TOP);
     assert_eq!(moved.node().version(), "2.3.4");
     assert_eq!(node(&tree, PROD).edges_out["meta"].to.as_deref(), Some(TOP));
+    // test/node.js:252,255 share exactly the same snapshot.
+    let after = |tree: &Tree| {
+        snapshot(
+            tree,
+            1,
+            &[(TOP, 3, "asdf", "newMeta")],
+            Some("node_modules/meta/node_modules/metameta"),
+        );
+    };
+    after(&tree);
     let before = tree.lockfile_v3().unwrap();
     assert_eq!(before["packages"][TOP]["version"], "2.3.4");
     assert_eq!(tree.reparent(TOP, "").unwrap(), TOP);
     assert_eq!(tree.lockfile_v3().unwrap(), before);
+    after(&tree);
     tree
 }
 

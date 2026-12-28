@@ -62,7 +62,13 @@ jobs:
           else
             echo "::notice::Skipping syscall counts because child tracing is unavailable"
           fi
-      - run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Run Nextest and correlate passing tests with upstream mappings
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tools/test-port-results.py
+          cargo nextest run --locked --workspace --no-fail-fast 2>&1 | tee target/port-nextest.log
+          python3 tools/port-results.py target/port-nextest.log
       # Report independent compatibility failures together. Each check is required.
       - run: cargo test --locked --workspace --doc
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

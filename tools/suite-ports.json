@@ -359,6 +359,14 @@
         "rust": [
           "tests/shrinkwrap.rs::legacy_lookup_from_disk_keeps_scoped_metadata"
         ]
+      },
+      {
+        "calls": [
+          [193, 3, "match"]
+        ],
+        "rust": [
+          "tests/shrinkwrap_editor.rs::legacy_lookup_keeps_both_tables_in_memory"
+        ]
       }
     ]
   },

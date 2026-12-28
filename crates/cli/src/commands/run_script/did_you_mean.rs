@@ -1,5 +1,24 @@
 //! Script and executable suggestions from npm/cli lib/utils/did-you-mean.js.
 use serde_json::Value;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+// npm prints the command class description, not the local help summary.
+// Read the same embedded reference as --usage once across workspace errors.
+static DESCRIPTIONS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+    let mut descriptions = BTreeMap::new();
+    for source in [
+        include_str!("../help/topics.json"),
+        include_str!("../help/subcommands.json"),
+    ] {
+        let topics: BTreeMap<String, Value> =
+            serde_json::from_str(source).expect("embedded command reference");
+        for (name, topic) in topics {
+            let description = topic[0].as_str().expect("command description");
+            descriptions.insert(name, description.to_owned());
+        }
+    }
+    descriptions
+});
 
 fn close(input: &str, candidate: &str) -> bool {
     // Bound the cost of comparing long script names from a manifest.
@@ -22,13 +41,10 @@ fn close(input: &str, candidate: &str) -> bool {
 
 pub fn suggest(pkg: &Value, event: &str) -> String {
     let mut best = vec![];
-    let mut commands = super::super::help::COMMANDS
-        .iter()
-        .filter(|(cmd, _, _)| *cmd != event && close(event, cmd))
-        .collect::<Vec<_>>();
-    commands.sort_by_key(|(cmd, _, _)| *cmd);
-    for (cmd, _, desc) in commands {
-        best.push(format!("  mod {cmd} # {desc}"));
+    for (cmd, desc) in DESCRIPTIONS.iter() {
+        if cmd != event && close(event, cmd) {
+            best.push(format!("  mod {cmd} # {desc}"));
+        }
     }
     for field in ["scripts", "bin"] {
         if best.len() >= 3 {

@@ -480,3 +480,72 @@ fn run_and_test_aliases_preserve_dash_and_child_options() {
     }
     assert_eq!(output(root, &["run", "-", "-s"]), "[\"-\"]\n");
 }
+
+#[test]
+fn workspace_missing_script_uses_command_description_and_member_id() {
+    let tmp = workspaces();
+    let root = tmp.path();
+    let error = failure(root, &["run", "tesst", "-w", "a", "--ignore-scripts"]);
+    assert!(error.contains("mod error workspace a@1.0.0\n"));
+    let detail = error.split_once("mod error Missing script:").unwrap().1;
+    assert_eq!(
+        detail,
+        concat!(
+            " \"tesst\"\n",
+            "mod error\n",
+            "mod error Did you mean this?\n",
+            "mod error   mod test # Test a package\n",
+            "mod error\n",
+            "mod error To see a list of scripts, run:\n",
+            "mod error   mod run --workspace=a@1.0.0\n"
+        )
+    );
+}
+
+#[test]
+fn optional_workspace_script_still_runs_the_selected_main_event() {
+    let tmp = workspaces();
+    let root = tmp.path();
+    for ignore in [false, true] {
+        let out = command(root)
+            .args(["run", "probe", "-w", "a", "-w", "b", "--if-present"])
+            .arg(format!("--ignore-scripts={ignore}"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    }
+    let member = root.join("packages/b");
+    manifest(
+        &member,
+        json!({"name":"b","version":"2.0.0","scripts":{
+            "preprobe":"exit 12", "probe":"node probe.cjs", "postprobe":"exit 13"
+        }}),
+    );
+    fs::write(
+        member.join("probe.cjs"),
+        "console.log(JSON.stringify(process.argv.slice(2)))",
+    )
+    .unwrap();
+    let out = command(root)
+        .args([
+            "--if-present",
+            "run",
+            "probe",
+            "-w",
+            "a",
+            "-w",
+            "b",
+            "--ignore-scripts",
+            "--silent",
+            "--",
+            "--no-if-present",
+            "--no-ignore-scripts",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let args: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(args, json!(["--no-if-present", "--no-ignore-scripts"]));
+}

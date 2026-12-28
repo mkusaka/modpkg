@@ -30,6 +30,9 @@ test oracle. User-authored scripts may invoke tools of their choice.
 [Windows at 58fd5fe](https://github.com/mkusaka/modpkg/actions/runs/52193371280/job/161398089630)
 passed all 3,824 Nextest cases with zero skips, Clippy, doctests and the
 packaged launcher checks. The separate format job reported two files.
+[Linux at 58fd5fe](https://github.com/mkusaka/modpkg/actions/runs/52193371280/job/161398089399)
+passed 3,946 tests with zero skips and [the full corpus](https://github.com/mkusaka/modpkg/actions/runs/52193371206)
+matched all 261 installations. The macOS job was cancelled.
 [Inventory at 58fd5fe](https://github.com/mkusaka/modpkg/actions/runs/52193371367)
 validated 185 parent calls and 3,107 dynamic cases. These are mappings,
 not additional Nextest counts.
@@ -453,7 +456,16 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 185 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 186 calls to Rust tests.
+For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
+results for all 109 distinct Rust targets. On Windows, 106 targets passed.
+The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures
+and git. This leaves 174 calls with all targets observed on Windows.
+CI runs `python3 tools/port-results.py target/port-nextest.log` after Nextest.
+It reports literal sites and parent calls separately. It only counts a group
+when all targets match unique passing names for that crate and test binary.
+Module mismatches, unobserved tests, ambiguous names and compile-fail doctests
+are listed separately. The log does not show which assertions ran inside a test.
 Each selector includes the pinned revision, registration, call position
 and method. The validator rejects stale and duplicate selectors. Unmatched
 calls include graph snapshots, advisory inputs and extraction logs.

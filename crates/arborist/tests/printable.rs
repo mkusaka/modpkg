@@ -298,3 +298,26 @@ fn virtual_source_retains_root_dev_edges() {
     let virtual_node = view.virtual_root("");
     assert_eq!(virtual_node["edgesOut"]["a"]["type"], "dev");
 }
+
+#[test]
+fn lone_root_with_overrides() {
+    // test/node.js:43. The root is the only inventory record and owns
+    // its override rule even before any descendant refers to the rule.
+    let tree = graph(json!({"":{"name":"root","overrides":{"foo":"1"}}}));
+    let root = tree.root().unwrap();
+    assert_eq!(tree.inventory.iter().len(), 1);
+    assert!(tree.inventory.has(root));
+    assert!(root.target.is_none());
+    assert!(root.errors.is_empty());
+    assert!(!root.inert());
+    assert!(root.edges_in.is_empty());
+    assert!(root.edges_out.is_empty());
+    assert_eq!(
+        initial(&tree, ROOT).render(""),
+        json!({
+            "name":"root","location":"","path":ROOT,"isProjectRoot":true,
+            "dev":true,"peer":true,"optional":true,"extraneous":true,
+            "overrides":{"foo":"1"}
+        })
+    );
+}

@@ -1,0 +1,49 @@
+"""Regression tests for correlating Nextest logs and pinned Rust selectors."""
+from pathlib import Path
+import runpy
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+
+module = runpy.run_path(str(Path(__file__).with_name("port-results.py")))
+LOG = """
+    PASS [   0.004s] ( 1/4) modpkg-cli error_report::tests::local
+    PASS [   0.003s] ( 2/4) modpkg-cli::bin/mod commands::view::tests::fields
+    PASS [   0.006s] ( 3/4) modpkg-arborist::graph same
+    PASS [   0.008s] ( 4/4) modpkg-arborist::graph other::same
+ Summary [   0.121s] 4 tests run: 4 passed, 0 skipped
+"""
+
+
+class PortResults(unittest.TestCase):
+    def setUp(self):
+        self.tests = module["results"](LOG)
+
+    def test_separate_packages_modules_and_binaries(self):
+        for selector, outcome in [
+            ("src/utils/error_report.rs::local", "passed"),
+            ("cli:src/commands/view.rs::fields", "passed"),
+            ("src/commands/view.rs::local", "module mismatch"),
+            ("tests/view.rs::fields", "unobserved"),
+            ("arborist:tests/graph.rs::same", "ambiguous"),
+            ("src/lib.rs::compile_fail:sample", "doctest"),
+        ]:
+            with self.subTest(selector=selector):
+                self.assertEqual(module["status"](self.tests, "cli", selector), outcome)
+
+    def test_partial_group_does_not_count(self):
+        groups = [
+            ("cli", ["src/commands/view.rs::fields"], 2),
+            ("cli", ["src/commands/view.rs::fields", "tests/missing.rs::other"], 3),
+        ]
+        with redirect_stdout(StringIO()):
+            self.assertEqual(module["report"](self.tests, "calls", groups), (2, 5))
+
+    def test_fail_closed_on_partial_logs(self):
+        for text in ("", LOG.replace("4 passed", "3 passed"), LOG.replace("PASS", "SKIP", 1)):
+            with self.assertRaises(ValueError):
+                module["results"](text)
+
+
+if __name__ == "__main__":
+    unittest.main()

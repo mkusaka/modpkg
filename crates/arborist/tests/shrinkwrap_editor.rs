@@ -116,3 +116,36 @@ fn inaccessible_directory() {
         std::io::Error::from_raw_os_error(13).to_string()
     );
 }
+
+// test/shrinkwrap.js:175-200. The v3 editor retains the original v1
+// dependency tree for lookups, but the public v3 document omits that table.
+#[test]
+fn legacy_lookup_keeps_both_tables_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = include_str!("fixtures/install-types/manifest.json");
+    let path = dir.path().join("package-lock.json");
+    fs::write(dir.path().join("package.json"), manifest).unwrap();
+    fs::write(&path, LOCK).unwrap();
+
+    let mut editor = LockfileEditor::load(dir.path()).unwrap();
+    let root: Value = serde_json::from_str(manifest).unwrap();
+    let legacy: Value = serde_json::from_str(LOCK).unwrap();
+    assert!(editor.loaded_from_disk);
+    assert_eq!(editor.original_version, Some(1));
+    assert_eq!(editor.get("").unwrap(), root);
+    let data = editor.data();
+    assert_eq!(data["lockfileVersion"], 3);
+    assert_eq!(data["requires"], true);
+    assert_eq!(data["dependencies"], legacy["dependencies"]);
+    assert_eq!(data["packages"][""], root);
+    assert_eq!(data["packages"]["node_modules/abbrev"]["version"], "1.1.1");
+    assert_eq!(fs::read_to_string(&path).unwrap(), LOCK);
+
+    editor.save(None, None).unwrap();
+    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["lockfileVersion"], 3);
+    assert_eq!(saved["requires"], true);
+    assert_eq!(saved["packages"], data["packages"]);
+    assert!(saved.get("dependencies").is_none());
+    assert_eq!(editor.data()["dependencies"], legacy["dependencies"]);
+}
