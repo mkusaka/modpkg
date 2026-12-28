@@ -8,12 +8,15 @@ const calculate = require(resolve(lib, 'calc-dep-flags.js'))
 // Node may put stdin into nonblocking mode when run with -e. Consume
 // the complete stream before comparing graphs larger than a pipe buffer.
 require('node:stream/consumers').json(process.stdin).then(cases => {
-  assert.equal(cases.length, 400)
+  assert.equal(cases.length, 1200)
   for (const [packages, actual] of cases) {
     const root = new Node({ path: resolve('root'), pkg: packages[''] })
+    const parents = new Map([['', root]])
     for (const [path, pkg] of Object.entries(packages)) {
       if (path) {
-        new Node({ parent: root, name: basename(path), pkg })
+        const parent = parents.get(path.split('/node_modules/').slice(0, -1).join('/node_modules/'))
+        assert.ok(parent, path)
+        parents.set(path, new Node({ parent, name: basename(path), pkg }))
       }
     }
     for (const node of root.inventory.values()) {
