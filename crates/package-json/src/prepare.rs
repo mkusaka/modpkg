@@ -195,6 +195,20 @@ fn readme_file(files: &[String]) -> Option<&String> {
 }
 
 impl PackageJson {
+    /// npm pkg fix can read a legacy package comment, but that metadata
+    /// is detached. Never execute index.js or turn it into a manifest.
+    pub fn load_for_fix(dir: &Path) -> Result<Self, String> {
+        match Self::load(dir) {
+            Err(error) if error.starts_with("ENOENT:") => {
+                let data = read(dir, "index.js")
+                    .and_then(|text| comment(&text))
+                    .ok_or(error)?;
+                Self::from_content(data)
+            }
+            result => result,
+        }
+    }
+
     /// Infer fields from the edited manifest before npm init saves it.
     /// Do not reload stale package.json data or persist README contents.
     pub fn infer_init_metadata(&mut self, root: &Path) -> Result<(), String> {

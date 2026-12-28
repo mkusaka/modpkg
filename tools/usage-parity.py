@@ -52,6 +52,8 @@ def check(binary, oracle, root):
         "name": "usage-fixture", "scripts": {"build": "x" * 70, "test": "node test.js"},
         "keywords": ["one", "two", "red", "test", "abc", "dev", "x", "four", "six"],
         "wide": ["雪", "rust", "e\u0301", "a", "猫", "東京", "abc", "🦀", "end"],
+        "indexed": {"z": 1.0, "10": 1000.0, "02": 2, "4294967295": 3, "0": 4, "2": 5, "+1": 6,
+                    "4294967294": 7, "-0": 8, "a": 9},
         "numbers": [100, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "many": list(range(102)),
         "meta": {"a": {"b": {"c": {"d": 1}}}}, "labels": {"$custom": True, "a-b": False},
         "contributors": [{"name": f"Contributor {i}", "url": "https://example.test/"} for i in range(3)],
@@ -59,6 +61,7 @@ def check(binary, oracle, root):
     }))
     try:
         for fields in (["scripts"], ["meta"], ["labels"], ["contributors"], ["short", "long"],
+                       ["indexed"], ["indexed", "--json"], ["indexed", "labels"],
                        ["keywords"], ["wide"], ["numbers"], ["many"], ["many", "numbers"],
                        ["meta", "labels"], ["scripts", "contributors"], []):
             args = ["pkg", "get", *fields]
@@ -140,6 +143,53 @@ def check(binary, oracle, root):
 
     manifest = root / "package.json"
     original = manifest.read_bytes()
+    empty = root / "missing-manifest"
+    empty.mkdir()
+    for action in (["get", "name"], ["set", "name=demo"], ["delete", "name"], ["fix"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["--prefix", str(empty), "pkg", *action, *flags]
+            code, out, err = missing(["node", oracle], args)
+            detail = "This is related to npm not being able"
+            expected = (code, out.replace(detail, detail.replace("npm", "mod")),
+                        err.replace("npm error", "mod error").replace(detail, detail.replace("npm", "mod")))
+            actual = missing([binary], args)
+            if (code != 254 or actual != expected or (empty / "package.json").exists()
+                    or manifest.read_bytes() != original):
+                raise AssertionError((args, expected, actual))
+    print("Matched 12 missing manifest errors and verified no file was created")
+
+    index = empty / "index.js"
+    try:
+        for version in ("1.0.0", "latest"):
+            data = '/**package ' + json.dumps({"name": "demo", "version": version}) + " **/\nthrow Error('unexpected execution')\n"
+            index.write_text(data)
+            args = ["--prefix", str(empty), "pkg", "fix"]
+            code, out, err = missing(["node", oracle], args)
+            expected = (code, out, err.replace("npm error", "mod error"))
+            actual = missing([binary], args)
+            if (code != 1 or actual != expected or "unexpected execution" in err
+                    or (empty / "package.json").exists() or index.read_text() != data):
+                raise AssertionError((args, expected, actual))
+    finally:
+        index.unlink()
+    print("Matched read-only package comments for pkg fix")
+
+    # Capture the upstream behavior for the separate operand-free global
+    # install case. It has a different entry point from pkg get/set/delete.
+    with tempfile.TemporaryDirectory() as scratch:
+        project = Path(scratch) / "empty"
+        project.mkdir()
+        prefix = Path(scratch) / "global"
+        modules = prefix / "lib/node_modules"
+        modules.mkdir(parents=True)
+        install = subprocess.run(
+            ["node", oracle, "install", "-g", "--prefix", str(prefix), "--offline",
+             "--ignore-scripts", "--no-audit", "--no-fund", "--dry-run", "--json", "--logs-max=0"],
+            text=True, capture_output=True, timeout=30, cwd=project, env=env)
+        if any(project.iterdir()) or any(modules.iterdir()):
+            raise AssertionError("Empty global install dry-run changed the project or installed packages")
+        print("Pinned npm install -g with no manifest:", install.returncode, install.stdout, install.stderr)
+
     # Reuse the pinned pkg.js fix fixture, then edit with several formats.
     # Each client starts from the same bytes and advances its own manifest.
     edits = [
@@ -147,6 +197,7 @@ def check(binary, oracle, root):
         ["set", "scripts[test.unit]=./node_modules/.bin/tap test", "description=one=two"],
         ["set", "contributors[].name=Ada", "contributors[].name=Bob"],
         ["set", "--json", "private=true", "counts=[1.0,1e3,-0,2.5]"],
+        ["set", "--json", 'indexed={"z":1.0,"10":1e3,"02":2,"0":4,"2":5}'],
         ["fix", "--json"],
         ["delete", "contributors[0]", "counts[-1]"],
         ["delete", "description", "scripts[test.unit]", "--json"],
@@ -173,7 +224,7 @@ def check(binary, oracle, root):
                     raise AssertionError((edit, npm, native))
     finally:
         manifest.write_bytes(original)
-    print("Matched 16 pkg edits including output, compact JSON and CRLF manifest bytes")
+    print("Matched 18 pkg edits including output, compact JSON and CRLF manifest bytes")
 
     try:
         for version in (0, 42, True, {"private": "do-not-print"}, ["invalid", 4]):

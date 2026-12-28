@@ -945,3 +945,42 @@ fn current_global_parent_refreshes_default_tag_only_for_bare_names() {
         check(Some(Path::new(&oracle)));
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_an_explicit_registry_alias() {
+    let root = tempfile::tempdir().unwrap();
+    let path = modules(root.path()).join("short");
+    let registry = json!([
+        {"name":"abbrev","version":"1.1.1"},
+        {"name":"abbrev","version":"1.0.0"}
+    ]);
+    let sequence = |oracle: Option<&Path>| {
+        let mut reports = Vec::new();
+        for (spec, expected) in [
+            ("short@npm:abbrev@1.0.0", "1.0.0"),
+            ("short@npm:abbrev@1.1.1", "1.1.1"),
+        ] {
+            let args = ["install", spec, "--json"];
+            let out = invoke(root.path(), &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(version(&path), expected);
+            let manifest = fs::read(path.join("package.json")).unwrap();
+            let pkg: Value = serde_json::from_slice(&manifest).unwrap();
+            assert_eq!(pkg["name"], "abbrev");
+            assert!(!modules(root.path()).join("abbrev").exists());
+            reports.push(report);
+        }
+        reports
+    };
+    let actual = sequence(None);
+    let args = ["install", "short@npm:other@1.0.0"];
+    let out = run(root.path(), &registry, &args, true);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EEXIST"));
+    assert_eq!(version(&path), "1.1.1");
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        fs::remove_dir_all(root.path().join("prefix")).unwrap();
+        assert_eq!(actual, sequence(Some(Path::new(&oracle))));
+    }
+}

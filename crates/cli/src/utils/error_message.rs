@@ -46,10 +46,16 @@ pub fn redact(input: &str) -> Cow<'_, str> {
     Cow::Owned(clean)
 }
 
-pub fn missing_lstat(message: &str) -> Option<&str> {
-    message
-        .strip_prefix("ENOENT: no such file or directory, lstat '")?
-        .strip_suffix('\'')
+/// Extract the syscall, path and printable error from native filesystem failures.
+pub fn missing_file(message: &str) -> Option<(&str, &str, &str)> {
+    let summary = message.strip_prefix("ENOENT: ")?;
+    if let Some(path) = summary.strip_prefix("no such file or directory, lstat '") {
+        return Some(("lstat", path.strip_suffix('\'')?, message));
+    }
+    let path = summary.strip_prefix(
+        "Could not read package.json: Error: ENOENT: no such file or directory, open '",
+    )?;
+    Some(("open", path.strip_suffix('\'')?, summary))
 }
 
 // npm prints these codes on a separate terminal line. The JSON summary
@@ -70,9 +76,9 @@ pub fn separate_code(code: &str) -> bool {
 }
 
 pub fn describe(message: &str) -> (&str, String) {
-    if missing_lstat(message).is_some() {
+    if let Some((_, _, summary)) = missing_file(message) {
         return (
-            message,
+            summary,
             "This is related to mod not being able to find a file.".into(),
         );
     }

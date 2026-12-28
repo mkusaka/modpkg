@@ -1236,6 +1236,10 @@ impl Arborist {
         let declared = workspace::workspace_paths(root);
         let flags = tree.calc_dep_flags(Flags::default());
         let mut inert = tree.inert_with_flags(options, &flags)?;
+        // npm/cli reify.js filters the linked diff, but #saveLinkedHiddenLockfile
+        // walks the isolated ideal graph. Retain actual omissions separately.
+        let mut linked_omissions =
+            (self.linked && self.frozen_locations.is_some()).then(|| inert.clone());
         if self.frozen_locations.is_some() {
             inert.extend(
                 tree.inventory
@@ -1699,8 +1703,18 @@ impl Arborist {
         }
         // npm preserves ideal-tree flags when pruning the physical install.
         // A shared dev/optional child remains devOptional after --omit=dev.
+        if let Some(omissions) = &mut linked_omissions {
+            // Include selected optional packages that failed during extraction.
+            omissions.extend(
+                inert
+                    .iter()
+                    .filter(|loc| !self.outside_selection(loc))
+                    .cloned(),
+            );
+        }
+        let hidden_inert = linked_omissions.as_ref().unwrap_or(&inert);
         let mut hidden = if payload_peers.is_empty() {
-            tree.hidden_lockfile_for(&flags, &inert)?
+            tree.hidden_lockfile_for(&flags, hidden_inert)?
         } else {
             tree.restore_payload_peers(payload_peers)?;
             self.validate_graph(&tree, false)?;
@@ -1710,7 +1724,7 @@ impl Arborist {
                     return Err(Error::new("EINVALIDPACKAGEDATA", &task.location));
                 }
             }
-            tree.hidden_lockfile_for(&updated, &inert)?
+            tree.hidden_lockfile_for(&updated, hidden_inert)?
         };
         if let Some(run) = &self.extension_run {
             run.annotate(&mut hidden, false);
@@ -1752,14 +1766,42 @@ impl Arborist {
             let base = self.path.canonicalize().map_err(io_error)?;
             let full_install = incremental && self.frozen_locations.is_none();
             let prior = full_install.then_some(&mut omitted_links);
-            Some(tree.isolated_layout(
+            if let Some(omissions) = &linked_omissions {
+                // This layout supplies metadata only. Never stage packages,
+                // create links or run scripts outside the requested scope.
+                let ideal = tree.isolated_layout(
+                    &base,
+                    options.omit,
+                    omissions,
+                    options.ignore_scripts,
+                    None,
+                    None,
+                )?;
+                hidden = linked::Layout::hidden_for(&tree, &ideal, &hidden)?;
+            }
+            let mut plan = tree.isolated_layout(
                 &base,
                 options.omit,
                 &inert,
                 options.ignore_scripts,
                 None,
                 prior,
-            )?)
+            )?;
+            // A shared store package can be in the member closure while its
+            // root symlink is outside the filtered diff. Keep workspace links
+            // and links owned by store packages or workspace directories.
+            if self
+                .frozen_locations
+                .as_ref()
+                .is_some_and(|selected| !selected.contains(""))
+            {
+                plan.links.retain(|location, target| {
+                    !target.starts_with("node_modules/.store/")
+                        || !location.starts_with("node_modules/")
+                        || location.contains("/node_modules/")
+                });
+            }
+            Some(plan)
         } else {
             None
         };
@@ -1816,6 +1858,9 @@ impl Arborist {
                 project: &project,
                 declared: &declared,
             };
+            if linked_omissions.is_none() {
+                hidden = layout.hidden(&hidden)?;
+            }
             let unreviewed = layout.publish(
                 &stage.0,
                 staged,

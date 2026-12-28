@@ -110,6 +110,10 @@ fn install_tree(
     if link_project.is_some() {
         super::link::registry_name(&arg)?;
     }
+    // npm aliases use the requested name for the slot and the registry
+    // name for the installed package. A different alias target is not a
+    // recognized installation of the requested package.
+    let alias = arg.sub_spec.as_ref().and_then(|sub| sub.name.as_deref());
     let mut versionless = false;
     let (name, request, file) = match arg.kind {
         Kind::Directory => {
@@ -170,6 +174,7 @@ fn install_tree(
         _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
     };
     super::link::check(&name)?;
+    let expected_name = alias.unwrap_or(&name);
     let modules = base.join("node_modules");
     let target = modules.join(&name);
     let parent = target.parent().ok_or("Invalid package path")?;
@@ -194,7 +199,7 @@ fn install_tree(
                     .as_str()
                     .is_some_and(|v| modpkg_node_semver::SemVer::parse(v).is_ok())
             };
-            if old["name"] != name || !recognized {
+            if old["name"] != expected_name || !recognized {
                 return Err(format!("EEXIST: {}", target.display()));
             }
             Some(old)
@@ -511,6 +516,9 @@ fn install_tree(
     }
     let source = dir.join("node_modules").join(&name);
     let manifest = PackageJson::load(&source)?.content;
+    if alias.is_some() && manifest["name"] != expected_name {
+        return Err("EMANIFESTMISMATCH".into());
+    }
     if let Some(old) = previous {
         if refresh_nested {
             if manifest["name"] != name || manifest["version"] != old["version"] {
@@ -529,7 +537,7 @@ fn install_tree(
             }
             return Err(format!("EEXIST: {}", target.display()));
         }
-        if manifest["name"] != name {
+        if manifest["name"] != expected_name {
             return Err("EMANIFESTMISMATCH".into());
         }
         if let Refresh::Upgrade(expected) = refresh {

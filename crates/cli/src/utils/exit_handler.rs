@@ -76,7 +76,7 @@ impl ExitHandler {
             self.report(message);
             // npm forwards signed system and zlib errors through process.exit.
             match message.split_once(": ") {
-                _ if error_message::missing_lstat(message).is_some() => missing_errno(),
+                _ if error_message::missing_file(message).is_some() => missing_errno(),
                 Some(("Z_DATA_ERROR", _)) => -3,
                 Some(("Z_BUF_ERROR", _)) => -5,
                 _ => 1,
@@ -156,13 +156,13 @@ impl ExitHandler {
         }
         if !self.silent {
             let text = error_message::terminal(message);
-            if let Some(path) = error_message::missing_lstat(&text) {
+            if let Some((syscall, path, summary)) = error_message::missing_file(&text) {
                 let (_, detail) = error_message::describe(&text);
                 eprintln!("mod error code ENOENT");
-                eprintln!("mod error syscall lstat");
+                eprintln!("mod error syscall {syscall}");
                 eprintln!("mod error path {path}");
                 eprintln!("mod error errno {}", missing_errno());
-                eprintln!("mod error enoent {text}");
+                eprintln!("mod error enoent {summary}");
                 eprintln!("mod error enoent {detail}");
                 eprintln!("mod error enoent");
                 return;

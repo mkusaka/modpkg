@@ -337,3 +337,40 @@ fn configured_install_edits_only_the_requested_member_manifest() {
         other
     );
 }
+
+#[test]
+fn linked_workspace_selection_scopes_disk_changes_but_not_the_ideal_lock() {
+    let p = Project::new(
+        json!({"dependencies":{"once":"1.4.0","abbrev":"1.1.1"},"workspaces":["packages/*"]}),
+        &[
+            (
+                "a",
+                json!({"name":"a","version":"1.0.0","dependencies":{"abbrev":"1.1.1"}}),
+            ),
+            (
+                "b",
+                json!({"name":"b","version":"1.0.0","dependencies":{"semver":"7.3.2"}}),
+            ),
+        ],
+    );
+    p.run(&["install", "--package-lock-only"]);
+    let root = p.dir.path();
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    let hidden = root.join("node_modules/.package-lock.json");
+    p.run(&["ci", "--install-strategy=linked", "--workspace=a"]);
+    let selected = fs::read(&hidden).unwrap();
+    let a = "packages/a/node_modules/abbrev";
+    let b = "packages/b/node_modules/semver";
+    assert_eq!(p.read(&format!("{a}/package.json"))["version"], "1.1.1");
+    p.version(b, None);
+    p.version("node_modules/once", None);
+    p.version("node_modules/abbrev", None);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+
+    p.run(&["ci", "--install-strategy=linked"]);
+    assert_eq!(p.read(&format!("{b}/package.json"))["version"], "7.3.2");
+    assert_eq!(p.read("node_modules/once/package.json")["version"], "1.4.0");
+    assert_eq!(p.read("node_modules/abbrev/package.json")["version"], "1.1.1");
+    assert_eq!(fs::read(hidden).unwrap(), selected);
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}

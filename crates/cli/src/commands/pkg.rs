@@ -103,9 +103,31 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
     })
 }
 
+// @npmcli/package-json wraps the filesystem error but preserves the
+// original syscall, absolute filename and libuv error number.
+fn load_manifest(path: &std::path::Path, parse_index: bool) -> Result<PackageJson, String> {
+    let result = if parse_index {
+        PackageJson::load_for_fix(path)
+    } else {
+        PackageJson::load(path)
+    };
+    result.map_err(|error| {
+        if error.starts_with("ENOENT: Could not read package.json:") {
+            let file = path.join("package.json");
+            format!(
+                "ENOENT: Could not read package.json: Error: ENOENT: no such file or directory, open '{}'",
+                file.display()
+            )
+        } else {
+            error
+        }
+    })
+}
+
 // Validate the complete workspace selection before saving any edits.
 fn edit(
     selection: Selection,
+    parse_index: bool,
     apply: impl Fn(&mut PackageJson, &[String]) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut pending = vec![];
@@ -113,8 +135,11 @@ fn edit(
         if path.join("package.json").is_symlink() {
             return Err("Refusing to edit a symlinked package.json".into());
         }
-        let mut pkg = PackageJson::load(&path)?;
+        let mut pkg = load_manifest(&path, parse_index)?;
         apply(&mut pkg, &selection.args)?;
+        if pkg.filename.as_os_str().is_empty() {
+            return Err("No package.json to save to".into());
+        }
         pending.push(pkg);
     }
     for mut pkg in pending {
@@ -191,8 +216,8 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
     let fields = &selection.args;
     let mut aggregate = serde_json::json!({});
     for (name, path) in selection.targets {
-        let pkg = PackageJson::load(&path)?.content;
-        let result = queryable::query(&pkg, fields)?;
+        let pkg = load_manifest(&path, false)?.content;
+        let mut result = queryable::query(&pkg, fields)?;
         if json {
             if let Some(name) = name {
                 aggregate[name] = result
@@ -201,6 +226,7 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
             }
             continue;
         }
+        normalize_projection(&mut result);
         let prefix = name.map(|n| format!("{n} ")).unwrap_or_default();
         if fields.len() == 1
             && let Some(v) = result.get(&fields[0])
@@ -222,18 +248,36 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     if json {
+        normalize_projection(&mut aggregate);
         println!("{aggregate:#}")
     }
     Ok(())
 }
 
-// JSON.parse and JSON.stringify share one Number type. Restrict the
-// conversion to exact integers in the new value, leaving existing fields
-// and large integer literals untouched.
-fn normalize_numbers(value: &mut Value) {
+// Enumerate JS array-index names before the other own string properties.
+// The sentinel 2^32 - 1 is not itself an array index.
+fn property_order(key: &str) -> u32 {
+    if !key.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        || (key.len() > 1 && key.starts_with('0'))
+    {
+        return u32::MAX;
+    }
+    key.parse().unwrap_or(u32::MAX)
+}
+
+// Normalize only output projections and new JSON values. Most objects have
+// no index keys, so avoid allocating a sorted copy in the common case.
+fn normalize_projection(value: &mut Value) {
     match value {
-        Value::Object(map) => map.values_mut().for_each(normalize_numbers),
-        Value::Array(items) => items.iter_mut().for_each(normalize_numbers),
+        Value::Object(map) => {
+            if !map.keys().map(|key| property_order(key)).is_sorted() {
+                let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
+                entries.sort_by_key(|(key, _)| property_order(key));
+                map.extend(entries);
+            }
+            map.values_mut().for_each(normalize_projection);
+        }
+        Value::Array(items) => items.iter_mut().for_each(normalize_projection),
         Value::Number(number) if number.is_f64() => {
             let n = number.as_f64().unwrap();
             if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
@@ -268,7 +312,7 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
     if selection.args.is_empty() {
         return Err(usage());
     }
-    edit(selection, |pkg, args| {
+    edit(selection, false, |pkg, args| {
         let mut content = pkg.content.clone();
         for arg in args {
             let (key, raw) = arg
@@ -277,7 +321,7 @@ pub fn set(args: &[String], json: bool) -> Result<(), String> {
                 .ok_or_else(usage)?;
             let value = if json {
                 let mut v = serde_json::from_str(raw).map_err(|e| format!("EJSONPARSE: {e}"))?;
-                normalize_numbers(&mut v);
+                normalize_projection(&mut v);
                 v
             } else {
                 Value::String(raw.into())
@@ -294,7 +338,7 @@ pub fn delete(args: &[String], json: bool) -> Result<(), String> {
         let message = "npm pkg delete expects key args.";
         return Err(super::help::usage_error("pkg", message));
     }
-    edit(selection, |pkg, args| {
+    edit(selection, false, |pkg, args| {
         let mut content = pkg.content.clone();
         for key in args {
             queryable::setter(&mut content, key, None, false)?;
@@ -307,5 +351,24 @@ pub fn fix(args: &[String], json: bool) -> Result<(), String> {
     let selection = options(args, json)?.selection;
     // npm fixes the selected manifests regardless of positional operands.
     // options() still validates flags before any manifest can be edited.
-    edit(selection, |pkg, _| pkg.fix())
+    edit(selection, true, |pkg, _| pkg.fix())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn canonical_index_names_sort_before_stable_named_fields() {
+        let mut value = json!([{
+            "z": 1.0, "10": 1e3, "02": 2, "4294967295": 3, "0": 4, "2": 5,
+            "+1": 6, "4294967294": 7, "-0": 8, "a": 9
+        }]);
+        normalize_projection(&mut value);
+        assert_eq!(
+            value.to_string(),
+            r#"[{"0":4,"2":5,"10":1000,"4294967294":7,"z":1,"02":2,"4294967295":3,"+1":6,"-0":8,"a":9}]"#
+        );
+    }
 }

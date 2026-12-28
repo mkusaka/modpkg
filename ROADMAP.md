@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[macOS on 259dee6e](https://github.com/mkusaka/modpkg/actions/runs/52294291814/job/161725195973)
+passed all 4,650 Nextest cases and 23 additional comparisons, including
+the two regressions below. The linked hidden lock is checked separately
+on Linux. [Workspace comparisons on 088792df](https://github.com/mkusaka/modpkg/actions/runs/52294623290/job/161726301528)
+passed the previous 68 conditions. Each of four new scoped linked cases
+had a hidden lock mismatch. Omitting the root also exposed three extra
+root links. Compare the projected ideal metadata and physical selection
+separately on fresh and repeated installs.
+
 [Nextest on f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782203)
 passed 4,731/4,733 on Linux, 4,632/4,634 on macOS and 4,500/4,502 on
 Windows. The same two tests failed on all three hosts (repeated external

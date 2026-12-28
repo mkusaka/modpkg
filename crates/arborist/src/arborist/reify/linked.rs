@@ -137,10 +137,18 @@ impl Layout<'_> {
         })
     }
 
-    fn hidden(&self, logical: &Value) -> Result<Value, Error> {
+    pub(super) fn hidden(&self, logical: &Value) -> Result<Value, Error> {
+        Self::hidden_for(self.tree, &self.plan, logical)
+    }
+
+    pub(super) fn hidden_for(
+        tree: &Tree,
+        plan: &IsolatedTree,
+        logical: &Value,
+    ) -> Result<Value, Error> {
         let mut hidden = json!({"lockfileVersion":3,"requires":true,"packages":{}});
         let packages = &mut hidden["packages"];
-        for (physical, source) in &self.plan.packages {
+        for (physical, source) in &plan.packages {
             if physical.starts_with("node_modules/.store/") {
                 let (slot, _) = physical
                     .split_once("/node_modules/")
@@ -154,8 +162,7 @@ impl Layout<'_> {
                 if physical.starts_with("node_modules/.store/") {
                     // npm's isolated proxy copies package metadata. A virtual
                     // node keeps integrity on the node, outside that metadata.
-                    if self
-                        .tree
+                    if tree
                         .original
                         .as_ref()
                         .and_then(|lock| lock.packages.get(source))
@@ -177,8 +184,7 @@ impl Layout<'_> {
                         obj.shift_remove(field);
                     }
                 }
-                if self
-                    .tree
+                if tree
                     .inventory
                     .get(source)
                     .is_some_and(|node| node.package_name() != node.name)
@@ -188,7 +194,7 @@ impl Layout<'_> {
             }
             packages[physical] = entry;
         }
-        for (location, target) in &self.plan.links {
+        for (location, target) in &plan.links {
             packages[location] = json!({"resolved":target,"link":true});
             if target.starts_with("../") {
                 // npm records the authorized sibling as well as the link.
@@ -201,7 +207,7 @@ impl Layout<'_> {
                 packages[target] = entry.clone();
             }
         }
-        for location in &self.plan.workspaces {
+        for location in &plan.workspaces {
             packages[location] = logical["packages"][location].clone();
         }
         Ok(hidden)
@@ -256,13 +262,12 @@ impl Layout<'_> {
         &self,
         stage: &Path,
         mut tasks: Vec<Task>,
-        logical: Value,
+        mut hidden: Value,
         incremental: bool,
         omitted_links: &[OmittedLink],
         finish: impl FnOnce() -> Result<(), Error>,
     ) -> Result<Vec<Value>, Error> {
         let root = &self.arb.path;
-        let mut hidden = self.hidden(&logical)?;
         let active: BTreeSet<_> = self
             .plan
             .workspaces

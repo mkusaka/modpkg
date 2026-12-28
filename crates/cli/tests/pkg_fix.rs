@@ -131,3 +131,62 @@ fn fix_coerces_zero_and_describes_invalid_versions_without_object_fields() {
         assert_eq!(fs::read_to_string(&file).unwrap(), original);
     }
 }
+
+#[test]
+fn missing_manifest_reports_open_error_without_creating_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = fix(dir.path(), &["--json", "--logs-max=0"]);
+    #[cfg(unix)]
+    assert_eq!(out.status.code(), Some(254), "{out:?}");
+    #[cfg(windows)]
+    assert_eq!(out.status.code(), Some(-4058), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    let summary = report["error"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Could not read package.json: Error: ENOENT:"));
+    assert!(summary.ends_with("package.json'"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("mod error syscall open"));
+    assert!(!dir.path().join("package.json").exists());
+}
+
+#[test]
+fn empty_explicit_prefix_does_not_redirect_edits_to_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = root.path().join("package.json");
+    let child = root.path().join("empty-child");
+    fs::create_dir(&child).unwrap();
+    let original = r#"{"name":"parent"}"#;
+    fs::write(&manifest, original).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root.path())
+        .args(["pkg", "set", "name=changed", "--prefix", "empty-child"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("mod error syscall open"));
+    assert_eq!(fs::read_to_string(manifest).unwrap(), original);
+    assert!(!child.join("package.json").exists());
+}
+
+#[test]
+fn package_comment_is_read_only_and_never_executed_by_fix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.js");
+    for (version, error) in [
+        ("1.0.0", "No package.json to save to"),
+        ("latest", "Invalid version: \"latest\""),
+    ] {
+        let data = format!(
+            "/**package {{\"name\":\"demo\",\"version\":\"{version}\"}} **/\nthrow Error('unexpected execution')\n"
+        );
+        fs::write(&path, &data).unwrap();
+        let out = fix(dir.path(), &[]);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(error), "{stderr}");
+        assert!(!stderr.contains("unexpected execution"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), data);
+        assert!(!dir.path().join("package.json").exists());
+    }
+}

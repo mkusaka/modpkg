@@ -45,7 +45,7 @@ on:
       - 'crates/arborist/src/arborist/isolated_reifier.rs'
       - 'crates/arborist/src/arborist/reify.rs'
       - 'crates/arborist/src/arborist/reify/linked.rs'
-      - 'crates/arborist/src/arborist/reify/workspace.rs'
+      - 'crates/arborist/src/arborist/workspace_modules.rs'
       - 'crates/arborist/src/arborist/reify/linked/**'
       - 'crates/arborist/tests/isolated_omit.rs'
       - 'crates/arborist/src/shrinkwrap/hidden.rs'

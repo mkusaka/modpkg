@@ -3,6 +3,11 @@ mod global_prefix;
 use std::path::PathBuf;
 pub fn local_prefix() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    // normalize() has already applied --prefix. A missing manifest under
+    // that exact directory must not redirect edits to an ancestor project.
+    if crate::utils::cmd_list::invocation_directory().is_some() {
+        return Ok(cwd);
+    }
     modpkg_config::Config::local_prefix(&cwd, None).map_err(|e| e.to_string())
 }
 

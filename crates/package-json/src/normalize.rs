@@ -362,7 +362,11 @@ fn fix_name(
 fn version_label(value: &Value) -> String {
     match value {
         Value::Object(_) => "[object Object]".into(),
-        Value::Array(items) => items.iter().map(version_label).collect::<Vec<_>>().join(","),
+        Value::Array(items) => items
+            .iter()
+            .map(version_label)
+            .collect::<Vec<_>>()
+            .join(","),
         Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Number(n) => n.as_f64().map(|v| v.to_string()).unwrap_or_default(),
