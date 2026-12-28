@@ -91,6 +91,11 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
             entry.linkname = target
             tar.addfile(entry)
         if special:
+            # strip: 1 leaves no filename. node-tar keeps the extraction root.
+            for name, data in (("README", b"a" * 513), ("NOTICE", b"after")):
+                entry = tarfile.TarInfo(name)
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
             # Legacy tar writers used a regular type flag with a trailing slash.
             for name in ("legacy-unused/", "legacy/", "legacy/probe", "legacy/"):
                 entry = tarfile.TarInfo("package/" + name)
@@ -312,6 +317,7 @@ def replay(mod, npm):
                 base = Path(tmp) / name / "node_modules/sample"
                 assert not any(os.path.lexists(base / entry) for entry in ("pipe", "devices"))
                 assert (base / "lib/public").read_bytes() == b"public"
+                assert not any(os.path.lexists(base / entry) for entry in ("README", "NOTICE"))
                 assert not os.path.lexists(base / "legacy-unused")
                 assert (base / "legacy/probe").read_bytes() == b"legacy member"
                 assert not os.path.lexists(base / "gnu-unused")

@@ -360,8 +360,12 @@ fn visit_archive(
         // node-tar header.js recognizes legacy directory headers by the
         // trailing slash even when the type flag says regular file.
         let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
-        if metadata {
-            // A metadata-only archive supplies no installable package.
+        // npm/cli 7acc3775 node-tar unpack.js rejects replacing cwd.
+        // A top-level file loses its entire name under pacote's strip: 1.
+        // Drain it like GNU metadata so the next member is still readable.
+        let targets_root = rel.as_os_str().is_empty() && !directory && !mode.is_checkout();
+        if metadata || targets_root {
+            // Filtered members alone supply no installable package.
             skipped_special = true;
             let size = entry.size();
             remaining = remaining
@@ -370,7 +374,7 @@ fn visit_archive(
             if io::copy(&mut entry, &mut io::sink())? != size {
                 return Err(Error::new(
                     ErrorKind::UnexpectedEof,
-                    "truncated archive metadata",
+                    "truncated filtered archive member",
                 ));
             }
             continue;

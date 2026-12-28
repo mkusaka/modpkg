@@ -23,6 +23,19 @@ fn archive(entries: &[(&str, EntryType, u32, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn strip_one_skips_files_that_would_replace_the_destination() {
+    let bytes = archive(&[
+        ("README", EntryType::Regular, 0o644, &[b'a'; 513]),
+        ("package/index.js", EntryType::Regular, 0o644, b"keep"),
+        ("NOTICE", EntryType::Regular, 0o644, b"after"),
+    ]);
+    let root = tempfile::tempdir().unwrap();
+    extract(&bytes, root.path()).unwrap();
+    assert_eq!(fs::read(root.path().join("index.js")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn global_pax_and_normalized_duplicate_files() {
     let d = tempfile::tempdir().unwrap();
     let data = archive(&[
