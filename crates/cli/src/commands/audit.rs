@@ -141,6 +141,11 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
             );
         }
         (summary["audit"].clone(), fail)
+    } else if has_dependents(&tree, &result) {
+        let summary = report
+            .calculate(&bulk, level, |name| history(&cfg, name))
+            .map_err(|e| e.to_string())?;
+        (summary.json, summary.failed)
     } else {
         let (details, _) = fix::plan(&cfg, &mut tree, &bulk, &result, level, fix::Mode::Report)?;
         (details, fail)
@@ -159,6 +164,10 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                     item["severity"].as_str().unwrap()
                 );
                 for via in item["via"].as_array().unwrap() {
+                    if let Some(dep) = via.as_str() {
+                        println!("Depends on vulnerable versions of {}", dep.escape_default());
+                        continue;
+                    }
                     println!(
                         "{} - {}",
                         via["title"].as_str().unwrap_or_default().escape_default(),
@@ -203,6 +212,40 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
         }
     }
     Ok(i32::from(fail))
+}
+
+// Direct leaf repairs retain the release-window checks in fix::plan.
+// For transitive advisories use the published parent constraints rather
+// than treating the version recorded in an old lock as a requirement.
+fn has_dependents(tree: &modpkg_arborist::Tree, result: &Value) -> bool {
+    result["vulnerabilities"]
+        .as_object()
+        .into_iter()
+        .flat_map(|entries| entries.values())
+        .filter_map(|entry| entry["nodes"].as_array())
+        .flatten()
+        .filter_map(|location| tree.inventory.get(location.as_str()?))
+        .any(|node| node.edges_in.iter().any(|(from, _)| !from.is_empty()))
+}
+
+fn history(
+    cfg: &modpkg_config::Config,
+    name: &str,
+) -> Result<Option<Value>, modpkg_arborist::Error> {
+    let invalid = || modpkg_arborist::Error::new("EAUDIT", "Invalid registry metadata");
+    let spec = modpkg_npm_package_arg::resolve(Some(name), "*", std::path::Path::new("."))
+        .map_err(|_| invalid())?;
+    let escaped = spec.escaped_name.ok_or_else(invalid)?;
+    let url = super::ping::endpoint(cfg.registry_for(name), &escaped).map_err(|_| invalid())?;
+    match modpkg_pacote::registry::packument(url.as_str(), cfg) {
+        Ok(pack) if pack["name"] == name && pack["versions"].is_object() => Ok(Some(pack)),
+        Err(e) if e.contains("E404") || e.contains("HTTP 404") => Ok(None),
+        Err(_) => Err(modpkg_arborist::Error::new(
+            "EAUDIT",
+            "Could not retrieve advisory version history",
+        )),
+        Ok(_) => Err(invalid()),
+    }
 }
 
 pub(super) fn request_bulk(cfg: &modpkg_config::Config, body: &[u8]) -> Result<Value, String> {

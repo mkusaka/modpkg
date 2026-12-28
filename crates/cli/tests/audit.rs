@@ -456,3 +456,56 @@ fn install_keeps_success_status() {
         }
     }
 }
+
+#[test]
+fn calculated_parent_report_uses_published_constraints() {
+    for (spec, affected) in [("1.0.0", true), ("^1.0.0", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let manifest = json!({"name":"fixture","dependencies":{"parent":"1.0.0"}});
+        let lock = json!({"lockfileVersion":3,"packages":{
+            "":manifest,
+            "node_modules/parent":{"version":"1.0.0","dependencies":{"child":"1.0.0"}},
+            "node_modules/child":{"version":"1.0.0"}
+        }});
+        fs::write(root.join("package.json"), manifest.to_string()).unwrap();
+        let path = root.join("package-lock.json");
+        fs::write(&path, lock.to_string()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        fs::write(
+            root.join(".npmrc"),
+            format!("registry=http://{addr}/\nfetch-retries=0\nfetch-timeout=3000"),
+        )
+        .unwrap();
+        let bulk = json!({"child":[{
+            "id":12,"title":"Fixture","severity":"high","vulnerable_versions":"<1.1.0"
+        }]});
+        let child = json!({"name":"child","versions":{
+            "1.0.0":{"name":"child","version":"1.0.0"},
+            "1.1.0":{"name":"child","version":"1.1.0"}
+        }});
+        let parent = json!({"name":"parent","versions":{
+            "1.0.0":{"name":"parent","version":"1.0.0","dependencies":{"child":spec}}
+        }});
+        let server = loopback::serve(
+            listener,
+            vec![("200 OK", bulk), ("200 OK", child), ("200 OK", parent)],
+        );
+        let out = invoke(root, &["audit", "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let entries = &result["vulnerabilities"];
+        assert_eq!(entries.get("parent").is_some(), affected, "{result}");
+        assert_eq!(entries["child"]["fixAvailable"], !affected);
+        if affected {
+            assert_eq!(entries["parent"]["via"], json!(["child"]));
+            assert_eq!(entries["child"]["effects"], json!(["parent"]));
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].0, "POST /-/npm/v1/security/advisories/bulk");
+        assert_eq!(requests[1].0, "GET /child");
+        assert_eq!(requests[2].0, "GET /parent");
+    }
+}

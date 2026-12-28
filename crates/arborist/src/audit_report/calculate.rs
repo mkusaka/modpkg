@@ -189,9 +189,14 @@ impl AuditReport<'_> {
             }
         }
         let mut graph = crate::vuln::VulnGraph::default();
+        let mut top = BTreeSet::new();
         for (name, record) in &records {
             graph.insert(record.vulnerability(name, &packs[name]));
-            graph.set_fix(name, record.repair(name, &packs[name]));
+            let fix = record.repair(name, &packs[name]);
+            if !record.top.is_empty() && fix != true {
+                top.insert(name.clone());
+            }
+            graph.set_fix(name, fix);
         }
         for (name, record) in &records {
             for dep in &record.via {
@@ -232,6 +237,7 @@ impl AuditReport<'_> {
             });
         }
         let mut summary = self.report_with_details(bulk, level, &details)?;
+        summary.top_vulns = top;
         for (name, record) in records {
             if let Some(entry) = summary.json["vulnerabilities"].get_mut(&name) {
                 entry["range"] = json!(record.range());

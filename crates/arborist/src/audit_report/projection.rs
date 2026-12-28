@@ -84,6 +84,32 @@ impl AuditReport<'_> {
     ) -> Result<BTreeSet<String>, Error> {
         let invalid = || Error::new("EAUDIT", "Invalid report details");
         let mut top = BTreeSet::new();
+        // Resolve reachability before wiring effects. One record may
+        // depend on several others that appear later in the report.
+        loop {
+            let before = entries.len();
+            for detail in details {
+                if entries.contains_key(detail.name)
+                    || !detail.via.iter().any(|dep| entries.contains_key(*dep))
+                {
+                    continue;
+                }
+                if self.packages.get(detail.name).is_some_and(|nodes| {
+                    nodes.iter().any(|n| detail.locations.contains(&n.location.as_str()))
+                }) {
+                    entries.insert(
+                        detail.name.to_owned(),
+                        json!({
+                            "name":detail.name,"severity":detail.severity,"isDirect":false,
+                            "via":[],"effects":[],"range":detail.range,"nodes":[],"fixAvailable":null
+                        }),
+                    );
+                }
+            }
+            if entries.len() == before {
+                break;
+            }
+        }
         for detail in details {
             let name = detail.name;
             let Some(nodes) = self.packages.get(name) else {
@@ -109,9 +135,7 @@ impl AuditReport<'_> {
                         .ok_or_else(invalid)?;
                     effects.push(json!(name));
                 }
-                let record = entries.entry(name.to_owned()).or_insert_with(
-                    || json!({"name":name,"isDirect":false,"via":[],"effects":[],"nodes":[]}),
-                );
+                let record = entries.get_mut(name).ok_or_else(invalid)?;
                 record["range"] = json!(detail.range);
                 record["severity"] = json!(detail.severity);
                 record["via"]

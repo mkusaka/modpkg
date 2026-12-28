@@ -1,4 +1,5 @@
 [
+  ["arborist", "test/audit-report.js", 363, "audit report with a lying v5 lockfile", "tests/audit_v5.rs::audit_report_with_a_lying_v5_lockfile"],
   ["arborist", "test/audit-report.js", 54, "vulnerable dep not from registry", "tests/audit_nonregistry.rs::direct_git_peer_snapshot"],
   ["arborist", "test/audit-report.js", 70, "metavuln where dep is not a registry dep", "tests/audit_nonregistry.rs::indirect_git_dependency_snapshot"],
   ["arborist", "test/audit-report.js", 87, "metavuln where a dep is not on the registry at all", "tests/audit_nonregistry.rs::missing_packument_snapshot_preserves_empty_range"],

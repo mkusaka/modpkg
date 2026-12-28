@@ -888,6 +888,14 @@ come from user configuration. Responses cannot enter the public cache.
 [Arborist vulnerability objects](https://github.com/mkusaka/modpkg/actions/runs/52246247682/job/161566874247)
 passed the pinned test/vuln.js assertions and four snapshots. The same
 job passed terminal credential tests and exposed CLI option differences.
+[The npm v5 audit replay](https://github.com/mkusaka/modpkg/actions/runs/52247924838/job/161572208454)
+matched the complete upstream JSON for 156 dependencies using 854
+published versions. The audit checks actual release constraints before
+flagging a parent whose lock records only an exact child version.
+[Sixty workspace comparisons](https://github.com/mkusaka/modpkg/actions/runs/52247221272)
+matched including repeated changes to workspace dependencies and moving
+a development dependency into production and back.
+
 [Nine audit cases at 542ea5f0](https://github.com/mkusaka/modpkg/actions/runs/52247221307/job/161569966044)
 now derive incoming relationships, severity and repair decisions from
 tree edges and projected registry histories. Cases include aliases, a
@@ -919,7 +927,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,634 of 4,730, leaving 96 unmapped.
+The reviewed literal count is 4,635 of 4,730, leaving 95 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test

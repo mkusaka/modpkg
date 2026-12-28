@@ -22,12 +22,12 @@ if subprocess.check_output(oracle + ["--version"], text=True).strip() != "12.2.3
     raise RuntimeError("Expected npm 12.2.3")
 
 
-def archive(package="demo", version="1.0.0", **fields):
+def archive(package="demo", version="1.0.0", source=b"module.exports = 42;", **fields):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tgz:
         for name, data in [
             ("package.json", json.dumps({"name": package, "version": version, **fields}).encode()),
-            ("lib/index.js", b"module.exports = 42;"),
+            ("lib/index.js", source),
         ]:
             entry = tarfile.TarInfo("package/" + name)
             entry.size = len(data)
@@ -36,6 +36,9 @@ def archive(package="demo", version="1.0.0", **fields):
 
 
 data = archive()
+exec_bin = {"example": "lib/index.js"}
+exec_data = archive("exec-tool", bin=exec_bin,
+                    source=b"#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n")
 peer_ranges = {"peer-consumer": "^1.0.0", "peer-compatible": "~1.0.0",
                "peer-broad": "1 || 2", "peer-pin": "1.0.0"}
 consumers = {name: archive(name, peerDependencies={"multi": spec})
@@ -111,6 +114,19 @@ class Registry(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
+        if name == "exec-tool":
+            dist = {"tarball": f"http://127.0.0.1:{self.server.server_port}/exec-tool.tgz",
+                    "integrity": "sha512-" + base64.b64encode(hashlib.sha512(exec_data).digest()).decode()}
+            info = {"name": name, "version": "1.0.0", "dist": dist, "bin": exec_bin}
+            payload = json.dumps({"name": name, "versions": {"1.0.0": info},
+                                  "dist-tags": {"latest": "1.0.0"}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "public, max-age=600")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if name in prune_specs:
             registry = url.rsplit("/", 1)[0]
             versions = {}
@@ -154,6 +170,7 @@ class Registry(BaseHTTPRequestHandler):
             return
         archives = {f"/multi-{v}.tgz": blob for v, blob in multi.items()}
         archives["/demo.tgz"] = data
+        archives["/exec-tool.tgz"] = exec_data
         archives.update(prune_archives)
         archives.update({f"/{name}.tgz": blob for name, blob in consumers.items()})
         if self.path not in archives:
@@ -512,6 +529,38 @@ def offline_argv(root, command, registry):
     return outputs
 
 
+def registry_exec(root, registry):
+    """Compare freshly fetched and offline bin notices without project writes."""
+    forwarded = ["a b", "--json"]
+    commands = (["--", "exec-tool@1.0.0"], ["--package=exec-tool@1.0.0", "--", "example"])
+    results = {}
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        home = root / label
+        cwd = home / "project"
+        cwd.mkdir(parents=True)
+        manifest = '{"name":"app","version":"1.0.0"}'
+        (cwd / "package.json").write_text(manifest)
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_audit="false", npm_config_update_notifier="false",
+                   npm_config_fund="false", npm_config_fetch_retries="0")
+        flags = ["exec", "--yes", "--registry", registry, "--cache", str(home / "cache")]
+        results[label] = []
+        for extra in ([], ["--offline"]):
+            before = len(Registry.requests)
+            for args in commands:
+                proc = subprocess.run(command + flags + extra + args + forwarded,
+                                      cwd=cwd, env=env, timeout=30, capture_output=True, text=True)
+                assert proc.returncode == 0 and json.loads(proc.stdout) == forwarded, proc
+                assert (cwd / "package.json").read_text() == manifest
+                assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
+                results[label].append((proc.stdout, proc.stderr.replace("npm notice run ", "mod notice run ")))
+            if extra:
+                assert not Registry.requests[before:], Registry.requests[before:]
+            else:
+                assert "/exec-tool.tgz" in Registry.requests[before:], Registry.requests[before:]
+    assert results["mod"] == results["npm"], results
+
+
 def unknown_cli_options(root, oracle, binary):
     """Compare unknown flag routing without contacting a public registry."""
     root.mkdir()
@@ -578,6 +627,13 @@ if sys.argv[3:] == ["--options-only"]:
             found = offline_argv(root / "mod-argv", [binary], registry)
             assert found == expected, (found, expected)
             print("Forwarded run and exec arguments matched npm", flush=True)
+        with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                registry_exec(root / "registry-exec", f"http://127.0.0.1:{srv.server_port}/")
+            finally:
+                srv.shutdown()
+        print("Fresh and offline registry exec matched npm", flush=True)
         unknown_cli_options(root / "cli-options", oracle, binary)
     print("Unknown option matrix matched npm")
     sys.exit(0)
@@ -1556,6 +1612,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = offline_argv(Path(d) / "mod-argv", [binary], registry)
     assert found == expected
     print("Matched offline run and exec command operands and forwarded arguments")
+    registry_exec(Path(d) / "registry-exec", registry)
     command_help(Path(d) / "usage", oracle, binary)
     print("Matched npm command help and verified native support guidance")
     expected = config_scope(Path(d) / "npm-config-scope", oracle)
