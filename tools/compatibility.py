@@ -3415,49 +3415,57 @@ with tempfile.TemporaryDirectory() as alias_root:
         workspace_save_booleans,
     )
 
-    def compare_config(check):
-        directory = Path(alias_root) / check.__name__
-        if check is config_switches:
-            directory.mkdir()
-        try:
-            check(directory)
-        except Exception:
-            return traceback.format_exc()
+    def compare_group(label, cases):
+        def compare_one(case):
+            check, dirname = case
+            directory = Path(alias_root) / dirname
+            try:
+                if check is config_switches:
+                    directory.mkdir()
+                check(directory)
+            except Exception:
+                return traceback.format_exc()
 
-    # Each check owns its project and environment. Keep the subprocesses
-    # within a single comparison sequential and report failures in input order.
-    failed = []
-    workers = int(os.environ.get("MODPKG_CONFIG_JOBS", "1"))
-    with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
-        for check, error in zip(checks, pool.map(compare_config, checks), strict=True):
-            if error:
-                print(error, file=sys.stderr, end="")
-                failed.append(check.__name__)
-    if failed:
-        raise AssertionError(f"Config comparisons failed: {', '.join(failed)}")
+        # Parallelize separate project roots only. Keep npm and mod in
+        # order inside each case, and collect failures in declaration order.
+        failed = []
+        workers = int(os.environ.get("MODPKG_CONFIG_JOBS", "1"))
+        with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
+            for (check, _), error in zip(cases, pool.map(compare_one, cases), strict=True):
+                if error:
+                    print(error, file=sys.stderr, end="")
+                    failed.append(check.__name__)
+        if failed:
+            raise AssertionError(f"{label} comparisons failed: {', '.join(failed)}")
+
+    compare_group("Config", [(check, check.__name__) for check in checks])
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")
     completion_unknown_actions(Path(alias_root) / "unknown-actions")
     config_completion_order(Path(alias_root) / "config-completion")
     script_alias_completion(Path(alias_root))
-    lifecycle_alias_options(Path(alias_root) / "hooks")
-    lifecycle_engine_scope(Path(alias_root) / "engine-scope")
-    lifecycle_implicit_restart(Path(alias_root) / "implicit-restart")
-    lifecycle_unknown_options(Path(alias_root) / "unknown-hooks")
-    lifecycle_workspace_filters(Path(alias_root) / "workspace-hooks")
-    lifecycle_package_config_order(Path(alias_root) / "package-config-order")
-    lifecycle_node_path(Path(alias_root) / "node-hooks")
-    lifecycle_editor_defaults(Path(alias_root) / "editor-hooks")
-    lifecycle_logging_switches(Path(alias_root) / "logging-hooks")
-    config_inherited_order(Path(alias_root) / "env-order")
-    lifecycle_path_aliases(Path(alias_root) / "path-aliases")
-    lifecycle_script_listing(Path(alias_root) / "script-listing")
-    lifecycle_notice_titles(Path(alias_root) / "notice-titles")
-    lifecycle_exit_json(Path(alias_root) / "script-failure")
-    lifecycle_omit_options(Path(alias_root) / "omit-hooks")
-    lifecycle_default_resets(Path(alias_root) / "reset-hooks")
-    lifecycle_config_paths(Path(alias_root) / "config-hooks")
+    # script_alias_completion must finish writing the parent package
+    # before any child observes its inherited settings.
+    compare_group("Lifecycle", (
+        (lifecycle_alias_options, "hooks"),
+        (lifecycle_engine_scope, "engine-scope"),
+        (lifecycle_implicit_restart, "implicit-restart"),
+        (lifecycle_unknown_options, "unknown-hooks"),
+        (lifecycle_workspace_filters, "workspace-hooks"),
+        (lifecycle_package_config_order, "package-config-order"),
+        (lifecycle_node_path, "node-hooks"),
+        (lifecycle_editor_defaults, "editor-hooks"),
+        (lifecycle_logging_switches, "logging-hooks"),
+        (config_inherited_order, "env-order"),
+        (lifecycle_path_aliases, "path-aliases"),
+        (lifecycle_script_listing, "script-listing"),
+        (lifecycle_notice_titles, "notice-titles"),
+        (lifecycle_exit_json, "script-failure"),
+        (lifecycle_omit_options, "omit-hooks"),
+        (lifecycle_default_resets, "reset-hooks"),
+        (lifecycle_config_paths, "config-hooks"),
+    ))
 # Alias completion writes a parent package.json. Keep uninitialized projects
 # separate and exercise inherited project configuration explicitly.
 with tempfile.TemporaryDirectory() as init_root:

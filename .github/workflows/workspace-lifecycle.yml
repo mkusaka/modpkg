@@ -11,6 +11,9 @@ on:
       - 'crates/pacote/src/lib.rs'
       - 'crates/pacote/src/gzip_header.rs'
       - 'crates/pacote/tests/remote.rs'
+      - 'crates/pacote/src/git.rs'
+      - 'crates/pacote/tests/git.rs'
+      - 'crates/npm-package-arg/src/git.rs'
       - 'crates/npm-registry-fetch/src/deflate.rs'
       - 'crates/npm-registry-fetch/src/lib.rs'
       - 'crates/pacote/src/extracted.rs'
@@ -61,6 +64,9 @@ jobs:
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test remote
+      - name: Verify the requested Git subdirectory before extraction
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test git git_subdir_extraction -- --exact
       - name: Compare invalid archives and complete V7, USTAR, GNU and PAX installs
         if: ${{ !cancelled() }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"

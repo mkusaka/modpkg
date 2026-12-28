@@ -459,7 +459,14 @@ impl<'a> GitFetcher<'a> {
     pub fn new(config: &'a Config, spec: &PackageSpec) -> Result<Self, String> {
         if spec.git_subdir.is_some()
             && spec.raw_spec.split_once('#').is_some_and(|(_, fragment)| {
-                fragment.contains('\\') || fragment.chars().any(char::is_control)
+                // npm-package-arg keeps only the second colon-delimited
+                // field. Never fetch a shorter path than the one requested.
+                fragment.contains('\\')
+                    || fragment.chars().any(char::is_control)
+                    || fragment.split("::").any(|attr| {
+                        attr.strip_prefix("path:")
+                            .is_some_and(|path| path.contains(':'))
+                    })
             })
         {
             return Err("EINVALIDGIT: invalid git subdirectory".into());

@@ -185,6 +185,14 @@ fn git_subdir_extraction() {
     git(d, &["add", "packages"]);
     let sha = commit(d, r#"{"name":"root-package","version":"1.0.0"}"#);
     let cfg = Config::default();
+    // The parser follows npm's field selection, while the fetcher
+    // rejects a truncated path before looking up a repository or ref.
+    let ambiguous = spec(&format!("{url}#HEAD::path:packages/subpkg:extra"));
+    assert_eq!(ambiguous.git_subdir.as_deref(), Some("/packages/subpkg"));
+    assert!(matches!(
+        GitFetcher::new(&cfg, &ambiguous),
+        Err(error) if error.starts_with("EINVALIDGIT")
+    ));
     let input = spec(&format!("{url}#HEAD::path:packages/subpkg"));
     let mut fetcher = GitFetcher::new(&cfg, &input).unwrap();
     assert_eq!(fetcher.resolved_sha(), None);
