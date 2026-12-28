@@ -44,6 +44,7 @@ fn remove_one_version_and_update_tags_in_semver_order() {
         &["@org/pkg@2.0.0"],
         vec![
             pkg(),
+            pkg(),
             json!({}),
             json!({"name":"@org/pkg","_rev":"2-new","versions":{"1.10.0":{}}}),
             json!({}),
@@ -55,8 +56,9 @@ fn remove_one_version_and_update_tags_in_semver_order() {
         "- @org/pkg@2.0.0"
     );
     assert_eq!(req[0].0, "GET /npm/@org%2fpkg?write=true");
-    assert_eq!(req[1].0, "PUT /npm/@org%2fpkg/-rev/1-old");
-    let body = &req[1].1;
+    assert_eq!(req[1].0, req[0].0);
+    assert_eq!(req[2].0, "PUT /npm/@org%2fpkg/-rev/1-old");
+    let body = &req[2].1;
     assert_eq!(
         body["dist-tags"],
         json!({"legacy":"1.9.0","latest":"1.10.0"})
@@ -65,8 +67,8 @@ fn remove_one_version_and_update_tags_in_semver_order() {
     for field in ["_revisions", "_attachments"] {
         assert!(body.get(field).is_none())
     }
-    assert_eq!(req[2].0, req[0].0);
-    assert_eq!(req[3].0, "DELETE /npm/@org/pkg/-/pkg-2.0.0.tgz/-rev/2-new");
+    assert_eq!(req[3].0, req[0].0);
+    assert_eq!(req[4].0, "DELETE /npm/@org/pkg/-/pkg-2.0.0.tgz/-rev/2-new");
 }
 
 #[test]
@@ -78,9 +80,10 @@ fn force_and_version_guards() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(req.len(), 1);
     for spec in ["one", "one@*", "one@1.2.3"] {
-        let (out, req) = invoke(&[spec, "--force"], vec![doc.clone(), json!({})]);
+        let (out, req) = invoke(&[spec, "--force"], vec![doc.clone(),doc.clone(), json!({})]);
         assert!(out.status.success(), "{out:?}");
-        assert_eq!(req[1].0, "DELETE /npm/one/-rev/22-a");
+        assert_eq!(req[1].0, req[0].0);
+        assert_eq!(req[2].0, "DELETE /npm/one/-rev/22-a");
     }
 }
 
@@ -108,9 +111,9 @@ fn refuses_wrong_identity_revision_or_attachment() {
 fn concurrent_republish_keeps_attachment() {
     let mut updated = pkg();
     updated["_rev"] = "2-new".into();
-    let (out, req) = invoke(&["@org/pkg@2.0.0"], vec![pkg(), json!({}), updated]);
+    let (out, req) = invoke(&["@org/pkg@2.0.0"], vec![pkg(),pkg(), json!({}), updated]);
     assert!(!out.status.success());
-    assert_eq!(req.len(), 3);
+    assert_eq!(req.len(), 4);
     assert!(String::from_utf8_lossy(&out.stderr).contains("tarball deletion incomplete"));
 }
 

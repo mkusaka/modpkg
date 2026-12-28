@@ -150,6 +150,7 @@ def exercise(root, server, binary, case):
         assert result.stdout == f"- {target}\n"
         assert server.events == [
             ("GET", server.target + "?write=true", 200),
+            ("GET", server.target + "?write=true", 200),
             ("DELETE", server.target + "/-rev/1-original", 200),
         ], server.events
         warnings = [line for line in result.stderr.splitlines() if line.startswith("mod warn ")]

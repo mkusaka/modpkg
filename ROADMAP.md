@@ -948,11 +948,11 @@ checks the complete request header subset and both snapshots with one
 request across anonymous and named fetchers. The JS launcher passes its
 Node version. A standalone binary identifies itself as modpkg.
 
-The reviewed literal count is 4,701 of 4,730, leaving 29 unmapped.
-302 dynamic sites have 3,248 reviewed cases tracked separately.
-Of 310 dynamic sites, 8 are unreviewed and 1 is partial with 1 known
-case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 7 test
-inputs across 4 active sites, including 1 in partial groups.
+The reviewed literal count is 4,706 of 4,730, leaving 24 unmapped.
+304 dynamic sites have 3,252 reviewed cases tracked separately.
+Of 310 dynamic sites, 6 are unreviewed and 1 is partial with 1 known
+case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 3 test
+inputs across 2 active sites, including 1 in partial groups.
 [The f8652b6 Arborist job](https://github.com/mkusaka/modpkg/actions/runs/52239440044/job/161545303432)
 passed the five release-window cases and seven scheduler tests. The
 workspace report tests use synthetic inputs. The public-repository
@@ -1220,10 +1220,17 @@ do not establish a wall-clock speedup.
 
 The registry key selector accepts authenticated TUF targets from an injected
 provider. A missing target permits a warning and direct lookup. Refresh and
-parsing errors stop selection. The executable still lacks a production TUF
-provider. Tests of this boundary do not establish end-to-end trust parity.
-The native launcher tests cover local resolution and failure behavior with
-different global prefixes. The npm and npx delegation cases remain open.
+parsing errors stop selection. The optional sigstore-tuf feature supports a production
+provider. Offline fixtures do not establish live mirror interoperability.
+
+[Dispatch checks on fbc23946](https://github.com/mkusaka/modpkg/actions/runs/52256623492/job/161600198077)
+cover npm and npx path selection, argv and prefix errors with registered
+native handlers. The packaged launcher starts only mod. No npm JavaScript
+is loaded. The four reify ports record Git dispatch, invalid-source
+warnings and host replacement, using the pinned archive for extraction.
+Live required invalid dependencies still stop validation before writes.
+The scoped alias test separately exercises a real loopback download and
+retains the prior tree on integrity failure.
 
 ### Release profile comparison
 

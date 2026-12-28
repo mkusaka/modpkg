@@ -8,7 +8,9 @@ use url::Url;
 
 pub trait Transport {
     /// Validate a prepared request without performing I/O or reading a credential.
-    fn check_issuer(&self, _url:&Url) -> Result<(), Failure> { Ok(()) }
+    fn check_issuer(&self, _url: &Url) -> Result<(), Failure> {
+        Ok(())
+    }
 
     fn github(&self, url: &Url, authorization: &str) -> Option<Value>;
     fn exchange(&self, url: &Url, identity: &str) -> Result<Value, Failure>;
@@ -30,7 +32,7 @@ pub struct Ci<T> {
 }
 
 impl<T: Transport> Ci<T> {
-    fn github_url(&self, raw:&str, audience:&str) -> Option<Url> {
+    fn github_url(&self, raw: &str, audience: &str) -> Option<Url> {
         let mut url = match Url::parse(raw) {
             Ok(url)
                 if url.scheme() == "https"
@@ -42,7 +44,8 @@ impl<T: Transport> Ci<T> {
                 url
             }
             _ => {
-                self.transport.log("verbose", "Failure with message: Invalid URL");
+                self.transport
+                    .log("verbose", "Failure with message: Invalid URL");
                 return None;
             }
         };
@@ -52,7 +55,7 @@ impl<T: Transport> Ci<T> {
                 Failure::Unknown => "Failure with message: Unknown error",
                 Failure::Rejected => "Failure with message: Invalid URL",
             };
-            self.transport.log("verbose",message);
+            self.transport.log("verbose", message);
             return None;
         }
         Some(url)
@@ -111,20 +114,31 @@ struct Scoped<'a, T> {
 }
 
 impl<T: Transport> PublishSource for Ci<T> {
-    fn preview(&self, registry:&str) {
-        let Some(registry) = Url::parse(registry).ok().filter(|url| url.scheme() == "https"
-            && url.username().is_empty() && url.password().is_none() && url.query().is_none()
-            && url.fragment().is_none() && url.path() == "/") else {
-            self.transport.log("verbose", "Skipping unsupported registry in dry run");
+    fn preview(&self, registry: &str) {
+        let Some(registry) = Url::parse(registry).ok().filter(|url| {
+            url.scheme() == "https"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && url.path() == "/"
+        }) else {
+            self.transport
+                .log("verbose", "Skipping unsupported registry in dry run");
             return;
         };
-        if let Some((raw,_))=&self.github {
-            let Some(host)=registry.host_str() else { return; };
+        if let Some((raw, _)) = &self.github {
+            let Some(host) = registry.host_str() else {
+                return;
+            };
             if self.github_url(raw, &format!("npm:{host}")).is_none() {
                 return;
             }
         }
-        self.transport.log("verbose", "Checked local OIDC configuration without requesting a token (dry-run)");
+        self.transport.log(
+            "verbose",
+            "Checked local OIDC configuration without requesting a token (dry-run)",
+        );
     }
 
     fn identity(&self) -> Identity<'_> {

@@ -1,0 +1,37 @@
+[
+  [
+    "arborist",
+    "test/arborist/reify.js",
+    3612,
+    "valid custom hosted git url",
+    "tests/reify_invalid_registry.rs::custom_git_host_is_preserved_in_the_extraction_plan"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify.js",
+    3642,
+    "host should not be replaced replaceRegistryHost=never",
+    "tests/reify_invalid_registry.rs::never_keeps_registry_source"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify.js",
+    3682,
+    "host should be replaced replaceRegistryHost=npmjs",
+    "tests/reify_invalid_registry.rs::npmjs_rewrites_public_registry_source"
+  ],
+  [
+    "arborist",
+    "test/arborist/reify.js",
+    3722,
+    "host should be always replaceRegistryHost=always",
+    "tests/reify_invalid_registry.rs::always_rewrites_other_registry_source"
+  ],
+  [
+    "cli",
+    "test/bin/npm-shim.js",
+    67,
+    "exits 1 if the global prefix cannot be determined",
+    "tests/npm_shim.rs::prefix_error_blocks_dispatch"
+  ]
+]

@@ -10219,5 +10219,39 @@
         "rust": "src/commands/publish/exchange_tests.rs::visibility_error_unknown"
       }
     ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/npm-shim.js",
+    "line": 41,
+    "expression": "`runs the ${bin} in the global prefix if there is one`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "runs the npm in the global prefix if there is one",
+        "rust": "tests/npm_shim.rs::global_npm"
+      },
+      {
+        "name": "runs the npx in the global prefix if there is one",
+        "rust": "tests/npm_shim.rs::global_npx"
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/bin/npm-shim.js",
+    "line": 55,
+    "expression": "`runs its own ${bin} if the global prefix has none`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "runs its own npm if the global prefix has none",
+        "rust": "tests/npm_shim.rs::bundled_npm"
+      },
+      {
+        "name": "runs its own npx if the global prefix has none",
+        "rust": "tests/npm_shim.rs::bundled_npx"
+      }
+    ]
   }
 ]

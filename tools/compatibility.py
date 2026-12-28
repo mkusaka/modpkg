@@ -530,6 +530,10 @@ def offline_argv(root, command, registry):
                  ["run-script", "-sw=exec", "check", "--"],
                  ["-q", "run", "-w", "exec", "--loglevel", "silent", "check", "--"],
                  ["exec", "--", "argv-probe"],
+                 ["--", "x", "argv-probe"],
+                 ["--package", "run", "--", "exec", "argv-probe"],
+                 ["-sw", "exec", "--", "rum", "check"],
+                 ["--workspace", "exec", "--silent", "--", "runScript", "check"],
                  ["--package", "run", "x", "--", "argv-probe"],
                  ["--loglevel", "silent", "x", "--package", "run", "--", "argv-probe"],
                  ["exec", "--yes", "false", "--quiet", "--package", "run", "--", "argv-probe"]):

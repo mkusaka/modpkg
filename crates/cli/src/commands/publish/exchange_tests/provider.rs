@@ -31,9 +31,12 @@ impl Fixture<'_> {
 }
 
 impl Transport for Fixture<'_> {
-    fn check_issuer(&self,url:&Url)->Result<(),Failure> {
+    fn check_issuer(&self, url: &Url) -> Result<(), Failure> {
         if matches!(self.case, "fallback-unknown" | "dry-run") {
-            assert_eq!(url.as_str(),"https://issuer.invalid/id?audience=npm%3A127.0.0.1");
+            assert_eq!(
+                url.as_str(),
+                "https://issuer.invalid/id?audience=npm%3A127.0.0.1"
+            );
             self.events.borrow_mut().push("validate");
         }
         if self.case == "fallback-unknown" {
@@ -129,7 +132,9 @@ fn exercise(test: &str, case: &str, warning: Option<&str>) {
             "NPM_ID_TOKEN" if matches!(case, "gitlab" | "gitlab-public" | "circle") => {
                 Some(identity)
             }
-            "ACTIONS_ID_TOKEN_REQUEST_URL" if matches!(case, "fallback-url" | "dry-run-url") => Some("//github.com"),
+            "ACTIONS_ID_TOKEN_REQUEST_URL" if matches!(case, "fallback-url" | "dry-run-url") => {
+                Some("//github.com")
+            }
             "ACTIONS_ID_TOKEN_REQUEST_URL" if case != "fallback-github" => {
                 Some("https://issuer.invalid/id")
             }
@@ -391,12 +396,18 @@ fn dry_run_keeps_identity_and_registry_offline() {
 // reporting any diagnostic text. Keep the existing fallback credential.
 #[test]
 fn unknown_issuer_failure_keeps_fallback() {
-    exercise("unknown_issuer_failure_keeps_fallback","fallback-unknown",
-        Some("verbose oidc Failure with message: Unknown error"));
+    exercise(
+        "unknown_issuer_failure_keeps_fallback",
+        "fallback-unknown",
+        Some("verbose oidc Failure with message: Unknown error"),
+    );
 }
 
 #[test]
 fn preview_reports_malformed_issuer_without_exchange() {
-    exercise("preview_reports_malformed_issuer_without_exchange","dry-run-url",
-        Some("verbose oidc Failure with message: Invalid URL"));
+    exercise(
+        "preview_reports_malformed_issuer_without_exchange",
+        "dry-run-url",
+        Some("verbose oidc Failure with message: Invalid URL"),
+    );
 }

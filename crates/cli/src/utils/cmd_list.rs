@@ -893,6 +893,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             _ => break,
         }
     }
+    // nopt returns the first word after a leading -- as the command.
+    // Keep the boundary in the argument list so forwarded flags are never
+    // reinterpreted while normalizing the command or its leading options.
+    if args.get(i).is_some_and(|arg| arg == "--")
+        && args.get(i + 1).and_then(|name| deref(name)).is_some()
+    {
+        if args.len() == i + 2 {
+            args.remove(i);
+        } else {
+            args.swap(i, i + 1);
+        }
+    }
     // Only these command families have matching boolean consumers.
     // Keep unrelated dispatch (including exec's child boundary) unchanged.
     let mut family = args.get(i).and_then(|s| deref(s));
@@ -1371,6 +1383,23 @@ mod tests {
             ["exec", "--json=false", "--", "tool", "--json", "false"]
         );
     }
+    #[test]
+    fn leading_separator_keeps_alias_operands_literal() {
+        for (alias, command) in [("x", "exec"), ("rum", "run"), ("runScript", "run")] {
+            let mut args = ["-s", "--", alias, "check", "--json", "false", "--help"]
+                .map(String::from)
+                .to_vec();
+            normalize(&mut args).unwrap();
+            assert_eq!(
+                args,
+                [command, "-s", "--", "check", "--json", "false", "--help"]
+            );
+        }
+        let mut args = ["--", "list"].map(String::from).to_vec();
+        normalize(&mut args).unwrap();
+        assert_eq!(args, ["ls"]);
+    }
+
     #[test]
     fn only_move_command() {
         let mut args = ["--offline", "--cache", "i", "rum", "t", "--", "--help"]

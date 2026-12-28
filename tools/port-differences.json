@@ -37,66 +37,6 @@
     "difference": "The Emacs expression quotes the filename as an escaped Lisp string. Upstream asserts a single-quoted argument."
   },
   {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
-    "line": 3612,
-    "name": "valid custom hosted git url",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
-      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::custom_git_host_is_preserved_in_the_extraction_plan",
-      "cli:tests/remote_tarball.rs::custom_host_metadata_does_not_dispatch_git"
-    ],
-    "difference": "The loopback fixture preserves the custom Git URL for planning. npm mocks a successful extraction and expects no warnings. Rust rejects a non-HTTP registry tarball before dispatching Git."
-  },
-  {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
-    "line": 3642,
-    "name": "host should not be replaced replaceRegistryHost=never",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
-      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::never_keeps_registry_source",
-      "cli:tests/remote_tarball.rs::never_reads_original_packuments_on_loopback"
-    ],
-    "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
-  },
-  {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
-    "line": 3682,
-    "name": "host should be replaced replaceRegistryHost=npmjs",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
-      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::npmjs_rewrites_public_registry_source",
-      "cli:tests/remote_tarball.rs::npmjs_reads_original_packuments_on_loopback"
-    ],
-    "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
-  },
-  {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
-    "line": 3722,
-    "name": "host should be always replaceRegistryHost=always",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
-      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
-      "tests/reify_invalid_registry.rs::always_rewrites_other_registry_source",
-      "cli:tests/remote_tarball.rs::always_reads_original_packuments_on_loopback"
-    ],
-    "difference": "The loopback replay checks all three original packuments and the selected archive host. npm mocks Git extraction and tolerates an invalid URL. Rust rejects both required sources and requires a digest for installation. The verified archive is extracted independently."
-  },
-  {
     "crate": "cli",
     "file": "test/lib/commands/unpublish.js",
     "line": 424,
@@ -201,42 +141,6 @@
     "difference": "The approved branch expects a successful reify and a single mocked install event when the first extracted package.json is malformed. Rust requires a validated package identity before a native build. A fresh malformed extraction returns EJSONPARSE and rolls back even with explicit approval. A previously validated inventory or staging directory still runs the approved install when its manifest later becomes unreadable."
   },
   {
-    "crate": "cli",
-    "file": "test/bin/npm-shim.js",
-    "line": 41,
-    "name": "`runs the ${bin} in the global prefix if there is one`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "tests/npm_launcher.rs::global_mod_and_exec_ignore_sibling_npm_launchers"
-    ],
-    "difference": "npm delegates to a global npm or npx CLI. A global @modpkg/cli installation dispatches mod and mod exec to its own platform binary even when both npm entry points exist. Missing native binaries exit 1 without delegation."
-  },
-  {
-    "crate": "cli",
-    "file": "test/bin/npm-shim.js",
-    "line": 55,
-    "name": "`runs its own ${bin} if the global prefix has none`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "tests/npm_launcher.rs::local_mod_and_exec_with_empty_global_prefix"
-    ],
-    "difference": "The local launcher preserves arguments, including empty and space-containing strings, through mod and mod exec with an empty prefix. The distribution has one executable and does not provide the two upstream JavaScript entry points."
-  },
-  {
-    "crate": "cli",
-    "file": "test/bin/npm-shim.js",
-    "line": 67,
-    "name": "exits 1 if the global prefix cannot be determined",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "tests/npm_launcher.rs::invalid_global_prefix_cannot_redirect_mod"
-    ],
-    "difference": "The launcher resolves the native package relative to itself. An invalid npm prefix does not prevent dispatch. An absent native package exits 1 and prints a platform-specific diagnostic instead of npm's prefix lookup errors."
-  },
-  {
     "crate": "npm-registry-fetch",
     "file": "test/auth.js",
     "line": 360,
@@ -304,9 +208,9 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
-      "tests/token_upstream.rs::usage"
+      "tests/token_upstream.rs::revoke_by_value_uses_only_the_record_key_on_the_wire"
     ],
-    "difference": "Only record IDs are accepted. The CLI avoids sending credential values in DELETE request URLs."
+    "difference": "With an explicit registry, an exact token value can select a unique record locally. Only the public record key is sent in the DELETE path."
   },
   {
     "crate": "cli",

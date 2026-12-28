@@ -213,8 +213,23 @@ pub fn unpublish_versionless(
     unpublish_inner(spec, registry, cfg, force, dry, Selection::Versionless)
 }
 
+/// The npm command checks version counts before delegating to libnpmpublish.
+/// The library then reloads the packument before mutating the registry.
+/// Keep the direct library API single-read, and fail closed if the second
+/// command read no longer describes the package the user selected.
+pub fn unpublish_command(
+    spec: &PackageSpec,
+    registry: &str,
+    cfg:&Config,
+    force:bool,
+    dry:bool,
+) -> Result<usize,String> {
+    unpublish_inner(spec,registry,cfg,force,dry,Selection::Command)
+}
+
 enum Selection<'a> {
     Normal,
+    Command,
     Workspace(&'a str),
     Versionless,
 }
@@ -285,10 +300,12 @@ fn unpublish_inner(
     }
     let rev = revision(&doc, name)?.to_owned();
     let change = endpoint(target.as_str(), &format!("-rev/{rev}"))?;
-    if all || count == 1 || matches!(selection, Selection::Versionless) {
-        delete(change.as_str(), cfg).map_err(|e| e.to_string())?;
-    } else {
-        let attachment = tarball(registry, name, version, &doc["versions"][version])?;
+    let whole = all || count == 1 || matches!(selection, Selection::Versionless);
+    let attachment = (!whole).then(|| tarball(registry, name, version, &doc["versions"][version])).transpose()?;
+    if matches!(selection, Selection::Command) && read(&target,cfg)?.as_ref() != Some(&doc) {
+        return Err(format!("ECONFLICT: {name} changed after unpublish validation"));
+    }
+    if let Some(attachment) = attachment {
         remove_version(&mut doc, version)?;
         let bytes = serde_json::to_vec(&doc).map_err(|_| "Invalid registry metadata")?;
         put_json(change.as_str(), cfg, &bytes).map_err(|e| e.to_string())?;
@@ -309,6 +326,8 @@ fn unpublish_inner(
         };
         cleanup()
             .map_err(|e| format!("Package metadata updated, tarball deletion incomplete: {e}"))?;
+    } else {
+        delete(change.as_str(), cfg).map_err(|e| e.to_string())?;
     }
     Ok(count)
 }

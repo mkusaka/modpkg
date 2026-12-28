@@ -12,30 +12,6 @@
   },
   {
     "crate": "cli",
-    "file": "test/bin/npm-shim.js",
-    "line": 41,
-    "name": "`runs the ${bin} in the global prefix if there is one`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "runs the npm in the global prefix if there is one",
-      "runs the npx in the global prefix if there is one"
-    ]
-  },
-  {
-    "crate": "cli",
-    "file": "test/bin/npm-shim.js",
-    "line": 55,
-    "name": "`runs its own ${bin} if the global prefix has none`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "runs its own npm if the global prefix has none",
-      "runs its own npx if the global prefix has none"
-    ]
-  },
-  {
-    "crate": "cli",
     "file": "test/bin/windows-shims.js",
     "line": 321,
     "name": "skip.reason",

@@ -15,7 +15,7 @@ use modpkg_package_json::PackageJson;
 use modpkg_run_script::{RunOptions, run_script_pkg};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-pub use unpublish::{WorkspaceUnpublish, unpublish, unpublish_versionless};
+pub use unpublish::{WorkspaceUnpublish, unpublish, unpublish_command, unpublish_versionless};
 use url::Url;
 
 #[derive(Default)]

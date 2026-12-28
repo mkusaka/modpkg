@@ -235,7 +235,7 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         let count = if let Some(plan) = workspace_plan {
             plan.execute()?
         } else {
-            modpkg_libnpmpublish::unpublish(spec, registry, &cfg, force, dry)?
+            modpkg_libnpmpublish::unpublish_command(spec, registry, &cfg, force, dry)?
         };
         if !silent {
             if count == 1 || spec.kind != Kind::Version {

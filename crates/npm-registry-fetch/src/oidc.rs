@@ -115,7 +115,7 @@ fn read(mut response: ureq::http::Response<ureq::Body>) -> Option<Value> {
 }
 
 impl Transport for Npm {
-    fn check_issuer(&self, url:&Url) -> Result<(),Failure> {
+    fn check_issuer(&self, url: &Url) -> Result<(), Failure> {
         issuer(url).then_some(()).ok_or(Failure::Rejected)
     }
 

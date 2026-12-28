@@ -1,5 +1,6 @@
 //! npm/cli lib/commands/token.js. Listing never emits token material.
 mod create;
+mod list;
 use super::access::{endpoint, read};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -53,7 +54,9 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
             if ids.iter().any(|id| {
                 id.is_empty()
                     || id.len() > 128
-                    || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
                     || (!id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
                         && cfg.source("registry") != Some(modpkg_config::Source::Cli))
             }) {
@@ -148,35 +151,7 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
         }
         rows.push(row);
     }
-    if json {
-        println!("{}", serde_json::to_string_pretty(&rows).unwrap());
-    } else {
-        let parseable = cfg.get("parseable") == Some("true");
-        if parseable {
-            println!("key\ttoken\tid\tname\tcreated\treadonly\tCIDR whitelist");
-        }
-        for row in rows {
-            let id = row["id"].as_str().unwrap();
-            let name = row["name"].as_str().unwrap();
-            let created = row["created"].as_str().unwrap();
-            let whitelist = row["cidr_whitelist"][0].as_str().unwrap_or_default();
-            if parseable {
-                println!(
-                    "[redacted]\t[redacted]\t{id}\t{name}\t{created}\t{}\t{whitelist}",
-                    row["readonly"]
-                );
-            } else {
-                println!(
-                    "Token [redacted]… with id {id} name {name} created {}",
-                    created.chars().take(10).collect::<String>()
-                );
-                if !whitelist.is_empty() {
-                    println!("with IP whitelist: {whitelist}");
-                }
-                println!();
-            }
-        }
-    }
+    print!("{}", list::render(&rows, json, cfg.get("parseable") == Some("true")));
     Ok(())
 }
 
