@@ -674,3 +674,12 @@ fn negative_log_limit_preserves_the_configured_number_without_writing_a_log() {
     );
     assert!(!dir.path().join("disabled").exists());
 }
+
+#[test]
+fn missing_manifest_forwards_the_signed_libuv_errno() {
+    let mut handler = ExitHandler::default();
+    handler.options(&["--silent".into()]);
+    let message = error_message::missing_manifest(std::path::Path::new("package.json"));
+    let errno = if cfg!(windows) { -4058 } else { -2 };
+    assert_eq!(handler.finish(Err(message)), errno);
+}
