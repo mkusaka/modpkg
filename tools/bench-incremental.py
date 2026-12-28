@@ -215,11 +215,9 @@ def run(args, *, nested=False):
                     or any(snapshot(work / label) != snapshot(npm) for label in variants)
                     or server.connections != connections):
                 raise RuntimeError(f"A {change} mutation survived or affected the offline edit")
-        # Intact installed files cannot replace proof of integrity from the
-        # archive. Corrupt one required cache body after the include phase.
-        archive = server.payloads[f"/{names[0]}.tgz"]
-        digest = hashlib.sha512(archive).hexdigest()
-        for label in variants:
+        def reject_corrupt_edit(label, package):
+            archive = server.payloads[f"/{package}.tgz"]
+            digest = hashlib.sha512(archive).hexdigest()
             root = work / label
             before = snapshot(root)
             retained = observed(root, names, asset)
@@ -241,10 +239,39 @@ def run(args, *, nested=False):
                     or list(root.glob(".modpkg-restore-*"))):
                 raise RuntimeError(f"{label}: failed integrity check changed project or left staged data")
             content.write_bytes(archive)
+
+        # Intact installed files cannot replace proof of integrity from the
+        # archive. Corrupt one required cache body after the include phase.
+        for label in variants:
+            reject_corrupt_edit(label, names[0])
             invoke(label, "install", "--offline", "--omit=dev")
         invoke("npm", "install", "--offline", "--omit=dev")
         if any(snapshot(work / label) != snapshot(npm) for label in variants) or server.connections != connections:
             raise RuntimeError("Restoring the verified archive did not recover the offline install")
+        # Replay a checkout whose incoming manifest and public lock promote
+        # a previously omitted package. Only this direct addition needs files.
+        promoted = development[0]
+        manifest["dependencies"][promoted] = manifest["devDependencies"].pop(promoted)
+        if not manifest["devDependencies"]:
+            del manifest["devDependencies"]
+        (npm / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        invoke("npm", "install", "--offline", "--omit=dev")
+        oracle = snapshot(npm)
+        lock = json.loads((npm / "node_modules" / ".package-lock.json").read_bytes())
+        if lock["packages"][f"node_modules/{promoted}"].get("dev"):
+            raise RuntimeError("npm did not promote the dependency")
+        for label in variants:
+            root = work / label
+            if (root / "node_modules" / promoted).exists():
+                raise RuntimeError("Promotion input already has the package installed")
+            for file in ("package.json", "package-lock.json"):
+                shutil.copyfile(npm / file, root / file)
+            before = observed(root, names, asset)
+            reject_corrupt_edit(label, promoted)
+            invoke(label, "install", "--offline", "--omit=dev")
+            after = observed(root, names, asset)
+            if before[:-2] != after[:-2] or snapshot(root) != oracle or server.connections != connections:
+                raise RuntimeError(f"{label}: production addition changed retained files or diverged from npm")
         if nested:
             if (outside / "asset.bin").read_bytes() != payload or target.parent.is_symlink():
                 raise RuntimeError("The edit altered an external directory or retained its symlink")

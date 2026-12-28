@@ -35,7 +35,8 @@ impl VerifiedContent {
             }
             SpooledData::InMemory(Cursor::new(bytes))
         } else {
-            let mut spool = tempfile::spooled_tempfile(if size.is_some() { 0 } else { MEMORY_LIMIT });
+            let mut spool =
+                tempfile::spooled_tempfile(if size.is_some() { 0 } else { MEMORY_LIMIT });
             stream.copy_to(reader, &mut spool)?;
             spool.into_inner()
         };
@@ -295,7 +296,10 @@ mod tests {
         }
         println!(
             "verified_reader bytes={size} trials={runs} unknown_capacity={} known_capacity={} unknown_ns={} known_ns={}",
-            capacities[0], capacities[1], timings[0][runs / 2], timings[1][runs / 2]
+            capacities[0],
+            capacities[1],
+            timings[0][runs / 2],
+            timings[1][runs / 2]
         );
     }
 

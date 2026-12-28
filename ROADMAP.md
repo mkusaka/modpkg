@@ -50,6 +50,11 @@ for every command and option.
 
 ## Real projects
 
+[Linux at 3acf2491](https://github.com/mkusaka/modpkg/actions/runs/52263582791)
+repeated the 87 projects and all 261 conditions. All 2,880,906 entries and
+261 public locks matched, with 256 matching hidden locks and five absent
+on both sides. Every recorded row matched e12b25fa.
+
 [Project runs at 3acf2491](https://github.com/mkusaka/modpkg/actions/runs/52263582790)
 passed for actions/checkout, typicode/lowdb and the Homebridge plugin
 template. [Workspace dependency flags](https://github.com/mkusaka/modpkg/actions/runs/52263582843)
@@ -731,8 +736,21 @@ with 24 stable packages. For a version-only edit, median npm / mod wall
 times were 228.48 / 5.34 ms on ext4 and 229.62 / 5.43 ms on XFS.
 Neither replaced stable package files. Mod refreshed only the hidden
 lockfile and recorded 16 block outputs versus 40 for npm. An unchanged
-mod install had zero block outputs on both filesystems. Removing and
-restoring one dev dependency still rewrote 48 retained files in mod.
+mod install had zero block outputs on both filesystems. In this baseline, removing and
+restoring one dev dependency rewrote 48 retained files in mod.
+
+[Controlled verification](https://github.com/mkusaka/modpkg/actions/runs/52261335321/job/161615676831)
+later retained all 48 files, with zero replacements on both filesystems.
+[The multi-package comparison](https://github.com/mkusaka/modpkg/actions/runs/52263582837/job/161623136239)
+also covered two dev changes, a retained scoped package, nested assets and
+repair after cache corruption. This Linux path supports up to 16 unscoped
+dev changes in one direction during an offline install with scripts disabled.
+It requires a flat SHA-512 verified registry graph without bins, hooks or
+workspace links. Other edits still need ordinary staging.
+[Release rollback checks](https://github.com/mkusaka/modpkg/actions/runs/52264137920/job/161624950176)
+covered HTTP 404 and EINTEGRITY on both ci and install. The incremental
+failures preserved all five observed files including both locks, then
+retried only the missing archive.
 Do not extrapolate these local-cache results to network installs.
 
 PERF-009 instrumentation on Linux compared Rust call sites against
@@ -1203,15 +1221,10 @@ count of passing tests. Validate all Rust targets on the OS matrix. Keep
 unmapped and generated cases visible until their assertions have been audited.
 
 For the peer omission fixture in Arborist reify.js at line 268, the
-installed nodes and lock metadata are checked alongside 24 of 31 upstream
-timer entries. The remaining entries are two constructor timings,
-idealTree:userRequests and the reify subphases loadBundles,
-loadTrees, save and unretire. The CLI separately measures loadTrees and
-save during actual input loading, staging and publication. Retirement measures old directory checks and
-moves across workspaces. Trash measures committed backup cleanup.
-Archive hydration now reports loadBundles once across multiple depths.
-Dependency hook timers wrap actual dispatch, including failures. The inventory keeps
-the site open until the timing behavior also matches.
+[Rust replay](crates/arborist/tests/ideal_peer_fixtures.rs) checks
+installed nodes, lock metadata and the full list of 31 completed timer
+entries. It rejects unpaired start and finish events. The comparison checks
+the names and counts, not elapsed times or the order of concurrent calls.
 
 Some ports cover library behavior before CLI integration. The notification
 renderer has no startup network hook. The event adapter can now interrupt

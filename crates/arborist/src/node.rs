@@ -204,8 +204,10 @@ impl Node {
         }
         if !members.is_empty() {
             use crate::case_insensitive_map::normalize;
-            let keys: std::collections::HashSet<_> = members.keys().map(|key| normalize(key)).collect();
-            self.edges_out.retain(|key, _| !keys.contains(&normalize(key)));
+            let keys: std::collections::HashSet<_> =
+                members.keys().map(|key| normalize(key)).collect();
+            self.edges_out
+                .retain(|key, _| !keys.contains(&normalize(key)));
             members.extend(std::mem::take(&mut self.edges_out));
             self.edges_out = members;
         }

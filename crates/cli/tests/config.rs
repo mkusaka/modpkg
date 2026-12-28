@@ -593,3 +593,14 @@ fn negated_config_values_use_the_declared_type() {
         assert_eq!(ok(tmp.path(), &args).trim(), expected, "{args:?}");
     }
 }
+
+#[test]
+fn query_repeated_config_arrays_preserve_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    for key in ["include", "omit", "noproxy", "package", "diff"] {
+        let first = format!("--{key}=dev");
+        let second = format!("--{key}");
+        let result = ok(tmp.path(), &["get", key, &first, &second, "optional"]);
+        assert_eq!(result.trim(), "dev,optional", "{key}");
+    }
+}

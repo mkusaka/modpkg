@@ -141,3 +141,31 @@ fn cycles_and_missing_bins() {
     assert_eq!(diff.unchanged, ["node_modules/a"]);
     assert_eq!(diff.changed, ["node_modules/b"]);
 }
+
+#[test]
+fn excluded_parent_blocks_nested_diff_but_not_a_selected_hoist() {
+    let actual = tree(json!({
+        "":{"dependencies":{"host":"1"}},
+        "node_modules/host":{"version":"1.0.0","dependencies":{"nested":"1"}},
+        "node_modules/host/node_modules/nested":{"version":"1.0.0","dependencies":{"shared":"1"}},
+        "node_modules/shared":{"version":"1.0.0"}
+    }));
+    let ideal = tree(json!({"":{}}));
+    let at = Path::new(".");
+    let nested = actual
+        .inventory
+        .get("node_modules/host/node_modules/nested")
+        .unwrap();
+    let host = actual.inventory.get("node_modules/host").unwrap();
+    let diff = FilteredDiff::calculate(&actual, &ideal, &[nested], at).unwrap();
+    assert_eq!(diff.removed, ["node_modules/shared"]);
+    let diff = FilteredDiff::calculate(&actual, &ideal, &[nested, host], at).unwrap();
+    assert_eq!(
+        diff.removed,
+        [
+            "node_modules/host",
+            "node_modules/host/node_modules/nested",
+            "node_modules/shared"
+        ]
+    );
+}

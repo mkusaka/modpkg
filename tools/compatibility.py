@@ -894,6 +894,12 @@ def config_switches(root):
         const types = Object.fromEntries(Object.entries(definitions).map(([k, d]) => [k, d.type]))
         const booleans = Object.keys(types).filter(k => [].concat(types[k]).includes(Boolean)).sort()
         const assert = require('node:assert/strict')
+        const arrays = Object.keys(types).filter(k => [].concat(types[k]).includes(Array)).sort()
+        for (const key of arrays) {
+          const parsed = nopt(types, shorthands, ['--' + key + '=dev', '--' + key, 'optional', 'get'], 0)
+          assert.deepEqual(parsed[key], ['dev', 'optional'], key)
+          assert.deepEqual(parsed.argv.remain, ['get'])
+        }
         const choices = {}
         for (const [key, type] of Object.entries(types)) {
           if (!Array.isArray(type) || key === 'local-address' ||
@@ -956,7 +962,7 @@ def config_switches(root):
         for (const prefix of [...prefixes].sort()) {
           nopt(types, shorthands, ['--' + prefix], 0)
         }
-        console.log(JSON.stringify({booleans, choices, nullableStrings, numbers, strings, shorthands,
+        console.log(JSON.stringify({arrays, booleans, choices, nullableStrings, numbers, strings, shorthands,
                                     abbreviations, count: prefixes.size, combinations}))
     """
     actual = json.loads(subprocess.check_output(["node", "-e", script, oracle[1]],
@@ -1007,6 +1013,13 @@ def config_switches(root):
                 proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
                                       text=True, capture_output=True)
                 assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
+    for key in ("omit", "include", "noproxy", "package", "packages", "scopes", "orgs",
+                "diff", "min-release-age-exclude"):
+        args = ["config", "get", key, "--" + key + "=dev", "--" + key, "optional"]
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                  text=True, capture_output=True)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, "dev,optional\n", ""), proc
     for key, operand in (("depth", []), ("depth", ["false"]), ("depth", ["3"]),
                          ("fetch-retries", []), ("fetch-retries", ["false"]),
                          ("message", []), ("cpu", []), ("cpu", ["x64"]),

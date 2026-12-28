@@ -239,3 +239,26 @@ fn diff_switches_and_operands_work_before_or_after_the_command() {
         patch
     );
 }
+
+#[test]
+fn all_shorthand_does_not_enable_binary_patches() {
+    let dir = versions();
+    for version in ["2.0.0", "3.0.0"] {
+        let file = dir.path().join(version).join("image.png");
+        fs::write(file, format!("pixel-{version}\n")).unwrap();
+    }
+    let compare = |flag: &str| {
+        run(
+            dir.path(),
+            &["diff", "--diff=./2.0.0", "--diff=./3.0.0", flag],
+            true,
+        )
+    };
+    let normal = compare("--no-diff-text");
+    assert!(normal.contains("image.png"));
+    assert!(!normal.contains("+pixel-3.0.0"));
+    for flag in ["-a", "--a", "--all", "--all=false", "--no-all"] {
+        assert_eq!(compare(flag), normal);
+    }
+    assert!(compare("--diff-text").contains("+pixel-3.0.0"));
+}

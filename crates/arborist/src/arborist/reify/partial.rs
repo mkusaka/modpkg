@@ -1,4 +1,4 @@
-//! Small dev-dependency transitions in a flat registry tree. Every retained
+//! Small dependency transitions in a flat registry tree. Every retained
 //! payload must match a private SRI-verified snapshot before skipping extraction.
 use super::{
     check_supported, io_error, read_manifest, valid_part, Arborist, Error, Flags, IndexSet, Node,
@@ -240,9 +240,11 @@ impl Plan {
                 retained.push((node, path));
             }
             if present == omitted {
-                // Do not mix additions with removals or edit scope parents.
+                // Missing direct dependencies can be added by the ordinary
+                // extractor. Only declared dev dependencies can be retired.
+                // Keep mixed edits and scope changes on whole-tree staging.
                 if name.starts_with('@')
-                    || dev.is_null()
+                    || (present && dev.is_null())
                     || adding.is_some_and(|add| add == present)
                     || edits.len() >= MAX_EDITS
                 {

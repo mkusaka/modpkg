@@ -151,6 +151,18 @@ fn read_flag(
         cli.insert(key.into(), value);
         return Ok(true);
     }
+    if modpkg_cli::npx::npm_array(flag) {
+        let value = inline
+            .or_else(|| iter.next_if(|s| *s != "--").map(String::as_str))
+            .ok_or("EUSAGE: missing option value")?;
+        // The config loader separates CLI list entries at blank lines.
+        // Commas are valid data, for example inside a noproxy entry.
+        cli.entry(flag.into())
+            .and_modify(|list| list.push_str("\n\n"))
+            .or_default()
+            .push_str(value);
+        return Ok(true);
+    }
     if let Some(choices) = modpkg_cli::npx::npm_choices(flag)
         && let Some(raw) = inline.or_else(|| iter.peek().map(|s| s.as_str()))
     {
@@ -200,10 +212,7 @@ fn read_flag(
         cli.insert(flag.into(), value.into());
         return Ok(true);
     }
-    if matches!(
-        flag,
-        "location" | "prefix" | "registry" | "before" | "workspace"
-    ) {
+    if matches!(flag, "location" | "prefix" | "registry" | "before") {
         let value = inline
             .or_else(|| iter.next().map(String::as_str))
             .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -810,6 +819,21 @@ mod option_tests {
         let fixture: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
+        let mut arrays: Vec<_> = Config::definition_names()
+            .filter(|key| modpkg_cli::npx::npm_array(key))
+            .collect();
+        arrays.sort_unstable();
+        assert_eq!(serde_json::json!(arrays), fixture["arrays"]);
+        for key in arrays {
+            let mut cli = BTreeMap::new();
+            let args = ["optional".to_owned(), "get".to_owned()];
+            let mut iter = args.iter().peekable();
+            for flag in [format!("--{key}=dev"), format!("--{key}")] {
+                assert!(read_flag(&flag, &mut iter, &mut cli).unwrap());
+            }
+            assert_eq!(cli[key], "dev\n\noptional");
+            assert_eq!(iter.next().unwrap(), "get");
+        }
         let choices: BTreeMap<_, _> = Config::definition_names()
             .filter_map(|key| modpkg_cli::npx::npm_choices(key).map(|values| (key, values)))
             .collect();

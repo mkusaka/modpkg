@@ -210,7 +210,16 @@ def main():
                             assert path.is_symlink() and path.is_dir(), (phase, path)
                         else:
                             assert not path.is_symlink() and not path.exists(), (phase, path)
-            if "--install-strategy=linked" not in options:
+            if "--workspace=beta" in options:
+                # A selected member owns ws-dev. The root keeps its own
+                # development packages and its unrelated extraneous child.
+                selected = dict(expected)
+                selected["node_modules/root-extra"] = ("extraneous",)
+                if "--omit=dev" in options:
+                    del selected["node_modules/ws-dev"]
+                actual = flags(json.loads(npm_hidden))
+                assert actual == selected, (phase, options, actual, selected)
+            elif "--install-strategy=linked" not in options:
                 check_omission(expected, options, json.loads(npm_hidden))
             else:
                 assert any(key.startswith("node_modules/.store/") for key in want)
@@ -247,9 +256,9 @@ def main():
                     compare(action, options, pair, action)
 
         # Give both commands the same npm installation, including real
-        # workspace links. The untracked packages never appear in a lock.
+        # workspace links. The untracked packages are absent from both seed locks.
         extras = ("node_modules/root-extra", "packages/beta/node_modules/member-extra")
-        for options in ([], ["--omit=dev"]):
+        for options in ([], ["--omit=dev"], ["--workspace=beta"], ["--workspace=beta", "--omit=dev"]):
             with tempfile.TemporaryDirectory(dir=root) as trial:
                 pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
                 for project, _ in pair:
@@ -261,7 +270,8 @@ def main():
                         (directory / "package.json").write_text(json.dumps(manifest))
                 compare("prune", options, pair, "workspace prune")
                 oracle_project = pair[0][0]
-                assert all(not (oracle_project / loc).exists() for loc in extras)
+                assert not (oracle_project / extras[1]).exists()
+                assert (oracle_project / extras[0]).is_dir() == ("--workspace=beta" in options)
                 assert (oracle_project / NESTED / "package.json").is_file()
 
         # Change omission policy without resetting the installed store,

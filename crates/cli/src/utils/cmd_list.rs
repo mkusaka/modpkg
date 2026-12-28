@@ -828,6 +828,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
                 || args[i].strip_prefix("--").is_some_and(|key| {
                     modpkg_cli::npx::npm_number(key)
                         || modpkg_cli::npx::nullable_string(key)
+                        || modpkg_cli::npx::npm_array(key)
                         || modpkg_cli::npx::npm_choices(key).is_some()
                 }))
             && matches!(

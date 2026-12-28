@@ -15,6 +15,12 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         };
         let name = flag.strip_prefix("--");
         let name = name.map(|key| key.strip_prefix("no-").unwrap_or(key));
+        // nopt expands -a to --all. Only --diff-text makes libnpmdiff
+        // display a patch for files with binary extensions.
+        if name == Some("all") || flag == "-a" {
+            super::config::boolean_operand(inline, &mut iter)?;
+            continue;
+        }
         let switch = match name {
             Some("diff-name-only") => Some(&mut opts.name_only),
             Some("diff-no-prefix") => Some(&mut no_prefix),
@@ -32,7 +38,6 @@ pub fn diff(args: &[String]) -> Result<(), String> {
                 opts.files.extend(iter.cloned());
                 break;
             }
-            "-a" => opts.text = true,
             "--color" | "--color=true" | "--color=always" => opts.color = true,
             "--no-color" | "--color=false" => opts.color = false,
             "-g" | "--global" | "--global=true" | "--location=global" => {

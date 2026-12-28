@@ -356,12 +356,24 @@ fn workspace_edges_precede_and_shadow_manifest_spellings() {
             "devDependencies":{"last":"4"}}
     }));
     let base = Path::new("project");
-    let order = |tree: &Tree| tree.root().unwrap().edges_out.keys().cloned().collect::<Vec<_>>();
+    let order = |tree: &Tree| {
+        tree.root()
+            .unwrap()
+            .edges_out
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     let original = order(&tree);
-    tree.set_workspaces(member_map(base, &["tool", "member"]), base).unwrap();
-    assert_eq!(order(&tree), ["tool", "member", "peer", "first", "other", "last"]);
+    tree.set_workspaces(member_map(base, &["tool", "member"]), base)
+        .unwrap();
+    assert_eq!(
+        order(&tree),
+        ["tool", "member", "peer", "first", "other", "last"]
+    );
     assert!(tree.root().unwrap().edges_out["tool"].workspace());
-    tree.set_workspaces(member_map(base, &["other"]), base).unwrap();
+    tree.set_workspaces(member_map(base, &["other"]), base)
+        .unwrap();
     assert_eq!(order(&tree), ["other", "peer", "first", "TOOL", "last"]);
     assert_eq!(tree.root().unwrap().edges_out["TOOL"].spec, "2");
     tree.set_workspaces(Default::default(), base).unwrap();

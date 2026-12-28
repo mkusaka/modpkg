@@ -99,12 +99,7 @@ fn retention() {
         fs::write(folder.join("untouched"), "ignore").unwrap();
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(path)
-            .args([
-                "root",
-                "--logs-dir",
-                ".",
-                &format!("--logs-max={limit}"),
-            ])
+            .args(["root", "--logs-dir", ".", &format!("--logs-max={limit}")])
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

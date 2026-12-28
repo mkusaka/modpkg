@@ -82,6 +82,21 @@
     "workspaces-update",
     "yes"
   ],
+  "arrays": [
+    "allow-scripts",
+    "ca",
+    "cidr",
+    "diff",
+    "include",
+    "min-release-age-exclude",
+    "noproxy",
+    "omit",
+    "orgs",
+    "package",
+    "packages",
+    "scopes",
+    "workspace"
+  ],
   "choices": {
     "access": ["null", "restricted", "public", "private"],
     "allow-directory": ["all", "none", "root"],

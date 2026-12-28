@@ -94,6 +94,26 @@ const SWITCHES: &[&str] = &[
     "yes",
 ];
 
+/// Repeated occurrences of Array definitions retain argument order.
+pub fn npm_array(name: &str) -> bool {
+    matches!(
+        name,
+        "allow-scripts"
+            | "ca"
+            | "cidr"
+            | "diff"
+            | "include"
+            | "min-release-age-exclude"
+            | "noproxy"
+            | "omit"
+            | "orgs"
+            | "package"
+            | "packages"
+            | "scopes"
+            | "workspace"
+    )
+}
+
 /// Closed option sets from npm's definitions. The literal "null"
 /// corresponds to the nullable choice accepted by nopt.
 pub fn npm_choices(name: &str) -> Option<&'static [&'static str]> {
@@ -101,7 +121,9 @@ pub fn npm_choices(name: &str) -> Option<&'static [&'static str]> {
         "access" => &["null", "restricted", "public", "private"],
         "allow-directory" | "allow-file" | "allow-git" | "allow-remote" => &["all", "none", "root"],
         "also" => &["null", "dev", "development"],
-        "audit-level" => &["null", "info", "low", "moderate", "high", "critical", "none"],
+        "audit-level" => &[
+            "null", "info", "low", "moderate", "high", "critical", "none",
+        ],
         "auth-type" => &["legacy", "web"],
         "install-strategy" => &["hoisted", "nested", "shallow", "linked"],
         "location" => &["global", "user", "project"],

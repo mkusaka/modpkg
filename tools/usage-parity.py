@@ -33,6 +33,20 @@ def check(binary, oracle, root):
     def run(args):
         return subprocess.run(args, cwd=root, env=env, capture_output=True, timeout=30, text=True)
 
+    for version in ("1.0.0", "2.0.0"):
+        package = root / version
+        package.mkdir()
+        (package / "package.json").write_text(json.dumps({"name": "demo", "version": version}))
+        (package / "image.png").write_text(f"pixel-{version}\n")
+    for flag in ("-a", "--a", "--all", "--all=false", "--no-all", "--diff-text"):
+        args = ["diff", "--diff=./1.0.0", "--diff=./2.0.0", flag]
+        npm = run(["node", oracle, *args])
+        native = run([binary, *args])
+        if (npm.returncode or native.returncode or npm.stdout != native.stdout
+                or ("+pixel-2.0.0" in native.stdout) != (flag == "--diff-text")):
+            raise AssertionError((args, npm.stdout, native.stdout, npm.stderr, native.stderr))
+    print("Matched six binary diff option combinations")
+
     # The version-only path exits before log rotation even with a log directory.
     for command, label in ((["node", oracle], "npm"), ([binary], "mod")):
         folder = root / f"{label}-version-logs"
