@@ -93,6 +93,65 @@ def observed(root, retained, asset):
     return [fingerprint(path) for path in paths]
 
 
+def check_alias_manifest(root, targets, name, development, asset, cache, binary, env, server):
+    """Exercise identity checks after SRI and installed bytes already agree."""
+    target = targets[name]
+    public = root / "package-lock.json"
+    hidden = root / "node_modules" / ".package-lock.json"
+    package = root / "node_modules" / name
+    manifest = package / "package.json"
+    originals = {path: path.read_bytes() for path in (public, hidden, manifest)}
+    connections = server.connections
+    command = [binary, "install", "--offline", "--ignore-scripts", "--cache", str(cache)]
+    for actual, version in [(name, "1.0.0"), (target, "1.0.1"), (target, "1.0.0")]:
+        body = json.dumps(dict(name=actual, version=version, description="alias identity")).encode()
+        buffer = io.BytesIO()
+        with tarfile.open(mode="w:gz", fileobj=buffer) as archive:
+            for leaf, data in (("package.json", body), (asset, (package / asset).read_bytes())):
+                entry = tarfile.TarInfo(f"package/{leaf}")
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+        archive_bytes = buffer.getvalue()
+        digest = hashlib.sha512(archive_bytes).digest()
+        key = digest.hex()
+        path = cache / "_cacache" / "content-v2" / "sha512" / key[:2] / key[2:4] / key[4:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as output:
+            output.write(archive_bytes)
+        manifest.write_bytes(body)
+        for lock in (public, hidden):
+            data = json.loads(originals[lock])
+            entry = data["packages"][f"node_modules/{name}"]
+            if entry.get("name") != target or entry.get("version") != "1.0.0":
+                raise RuntimeError("Alias identity was missing from a generated lock")
+            entry["integrity"] = "sha512-" + base64.b64encode(digest).decode()
+            lock.write_text(json.dumps(data, indent=2) + "\n")
+        before = snapshot(root)
+        observed_before = observed(root, targets, asset)
+        retained = observed(root, [name], asset)[:-2]
+        result = subprocess.run([*command, "--omit=dev"], cwd=root, env=env, capture_output=True, timeout=60)
+        if (actual, version) != (target, "1.0.0"):
+            if result.returncode == 0 or b"EINVALIDPACKAGEDATA" not in result.stderr:
+                raise RuntimeError(f"Unexpected result for {actual}@{version}: {result.stderr!r}")
+            if before != snapshot(root) or observed_before != observed(root, targets, asset):
+                raise RuntimeError("Rejecting an alias identity replaced files or locks")
+        else:
+            # The same fixture with the target identity must actually reuse
+            # its files. A fallback that always rejects aliases would fail.
+            result.check_returncode()
+            if ((root / "node_modules" / development).exists()
+                    or retained != observed(root, [name], asset)[:-2]):
+                raise RuntimeError("Valid alias control did not retain its verified files")
+            subprocess.run([*command, "--include=dev"], cwd=root, env=env, check=True, timeout=60,
+                           capture_output=True)
+        if (server.connections != connections or list(root.glob(".modpkg-stage-*"))
+                or list(root.glob(".modpkg-restore-*"))):
+            raise RuntimeError("Alias check left staged data or accessed the network")
+        path.unlink()
+    for path, body in originals.items():
+        path.write_bytes(body)
+
+
 def run(args, *, nested=False, scoped=False, aliases=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
@@ -177,6 +236,11 @@ def run(args, *, nested=False, scoped=False, aliases=False):
             if snapshot(root) != oracle:
                 raise RuntimeError(f"{label}: seeded trees or locks differ")
         connections = server.connections
+        if aliases:
+            check_alias_manifest(native, targets, names[0], development[0], asset,
+                                 work / "mod-cache", binary, env, server)
+            if snapshot(native) != oracle:
+                raise RuntimeError("The alias identity fixture did not restore the npm seed")
         records = {}
         for trial in range(1 if nested else args.runs):
             # Rotate the first client. Each occupies each position once per three trials.

@@ -10,12 +10,15 @@ parity = runpy.run_path(str(Path(__file__).with_name("project-parity.py")))
 class LifecycleOutputTests(unittest.TestCase):
     def test_labeler_results_compare_names_and_reject_skips(self):
         def report(root):
+            suites = parity["LABELER_SUITES"]
+            total = sum(suites.values())
             return {
-                "success": True, "numPassedTests": 4, "numTotalTests": 4,
+                "success": True, "numPassedTests": total, "numTotalTests": total,
                 "testResults": [
                     {"name": str(root / name), "status": "passed",
-                     "assertionResults": [{"status": "passed", "fullName": "matches file"}]}
-                    for name in sorted(parity["LABELER_SUITES"])
+                     "assertionResults": [{"status": "passed", "fullName": "matches file"}
+                                          for _ in range(count)]}
+                    for name, count in sorted(suites.items())
                 ],
             }
 
@@ -37,6 +40,12 @@ class LifecycleOutputTests(unittest.TestCase):
                 normalize(right, candidate)
             with self.assertRaises(ValueError):
                 normalize(right, report(left))
+            reduced = report(right)
+            reduced["testResults"][0]["assertionResults"].pop()
+            reduced["numPassedTests"] -= 1
+            reduced["numTotalTests"] -= 1
+            with self.assertRaisesRegex(ValueError, "Unexpected Jest suite"):
+                normalize(right, reduced)
 
     def test_ignored_output_and_link_changes_are_visible(self):
         with tempfile.TemporaryDirectory() as tmp:

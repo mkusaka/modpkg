@@ -116,8 +116,11 @@ fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>)
     }
     let pkg = read_manifest(path).ok()?;
     check_supported(&pkg).ok()?;
-    let identity = pkg["name"] == node.package_name() && pkg["version"] == node.package["version"];
-    (plain(&pkg) && identity).then_some(())
+    retained_manifest(node, &pkg).then_some(())
+}
+
+fn retained_manifest(node: &Node, pkg: &Value) -> bool {
+    plain(pkg) && pkg["name"] == node.package_name() && pkg["version"] == node.package["version"]
 }
 
 // Installation names address the directory. An explicit npm alias also
@@ -528,6 +531,27 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_alias_requires_the_target_manifest_even_after_byte_verification() {
+        let expected = serde_json::json!({"name":"registry-target","version":"1.0.0"});
+        let node = Node::new("node_modules/local-alias", expected.clone()).unwrap();
+        assert!(retained_manifest(&node, &expected));
+        for (field, value) in [
+            ("name", serde_json::json!("local-alias")),
+            ("name", serde_json::json!("other-target")),
+            ("name", Value::Null),
+            ("version", serde_json::json!("1.0.1")),
+            ("version", Value::Null),
+            ("bin", serde_json::json!({"command":"bin.js"})),
+            ("scripts", serde_json::json!({"postinstall":"unused"})),
+            ("dependencies", serde_json::json!({"child":"1"})),
+        ] {
+            let mut pkg = expected.clone();
+            pkg[field] = value;
+            assert!(!retained_manifest(&node, &pkg), "{pkg}");
+        }
+    }
 
     #[test]
     fn direct_aliases_require_one_matching_registry_identity_and_version() {

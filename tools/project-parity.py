@@ -67,7 +67,15 @@ def compare_projects(reference, native, stage, before=None):
     return actual
 
 
-LABELER_SUITES = {f"__tests__/{name}.test.ts" for name in ("branch", "changedFiles", "labeler", "main")}
+# Pinned actions/labeler 720a7757. The two main.test.ts test.each rows
+# deliberately share a title, so compare lists with multiplicity.
+LABELER_SUITES = {
+    "__tests__/add-labels.test.ts": 6,
+    "__tests__/branch.test.ts": 20,
+    "__tests__/changedFiles.test.ts": 17,
+    "__tests__/labeler.test.ts": 40,
+    "__tests__/main.test.ts": 47,
+}
 
 
 def check_labeler(project):
@@ -90,14 +98,15 @@ def labeler_results(project, report):
     files = set()
     for suite in report["testResults"]:
         name = Path(suite["name"]).resolve().relative_to(root).as_posix()
-        if suite["status"] != "passed" or not suite["assertionResults"] or name in files:
+        if (suite["status"] != "passed" or name in files
+                or len(suite["assertionResults"]) != LABELER_SUITES.get(name)):
             raise ValueError(f"Unexpected Jest suite: {name}")
         files.add(name)
         for case in suite["assertionResults"]:
             if case["status"] != "passed" or not case["fullName"]:
                 raise ValueError(f"Expected a passing named test in {name}")
             cases.append((name, case["fullName"]))
-    if (not report["success"] or files != LABELER_SUITES
+    if (not report["success"] or files != LABELER_SUITES.keys()
             or report["numTotalTests"] != len(cases) or report["numPassedTests"] != len(cases)):
         raise ValueError("Incomplete labeler test report")
     return sorted(cases)

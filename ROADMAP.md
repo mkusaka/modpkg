@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The first labeler run on da678d1c](https://github.com/mkusaka/modpkg/actions/runs/52313692333/job/161790396444)
+matched the installed trees, both locks and the complete build output.
+The npm test report contained 130 passing cases in five suites. The
+inventory initially omitted add-labels.test.ts and rejected the report
+before the native run. Compare all five suites, including per-suite counts
+and duplicate test titles. [Windows on 36c9ec6a](https://github.com/mkusaka/modpkg/actions/runs/52311960894/job/161784535725)
+passed 4,545 of 4,546 tests. The expected global config path must use
+native separators for both components.
+
 [Command checks on 36c9ec6a](https://github.com/mkusaka/modpkg/actions/runs/52311960846/job/161784536261)
 passed the eight layered configuration cases, including the exact
 user, global and cache paths in lifecycle processes and the literal
