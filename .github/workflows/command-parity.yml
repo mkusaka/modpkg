@@ -13,6 +13,8 @@ on:
       - 'tools/installed-help.py'
       - 'tools/cache-url-parity.py'
       - 'crates/cli/src/commands/cache.rs'
+      - 'crates/cli/src/commands/link.rs'
+      - 'crates/cli/tests/link_missing_preflight.rs'
       - 'crates/cli/src/commands/help/**'
       - 'crates/cli/src/commands/help.rs'
       - 'crates/cli/src/base_cmd.rs'
@@ -160,6 +162,10 @@ jobs:
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli --test view forbidden_registry_labels
+      - name: Compare local directory and named link selection with pinned npm
+        run: |
+          MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
+            cargo test --locked -p modpkg-cli --test link_missing_preflight
       - name: Compare global updates and removals with pinned npm
         if: ${{ !cancelled() }}
         run: |

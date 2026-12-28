@@ -76,11 +76,6 @@ pub(super) fn place_with_status(
     if dest.symlink_metadata().is_ok() {
         return Err(format!("EEXIST: {}", dest.display()));
     }
-    if dry {
-        return Ok((name.to_owned(), true));
-    }
-    directory(modules)?;
-    directory(dest.parent().ok_or("Invalid link target")?)?;
     if bins {
         let target = modpkg_bin_links::bin_target(&dest, global).map_err(|e| e.to_string())?;
         if target.is_symlink() {
@@ -94,6 +89,11 @@ pub(super) fn place_with_status(
             }
         }
     }
+    if dry {
+        return Ok((name.to_owned(), true));
+    }
+    directory(modules)?;
+    directory(dest.parent().ok_or("Invalid link target")?)?;
     #[cfg(unix)]
     {
         let parent = dest.parent().ok_or("Invalid link target")?;
@@ -286,6 +286,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
         }
         let mut plan = Vec::new();
+        let mut directories = HashMap::new();
         let mut requests = HashMap::<String, Option<PackageSpec>>::new();
         for arg in specs {
             let is_path = path_arg(arg);
@@ -346,9 +347,30 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             let name = place(&source, &local, false, bins, true)?;
             if is_path {
                 place(&source, &global, true, bins, true)?;
+                let canonical = source.canonicalize().map_err(|e| e.to_string())?;
+                if directories
+                    .insert(name.clone(), canonical.clone())
+                    .is_some_and(|old| old != canonical)
+                {
+                    return Err(format!("EEXIST: {}", global.join(&name).display()));
+                }
             }
             plan.push((name, source, is_path));
         }
+
+        // Arborist #add queues named ranges and versions synchronously.
+        // Directory manifests finish later and replace that request before
+        // reification. Tags also require a manifest, so their order is unknown.
+        for name in directories.keys() {
+            if let Some(Some(request)) = requests.get(name)
+                && request.kind == Kind::Tag
+            {
+                let message = format!("EUSAGE: conflicting link tag and directory for {name}");
+                return Err(message);
+            }
+        }
+        plan.retain(|(name, _, is_path)| *is_path || !directories.contains_key(name));
+        requests.retain(|name, _| !directories.contains_key(name));
 
         // Resolve all existing inputs and check save targets before allowing
         // a missing registry name to publish anything under the prefix.

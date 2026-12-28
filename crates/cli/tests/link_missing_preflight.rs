@@ -107,3 +107,98 @@ fn a_prefix_alias_must_not_receive_a_missing_global_install() {
     assert!(prefix.is_symlink());
     assert_eq!(real.read_dir().unwrap().count(), 0);
 }
+
+#[test]
+fn different_sources_cannot_claim_the_same_registration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(&root.join("app"), r#"{"name":"app"}"#);
+    for dir in ["app/first", "app/second"] {
+        manifest(&root.join(dir), r#"{"name":"local-lib","version":"1.0.0"}"#);
+    }
+    blocked(root, &["--save", "./first", "./second"], "EEXIST");
+    absent(&root.join("global"));
+}
+
+#[test]
+fn an_existing_global_bin_blocks_all_directory_registrations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(&root.join("app"), r#"{"name":"app"}"#);
+    manifest(&root.join("app/first"), r#"{"name":"first"}"#);
+    let second = root.join("app/second");
+    manifest(&second, r#"{"name":"second","bin":{"tool":"cli.js"}}"#);
+    fs::write(second.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
+    let prefix = root.join("global");
+    let bin = if cfg!(windows) {
+        prefix.join("tool.cmd")
+    } else {
+        prefix.join("bin/tool")
+    };
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "existing").unwrap();
+    blocked(root, &["--save", "./first", "./second"], "EEXIST");
+    assert_eq!(fs::read_to_string(bin).unwrap(), "existing");
+    absent(&prefix.join("node_modules"));
+    absent(&prefix.join("lib/node_modules"));
+}
+
+#[test]
+fn directory_manifest_supersedes_a_missing_named_request() {
+    let oracle = std::env::var_os("MODPKG_NPM_ORACLE");
+    for args in [
+        ["local-lib", "./first"],
+        ["./first", "local-lib"],
+        ["local-lib@1", "./first"],
+        ["./first", "local-lib@1"],
+    ] {
+        for npm in [false, true] {
+            let mut cmd = if npm {
+                let Some(ref path) = oracle else { continue };
+                let mut cmd = Command::new("node");
+                cmd.arg(path);
+                cmd
+            } else {
+                Command::new(env!("CARGO_BIN_EXE_mod"))
+            };
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let app = root.join("app");
+            let source = app.join("first");
+            let prefix = root.join("global");
+            let modules = if cfg!(windows) {
+                prefix.join("node_modules")
+            } else {
+                prefix.join("lib/node_modules")
+            };
+            fs::create_dir_all(&modules).unwrap();
+            manifest(&app, r#"{"name":"app","version":"1.0.0"}"#);
+            manifest(&source, r#"{"name":"local-lib","version":"1.0.0"}"#);
+            if !npm {
+                cmd.args(["link", "--prefix"]).arg(&prefix);
+            } else {
+                cmd.arg("link");
+            }
+            let out = cmd
+                .current_dir(&app)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("npm_config_prefix", &prefix)
+                .env("npm_config_cache", root.join("empty-cache"))
+                .env("npm_config_registry", "http://127.0.0.1:1/")
+                .args(["--offline", "--save", "--ignore-scripts"])
+                .args(["--no-audit", "--no-fund"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "npm={npm} {args:?}: {out:?}");
+            for dir in [modules, app.join("node_modules")] {
+                let link = dir.join("local-lib");
+                assert_eq!(link.canonicalize().unwrap(), source.canonicalize().unwrap());
+            }
+            let json = fs::read(app.join("package.json")).unwrap();
+            let pkg: serde_json::Value = serde_json::from_slice(&json).unwrap();
+            assert_eq!(pkg["dependencies"]["local-lib"], "file:first");
+        }
+    }
+}
