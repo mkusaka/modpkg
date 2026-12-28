@@ -560,7 +560,7 @@ pub(super) fn reify_selected(
     } else {
         None
     };
-    if let Some(scope) = scope.filter(|scope| scope.filtered()) {
+    if let Some(scope) = scope.as_ref().filter(|scope| scope.filtered()) {
         let frozen;
         let tree = if let Some(tree) = &ideal {
             tree
@@ -789,6 +789,51 @@ pub(super) fn reify_selected(
                 tree.isolated_tree_with_options(&base, options, &Default::default())
             }
             .map_err(|e| e.to_string())?;
+            // All linked dependencies are root children in npm's isolated
+            // diff. Its depth traversal visits links before store packages.
+            // Links produce action lines but do not count toward the totals.
+            if show_diff {
+                let root_selected = scope
+                    .as_ref()
+                    .is_none_or(|s| !s.filtered() || s.includes_root());
+                let slots: std::collections::HashSet<_> = plan
+                    .packages
+                    .iter()
+                    .filter(|(_, source)| !omitted(source))
+                    .filter_map(|(path, _)| path.rsplit_once("/node_modules/").map(|(p, _)| p))
+                    .collect();
+                for (link, target) in plan.links.iter().rev() {
+                    let Some(source) = plan.packages.get(target) else {
+                        continue;
+                    };
+                    let owner = link.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+                    let selected = if owner.is_empty() {
+                        root_selected
+                    } else if owner.starts_with("node_modules/.store/") {
+                        slots.contains(owner)
+                    } else {
+                        !omitted(owner)
+                    };
+                    // A link to another valid store slot must still be
+                    // recreated. load_actual records the resolved target.
+                    let matched = actual
+                        .as_ref()
+                        .and_then(|old| old.inventory.get(link))
+                        .and_then(|node| node.target.as_ref())
+                        == Some(target);
+                    if !selected || omitted(source) || matched {
+                        continue;
+                    }
+                    if let Some(node) = tree.inventory.get(source)
+                        && let Some(slot) = target.strip_prefix("node_modules/.store/")
+                        && let Some((key, _)) = slot.split_once('/')
+                    {
+                        let version = node.version.as_deref().unwrap_or("undefined");
+                        println!("add {key} {version}");
+                    }
+                }
+            }
+            let mut lines = Vec::new();
             for (physical, source) in &plan.packages {
                 if omitted(source)
                     || actual
@@ -802,7 +847,7 @@ pub(super) fn reify_selected(
                 };
                 let name = n.package_name();
                 if show_diff {
-                    println!("add {name} {}", n.version.as_deref().unwrap_or("undefined"));
+                    lines.push((name, n.version.as_deref().unwrap_or("undefined")));
                 }
                 added += 1;
                 if json {
@@ -810,6 +855,40 @@ pub(super) fn reify_selected(
                     item["name"] = name.into();
                     item["path"] = serde_json::json!(cwd.join(physical));
                     add.push(item);
+                }
+            }
+            for (name, version) in lines.into_iter().rev() {
+                println!("add {name} {version}");
+            }
+            // The isolated tree also has one workspace child per member.
+            // Undeclared members participate in the diff at a synthetic path
+            // but the reifier never materializes those self-links.
+            if show_diff {
+                for loc in plan.workspaces.iter().rev() {
+                    let Some(node) = tree.inventory.get(loc) else {
+                        continue;
+                    };
+                    let name = node.package_name();
+                    let Some(edge) = tree.root().and_then(|root| root.edges_out.get(name)) else {
+                        continue;
+                    };
+                    if omitted(loc)
+                        || edge.kind != modpkg_arborist::EdgeType::Workspace
+                        || scope.as_ref().is_some_and(|s| !s.accepts(edge))
+                    {
+                        continue;
+                    }
+                    let mut path = format!("node_modules/{name}");
+                    if !plan.links.contains_key(&path) {
+                        path = format!("{loc}/{path}");
+                    }
+                    if actual
+                        .as_ref()
+                        .is_none_or(|old| old.inventory.get(&path).is_none())
+                    {
+                        let version = node.version.as_deref().unwrap_or("undefined");
+                        println!("add {name} {version}");
+                    }
                 }
             }
             // A linked preview compares only the ideal store slots.

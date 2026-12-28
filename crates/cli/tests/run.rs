@@ -287,6 +287,9 @@ require('node:fs').appendFileSync('events', [e.npm_lifecycle_event, e.NODE_ENV, 
         "development",
     );
     check(&["run", "build", "--omit=optional"], "development");
+    check(&["--production", "run", "build"], "production");
+    check(&["run", "build", "--only=prod"], "production");
+    check(&["run", "build", "--omit=dev", "--dev"], "development");
 }
 
 #[test]

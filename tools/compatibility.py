@@ -1319,6 +1319,10 @@ def lifecycle_omit_options(root):
         ("", ["run-script", "--omit=dev", "build", "--include", "dev"], "development"),
         ("", ["run", "build", "--omit=optional", "--include=prod"], "development"),
         ("omit[]=dev\n", ["run", "build"], "production"),
+        ("omit[]=dev\n", ["run", "build", "--include=dev"], "production"),
+        ("omit[]=dev\n", ["run", "build", "--omit=peer"], "production"),
+        ("include[]=dev\n", ["run", "build", "--omit=dev"], "development"),
+        ("include[]=dev\n", ["run", "build", "--include=optional", "--omit=dev"], "production"),
     ):
         (root / ".npmrc").write_text(rc)
         results = []
@@ -1334,7 +1338,7 @@ def lifecycle_omit_options(root):
             assert manifest.read_text() == source and not (root / "package-lock.json").exists()
             results.append((out.stdout, out.stderr, marker.read_bytes()))
         assert results[0] == results[1], (args, results)
-    print("Matched npm build artifacts under six run dependency selectors", flush=True)
+    print("Matched npm build artifacts under ten run dependency selectors", flush=True)
 
     (root / ".npmrc").unlink()
     for flags in (["--omit=prod"], ["--include", "unknown"], ["--omit=dev", "--omit=unknown"],
@@ -1349,6 +1353,28 @@ def lifecycle_omit_options(root):
             results.append((out.stdout, err, marker.read_bytes()))
         assert results[0] == results[1], (flags, results)
     print("Matched invalid run dependency selectors and preserved valid hook values", flush=True)
+
+    for args, mode in (
+        (["--production", "run", "build"], "production"),
+        (["--production", "false", "run", "build", "--omit=dev"], "development"),
+        (["run", "build", "--only=prod"], "production"),
+        (["--only", "production", "run", "build", "--also=development"], "development"),
+        (["run", "build", "--omit=dev", "--dev"], "development"),
+        (["run", "build", "--no-optional", "--production=false"], "development"),
+        (["run", "build", "--production", "--no-production"], "development"),
+    ):
+        results = []
+        for command in (oracle, [binary]):
+            marker.unlink(missing_ok=True)
+            out = subprocess.run([*command, *args, "--loglevel=warn"], cwd=root,
+                                 env=env, timeout=20, capture_output=True, text=True)
+            assert out.returncode == 0 and marker.exists(), (args, out)
+            rows = [json.loads(line) for line in marker.read_bytes().splitlines()]
+            assert [row[1] for row in rows] == [mode] * 3, (command, args, rows)
+            err = out.stderr.replace("npm warn", "mod warn") if command == oracle else out.stderr
+            results.append((out.stdout, err, marker.read_bytes()))
+        assert results[0] == results[1], (args, results)
+    print("Matched seven legacy npm production selectors, warnings and build artifacts", flush=True)
 
 
 def lifecycle_alias_options(root):

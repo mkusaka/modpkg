@@ -310,8 +310,8 @@ pub(super) fn compare_file<R: io::Read>(
 ))]
 mod replay;
 
-#[cfg(all(test, target_os = "linux"))]
-mod stage;
+#[cfg(target_os = "linux")]
+pub mod stage;
 
 #[cfg(test)]
 mod tests {

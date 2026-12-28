@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 0aad2901](https://github.com/mkusaka/modpkg/actions/runs/52303053021)
+matched 261 installations across 87 projects. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52303052935)
+each matched nine installations across three projects. In total, 279
+comparisons covered 3,046,452 entries, 279 public locks and 270 present
+hidden locks. Nine hidden locks were absent on both sides.
+[Command checks on b4993866](https://github.com/mkusaka/modpkg/actions/runs/52304926122/job/161760757530)
+verified six lifecycle marker comparisons and five option validity and
+argument boundary cases. [Workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52304925921/job/161760752445)
+passed 195 tests including six scoped JSON previews and 88 complete
+tree comparisons. Plain-text previews are a separate check.
+
 [The Rust workflow on 3041553f](https://github.com/mkusaka/modpkg/actions/runs/52300989341)
 passed formatting, Clippy, doctests, Nextest and the combined mapping
 check. Linux ran 4,764 tests, macOS 4,665 and Windows 4,533 with zero
@@ -1116,8 +1127,12 @@ XFS. Its timer excludes file creation, validation and writeback.
 [Release probe on f671587](https://github.com/mkusaka/modpkg/actions/runs/52233334377/job/161525935062)
 measured 0 of 7 clones on ext4 (693,793 ns median) and 7 of 7 on XFS
 (18,671 ns median). Both preserved source bytes after destination writes.
-These measurements compare operations on different filesystems. Persistent
-reuse across separate processes remains open.
+These measurements compare operations on different filesystems. Linux callers
+can supply an open candidate directory to `stage_verified`. Reuse is
+limited to small counts of large, flat regular files and requires full
+verification in private staging. The CLI does not persist expanded data
+automatically. See the [measurements](tools/optimization-bench.md#performance-status)
+for workloads where staging was slower.
 
 [Four-alias release probe on a26e329](https://github.com/mkusaka/modpkg/actions/runs/52234528163/job/161529711551)
 alternated seven trials with verified archive reads, extraction and teardown.

@@ -1,5 +1,11 @@
 //! Explicit, caller-owned candidates. This module neither names nor populates a
 //! persistent cache. Callers choose a directory descriptor for each archive.
+//! The CLI does not consult this API automatically.
+//!
+//! Only flat, non-executable packages with up to eight regular files, at
+//! least one 4 MiB file and at most 32 MiB total can benefit. All other
+//! shapes use normal verified extraction. The caller remains responsible for
+//! source authorization and for choosing a trusted temporary filesystem.
 use super::{VerifiedContent, compare, extract_verified};
 use rustix::fs::{Dir, Mode, OFlags, openat};
 use std::{
@@ -34,10 +40,12 @@ impl VerifiedStage {
         })
     }
 
+    /// The package directory. Its private parent is removed on drop.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Whether an isolated candidate passed full archive verification.
     pub fn reused(&self) -> bool {
         self.reused
     }
@@ -46,6 +54,8 @@ impl VerifiedStage {
 /// Try the caller's previously expanded directory only after obtaining a
 /// verified archive. On any unsupported shape, mismatch or filesystem error,
 /// discard the entire tentative output and extract from the original snapshot.
+/// Passing `None` always extracts afresh. No candidate files are modified.
+/// The caller is responsible for persisting any copy for the next process.
 pub fn stage_verified(
     mut archive: VerifiedContent,
     candidate: Option<&File>,

@@ -146,6 +146,36 @@ fn flatten_at(obj: &mut Options, flat: &mut Options, now: i64) {
 }
 
 impl crate::Config {
+    /// buildOmitList runs while npm flattens each layer. Once a layer
+    /// sets NODE_ENV, later --include flags can change the install plan
+    /// but do not restore the caller's original environment.
+    pub fn lifecycle_production(&self) -> bool {
+        self.layers.iter().any(|(&source, layer)| {
+            let keys = ["omit", "include", "only", "also", "production", "dev"];
+            if !keys.iter().any(|key| layer.contains_key(*key)) {
+                return false;
+            }
+            let values = |key: &str| {
+                self.layers
+                    .range(..=source)
+                    .rev()
+                    .find_map(|(_, values)| values.get(key))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+            };
+            let has_dev = |key| values(key).iter().any(|value| value == "dev");
+            let last = |key| values(key).last().map(String::as_str);
+            !has_dev("include")
+                && dev_omission(
+                    last("only"),
+                    last("also"),
+                    last("production").and_then(|v| v.parse().ok()),
+                    last("dev").and_then(|v| v.parse().ok()),
+                )
+                .unwrap_or_else(|| has_dev("omit"))
+        })
+    }
+
     /// Query merged install flags without flattening unrelated registry settings.
     pub fn dependency_omitted(&self, kind: &str) -> bool {
         let contains = |key: &str| {
@@ -551,6 +581,24 @@ mod tests {
             flatten(&mut options, &mut flat);
             assert_eq!(flat, Options::from_iter([("scriptShell".into(), expected)]));
         }
+    }
+
+    #[test]
+    fn lifecycle_environment_keeps_the_earliest_effective_dev_omission() {
+        use crate::{Config, Layer, Source};
+        let mut cfg = Config::default();
+        let omit = Layer::from([("omit".into(), vec!["dev".into()])]);
+        let include = Layer::from([("include".into(), vec!["dev".into()])]);
+        cfg.insert_layer(Source::Project, omit.clone()).unwrap();
+        cfg.insert_layer(Source::Cli, include.clone()).unwrap();
+        assert!(cfg.lifecycle_production());
+        assert!(!cfg.dependency_omitted("dev"));
+
+        let mut cfg = Config::default();
+        cfg.insert_layer(Source::Project, include).unwrap();
+        cfg.insert_layer(Source::Cli, omit).unwrap();
+        assert!(!cfg.lifecycle_production());
+        assert!(!cfg.dependency_omitted("dev"));
     }
 
     #[test]

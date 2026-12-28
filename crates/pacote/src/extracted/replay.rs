@@ -82,6 +82,15 @@ fn trial(
     Ok((private, method))
 }
 
+fn check_output(stage: &Path, count: usize) {
+    assert_eq!(fs::read_dir(stage).unwrap().count(), count);
+    for index in 0..count {
+        let actual = fs::read(stage.join(filename(index))).unwrap();
+        assert_eq!(actual, vec![0x5a ^ index as u8; SIZE / count]);
+    }
+    fs::write(stage.join(filename(0)), b"mutated destination").unwrap();
+}
+
 fn measure(pin: &Integrity, count: usize) {
     let mut times = [Vec::new(), Vec::new()];
     let mut methods = [""; 2];
@@ -95,15 +104,20 @@ fn measure(pin: &Integrity, count: usize) {
                 methods[i] = method;
             }
             assert_eq!(method, methods[i]);
-            let stage = result.path().join("stage");
-            assert_eq!(fs::read_dir(&stage).unwrap().count(), count);
-            for index in 0..count {
-                let actual = fs::read(stage.join(filename(index))).unwrap();
-                assert_eq!(actual, vec![0x5a ^ index as u8; SIZE / count]);
-            }
-            fs::write(stage.join(filename(0)), b"mutated destination").unwrap();
+            check_output(&result.path().join("stage"), count);
         }
     }
+    // Exercise the public descriptor API in the independent reader as well.
+    // The bounded implementation must reject the slower many-file shape.
+    let input = File::open("archive.tgz").unwrap();
+    let content = VerifiedContent::from_reader(input, pin, None).unwrap();
+    let root = File::open("candidate").unwrap();
+    let candidate = super::stage::stage_verified(content, Some(&root)).unwrap();
+    let eligible = count == 1
+        && candidate.path().metadata().unwrap().mode() & 0o7777 == 0o755
+        && fs::metadata("candidate/payload-0").unwrap().mode() & 0o7777 == 0o644;
+    assert_eq!(candidate.reused(), eligible);
+    check_output(candidate.path(), count);
     for (method, mut samples) in methods.into_iter().zip(times) {
         samples.sort_unstable();
         println!(

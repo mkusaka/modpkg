@@ -507,12 +507,13 @@ fn linked_workspace_previews_report_only_reachable_store_packages() {
     ];
     let snapshot = || files.map(|name| fs::read(root.join(name)).unwrap());
     let before = snapshot();
-    let preview = |mut cmd: Command, action: &str, flags: &[&str]| {
+    let preview = |mut cmd: Command, action: &str, flags: &[&str], json: bool| {
         let out = cmd
             .current_dir(root)
             .env("HOME", root)
             .env("npm_config_update_notifier", "false")
-            .args([action, "--dry-run", "--json", "--install-strategy=linked"])
+            .args([action, "--dry-run", "--install-strategy=linked"])
+            .args(json.then_some("--json"))
             .args(["--registry", &p.registry.url, "--cache", "cache"])
             .args(["--offline", "--ignore-scripts", "--no-fund", "--no-audit"])
             .args(flags)
@@ -523,8 +524,13 @@ fn linked_workspace_previews_report_only_reachable_store_packages() {
         for path in ["node_modules", "packages/a/node_modules"] {
             assert!(root.join(path).symlink_metadata().is_err(), "{path}");
         }
-        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        if json {
+            return serde_json::from_slice::<Value>(&out.stdout).unwrap();
+        }
+        Value::String(plain_preview(out.stdout))
     };
+    let mut reports = Vec::new();
+    let mut expected = Vec::new();
     for action in ["ci", "install"] {
         for (flags, names) in [
             (vec!["-w", "a", "--omit=optional"], vec!["semver"]),
@@ -534,11 +540,14 @@ fn linked_workspace_previews_report_only_reachable_store_packages() {
             ),
             (vec!["--workspaces=false"], vec!["abbrev"]),
         ] {
-            let actual = preview(Command::new(env!("CARGO_BIN_EXE_mod")), action, &flags);
+            let native = || Command::new(env!("CARGO_BIN_EXE_mod"));
+            let actual = preview(native(), action, &flags, true);
             assert_eq!(actual["added"], names.len(), "{actual}");
             assert_eq!(actual["changed"], 0);
             assert_eq!(actual["removed"], 0);
             let mut seen = Vec::new();
+            let mut packages = Vec::new();
+            let mut links = Vec::new();
             for entry in actual["add"].as_array().unwrap() {
                 let name = entry["name"].as_str().unwrap();
                 let version = entry["version"].as_str().unwrap();
@@ -552,15 +561,119 @@ fn linked_workspace_previews_report_only_reachable_store_packages() {
                 assert!(key.starts_with(&format!("{name}@{version}-")), "{entry}");
                 let expected = std::path::Path::new(key).join("node_modules").join(name);
                 assert_eq!(slot, expected);
+                packages.push(format!("add {name} {version}"));
+                links.push(format!("add {key} {version}"));
                 seen.push(name);
             }
             seen.sort_unstable();
             assert_eq!(seen, names);
+            let text = preview(native(), action, &flags, false);
+            let suffix = if names.len() == 1 { "" } else { "s" };
+            links.extend(packages);
+            if flags.contains(&"-w") {
+                links.push("add a 1.0.0".into());
+            }
+            links.push(String::new());
+            links.push(format!("added {} package{suffix}", names.len()));
+            assert_eq!(text, links.join("\n"), "{action} {flags:?}");
+            if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+                let npm = || {
+                    let mut cmd = Command::new("node");
+                    cmd.arg(&oracle);
+                    cmd
+                };
+                let json = preview(npm(), action, &flags, true);
+                assert_eq!(actual, json, "{action} {flags:?}");
+                reports.push((action, flags.clone(), text));
+                let plain = preview(npm(), action, &flags, false);
+                expected.push((action, flags, plain));
+            }
+        }
+    }
+    assert_eq!(reports, expected);
+}
+
+fn plain_preview(stdout: Vec<u8>) -> String {
+    let output = String::from_utf8(stdout).unwrap();
+    let lines = output.strip_suffix('\n').unwrap();
+    let (report, duration) = lines.rsplit_once(" in ").unwrap();
+    duration
+        .strip_suffix("ms")
+        .or_else(|| duration.strip_suffix('s'))
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    report.to_owned()
+}
+
+#[test]
+fn linked_preview_distinguishes_wrong_store_targets_from_unchanged_links() {
+    let p = shared_optional_project();
+    p.run(&["install", "--install-strategy=linked"]);
+    let root = p.dir.path();
+    let files = ["package-lock.json", "node_modules/.package-lock.json"];
+    let snapshot = || files.map(|name| fs::read(root.join(name)).unwrap());
+    let before = snapshot();
+    let modules = root.join("packages/a/node_modules");
+    let semver = modules.join("semver");
+    let abbrev = modules.join("abbrev");
+    let original = semver.canonicalize().unwrap();
+    let other = abbrev.canonicalize().unwrap();
+    let slot = original
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(slot.starts_with("semver@7.3.2-"));
+
+    let preview = |mut cmd: Command, action: &str| {
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("npm_config_update_notifier", "false")
+            .args([action, "--dry-run", "--install-strategy=linked"])
+            .args(["--registry", &p.registry.url, "--cache", "cache"])
+            .args(["--offline", "--ignore-scripts", "--no-fund", "--no-audit"])
+            .args(["-w", "a", "--omit=optional"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{action}: {out:?}");
+        assert_eq!(snapshot(), before);
+        plain_preview(out.stdout)
+    };
+    for swapped in [false, true] {
+        if swapped {
+            // Both store packages stay reachable. Only the targets change.
+            let temp = modules.join("temp");
+            fs::rename(&semver, &temp).unwrap();
+            fs::rename(&abbrev, &semver).unwrap();
+            fs::rename(&temp, &abbrev).unwrap();
+        }
+        let expected = if swapped {
+            format!("add {slot} 7.3.2\nadd a 1.0.0\n\nup to date")
+        } else {
+            "add a 1.0.0\n\nup to date".to_owned()
+        };
+        for action in ["ci", "install"] {
+            let native = preview(Command::new(env!("CARGO_BIN_EXE_mod")), action);
+            assert_eq!(native, expected, "{action} swapped={swapped}");
             if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
                 let mut npm = Command::new("node");
                 npm.arg(oracle);
-                assert_eq!(actual, preview(npm, action, &flags), "{action} {flags:?}");
+                assert_eq!(native, preview(npm, action), "{action} swapped={swapped}");
             }
+            let first = semver.canonicalize().unwrap();
+            let second = abbrev.canonicalize().unwrap();
+            let expected_targets = if swapped {
+                (&other, &original)
+            } else {
+                (&original, &other)
+            };
+            assert_eq!((&first, &second), expected_targets);
         }
     }
 }

@@ -127,6 +127,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         .unwrap_or(&selection.targets[0].1);
     let mut cli = std::collections::BTreeMap::<String, String>::new();
     let mut invalid_types = Vec::new();
+    let mut deprecated = Vec::new();
     let mut pos = vec![];
     let mut it = args.iter().peekable();
     while let Some(s) = it.next() {
@@ -200,9 +201,34 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                 };
                 let flag = if flag == "no" { "no-yes" } else { flag };
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
+                if matches!(key, "only" | "also" | "production" | "dev" | "optional")
+                    && !cli.contains_key(key)
+                {
+                    deprecated.push(key.to_owned());
+                }
+                if matches!(key, "only" | "also") {
+                    if flag != key {
+                        cli.insert(key.into(), "null".into());
+                        continue;
+                    }
+                    let value = inline
+                        .or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
+                        .map(str::trim);
+                    match (key, value) {
+                        ("only", Some(kind @ ("prod" | "production")))
+                        | ("also", Some(kind @ ("dev" | "development"))) => {
+                            cli.insert(key.into(), kind.into());
+                        }
+                        _ => invalid_types.push((key, value)),
+                    }
+                    continue;
+                }
                 if !matches!(
                     key,
                     "ignore-scripts"
+                        | "production"
+                        | "dev"
+                        | "optional"
                         | "force"
                         | "foreground-scripts"
                         | "dry-run"
@@ -265,15 +291,17 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
                 }
                 _ => "(protected)".into(),
             };
-            let choices = if key == "include" {
-                "prod, dev, optional, peer"
-            } else {
-                "dev, optional, peer"
+            let (quantity, choices) = match key {
+                "only" => ("one", "null, prod, production"),
+                "also" => ("one", "null, dev, development"),
+                "include" => ("one or more", "prod, dev, optional, peer"),
+                _ => ("one or more", "dev, optional, peer"),
             };
             eprintln!("mod warn invalid config {key}={display} set in command line options");
-            eprintln!("mod warn invalid config Must be one or more of: {choices}");
+            eprintln!("mod warn invalid config Must be {quantity} of: {choices}");
         }
     }
+    super::config::report_deprecated(&cfg, &deprecated);
     crate::base_cmd::validate_extension_source(&cfg)?;
     let selection = selection
         .configured_targets(input, &cfg)?
@@ -287,7 +315,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
     let mut env = super::script_env::script_env(&cfg, prefix, command);
     // npm's buildOmitList sets NODE_ENV for all lifecycle stages. Keep the
     // change in this command's child environment, never the parent process.
-    if cfg.dependency_omitted("dev") {
+    if cfg.lifecycle_production() {
         env.insert("NODE_ENV".into(), "production".into());
     }
     let flags = Flags {

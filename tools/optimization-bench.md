@@ -81,7 +81,7 @@ report. A single platform profile does not cover every host or project.
 
 | ID | Production scope | Evidence and limits |
 | --- | --- | --- |
-| PERF-001 | Per-install extracted cache | [Four verified aliases](../ROADMAP.md#perf-001-and-perf-002-experiments) and [cache bounds](#temporary-extraction-limits-perf-001). [Cross-process replay](#cross-process-replay-perf-001) validates an isolated snapshot. No extracted data is trusted across invocations. |
+| PERF-001 | Per-install cache and optional Linux [verified staging](#descriptor-based-candidate) | [Four verified aliases](../ROADMAP.md#perf-001-and-perf-002-experiments) and [cache bounds](#temporary-extraction-limits-perf-001). [Cross-process replay](#cross-process-replay-perf-001) validates an isolated snapshot. No extracted data is trusted across invocations. |
 | PERF-002 | Linux copy-on-write with ordinary copy fallback | [ext4 and XFS trials](../ROADMAP.md#perf-001-and-perf-002-experiments) checked clone counts and mutation isolation. Filesystem support varies. |
 | PERF-003 | Concurrent fetch | [Delayed transfers](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked request peaks under five explicit limits. |
 | PERF-004 | Concurrent extraction | [Offline replay](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked worker limits and CPU use. Timings include verification and installation. |
@@ -1093,6 +1093,82 @@ The probe is test-only. It does not support arbitrary trees, execute
 package scripts or enable a shared cache. A successful comparison still
 requires decompression and full byte validation. A missing or damaged
 archive cannot be recovered from the expanded candidate.
+
+A [second Linux runner](https://github.com/mkusaka/modpkg/actions/runs/52303053046/job/161754427239)
+with an Intel Xeon Platinum 8573C gave a different result on XFS. Median
+replay was 2.111 ms versus 2.225 ms for extraction on ext4, but 2.762 ms
+versus 2.052 ms on XFS. A reflink alone does not predict a faster validated
+result.
+
+#### Seeding and file count
+
+[The next release probe](https://github.com/mkusaka/modpkg/actions/runs/52304926035/job/161760752851)
+on an AMD EPYC 9V74 runner compared one file with 256 files of 16 KiB each. The
+child verified every byte in each output. The parent measured seven seed
+operations, each comprising archive verification, extraction and moving
+the result into place. The last seed survived for the child's seven pairs.
+The numbers exclude cleanup.
+
+| Filesystem | Files | Seed ms | Extract ms | Replay ms |
+| --- | ---: | ---: | ---: | ---: |
+| ext4 | 1 | 4.056 | 4.048 | 2.827 |
+| ext4 | 256 | 10.872 | 10.900 | 16.610 |
+| XFS | 1 | 3.532 | 3.636 | 1.715 |
+| XFS | 256 | 11.717 | 12.717 | 29.763 |
+
+Replay with many files was slower on both filesystems. Even with one
+file, seeding a separate cache has a cost that one reuse did not recover.
+
+#### Descriptor-based candidate
+
+```sh
+cargo test --release --locked -p modpkg-pacote --lib extracted::stage:: -- --nocapture --test-threads=1
+```
+
+A second experiment uses one 4 MiB payload alongside a package manifest.
+The caller supplies an open directory. A candidate can contain at most
+eight regular non-executable files totaling 32 MiB, including at least one
+file of 4 MiB or more. The probe pins the source descriptors before
+copying a bounded byte range. It validates the private staged tree
+against the verified archive, including names, type, mode and contents.
+An unsupported directory, extra or missing file, link, changed mode or
+changed content triggers fresh extraction in a separate temporary parent.
+A bad archive fails even if the caller supplies a candidate.
+
+| Filesystem | Extract ms | Bounded replay ms |
+| --- | ---: | ---: |
+| ext4 | 4.117 | 2.790 |
+| XFS | 3.706 | 1.940 |
+
+These seven alternating pairs start with in-memory compressed input and
+include verification. They exclude seeding and cleanup. The bounded API
+is opt-in under `modpkg_pacote::extracted::stage::stage_verified` on Linux.
+It neither writes a persistent cache nor selects a candidate automatically.
+The caller owns retention and supplies a directory descriptor. The CLI
+continues to use the per-install cache by default.
+
+#### Paired archive pins
+
+```sh
+python3 tools/bench.py target/release/mod "$oracle" --count 6 --unique 3 --mixed-integrity --extra-files 4 --file-bytes 262144 --runs 3 --resources
+```
+
+The same job exercised three pairs of aliases. Each pair shared a SHA-512
+digest, and one member also specified a weaker SHA-256 digest. Only the
+preferred digest groups candidates. Each original integrity string is
+verified independently and the extraction cache still requires identical
+compressed bytes. The release CLI and npm 12.2.3 ran fresh and offline
+installs, including the hidden lock in every tree comparison.
+
+| Filesystem | CLI | Cold ms | Offline ms | GETs per cold trial |
+| --- | --- | ---: | ---: | ---: |
+| ext4 | mod | 23.63 | 21.41 | 3 |
+| ext4 | npm | 431.37 | 383.64 | 6 |
+| XFS | mod | 24.10 | 20.49 | 3 |
+| XFS | npm | 415.29 | 366.78 | 6 |
+
+All three offline trials per condition made zero requests. These medians
+include process startup and do not isolate the effect of extraction reuse.
 
 ### Temporary extraction limits (PERF-001)
 

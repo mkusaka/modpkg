@@ -664,6 +664,10 @@ fn display_layers(cfg: &Config, order: &[String]) -> BTreeMap<Source, BTreeMap<S
     layers
 }
 
+pub(super) fn report_deprecated(cfg: &Config, order: &[String]) {
+    deprecated::report(cfg, order);
+}
+
 // CLI and npmrc names were captured at parse time. npm reads environment
 // declarations in process order before applying case and underscore rules.
 fn visit_loaded_keys(cfg: &Config, source: Source, order: &[String], mut visit: impl FnMut(&str)) {
@@ -946,7 +950,7 @@ pub fn config(args: &[String]) -> Result<(), String> {
     normalized.extend_from_slice(&args[end..]);
     let mut order = Vec::new();
     let (cfg, fields) = parse(&normalized, false, &mut order)?;
-    deprecated::report(&cfg, &order);
+    report_deprecated(&cfg, &order);
     if cfg.get("force") == Some("true") && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
         eprintln!("mod warn using --force Recommended protections disabled.");
