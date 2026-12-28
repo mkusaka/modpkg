@@ -293,8 +293,14 @@ impl Tree {
         options: ReifyOptions,
         inert: &IndexSet<String>,
     ) -> Result<(IsolatedTree, HashMap<String, String>), Error> {
-        let (plan, graph) =
-            self.project_isolated(base, options.omit, inert, options.ignore_scripts, None, None)?;
+        let (plan, graph) = self.project_isolated(
+            base,
+            options.omit,
+            inert,
+            options.ignore_scripts,
+            None,
+            None,
+        )?;
         let mut keys = HashMap::new();
         for target in plan.links.values() {
             if !plan.packages.contains_key(target) && !keys.contains_key(target) {
@@ -313,8 +319,15 @@ impl Tree {
         diagnostics: Option<&mut Vec<Error>>,
         omitted_links: Option<&mut Vec<OmittedLink>>,
     ) -> Result<IsolatedTree, Error> {
-        self.project_isolated(base, omit, inert, ignore_scripts, diagnostics, omitted_links)
-            .map(|(plan, _)| plan)
+        self.project_isolated(
+            base,
+            omit,
+            inert,
+            ignore_scripts,
+            diagnostics,
+            omitted_links,
+        )
+        .map(|(plan, _)| plan)
     }
 
     fn project_isolated(

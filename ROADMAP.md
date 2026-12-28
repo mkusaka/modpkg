@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace checks on aba8cbb4](https://github.com/mkusaka/modpkg/actions/runs/52309348644/job/161775711308)
+passed 199 tests and all 88 complete offline installations. The tests
+include transitive dry-run order, declared local workspace dependencies
+with member discovery disabled and scoped installs including the root.
+[All 261 Linux comparisons on 38e2459b](https://github.com/mkusaka/modpkg/actions/runs/52306951259)
+matched 0aad2901, including all 2,880,906 filesystem entries and both
+lockfile digests.
+
 [The Rust matrix on b4993866](https://github.com/mkusaka/modpkg/actions/runs/52304926044)
 passed 4,772 Linux, 4,670 macOS and 4,538 Windows Nextest cases,
 formatting, Clippy, doctests and the combined inventory check.
