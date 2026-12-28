@@ -657,6 +657,18 @@ def registry_exec_prefixes(root, registry):
                 assert len(files) == 3, files
             outputs.append((proc.returncode, proc.stdout,
                             proc.stderr.replace("npm notice run ", "mod notice run "), files))
+            if index == 0 and proc.returncode == 0:
+                # A changed save setting should not rewrite an installed exact version.
+                before = len(Registry.requests)
+                args = ["exec", "--yes", "--offline", "--registry", registry, "--cache", str(cache),
+                        "--save-exact", "--", "exec-tool@1.0.0", "--save-prefix"]
+                replay = subprocess.run(command + args, cwd=cwd, env=env,
+                                        timeout=30, capture_output=True, text=True)
+                assert replay.returncode == 0 and json.loads(replay.stdout) == ["--save-prefix"], replay
+                assert not Registry.requests[before:], Registry.requests[before:]
+                changed = [name for name, data in files.items() if (cache / name).read_bytes() != data]
+                if changed:
+                    differences.append((label, "save prefix changed on cache hit", changed))
         reference, native = outputs
         if reference != native:
             keys = sorted(set(reference[3]) | set(native[3]))

@@ -1303,5 +1303,7 @@ credentials over cleartext HTTP.
 
 The linked and workspace reify audit snapshots passed in [the focused run](https://github.com/mkusaka/modpkg/actions/runs/52250078445/job/161579065684).
 That run also identified public lock and manifest differences in the exec cache.
-The new transitive audit repair path covers one unambiguous branch. Multiple branches,
-mixed direct repairs and workspace selection still require verification.
+[The follow-up comparison](https://github.com/mkusaka/modpkg/actions/runs/52250482604/job/161580371398)
+passed for cold and offline exec cache manifests, public and hidden locks, and
+single-branch audit repair. Multiple and mixed branches now have separate
+tests. Selected workspace repairs still require verification.

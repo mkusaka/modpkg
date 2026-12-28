@@ -307,7 +307,9 @@ fn tfa_status(
     let tfa = &profile["tfa"];
     let disabled = tfa.is_null() || tfa.as_bool() == Some(false) || tfa["pending"] == true;
     match mode {
-        None if disabled => Ok(Status::Done("Two factor authentication not enabled.".into())),
+        None if disabled => Ok(Status::Done(
+            "Two factor authentication not enabled.".into(),
+        )),
         Some(name) if !disabled && tfa["mode"] == name => Ok(Status::Done(format!(
             "Two factor authentication is already enabled and set to {name}"
         ))),
@@ -357,7 +359,10 @@ mod tests {
                 Ok(json!({"name":"foo","tfa":tfa}).to_string().into_bytes())
             })
             .unwrap();
-            assert_eq!(message, Status::Done("Two factor authentication not enabled.".into()));
+            assert_eq!(
+                message,
+                Status::Done("Two factor authentication not enabled.".into())
+            );
         }
     }
 
@@ -368,7 +373,9 @@ mod tests {
         let message = tfa_status(&cfg, Some("auth-only"), |_, _| Ok(profile.to_vec())).unwrap();
         assert_eq!(
             message,
-            Status::Done("Two factor authentication is already enabled and set to auth-only".into())
+            Status::Done(
+                "Two factor authentication is already enabled and set to auth-only".into()
+            )
         );
         for mode in [None, Some("auth-and-writes")] {
             let status = tfa_status(&cfg, mode, |_, _| Ok(profile.to_vec())).unwrap();

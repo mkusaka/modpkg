@@ -27,7 +27,7 @@ fn constraints(tree: &Tree, node: &Node) -> Option<Vec<Range>> {
         .collect()
 }
 
-fn choose(
+pub(super) fn choose(
     tree: &Tree,
     node: &Node,
     pack: &Value,

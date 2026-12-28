@@ -30,6 +30,68 @@ fn archive(root: &Path, pkg: &Value) -> Vec<u8> {
         .data
 }
 
+fn serve(
+    server: TcpListener,
+    replies: HashMap<String, Vec<u8>>,
+    bulk: Value,
+    reject: bool,
+) -> std::thread::JoinHandle<Vec<Value>> {
+    std::thread::spawn(move || {
+        let mut payloads = vec![];
+        for stream in server.incoming() {
+            let stream = stream.unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut head = String::new();
+            if reader.read_line(&mut head).unwrap() == 0 {
+                break;
+            }
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+                if header == "\r\n" {
+                    break;
+                }
+                let header = header.to_ascii_lowercase();
+                assert!(!header.starts_with("authorization:"));
+                if let Some(s) = header.strip_prefix("content-length: ") {
+                    length = s.trim().parse().unwrap();
+                }
+            }
+            let route = head.split_whitespace().nth(1).unwrap();
+            let body = if route == "/-/npm/v1/security/advisories/bulk" {
+                let mut data = vec![0; length];
+                reader.read_exact(&mut data).unwrap();
+                payloads.push(serde_json::from_slice::<Value>(&data).unwrap());
+                if payloads.len() == 1 {
+                    bulk.to_string().into_bytes()
+                } else if reject {
+                    json!({"b":[{"id":3,"severity":"low","vulnerable_versions":"*"}]})
+                        .to_string()
+                        .into_bytes()
+                } else {
+                    b"{}".to_vec()
+                }
+            } else {
+                assert!(head.starts_with("GET "));
+                replies.get(route).expect("unknown request").clone()
+            };
+            let out = reader.get_mut();
+            write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            out.write_all(&body).unwrap();
+        }
+        payloads
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Preview,
@@ -39,6 +101,9 @@ enum Case {
     WrongIdentity,
     MissingDigest,
     TooNew,
+    Multiple,
+    Mixed,
+    MixedRejected,
 }
 
 fn exercise(case: Case) {
@@ -51,14 +116,19 @@ fn exercise(case: Case) {
     let spec = if nested { "^1.0.0" } else { "~1.0.0" };
     let old = if nested { "1.2.0" } else { "1.0.2" };
     let fixed = if nested { "1.0.0" } else { "1.0.1" };
-    let pkg = json!({"name":"root","version":"1.0.0","devDependencies":{"a":"^1.0.0"}});
+    let mixed = matches!(case, Case::Mixed | Case::MixedRejected);
+    let multiple = mixed || case == Case::Multiple;
+    let mut pkg = json!({"name":"root","version":"1.0.0","devDependencies":{"a":"^1.0.0"}});
+    if mixed {
+        pkg["devDependencies"]["d"] = json!("^1.0.0");
+    }
     let mut lock = json!({"name":"root","version":"1.0.0","lockfileVersion":3,"requires":true,
         "packages":{"":pkg}});
     let mut packs = json!({
         "a":{"1.0.0":{"dependencies":{"b":spec}}},
         "b":{(fixed):{},(old):{}}
     });
-    let bulk = if nested {
+    let mut bulk = if nested {
         packs["b"][old]["dependencies"] = json!({"c":"^1.0.0"});
         packs["c"] = json!({"1.0.0":{}});
         json!({"c":[{"id":2,"severity":"moderate","vulnerable_versions":"<2.0.0"}]})
@@ -67,6 +137,13 @@ fn exercise(case: Case) {
         packs["a"]["1.1.0"] = json!({"dependencies":{"b":"~1.1.0"}});
         json!({"b":[{"id":1,"severity":"low","vulnerable_versions":">=1.0.2 <1.1.0"}]})
     };
+    if multiple {
+        if !mixed {
+            packs["a"]["1.0.0"]["dependencies"]["d"] = json!("^1.0.0");
+        }
+        packs["d"] = json!({"1.0.0":{},"1.0.1":{}});
+        bulk["d"] = json!([{"id":4,"severity":"low","vulnerable_versions":"1.0.0"}]);
+    }
     let mut replies = HashMap::new();
     for (name, versions) in packs.as_object_mut().unwrap() {
         let mut times = json!({});
@@ -103,60 +180,8 @@ fn exercise(case: Case) {
     let path = root.join("package-lock.json");
     fs::write(root.join("package.json"), pkg.to_string()).unwrap();
     fs::write(&path, lock.to_string()).unwrap();
-    let worker = std::thread::spawn(move || {
-        let mut payloads = vec![];
-        for stream in server.incoming() {
-            let stream = stream.unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut head = String::new();
-            if reader.read_line(&mut head).unwrap() == 0 {
-                break;
-            }
-            let mut length = 0;
-            loop {
-                let mut header = String::new();
-                assert_ne!(reader.read_line(&mut header).unwrap(), 0);
-                if header == "\r\n" {
-                    break;
-                }
-                let header = header.to_ascii_lowercase();
-                assert!(!header.starts_with("authorization:"));
-                if let Some(s) = header.strip_prefix("content-length: ") {
-                    length = s.trim().parse().unwrap();
-                }
-            }
-            let route = head.split_whitespace().nth(1).unwrap();
-            let body = if route == "/-/npm/v1/security/advisories/bulk" {
-                let mut data = vec![0; length];
-                reader.read_exact(&mut data).unwrap();
-                payloads.push(serde_json::from_slice::<Value>(&data).unwrap());
-                if payloads.len() == 1 {
-                    bulk.to_string().into_bytes()
-                } else if case == Case::Rejected {
-                    json!({"b":[{"id":3,"severity":"low","vulnerable_versions":"*"}]})
-                        .to_string()
-                        .into_bytes()
-                } else {
-                    b"{}".to_vec()
-                }
-            } else {
-                assert!(head.starts_with("GET "));
-                replies.get(route).expect("unknown request").clone()
-            };
-            let out = reader.get_mut();
-            write!(
-                out,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            )
-            .unwrap();
-            out.write_all(&body).unwrap();
-        }
-        payloads
-    });
+    let reject = matches!(case, Case::Rejected | Case::MixedRejected);
+    let worker = serve(server, replies, bulk, reject);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
     for (key, _) in std::env::vars_os() {
         let lower = key.to_string_lossy().to_ascii_lowercase();
@@ -182,17 +207,45 @@ fn exercise(case: Case) {
     drop(TcpStream::connect(addr).unwrap());
     let payloads = worker.join().unwrap();
     assert_eq!(payloads[0]["b"], json!([old]));
-    if !matches!(case, Case::Preview | Case::Lock | Case::Apply) {
+    if !matches!(
+        case,
+        Case::Preview | Case::Lock | Case::Apply | Case::Multiple | Case::Mixed
+    ) {
         assert!(!out.status.success(), "{out:?}");
+        let expected = match case {
+            Case::Rejected | Case::MixedRejected => "transitive repair failed recheck",
+            Case::MissingDigest => "EINTEGRITY",
+            Case::WrongIdentity => "EMANIFESTMISMATCH",
+            Case::TooNew => "EAUDIT",
+            _ => unreachable!(),
+        };
+        let mut message = out.stderr;
+        message.extend(out.stdout);
+        let message = String::from_utf8_lossy(&message);
+        assert!(message.contains(expected), "{message}");
         assert_eq!(fs::read_to_string(path).unwrap(), lock.to_string());
         assert!(!root.join("node_modules").exists());
         return;
     }
     assert!(out.status.success(), "{out:?}");
     assert_eq!(payloads.len(), 2);
-    assert_eq!(payloads[1], json!({"a":["1.0.0"],"b":[fixed]}));
+    let mut expected = json!({"a":["1.0.0"],"b":[fixed]});
+    if multiple {
+        expected["d"] = json!(["1.0.1"]);
+    }
+    assert_eq!(payloads[1], expected);
     let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(summary["changed"], 1);
+    assert_eq!(summary["changed"], if multiple { 2 } else { 1 });
+    let changes = summary["change"].as_array().unwrap();
+    let b = changes
+        .iter()
+        .find(|row| row["from"]["name"] == "b")
+        .unwrap();
+    assert_eq!(b["from"]["version"], old);
+    assert_eq!(b["to"]["version"], fixed);
+    if nested {
+        assert_eq!(summary["remove"][0]["name"], "c");
+    }
     assert_eq!(summary["removed"], u8::from(nested));
     assert_eq!(summary["audit"]["vulnerabilities"], json!({}));
     if case == Case::Preview {
@@ -202,6 +255,9 @@ fn exercise(case: Case) {
         let packages = &data["packages"];
         assert_eq!(packages["node_modules/a"]["version"], "1.0.0");
         assert_eq!(packages["node_modules/b"]["version"], fixed);
+        if multiple {
+            assert_eq!(packages["node_modules/d"]["version"], "1.0.1");
+        }
         assert!(packages.get("node_modules/c").is_none());
         if case == Case::Apply {
             let hidden_path = root.join("node_modules/.package-lock.json");
@@ -243,4 +299,15 @@ fn recheck_and_manifest_failures_leave_the_lock_untouched() {
 #[test]
 fn repair_respects_release_cutoff() {
     exercise(Case::TooNew);
+}
+
+#[test]
+fn independent_transitive_repairs_share_one_verification() {
+    exercise(Case::Multiple);
+}
+
+#[test]
+fn mixed_direct_and_transitive_repairs_commit_together() {
+    exercise(Case::Mixed);
+    exercise(Case::MixedRejected);
 }

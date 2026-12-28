@@ -266,7 +266,10 @@ impl Arborist {
         name: &str,
         mut packument: impl FnMut(&str) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
-        self.build_audit_transitive_update_with(lock, summary, name, |edge, avoid| {
+        if summary.json["vulnerabilities"][name]["isDirect"] != false {
+            return Err(Error::new("EAUDIT", "Expected a transitive repair"));
+        }
+        self.build_audit_updates_with(lock, summary, &[name], |edge, avoid| {
             let pack = packument(&edge.name)?;
             let policy = Options {
                 avoid: avoid.map(str::to_owned),
@@ -276,60 +279,70 @@ impl Arborist {
         })
     }
 
-    /// Use the installer's manifest resolver for archive integrity, identity
-    /// and release policy checks. The avoided range applies only to the target.
-    pub fn build_audit_transitive_update_with(
+    /// Resolve all reported branches in one ideal-tree pass, so nested
+    /// consumers see changes in their siblings and stale children are pruned
+    /// together. The caller applies archive identity and release policy.
+    pub fn build_audit_updates_with(
         &self,
         mut lock: Tree,
         summary: &super::AuditSummary,
-        name: &str,
+        names: &[&str],
         mut resolve: impl FnMut(&Edge, Option<&str>) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
-        let invalid = || Error::new("EAUDIT", "Invalid transitive dependency repair");
-        let record = &summary.json["vulnerabilities"][name];
-        let raw = record["range"].as_str().ok_or_else(invalid)?;
-        let affected = Range::parse(raw).map_err(|_| invalid())?;
-        let locations = record["nodes"].as_array().ok_or_else(invalid)?;
+        let invalid = || Error::new("EAUDIT", "Invalid dependency repair");
         let root = lock.root().ok_or_else(invalid)?;
-        if record["name"] != name
-            || record["isDirect"] != false
-            || locations.is_empty()
-            || root.edges_out.contains_key(name)
-        {
-            return Err(invalid());
-        }
         let project = root.package.clone();
-        for location in locations {
-            let key = location.as_str().ok_or_else(invalid)?;
-            let node = lock.inventory.get(key).ok_or_else(invalid)?;
-            let version = SemVer::parse(node.version()).map_err(|_| invalid())?;
-            if !key.starts_with("node_modules/")
-                || node.name != name
-                || node.package_name() != name
-                || node.target.is_some()
-                || crate::vuln::direct(Some(&lock), node)
-                || node.package["inBundle"] == true
-                || !affected.test(&version)
-            {
+        let mut affected = std::collections::BTreeMap::new();
+        let mut retired = Vec::new();
+        for &name in names {
+            let record = &summary.json["vulnerabilities"][name];
+            let raw = record["range"].as_str().ok_or_else(invalid)?;
+            let range = Range::parse(raw).map_err(|_| invalid())?;
+            let locations = record["nodes"].as_array().ok_or_else(invalid)?;
+            let direct = root.edges_out.contains_key(name);
+            if record["name"] != name || record["isDirect"] != direct || locations.is_empty() {
                 return Err(invalid());
             }
+            for location in locations {
+                let key = location.as_str().ok_or_else(invalid)?;
+                let node = lock.inventory.get(key).ok_or_else(invalid)?;
+                let version = SemVer::parse(node.version()).map_err(|_| invalid())?;
+                if !key.starts_with("node_modules/")
+                    || node.name != name
+                    || node.package_name() != name
+                    || node.target.is_some()
+                    || crate::vuln::direct(Some(&lock), node) != direct
+                    || node.package["inBundle"] == true
+                    || !range.test(&version)
+                {
+                    return Err(invalid());
+                }
+                retired.push(key);
+            }
+            affected.insert(name, (raw, range));
+        }
+        if retired.is_empty() {
+            return Err(invalid());
+        }
+        for key in retired {
             lock.inventory.delete(key);
         }
         lock.resolve_edges();
         let tree = self.build_ideal_tree_at(project, Some(&lock), &[], |edge| {
-            let manifest = resolve(edge, (edge.name == name).then_some(raw))?;
+            let avoid = affected.get(edge.name.as_str()).map(|(raw, _)| *raw);
+            let manifest = resolve(edge, avoid)?;
             if manifest["name"] != edge.name {
                 return Err(invalid());
             }
             Ok(manifest)
         })?;
         for (_, node) in tree.inventory.iter() {
-            if node.package_name() != name {
+            let Some((_, range)) = affected.get(node.package_name()) else {
                 continue;
-            }
+            };
             let version = SemVer::parse(node.version()).map_err(|_| invalid())?;
-            if affected.test(&version) {
-                return Err(Error::new("EAUDIT", "No compatible transitive repair"));
+            if range.test(&version) {
+                return Err(Error::new("EAUDIT", "No compatible repair"));
             }
         }
         Ok(tree)

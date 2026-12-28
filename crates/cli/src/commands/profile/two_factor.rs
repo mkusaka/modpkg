@@ -67,7 +67,10 @@ fn update(
     if challenge.is_null() {
         return Err(format!("{INVALID}, got: null"));
     }
-    let raw = challenge.as_str().filter(|s| s.starts_with("otpauth://")).ok_or(INVALID)?;
+    let raw = challenge
+        .as_str()
+        .filter(|s| s.starts_with("otpauth://"))
+        .ok_or(INVALID)?;
     let uri = Url::parse(raw).map_err(|_| INVALID)?;
     let mut keys = uri.query_pairs().filter(|(name, _)| name == "secret");
     let (_, key) = keys.next().ok_or(INVALID)?;
@@ -80,10 +83,18 @@ fn update(
         return Err("Invalid OTP".into());
     }
     let result = post(json!({"tfa":[otp]}))?;
-    let codes = result.as_array().filter(|a| !a.is_empty()).ok_or("Missing recovery codes")?;
-    let mut message = String::from("2FA successfully enabled. Below are your recovery codes, please print these out.\nYou will need these to recover access to your account if you lose your authentication device.");
+    let codes = result
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or("Missing recovery codes")?;
+    let mut message = String::from(
+        "2FA successfully enabled. Below are your recovery codes, please print these out.\nYou will need these to recover access to your account if you lose your authentication device.",
+    );
     for value in codes {
-        let code = value.as_str().filter(|v| valid_code(v)).ok_or("Invalid recovery code")?;
+        let code = value
+            .as_str()
+            .filter(|v| valid_code(v))
+            .ok_or("Invalid recovery code")?;
         message.push_str("\n\t");
         message.push_str(code);
     }
@@ -92,7 +103,9 @@ fn update(
 
 fn valid_code(value: &str) -> bool {
     (1..=256).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'='))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'='))
 }
 
 #[cfg(test)]
@@ -113,29 +126,46 @@ mod tests {
                 Ok(challenge.clone())
             },
             |_| panic!("invalid challenge displayed"),
-        ).unwrap_err();
+        )
+        .unwrap_err();
         if pending {
-            assert_eq!(requests.remove(0), json!({"tfa":{"mode":"disable","password":"fixture"}}));
+            assert_eq!(
+                requests.remove(0),
+                json!({"tfa":{"mode":"disable","password":"fixture"}})
+            );
         }
-        assert_eq!(requests, [json!({"tfa":{"mode":mode,"password":"fixture"}})]);
+        assert_eq!(
+            requests,
+            [json!({"tfa":{"mode":mode,"password":"fixture"}})]
+        );
         error
     }
 
     #[test]
     fn invalid_url() {
-        for url in ["http://foo?secret=1234", "otpauth://foo?secret=%1b", "otpauth://foo?secret=a&secret=b"] {
+        for url in [
+            "http://foo?secret=1234",
+            "otpauth://foo?secret=%1b",
+            "otpauth://foo?secret=a&secret=b",
+        ] {
             assert_eq!(invalid("auth-only", true, json!(url)), INVALID);
         }
     }
 
     #[test]
     fn null_challenge_auth_only() {
-        assert_eq!(invalid("auth-only", false, Value::Null), format!("{INVALID}, got: null"));
+        assert_eq!(
+            invalid("auth-only", false, Value::Null),
+            format!("{INVALID}, got: null")
+        );
     }
 
     #[test]
     fn null_challenge_default() {
-        assert_eq!(invalid("auth-and-writes", false, Value::Null), format!("{INVALID}, got: null"));
+        assert_eq!(
+            invalid("auth-and-writes", false, Value::Null),
+            format!("{INVALID}, got: null")
+        );
     }
 
     #[test]
@@ -151,17 +181,21 @@ mod tests {
                 Ok(match requests.len() {
                     1 => Value::Null,
                     2 => json!("otpauth://foo?secret=1234"),
-                    3 => json!(["123456","789101"]),
+                    3 => json!(["123456", "789101"]),
                     _ => unreachable!(),
                 })
             },
             |key| assert_eq!(key, "1234"),
-        ).unwrap();
-        assert_eq!(requests, [
-            json!({"tfa":{"password":"fixture","mode":"disable"}}),
-            json!({"tfa":{"password":"fixture","mode":"auth-only"}}),
-            json!({"tfa":["123456"]}),
-        ]);
+        )
+        .unwrap();
+        assert_eq!(
+            requests,
+            [
+                json!({"tfa":{"password":"fixture","mode":"disable"}}),
+                json!({"tfa":{"password":"fixture","mode":"auth-only"}}),
+                json!({"tfa":["123456"]}),
+            ]
+        );
         assert!(message.ends_with("\n\t123456\n\t789101"));
     }
 }

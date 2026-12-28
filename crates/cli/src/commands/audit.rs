@@ -84,7 +84,7 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
         let records = result["vulnerabilities"].as_object().unwrap();
         let rebuilt = if selected.is_none()
             && has_dependents(&tree, &result)
-            && records.values().all(|entry| entry["isDirect"] == false)
+            && records.values().any(|entry| entry["isDirect"] == false)
         {
             transitive::plan(&cfg, &arborist, &mut tree, &bulk, level)?
         } else {
