@@ -61,14 +61,29 @@ mod tests {
             atomic::{AtomicUsize, Ordering},
         },
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     };
+
+    // The download owner holds its slot until every intended waiter is
+    // registered. The deadline only guards against a broken lock protocol.
+    fn wait_for_users(key: &Key, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let users = ACTIVE.lock().unwrap()[key].users;
+            if users == count {
+                return;
+            }
+            assert!(Instant::now() < deadline, "expected {count} users, got {users}");
+            thread::yield_now();
+        }
+    }
 
     #[test]
     fn concurrent_cold_misses_fetch_once_and_release_the_slot() {
         let tmp = tempfile::tempdir().unwrap();
         let data = b"shared archive";
         let sri = modpkg_ssri::from_data(data, "sha512").unwrap().to_string();
+        let key = (tmp.path().to_owned(), sri.clone());
         let barrier = Barrier::new(12);
         let requests = AtomicUsize::new(0);
         thread::scope(|scope| {
@@ -76,8 +91,8 @@ mod tests {
                 scope.spawn(|| {
                     barrier.wait();
                     let bytes = cached_tarball(&sri, tmp.path(), false, || {
-                        requests.fetch_add(1, Ordering::Relaxed);
-                        thread::sleep(Duration::from_millis(30));
+                        assert_eq!(requests.fetch_add(1, Ordering::Relaxed), 0);
+                        wait_for_users(&key, 12);
                         Ok(data.to_vec())
                     })
                     .unwrap();
@@ -86,12 +101,33 @@ mod tests {
             }
         });
         assert_eq!(requests.load(Ordering::Relaxed), 1);
-        assert!(
-            !ACTIVE
-                .lock()
-                .unwrap()
-                .contains_key(&(tmp.path().to_owned(), sri))
-        );
+        assert!(!ACTIVE.lock().unwrap().contains_key(&key));
+    }
+
+    #[test]
+    fn a_waiter_retries_with_its_own_fetch_when_the_owner_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = b"second caller";
+        let sri = modpkg_ssri::from_data(data, "sha512").unwrap().to_string();
+        let key = (tmp.path().to_owned(), sri.clone());
+        let (started, ready) = std::sync::mpsc::channel();
+        thread::scope(|scope| {
+            let owner = scope.spawn(|| {
+                cached_tarball(&sri, tmp.path(), false, || {
+                    started.send(()).unwrap();
+                    wait_for_users(&key, 2);
+                    Err(io::ErrorKind::PermissionDenied.into())
+                })
+            });
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            let bytes = cached_tarball(&sri, tmp.path(), false, || Ok(data.to_vec())).unwrap();
+            assert_eq!(bytes, data);
+            let error = owner.join().unwrap().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        });
+        assert!(!ACTIVE.lock().unwrap().contains_key(&key));
+        let hit = cached_tarball(&sri, tmp.path(), true, || panic!("offline")).unwrap();
+        assert_eq!(hit, data);
     }
 
     #[test]

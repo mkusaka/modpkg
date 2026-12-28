@@ -57,7 +57,8 @@
     "kind": "test",
     "rust": [
       "cli:tests/remote_tarball.rs::registry_host_modes_do_not_reinterpret_non_http_sources",
-      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay"
+      "cli:tests/remote_tarball.rs::fresh_host_replacement_preserves_source_through_offline_replay",
+      "tests/reify_invalid_registry.rs::custom_git_host_is_preserved_in_the_extraction_plan"
     ],
     "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
   },

@@ -2810,3 +2810,39 @@ fn collide_case_variant_dep_names() {
         );
     }
 }
+
+// npm/cli workspaces/arborist/test/arborist/reify.js:2789
+#[cfg(unix)]
+#[test]
+fn reify_replaces_root_modules_symlink_without_touching_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"dependencies":{"abbrev":""}});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let dep = cached_package(root, "abbrev", json!({"version":"1.1.1"}));
+    let lock = json!({"lockfileVersion":3,"packages":{"":pkg,"node_modules/abbrev":dep}});
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("keep"), "unchanged").unwrap();
+    let modules = root.canonicalize().unwrap().join("node_modules");
+    std::os::unix::fs::symlink("target", &modules).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ci", "--ignore-scripts", "--offline", "--no-audit"])
+        .env("npm_config_cache", root.join("cache"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let warning = format!("reify Removing non-directory {}", modules.display());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(&warning), "{stderr}");
+    assert!(modules.symlink_metadata().unwrap().is_dir());
+    let manifest = read(root, "node_modules/abbrev/package.json");
+    assert_eq!(manifest["name"], "abbrev");
+    assert_eq!(manifest["version"], "1.1.1");
+    let hidden = read(root, "node_modules/.package-lock.json");
+    assert_eq!(hidden["packages"]["node_modules/abbrev"], dep);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(target.join("keep")).unwrap(), "unchanged");
+}

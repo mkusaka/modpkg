@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+[Linux x86-64 release profile on 5fd6307](https://github.com/mkusaka/modpkg/actions/runs/52236213952/job/161534988387)
+measured three paired `ci` trials per input with lifecycle scripts disabled.
+Median wall times in milliseconds for mod and npm 12.2.3 respectively were
+229 and 638 offline, 312 and 954 empty-cache for lowdb. For actions/checkout
+they were 502 and 2,662 offline, 1,815 and 4,043 empty-cache. These timings
+describe two pinned inputs on one runner, including network time for cold runs.
+
 [Linux on 8f211f4](https://github.com/mkusaka/modpkg/actions/runs/52234769002)
 and [4b9f813](https://github.com/mkusaka/modpkg/actions/runs/52233998396)
 each matched all 261 conditions across 87 projects, including 2,880,906
@@ -780,11 +787,11 @@ always run together. The dedicated workflow also checks both full trees.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,589 of 4,730, leaving 141 unmapped.
-297 dynamic sites have 3,235 reviewed cases tracked separately.
-Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
-case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test
-inputs across 9 active sites, including 1 in partial groups.
+literal count is 4,591 of 4,730, leaving 139 unmapped.
+298 dynamic sites have 3,237 reviewed cases tracked separately.
+Of 310 dynamic sites, 12 are unreviewed and 1 is partial with 1 known
+case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 18 test
+inputs across 8 active sites, including 1 in partial groups.
 The unresolved user auth variable case exercises an in-memory repair
 preview. It cannot send or persist a placeholder. Ordinary repair still
 rejects migration when an environment variable is missing.

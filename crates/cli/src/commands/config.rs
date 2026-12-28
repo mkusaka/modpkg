@@ -569,9 +569,10 @@ pub fn config(args: &[String]) -> Result<(), String> {
     match command.as_str() {
         "edit" if keys.is_empty() => return editor::edit(&cfg, location(&cfg)?),
         "fix" if keys.is_empty() => return fix::repair(&cfg),
-        "get" | "list" | "ls" if keys.is_empty() => {
-            return list(&cfg, cfg.get("json") == Some("true"));
-        }
+        // npm get([]) calls list() directly. Only the explicit listing
+        // actions select listJson(), and neither filters by positional keys.
+        "get" if keys.is_empty() => return list(&cfg, false),
+        "list" | "ls" => return list(&cfg, cfg.get("json") == Some("true")),
         "set" if !keys.is_empty() => return update(&cfg, keys, false),
         "delete" | "del" | "rm" if !keys.is_empty() => return update(&cfg, keys, true),
         "get" => {}

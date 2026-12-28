@@ -82,6 +82,48 @@ fn plan(arb: &Arborist, name: &str, url: &str) -> Option<String> {
     arb.extraction_spec(&node)
 }
 
+// Replay the pinned registry mocks as Arborist metadata only, keeping the
+// same three candidates in a single ideal tree. A planned extractor argument
+// never grants permission to materialize unverified registry data.
+fn mock_plan(arb: &Arborist, dependencies: &[(&str, &str, Option<String>)]) {
+    let mut root = json!({"name":"myproject","version":"1.0.0","dependencies":{}});
+    for (name, _, _) in dependencies {
+        root["dependencies"][*name] = "1.1.1".into();
+    }
+    let tree = arb
+        .build_ideal_tree_at(root, None, &[], |edge| {
+            let (_, url, _) = dependencies
+                .iter()
+                .find(|(name, _, _)| *name == edge.name.as_str())
+                .unwrap();
+            let doc = packument(&edge.name, url);
+            let mut pkg = doc["versions"]["1.1.1"].clone();
+            pkg["resolved"] = pkg["dist"]["tarball"].clone();
+            Ok(pkg)
+        })
+        .unwrap();
+    assert_eq!(tree.inventory.iter().len(), dependencies.len() + 1);
+    for (name, url, expected) in dependencies {
+        let path = format!("node_modules/{name}");
+        let node = tree.inventory.get(&path).unwrap();
+        assert_eq!(node.package["resolved"], *url);
+        assert_eq!(&arb.extraction_spec(node), expected);
+    }
+    let error = arb.validate_ideal(&tree, Default::default()).unwrap_err();
+    assert!(matches!(error.code, "ENOTSUP" | "EINVALIDGIT"));
+    assert!(!arb.path.join("node_modules").exists());
+}
+
+// npm/cli reify.js:3612. The mock extractor accepts this custom Git host.
+#[test]
+fn custom_git_host_is_preserved_in_the_extraction_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = json!({"registry": REGISTRY});
+    let arb = Arborist::from_options(dir.path(), &options).unwrap();
+    let url = "git+ssh://git@customgit.com:a/b/c.git#lkjadflkjasdf";
+    mock_plan(&arb, &[("gitssh", url, Some(format!("gitssh@{url}")))]);
+}
+
 fn host_replacement(mode: &str, source: &str, expected: &str) {
     use std::fs;
     const ARCHIVE: &[u8] = include_bytes!("../../pacote/tests/fixtures/abbrev-1.1.1.tgz");
@@ -92,6 +134,14 @@ fn host_replacement(mode: &str, source: &str, expected: &str) {
     let arb = Arborist::from_options(root, &options).unwrap();
     let url = format!("https://{source}/abbrev/-/abbrev-1.1.1.tgz");
     let target = format!("abbrev@https://{expected}/abbrev/-/abbrev-1.1.1.tgz");
+    mock_plan(
+        &arb,
+        &[
+            ("abbrev", &url, Some(target.clone())),
+            ("gitssh", GIT, Some(format!("gitssh@{GIT}"))),
+            ("notaurl", BAD, None),
+        ],
+    );
     assert_eq!(plan(&arb, "abbrev", &url), Some(target.clone()));
     assert_eq!(plan(&arb, "gitssh", GIT), Some(format!("gitssh@{GIT}")));
     assert_eq!(plan(&arb, "notaurl", BAD), None);

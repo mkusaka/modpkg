@@ -270,3 +270,18 @@ fn edit() {
     );
     assert_eq!(fs::read_to_string(&file).unwrap(), contents);
 }
+
+#[test]
+fn keyless_get_and_explicit_json_listing_use_different_formats() {
+    let t = fixture();
+    let root = t.path();
+    let text = config(root, &["get", "--json"], true).0;
+    assert!(text.contains("; \"cli\" config from command line options\n\njson = true\n"));
+    let report = |args: &[&str]| {
+        let output = config(root, args, true).0;
+        serde_json::from_str::<Value>(&output).unwrap()
+    };
+    let full = report(&["list", "--json"]);
+    assert_eq!(full["json"], true);
+    assert_eq!(report(&["ls", "ignored", "--json"]), full);
+}

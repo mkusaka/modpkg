@@ -10122,5 +10122,22 @@
         "rust": "src/commands/dist_tag/exchange_tests.rs::fallback_after_exchange_failure"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/reify.js",
+    "line": 642,
+    "expression": "`${installStrategy} optional extraction failure keeps traversal bin paths inside the project`",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "hoisted optional extraction failure keeps traversal bin paths inside the project",
+        "rust": "tests/reify_bin_paths.rs::hoisted_optional_failure_preserves_sibling"
+      },
+      {
+        "name": "linked optional extraction failure keeps traversal bin paths inside the project",
+        "rust": "tests/reify_bin_paths.rs::linked_optional_failure_preserves_sibling"
+      }
+    ]
   }
 ]

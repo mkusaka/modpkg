@@ -13,18 +13,6 @@
   {
     "crate": "arborist",
     "file": "test/arborist/reify.js",
-    "line": 642,
-    "name": "`${installStrategy} optional extraction failure keeps traversal bin paths inside the project`",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "titles": [
-      "hoisted optional extraction failure keeps traversal bin paths inside the project",
-      "linked optional extraction failure keeps traversal bin paths inside the project"
-    ]
-  },
-  {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
     "line": 5106,
     "name": "`install strategy linked sanitizes traversal in lockfile name (${poisoned})`",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",

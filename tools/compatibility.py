@@ -462,6 +462,23 @@ def command_help(root, oracle, binary):
             assert marker == notice and footer == footers[name], (args, marker, footer)
 
 
+def config_listing(root, command):
+    """Check npm's different JSON handling for keyless get and explicit list."""
+    root.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+
+    def output(args):
+        return subprocess.run([*command, "config", *args], cwd=root, env=env, text=True,
+                              timeout=30, check=True, capture_output=True).stdout
+
+    text = output(["get", "--json"])
+    assert '; "cli" config from command line options\n\njson = true\n' in text
+    listing = json.loads(output(["list", "--json"]))
+    assert listing["json"] is True
+    assert json.loads(output(["ls", "ignored", "--json"])) == listing
+
+
 def prefix_paths(root, command):
     """Both CLIs share the same local project and isolated global prefix."""
     root.mkdir(exist_ok=True)
@@ -1087,6 +1104,9 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     print("Matched offline run and exec command operands and forwarded arguments")
     command_help(Path(d) / "usage", oracle, binary)
     print("Matched npm command help and verified native support guidance")
+    config_listing(Path(d) / "npm-listing", oracle)
+    config_listing(Path(d) / "mod-listing", [binary])
+    print("Matched npm config get and list output modes")
     expected = prefix_paths(Path(d) / "paths", oracle)
     found = prefix_paths(Path(d) / "paths", [binary])
     assert found == expected, (found, expected)

@@ -1,0 +1,4 @@
+[
+  ["arborist", "test/arborist/reify.js", 689, "linked ideal tree normalizes traversal bin paths", "tests/reify_bin_paths.rs::linked_ideal_tree_normalizes_bin_paths"],
+  ["arborist", "test/arborist/reify.js", 2789, "node_modules may not be a symlink", "cli:tests/ci.rs::reify_replaces_root_modules_symlink_without_touching_target"]
+]

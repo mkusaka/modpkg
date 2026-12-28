@@ -1209,6 +1209,26 @@ impl Arborist {
                 .map(|(loc, _)| loc)
                 .filter(|loc| !inert.contains(*loc)),
         );
+        // Never walk a redirected project installation. Remove only the link
+        // itself before preinstall, reuse checks or staging can see its target.
+        // Workspace roots still require independent canonical path validation.
+        let modules = self.path.join("node_modules");
+        if let Ok(meta) = modules.symlink_metadata()
+            && meta.is_symlink()
+        {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::FileTypeExt;
+                if meta.file_type().is_symlink_dir() {
+                    fs::remove_dir(&modules).map_err(io_error)?;
+                } else {
+                    fs::remove_file(&modules).map_err(io_error)?;
+                }
+            }
+            #[cfg(not(windows))]
+            fs::remove_file(&modules).map_err(io_error)?;
+            eprintln!("mod warn reify Removing non-directory {}", modules.display());
+        }
         // The root preinstall hook must see a clean tree. When there is
         // no such hook, keep the old installation until integrity checks
         // have succeeded and the staged tree can be published.
