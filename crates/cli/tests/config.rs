@@ -728,6 +728,22 @@ fn ini_literal_coercion_precedes_string_trimming_and_uses_the_last_key() {
 }
 
 #[test]
+fn single_quoted_ini_numbers_are_json_values_before_string_coercion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "message='17'\npreid=\"17\"\ntag-version-prefix=17\norgs[]='-2.5'\norgs[]='017'\n",
+    )
+    .unwrap();
+    let doc: Value = serde_json::from_str(&ok(root, &["list", "--json"])).unwrap();
+    assert_eq!(doc["message"], 17);
+    assert_eq!(doc["preid"], "17");
+    assert_eq!(doc["tag-version-prefix"], "17");
+    assert_eq!(doc["orgs"], serde_json::json!([-2.5, "017"]));
+}
+
+#[test]
 fn ini_arrays_preserve_scalar_types_and_empty_null_slots() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

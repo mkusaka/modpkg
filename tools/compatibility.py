@@ -719,6 +719,42 @@ def registry_exec(root, registry):
     registry_exec_prefixes(root / "save", registry)
 
 
+def registry_install_prefixes(root, registry):
+    """Verify project saves separately from npm exec's private cache."""
+    cases = [
+        ([], {}, "^1.0.0"),
+        (["--save-prefix=~"], {}, "~1.0.0"),
+        (["--save-prefix=~"], {"npm_config_save_exact": "true"}, "1.0.0"),
+        (["--no-save-exact"], {"npm_config_save_exact": "true"}, "1.0.0"),
+        (["--save-prefix=~", "--save-exact", "false"],
+         {"npm_config_save_exact": "true"}, "~1.0.0"),
+        (["-E"], {"npm_config_save_prefix": "~"}, "1.0.0"),
+    ]
+    files = ("package.json", "package-lock.json", "node_modules/.package-lock.json")
+    for index, (options, settings, expected) in enumerate(cases):
+        snapshots = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            home = root / str(index) / label
+            cwd = home / "project"
+            cwd.mkdir(parents=True)
+            (cwd / "package.json").write_text('{\n  "name": "prefix-check",\n  "version": "1.0.0"\n}\n')
+            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                       npm_config_update_notifier="false", npm_config_fetch_retries="0", **settings)
+            args = ["install", "exec-tool@1", "--no-audit", "--no-fund", "--ignore-scripts",
+                    "--registry", registry, "--cache", str(home / "cache"), *options]
+            out = subprocess.run([*command, *args], cwd=cwd, env=env, timeout=30,
+                                 capture_output=True, text=True)
+            assert out.returncode == 0 and not out.stderr, out
+            snapshot = {name: (cwd / name).read_bytes() for name in files}
+            spec = json.loads(snapshot["package.json"])["dependencies"]["exec-tool"]
+            assert spec == expected, (label, options, settings, spec)
+            snapshots.append(snapshot)
+        for name in files:
+            assert snapshots[0][name] == snapshots[1][name], (
+                options, settings, name, snapshots[0][name], snapshots[1][name])
+    print("Matched six install save-prefix manifests and both lockfiles", flush=True)
+
+
 def registry_exec_prefixes(root, registry):
     """Compare save controls for a fresh npm exec cache, not the host project."""
     custom = {"npm_config_save_prefix": "~"}
@@ -730,6 +766,8 @@ def registry_exec_prefixes(root, registry):
         (["-E"], {}),
         ([], custom),
         (["--no-save-exact"], {"npm_config_save_exact": "true"}),
+        (["--save-prefix=~"], {"npm_config_save_exact": "true"}),
+        (["--save-prefix=~", "--no-save-exact"], {"npm_config_save_exact": "true"}),
     ]
     differences = []
     ranges = {}
@@ -1493,6 +1531,16 @@ def config_array_types(root):
                 assert doc["diff"] == [None, "two"], doc["diff"]
             else:
                 assert out.stdout == "package=true\norgs=one,,false\ndiff=,two\n", out
+    (root / ".npmrc").write_text(
+        "message='17'\npreid=\"17\"\ntag-version-prefix=17\norgs[]='-2.5'\norgs[]='017'\n")
+    for command in (oracle, [binary]):
+        out = subprocess.run([*command, "config", "list", "--json"], cwd=root, env=env,
+                             capture_output=True, text=True, timeout=15)
+        assert out.returncode == 0 and not out.stderr, out
+        doc = json.loads(out.stdout)
+        assert doc["message"] == 17 and doc["preid"] == "17", (doc["message"], doc["preid"])
+        assert doc["tag-version-prefix"] == "17", doc["tag-version-prefix"]
+        assert doc["orgs"] == [-2.5, "017"], doc["orgs"]
     print("Matched npm scalar and array INI literals in config list and get", flush=True)
 
 
@@ -1835,7 +1883,9 @@ if sys.argv[3:] == ["--options-only"]:
         with ThreadingHTTPServer(("127.0.0.1", 0), Registry) as srv:
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             try:
-                registry_exec(root / "registry-exec", f"http://127.0.0.1:{srv.server_port}/")
+                registry = f"http://127.0.0.1:{srv.server_port}/"
+                registry_exec(root / "registry-exec", registry)
+                registry_install_prefixes(root / "registry-install", registry)
             finally:
                 srv.shutdown()
         print("Fresh and offline registry exec matched npm", flush=True)
@@ -2820,6 +2870,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     compare_offline_argv(expected, found)
     print("Matched offline run and exec command operands and forwarded arguments")
     registry_exec(Path(d) / "registry-exec", registry)
+    registry_install_prefixes(Path(d) / "registry-install", registry)
     if os.name != "nt":
         directory_exec(Path(d) / "exec-dir", oracle, binary)
     command_help(Path(d) / "usage", oracle, binary)

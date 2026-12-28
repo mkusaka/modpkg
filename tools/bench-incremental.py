@@ -177,7 +177,9 @@ def run(args, *, nested=False, scoped=False):
                             raise RuntimeError(f"{label}: stale version or replaced dependency files")
                     if scoped:
                         sample["scope_replaced"] = int(fingerprint(parent)[:2] != scope_id)
-                    if not scoped and phase in ("omit-one", "restore-one") and any(changed[:-2]):
+                        if sample["scope_replaced"]:
+                            raise RuntimeError(f"{label}: replaced the retained scope during {phase}")
+                    if phase in ("omit-one", "restore-one") and any(changed[:-2]):
                         raise RuntimeError(f"{label}: retained package files changed during {phase}")
                     sample.update(changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
@@ -192,7 +194,6 @@ def run(args, *, nested=False, scoped=False):
             for (label, phase), samples in records.items():
                 if phase in ("omit-one", "restore-one"):
                     print("Scoped edits", label, phase, json.dumps(samples), file=sys.stderr)
-            return
         # Keep these mutation checks out of the timed samples. A matching
         # package.json is not proof that its archive payload remains safe.
         target = native / "node_modules" / names[0] / asset
@@ -319,13 +320,18 @@ def run(args, *, nested=False, scoped=False):
                 root = work / label
                 before = observed(root, names, asset)
                 reject_corrupt_edit(label, promoted)
+                scope = root / "node_modules" / "@fixture"
+                identity = fingerprint(scope)[:2]
                 invoke(label, "install", "--offline", "--omit=dev")
+                if fingerprint(scope)[:2] != identity:
+                    raise RuntimeError(f"{label}: mixed edit replaced the retained scope")
                 after = observed(root, names, asset)
                 if (before[:-2] != after[:-2] or snapshot(root) != mixed
                         or server.connections != connections or list(root.glob(".modpkg-stage-*"))
                         or list(root.glob(".modpkg-restore-*"))):
                     raise RuntimeError(f"{label}: mixed edit diverged or replaced retained files")
-            print(f"Mixed edits matched npm with {len(names) * 2} retained files per variant", file=sys.stderr)
+            print(f"Mixed edits matched npm with {len(names) * 2} retained files per variant"
+                  f" (scoped={scoped})", file=sys.stderr)
             return
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}

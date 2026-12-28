@@ -177,9 +177,17 @@ fn ll_and_parseable_paths() {
     assert_eq!(long, read_json(base, &["ls", "-l"], true));
     assert_eq!(long["_dependencies"]["dep"], "1");
     assert_eq!(long["dependencies"]["dep"]["license"], "MIT");
+    let root = Path::new(long["path"].as_str().unwrap());
+    let dep = root.join("node_modules").join("dep");
+    assert_eq!(long["dependencies"]["dep"]["path"], json!(dep));
     let paths = run(base, &["la", "--parseable"], true);
-    assert!(paths.lines().next().unwrap().ends_with(":app@1.0.0"));
-    assert!(paths.lines().nth(1).unwrap().ends_with("dep:dep@1.2.0"));
+    assert_eq!(
+        paths.lines().collect::<Vec<_>>(),
+        [
+            format!("{}:app@1.0.0", root.display()),
+            format!("{}:dep@1.2.0", dep.display()),
+        ]
+    );
 }
 
 #[test]

@@ -51,7 +51,7 @@ pub enum Source {
     Cli,
 }
 
-// Keep only the positions of INI booleans and nulls. An unbracketed
+// Keep only the positions of typed INI literals. An unbracketed
 // literal bypasses list conversion even for options declared as arrays.
 #[derive(Clone, Default)]
 struct IniLiterals {
@@ -391,7 +391,7 @@ impl Config {
             // Decode before parseField trims strings or expands variables.
             let decoded = unquote(val);
             let array = arrays.contains(&key);
-            let literal = matches!(decoded.as_str(), "true" | "false" | "null");
+            let literal = parse_field::is_ini_literal(val, &decoded);
             if !array {
                 literals.remove(&key);
             }
@@ -462,9 +462,13 @@ impl Config {
     /// a previous layer has replaced it with the empty string.
     pub fn flat_save_prefix(&self) -> &str {
         let mut prefix = "^";
+        let mut exact = false;
         for layer in self.layers.values() {
             let last = |key: &str| layer.get(key).and_then(|values| values.last());
-            if last("save-exact").is_some_and(|value| value == "true") {
+            if let Some(value) = last("save-exact") {
+                exact = value == "true";
+            }
+            if exact {
                 prefix = "";
             } else if let Some(value) = last("save-prefix") {
                 prefix = value;
@@ -584,6 +588,22 @@ mod tests {
         for (source, key, value, expected) in [
             (Source::User, "save-prefix", "~", "~"),
             (Source::Project, "save-exact", "true", ""),
+            (Source::Environment, "save-exact", "false", ""),
+            (Source::Cli, "save-prefix", "^", "^"),
+        ] {
+            let layer = Layer::from([(key.into(), vec![value.into()])]);
+            cfg.insert_layer(source, layer).unwrap();
+            assert_eq!(cfg.flat_save_prefix(), expected);
+            assert_eq!(cfg.flat_at(0)["savePrefix"], expected);
+        }
+    }
+
+    #[test]
+    fn inherited_exact_saves_suppress_prefixes_on_later_layers() {
+        let mut cfg = Config::default();
+        for (source, key, value, expected) in [
+            (Source::User, "save-exact", "true", ""),
+            (Source::Project, "save-prefix", "~", ""),
             (Source::Environment, "save-exact", "false", ""),
             (Source::Cli, "save-prefix", "^", "^"),
         ] {

@@ -25,6 +25,39 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[macOS at 44833f9a](https://github.com/mkusaka/modpkg/actions/runs/52276357722/job/161665491016)
+passed 4,581 Nextest cases and both mapped compile-fail examples. This
+does not validate the later workspace, config or partial install changes.
+
+[Windows at 114bd160](https://github.com/mkusaka/modpkg/actions/runs/52280527192/job/161679435389)
+passed 4,467 of 4,469 Nextest cases. Two new outdated checks found
+mixed separators in absolute paths. Keep npm's forward slashes in logical
+locations, but use platform-native paths for absolute locations. The fix
+needs a Windows run.
+
+[The scoped install baseline](https://github.com/mkusaka/modpkg/actions/runs/52280527219/job/161679434668)
+replaced all eight unaffected files and the parent scope on ext4 and XFS.
+The new scoped path requires at least one verified retained sibling per
+scope. The same benchmark checks both removal and restoration.
+
+[The 17d61a82 Linux corpus](https://github.com/mkusaka/modpkg/actions/runs/52279447111)
+matched all 87 projects in 261 conditions. The 2,880,906 entry records,
+261 public lock digests and 256 present hidden lock digests yielded the
+same 261 summaries as 354e0ac9. Both tools omitted the hidden file in five
+conditions. [Linux Nextest at 17d61a82](https://github.com/mkusaka/modpkg/actions/runs/52279447134/job/161675797320)
+passed 4,690 tests and both mapped compile-fail doctests.
+
+[The 114bd160 workspace suite](https://github.com/mkusaka/modpkg/actions/runs/52280527152/job/161679434483)
+passed 160 focused tests and 68 installation comparisons. This includes
+configured member precedence and named, transitive and disabled workspace
+outdated checks against the pinned npm CLI.
+
+[Windows at 92ac8718](https://github.com/mkusaka/modpkg/actions/runs/52278325548/job/161672049116)
+passed 4,459 Nextest cases. [The Windows installation sample at af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535360/job/161669391793)
+matched lowdb, checkout and jQuery over nine conditions and 82,974 entries.
+All nine public locks and seven present hidden locks matched. Two pairs
+had no hidden file.
+
 [Linux at af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535280/job/161669392159)
 passed all 4,675 Nextest cases, Clippy, doctests, the CLI comparisons
 and the selected installation fixtures. This job does not include the
@@ -58,7 +91,8 @@ Global removal now plans all requested targets before retiring any path.
 The command comparison covers a dry run, removal with a nested dependency
 and a repeated removal. [The first comparison](https://github.com/mkusaka/modpkg/actions/runs/52279447125/job/161676316226)
 matched removal counts but reported the nested dependency before its
-parent. The corrected traversal and field ordering need a new run.
+parent. [The corrected traversal](https://github.com/mkusaka/modpkg/actions/runs/52280527139/job/161679435832)
+matched npm's JSON values and array order on 114bd160.
 
 [The 44833f9a workspace run](https://github.com/mkusaka/modpkg/actions/runs/52276357770/job/161666349932)
 passed 108 focused tests and 68 offline tree comparisons, including

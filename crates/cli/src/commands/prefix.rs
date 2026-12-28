@@ -6,6 +6,17 @@ pub fn local_prefix() -> Result<PathBuf, String> {
     modpkg_config::Config::local_prefix(&cwd, None).map_err(|e| e.to_string())
 }
 
+/// npm renders absolute node paths using native separators. Keep
+/// inventory keys, edge locations and lockfile entries slash-separated.
+pub(super) fn node_path(root: &std::path::Path, location: &str) -> PathBuf {
+    if location.is_empty() {
+        return root.to_path_buf();
+    }
+    #[cfg(windows)]
+    let location = location.replace('/', "\\");
+    root.join(location)
+}
+
 /// Inspection commands can inherit global mode after an explicit local
 /// prefix has already changed the process directory during CLI parsing.
 pub(super) fn inspection_prefix(

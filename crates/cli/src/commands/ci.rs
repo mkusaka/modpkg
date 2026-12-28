@@ -71,6 +71,7 @@ pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::C
                     | "package-lock"
                     | "package-lock-only"
                     | "save"
+                    | "save-exact"
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
                     | "dangerously-allow-all-scripts"

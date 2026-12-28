@@ -41,7 +41,7 @@ fn virtual_tree(root: &std::path::Path) -> Result<Tree, String> {
 
 pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     let selection = super::workspaces::select_implicit(input)?;
-    let mut frozen = false;
+    let mut frozen = None;
     let mut strategy = None;
     let mut global = false;
     let mut prefix = None;
@@ -49,7 +49,7 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     let mut count = None;
     let mut registry_flags = vec![];
     let mut selector = None;
-    let mut args = selection.args.iter();
+    let mut args = selection.args.iter().peekable();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--before" | "--min-release-age" | "--min-release-age-exclude" | "--registry" => {
@@ -87,10 +87,27 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                 break;
             }
             "--json" | "--no-json" | "--json=true" | "--json=false" => (),
-            "--package-lock-only" | "--package-lock-only=true" => frozen = true,
-            "--no-package-lock-only" | "--package-lock-only=false" => frozen = false,
-            "--expect-results" | "--expect-results=true" => expected = Some(true),
-            "--no-expect-results" | "--expect-results=false" => expected = Some(false),
+            flag if matches!(
+                flag.split('=').next(),
+                Some(
+                    "--package-lock-only"
+                        | "--no-package-lock-only"
+                        | "--expect-results"
+                        | "--no-expect-results"
+                )
+            ) =>
+            {
+                let (name, inline) = flag
+                    .split_once('=')
+                    .map_or((flag, None), |(k, v)| (k, Some(v)));
+                let enabled = super::config::boolean_operand(inline, &mut args)?;
+                let target = if name.ends_with("expect-results") {
+                    &mut expected
+                } else {
+                    &mut frozen
+                };
+                *target = Some(enabled != name.starts_with("--no-"));
+            }
             flag if flag == "--expect-result-count"
                 || flag.starts_with("--expect-result-count=") =>
             {
@@ -110,11 +127,15 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
     }
     let selector = selector.ok_or("EUSAGE: query <selector>")?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let project = selection.workspace_prefix.as_deref().unwrap_or(&cwd);
     let config = if registry_flags.is_empty() {
-        modpkg_config::Config::load(&cwd).map_err(|e| e.to_string())?
+        modpkg_config::Config::load(project).map_err(|e| e.to_string())?
     } else {
-        super::ci::config_at(&registry_flags, &cwd)?
+        super::ci::config_at(&registry_flags, project)?
     };
+    let frozen = frozen.unwrap_or_else(|| config.get("package-lock-only") == Some("true"));
+    let expected = expected.or_else(|| config.get("expect-results")?.parse::<bool>().ok());
+    let count = count.or_else(|| config.get("expect-result-count")?.parse::<usize>().ok());
     let configured = selection.configured_targets(input, &config)?;
     let selection = configured.as_ref().unwrap_or(&selection);
     let mut releases = outdated::Releases::default();
@@ -242,16 +263,8 @@ pub fn query(input: &[String], _json: bool) -> Result<i32, String> {
                     real
                 };
                 item["location"] = json!(logical);
-                item["path"] = json!(if logical.is_empty() {
-                    root.clone()
-                } else {
-                    root.join(logical)
-                });
-                item["realpath"] = json!(if real.is_empty() {
-                    root.clone()
-                } else {
-                    root.join(real)
-                });
+                item["path"] = json!(super::prefix::node_path(&root, logical));
+                item["realpath"] = json!(super::prefix::node_path(&root, real));
             } else {
                 item["path"] = Value::Null;
                 item["realpath"] = Value::Null;

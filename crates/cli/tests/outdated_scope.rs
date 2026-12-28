@@ -71,6 +71,9 @@ fn report(root: &Path, mut command: Command, args: &[&str], name: &str) -> Value
 #[test]
 fn workspace_root_dependencies_contribute_their_outgoing_edges_only() {
     let temp = fixture();
+    #[cfg(windows)]
+    let root = temp.path();
+    #[cfg(not(windows))]
     let root = &temp.path().canonicalize().unwrap();
     for (args, name, dependent) in [
         (
@@ -106,6 +109,9 @@ fn workspace_root_dependencies_contribute_their_outgoing_edges_only() {
 #[test]
 fn configured_filter_keeps_the_dependent_location_in_long_json() {
     let temp = fixture();
+    #[cfg(windows)]
+    let root = temp.path();
+    #[cfg(not(windows))]
     let root = &temp.path().canonicalize().unwrap();
     fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
     for (args, member) in [

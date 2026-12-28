@@ -332,3 +332,192 @@ fn diff_compares_a_local_directory_to_the_selected_members_only() {
         }
     }
 }
+
+#[test]
+fn config_only_queries_and_sboms_read_the_selected_locked_dependencies() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "workspace[]=a\npackage-lock-only=true\nsbom-format=cyclonedx\nsbom-type=application\n",
+    )
+    .unwrap();
+    let inspect = |mut cmd: Command, args: &[&str]| {
+        let output = cmd
+            .current_dir(root)
+            .args(args)
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let (items, kind) = if args[0] == "query" {
+            (&data, Value::Null)
+        } else if data["bomFormat"] == "CycloneDX" {
+            (
+                &data["components"],
+                data["metadata"]["component"]["type"].clone(),
+            )
+        } else {
+            (
+                &data["packages"],
+                data["packages"][0]["primaryPackagePurpose"].clone(),
+            )
+        };
+        let mut names: Vec<_> = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["name"].as_str().unwrap())
+            .collect();
+        names.sort_unstable();
+        json!([kind, names])
+    };
+    for (args, expected) in [
+        (vec!["query", "#leaf-a"], json!([null, ["leaf-a"]])),
+        (
+            vec!["query", "#leaf-a", "--no-package-lock-only"],
+            json!([null, []]),
+        ),
+        (vec!["sbom"], json!(["application", ["a", "leaf-a"]])),
+        (
+            vec!["sbom", "--sbom-format=spdx", "--sbom-type=framework"],
+            json!(["FRAMEWORK", ["a", "leaf-a", "team"]]),
+        ),
+    ] {
+        let actual = inspect(Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+        assert_eq!(actual, expected, "{args:?}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, inspect(npm, &args), "{args:?}");
+        }
+    }
+    assert!(!root.join("node_modules").exists());
+}
+
+#[test]
+fn configured_query_expectations_check_the_selected_result_count() {
+    let temp = fixture();
+    let root = temp.path();
+    for (setting, override_flag, warning) in [
+        (
+            "expect-results=false",
+            "--expect-results",
+            "Expected no results, got 1",
+        ),
+        (
+            "expect-result-count=2",
+            "--expect-result-count=1",
+            "Expected 2 results, got 1",
+        ),
+    ] {
+        fs::write(root.join(".npmrc"), format!("workspace[]=a\n{setting}\n")).unwrap();
+        let check = |mut cmd: Command, replace: bool| {
+            cmd.current_dir(root)
+                .args(["query", ":scope", "--package-lock-only"])
+                .env("npm_config_offline", "true")
+                .env("npm_config_update_notifier", "false");
+            if replace {
+                cmd.arg(override_flag);
+            }
+            let output = cmd.output().unwrap();
+            let status = if replace { 0 } else { 1 };
+            assert_eq!(output.status.code(), Some(status), "{setting}: {output:?}");
+            let items: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["name"], "a");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(stderr.contains(warning), !replace, "{setting}: {stderr}");
+        };
+        for replace in [false, true] {
+            check(Command::new(env!("CARGO_BIN_EXE_mod")), replace);
+            if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+                let mut npm = Command::new("node");
+                npm.arg(oracle);
+                check(npm, replace);
+            }
+        }
+    }
+}
+
+#[test]
+fn selected_sbom_resolves_configured_omit_and_explicit_include() {
+    let temp = fixture();
+    let root = temp.path();
+    let lock_path = root.join("package-lock.json");
+    let mut lock: Value = serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    let member = &mut lock["packages"]["packages/a"];
+    member["optionalDependencies"] = json!({"leaf-a":"1"});
+    member.as_object_mut().unwrap().remove("dependencies");
+    fs::write(root.join("packages/a/package.json"), member.to_string()).unwrap();
+    lock["packages"]["node_modules/leaf-a"]["optional"] = json!(true);
+    fs::write(&lock_path, lock.to_string()).unwrap();
+    fs::write(root.join(".npmrc"), "workspace[]=a\nomit[]=optional\n").unwrap();
+
+    let check = |flags: &[&str], expected: &[&str]| {
+        let mut args = vec!["sbom", "--sbom-format=spdx"];
+        args.extend_from_slice(flags);
+        let actual = names(root, Command::new(env!("CARGO_BIN_EXE_mod")), &args);
+        assert_eq!(actual, expected, "{args:?}");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, names(root, npm, &args), "{args:?}");
+        }
+    };
+    check(&[], &["a", "team"]);
+    check(&["--include=optional"], &["a", "leaf-a", "team"]);
+    check(&["--omit", "dev"], &["a", "leaf-a", "team"]);
+    check(&["--omit=optional", "--omit=dev"], &["a", "team"]);
+}
+
+#[test]
+fn locked_query_matches_complete_member_and_dependency_records() {
+    let temp = fixture();
+    let root = temp.path();
+    fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
+    let records = |mut command: Command, selector: &str, flags: &[&str]| {
+        let output = command
+            .current_dir(root)
+            .args(["query", selector, "--package-lock-only"])
+            .args(flags)
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{selector} {flags:?}: {output:?}");
+        serde_json::from_slice::<Vec<Value>>(&output.stdout).unwrap()
+    };
+    for (flags, name) in [(vec![], "a"), (vec!["--workspace=b"], "b")] {
+        let workspace = format!("packages/{name}");
+        let dependency = format!("node_modules/leaf-{name}");
+        let selector = format!("#leaf-{name}");
+        for query in [":scope", selector.as_str()] {
+            let items = records(Command::new(env!("CARGO_BIN_EXE_mod")), query, &flags);
+            assert_eq!(items.len(), 1, "{query} {flags:?}: {items:?}");
+            let item = &items[0];
+            let location = if query == ":scope" {
+                assert_eq!(item["to"], json!([dependency]));
+                &workspace
+            } else {
+                assert_eq!(item["from"], json!([workspace]));
+                &dependency
+            };
+            assert_eq!(item["location"], location.as_str());
+            assert_eq!(item["path"], item["realpath"]);
+            let path = item["path"].as_str().unwrap();
+            assert!(Path::new(path).is_absolute(), "{path:?}");
+            let suffix = location.replace('/', std::path::MAIN_SEPARATOR_STR);
+            assert!(path.ends_with(&suffix), "{path:?} {suffix:?}");
+            assert_eq!(item["version"], "1.0.0");
+            assert_eq!(item["dev"], false);
+            if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+                let mut npm = Command::new("node");
+                npm.arg(oracle);
+                assert_eq!(items, records(npm, query, &flags), "{query} {flags:?}");
+            }
+        }
+    }
+}

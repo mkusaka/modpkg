@@ -316,7 +316,8 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
                 data["current"] = v.into();
             }
             if let Some(n) = node {
-                data["location"] = cwd.join(&n.location).display().to_string().into();
+                let path = super::prefix::node_path(&cwd, &n.location);
+                data["location"] = path.display().to_string().into();
             }
             if long {
                 data["type"] = if kind == "prod" {

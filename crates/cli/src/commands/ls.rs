@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 mod display;
 mod metadata;
+use super::prefix::node_path;
 use display::{Display, id};
 
 // npm sorts by pkgid using the English collator *before* claiming the
@@ -123,11 +124,7 @@ fn details(output: &mut Value, node: &Node, cwd: &std::path::Path) {
     }
     output["_id"] = json!(id(node));
     output["extraneous"] = json!(false);
-    output["path"] = json!(if node.location.is_empty() {
-        cwd.to_path_buf()
-    } else {
-        cwd.join(&node.location)
-    });
+    output["path"] = json!(node_path(cwd, &node.location));
     let mut deps = json!({});
     for field in ["dependencies", "optionalDependencies"] {
         if let Some(map) = node.package[field].as_object() {
@@ -414,7 +411,7 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
                 if long && json {
                     details(&mut output, n, &cwd);
                 }
-                let path = cwd.join(&n.location);
+                let path = node_path(&cwd, &n.location);
                 if let Some(e) = edge
                     && !tree.edge_valid_with_install_links(e, install_links)
                     && !git.is_some_and(|url| metadata::matches_git(e, n, url))
@@ -594,15 +591,11 @@ pub fn ls(input: &[String], json: bool, mut long: bool, written: &mut bool) -> R
             let Some(n) = item.node else {
                 continue;
             };
-            let mut line = if n.location.is_empty() {
-                cwd.display().to_string()
-            } else {
-                cwd.join(&n.location).display().to_string()
-            };
+            let mut line = node_path(&cwd, &n.location).display().to_string();
             if long {
                 line.push_str(&format!(":{}", id(n)));
                 if let Some(target) = &n.target {
-                    line.push_str(&format!(":{}", cwd.join(target).display()));
+                    line.push_str(&format!(":{}", node_path(&cwd, target).display()));
                 }
                 if item.output["extraneous"] == true {
                     line.push_str(":EXTRANEOUS");

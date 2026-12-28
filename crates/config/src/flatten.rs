@@ -235,7 +235,15 @@ impl crate::Config {
     /// strings. The result can include registry credentials and is not for display.
     pub fn flat_at(&self, now_millis: i64) -> Options {
         let mut flat = Options::new();
-        for layer in self.display_layers().into_values() {
+        let mut exact = false;
+        for mut layer in self.display_layers().into_values() {
+            // The save-prefix flattener reads save-exact from the same
+            // object, including settings on its prototype chain.
+            if let Some(value) = layer.get("save-exact") {
+                exact = value.as_bool().unwrap_or(false);
+            } else if exact && layer.contains_key("save-prefix") {
+                layer.insert("save-exact".into(), Value::Bool(true));
+            }
             let mut obj = layer.into_iter().collect();
             flatten_at(&mut obj, &mut flat, now_millis);
         }

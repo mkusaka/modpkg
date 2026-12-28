@@ -252,14 +252,52 @@ fn collect<'a>(
     })
 }
 
+// Keep repeated omit/include lists in the CLI layer so config can apply
+// source precedence and resolve include over omit before tree traversal.
+fn dependency_settings(args: &mut Vec<String>) -> Result<BTreeMap<String, String>, String> {
+    let mut cli = BTreeMap::<String, String>::new();
+    let mut iter = std::mem::take(args).into_iter();
+    while let Some(arg) = iter.next() {
+        let (key, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(key, value)| (key, Some(value)));
+        if key == "--" {
+            args.push(arg);
+            args.extend(iter);
+            break;
+        }
+        if !matches!(key, "--omit" | "--include") {
+            args.push(arg);
+            continue;
+        }
+        let value = inline
+            .map(str::to_owned)
+            .or_else(|| iter.next())
+            .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
+        if !matches!(
+            (key, value.as_str()),
+            (_, "dev" | "optional" | "peer") | ("--include", "prod")
+        ) {
+            return Err(format!("EUSAGE: unsupported sbom option {arg}"));
+        }
+        let list = cli.entry(key[2..].to_owned()).or_default();
+        if !list.is_empty() {
+            list.push(',');
+        }
+        list.push_str(&value);
+    }
+    Ok(cli)
+}
+
 pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
-    let selection = super::workspaces::select(args)?;
+    let mut selection = super::workspaces::select(args)?;
+    let cli = dependency_settings(&mut selection.args)?;
     let root = selection
         .workspace_prefix
         .as_ref()
         .or_else(|| selection.targets.first().map(|(_, path)| path))
         .ok_or("No project root")?;
-    let cfg = modpkg_config::Config::load(root).map_err(|e| e.to_string())?;
+    let cfg = modpkg_config::Config::load_with_cli(root, &cli).map_err(|e| e.to_string())?;
     let selection = selection
         .configured_targets(args, &cfg)?
         .unwrap_or(selection);
@@ -267,7 +305,6 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
     let definitions = [
         Definition {
             key: "sbom-type",
-            default: Some("library"),
             last_wins: true,
             ..Default::default()
         },
@@ -279,10 +316,10 @@ pub fn sbom(args: &[String], _json: bool) -> Result<(), String> {
     ];
     selection.dispatch(
         &definitions,
-        |root, parsed| emit(root, parsed, disable, HashSet::new()),
+        |root, parsed| emit(root, parsed, disable, HashSet::new(), &cfg),
         |root, targets, parsed| {
             let names = targets.into_iter().filter_map(|(name, _)| name).collect();
-            emit(root, parsed, disable, names)
+            emit(root, parsed, disable, names, &cfg)
         },
     )
 }
@@ -292,14 +329,25 @@ fn emit(
     parsed: Parsed,
     disable: bool,
     names: HashSet<String>,
+    cfg: &modpkg_config::Config,
 ) -> Result<(), String> {
-    let format = parsed.values["sbom-format"].as_deref();
-    let package_type = parsed.values["sbom-type"].as_deref().unwrap_or("library");
+    let format = parsed.values["sbom-format"]
+        .as_deref()
+        .or_else(|| cfg.get("sbom-format"));
+    let package_type = parsed.values["sbom-type"]
+        .as_deref()
+        .or_else(|| cfg.get("sbom-type"))
+        .unwrap_or("library");
     if !matches!(package_type, "library" | "application" | "framework") {
         return Err("EUSAGE: unsupported sbom option --sbom-type".into());
     }
-    let mut frozen = false;
-    let mut omit = Flags::default();
+    let mut frozen = cfg.get("package-lock-only") == Some("true");
+    let omit = Flags {
+        dev: cfg.dependency_omitted("dev"),
+        optional: cfg.dependency_omitted("optional"),
+        peer: cfg.dependency_omitted("peer"),
+        ..Flags::default()
+    };
     let mut iter = parsed.rest.iter().peekable();
     while let Some(arg) = iter.next() {
         let (key, inline) = arg
@@ -310,15 +358,7 @@ fn emit(
             frozen = enabled == (key == "--package-lock-only");
             continue;
         }
-        let value = inline
-            .or_else(|| iter.next().map(String::as_str))
-            .ok_or_else(|| format!("EUSAGE: missing value for {arg}"))?;
-        match key {
-            "--omit" if value == "dev" => omit.dev = true,
-            "--omit" if value == "peer" => omit.peer = true,
-            "--omit" if value == "optional" => omit.optional = true,
-            _ => return Err(format!("EUSAGE: unsupported sbom option {arg}")),
-        }
+        return Err(format!("EUSAGE: unsupported sbom option {arg}"));
     }
     let Some(format @ ("spdx" | "cyclonedx")) = format else {
         return Err("EUSAGE: Must specify --sbom-format flag with one of: cyclonedx, spdx.".into());

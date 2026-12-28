@@ -181,7 +181,11 @@ impl Config {
                                 Some("true") => Value::Bool(true),
                                 Some("false") => Value::Bool(false),
                                 Some("null") => Value::Null,
-                                _ => continue,
+                                Some(raw) => match serde_json::from_str(raw) {
+                                    Ok(Value::Number(n)) => Value::Number(n),
+                                    _ => continue,
+                                },
+                                None => continue,
                             };
                         }
                     }

@@ -27,6 +27,23 @@ pub(crate) fn parse_field(
     }
 }
 
+// ini.unsafe strips single quotes before trying JSON.parse. It retains
+// double quotes during parsing, so "17" decodes to a string and '17' to
+// a number. Bare 17 is not parsed as JSON either.
+pub(crate) fn is_ini_literal(raw: &str, decoded: &str) -> bool {
+    if matches!(decoded, "true" | "false" | "null") {
+        return true;
+    }
+    let Some(inner) = raw
+        .trim()
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Number>(inner).is_ok()
+}
+
 // Port of the flat key/value portion of ini/lib/ini.js (see LICENSE.ini).
 pub(crate) fn unquote(s: &str) -> String {
     let s = s.trim();

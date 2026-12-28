@@ -437,6 +437,11 @@ pub(super) fn install_with_config(
     if cmd == "uninstall" && specs.is_empty() {
         return Err("Must provide a package name to remove".into());
     }
+    // Pass the explicit boolean through the same configuration layer as
+    // save-prefix so a lower source can supply the inherited prefix.
+    if let Some(exact) = exact {
+        flags.push(format!("--save-exact={exact}"));
+    }
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
@@ -456,7 +461,7 @@ pub(super) fn install_with_config(
         })
         .transpose()?;
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
-    let exact = exact.unwrap_or(cfg.get("save-exact") == Some("true"));
+    let save_prefix = cfg.flat_save_prefix();
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let use_lock = lock_only || cfg.get("package-lock") != Some("false");
     let run_root = cmd == "install" && specs.is_empty();
@@ -840,7 +845,7 @@ pub(super) fn install_with_config(
                     modpkg_pacote::registry::manifest(&cfg, &name, wanted)?
                 };
                 let version = manifest["version"].as_str().ok_or("missing version")?;
-                let prefix = (!exact).then(|| cfg.get("save-prefix").unwrap_or("^"));
+                let prefix = (!save_prefix.is_empty()).then_some(save_prefix);
                 let save = Arborist::saved_spec(&name, &arg, &manifest, prefix);
                 // npm records the initial request separately from its
                 // final narrowed range for optional and dev+peer overlaps.
@@ -1037,12 +1042,7 @@ pub(super) fn install_with_config(
         Default::default()
     };
     for (location, mut pkg) in update_targets {
-        let prefix = if exact {
-            ""
-        } else {
-            cfg.get("save-prefix").unwrap_or("^")
-        };
-        if save_updates(&mut ideal, &location, &mut pkg, &providers, prefix) {
+        if save_updates(&mut ideal, &location, &mut pkg, &providers, save_prefix) {
             ideal
                 .stage_workspace_ranges(&project, &location, &pkg.content)
                 .map_err(|e| e.to_string())?;
@@ -1202,6 +1202,24 @@ pub(super) fn warn_update_depth(cmd: &str, cfg: &modpkg_config::Config) {
 mod startup_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn explicit_save_flags_flatten_after_project_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join(".npmrc"), "save-exact=true\n").unwrap();
+        for (args, expected) in [
+            (vec!["--save-prefix=~"], ""),
+            (vec!["--save-exact=false"], ""),
+            (vec!["--save-prefix=~", "--save-exact=false"], "~"),
+            (vec!["--save-prefix=~", "--save-exact=true"], ""),
+        ] {
+            let flags: Vec<_> = args.into_iter().map(String::from).collect();
+            let cfg = config_at(&flags, root).unwrap();
+            assert_eq!(cfg.flat_save_prefix(), expected, "{flags:?}");
+        }
+    }
 
     #[test]
     fn bare_install_validates_its_loaded_root_without_a_second_read() {
