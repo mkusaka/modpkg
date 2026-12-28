@@ -24,19 +24,6 @@
     "difference": "Upstream skips the expected types path. Rust checks that adding the adjacent JSON file leaves prepared metadata unchanged."
   },
   {
-    "crate": "arborist",
-    "file": "test/arborist/rebuild.js",
-    "line": 1039,
-    "name": "approved ? 'approved' : 'unreviewed'",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "src/arborist/rebuild/native_policy.rs::invalid_extracted_manifest_rolls_back_before_native_build",
-      "src/arborist/rebuild/native_policy.rs::strict_native_after_manifest_damage"
-    ],
-    "difference": "Fresh invalid manifests roll back before script approval. Only a previously validated tree can supply package identity for native build inference."
-  },
-  {
     "crate": "cli",
     "file": "test/lib/commands/help.js",
     "line": 156,
@@ -140,5 +127,57 @@
       "tests/registry.rs::identity_is_required_without_signature_verification"
     ],
     "difference": "RegistryFetcher rejects mismatched manifest identities even when no signature verification keys were supplied."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/unpublish.js",
+    "line": 424,
+    "name": "publishConfig no spec",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/unpublish.rs::publish_config_without_spec",
+      "tests/unpublish_upstream.rs::preview_registry_selection"
+    ],
+    "difference": "Rust selects publishConfig, checks the warning and previews the result. A real deletion requires an explicit --registry."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/unpublish.js",
+    "line": 459,
+    "name": "prioritize CLI flags over publishConfig no spec",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/unpublish.rs::cli_registry_over_publish_config_without_spec",
+      "tests/unpublish_upstream.rs::conflicting_publish_registry_is_preview_only"
+    ],
+    "difference": "The CLI registry wins during preview. Rust rejects a real deletion when the CLI registry and publishConfig disagree."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/unpublish.js",
+    "line": 489,
+    "name": "publishConfig with spec",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/unpublish.rs::publish_config_with_spec",
+      "tests/unpublish_upstream.rs::preview_registry_selection"
+    ],
+    "difference": "A matching named package uses publishConfig for preview. Rust requires an explicit --registry before deletion."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/unpublish.js",
+    "line": 519,
+    "name": "scoped registry config",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/unpublish.rs::scoped_registry_for_another_package",
+      "tests/unpublish_upstream.rs::preview_registry_selection"
+    ],
+    "difference": "Scoped selection and preview are covered. The scoped npmrc setting alone cannot authorize deletion in Rust."
   }
 ]

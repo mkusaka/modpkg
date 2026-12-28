@@ -15,7 +15,11 @@ fn poll_url(registry: &Url, done: Url) -> Url {
     let mut poll = registry.clone();
     let prefix = registry.path().trim_end_matches('/');
     let path = done.path();
-    if path == prefix || path.strip_prefix(prefix).is_some_and(|s| s.starts_with('/')) {
+    if path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|s| s.starts_with('/'))
+    {
         poll.set_path(path);
     } else {
         poll.set_path(&format!("{prefix}{path}"));

@@ -701,10 +701,13 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,555 of 4,730, leaving 175 unmapped.
-291 dynamic sites have 3,114 reviewed cases tracked separately.
-Of 310 dynamic sites, 19 are unreviewed and one is partial with one known
-case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 48 test
-inputs across 15 active sites, including the one in a partial group.
+292 dynamic sites have 3,115 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 2 are partial with 2 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 47 test
+inputs across 15 active sites, including the two in partial groups.
+A fresh malformed manifest cannot authorize a native build. The approved
+case remains open. Native build inference after prior identity validation
+has separate coverage.
 Five more sites are explicit skips. Two are ESM fixtures. Three are
 conditional Windows shim branches, including repeated skip labels and
 a runtime-dependent reason. They cannot all occur together. Neither

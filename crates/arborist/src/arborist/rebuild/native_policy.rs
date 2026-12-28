@@ -197,48 +197,112 @@ fn strict_native_after_manifest_damage() {
     }
 }
 
-// Unlike npm/cli rebuild.js:1039, a fresh extraction has no validated
-// package identity to reuse. Script approval cannot waive that check.
+fn locked_project() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let project = json!({
+        "name":"project","version":"1.0.0","dependencies":{"dep":"1.0.0"}
+    });
+    fs::write(root.join("package.json"), project.to_string()).unwrap();
+    let lock = json!({
+        "name":"project","version":"1.0.0","lockfileVersion":3,
+        "packages":{"":project,"node_modules/dep":{
+            "version":"1.0.0",
+            "resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz",
+            "integrity":"sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk="
+        }}
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    temp
+}
+
+fn malformed_native(decision: Option<bool>, strict: bool) -> crate::Error {
+    let temp = locked_project();
+    let root = temp.path();
+    let mut arb = Arborist::new(root).with_script_options(
+        Default::default(),
+        Some(root.join("must-not-run")),
+        false,
+    );
+    if let Some(value) = decision {
+        arb = arb.with_script_policy(json!({"dep":value}));
+    }
+    let options = ReifyOptions {
+        strict_allow_scripts: strict,
+        ..Default::default()
+    };
+    let mut extracted = false;
+    let result = arb.reify_with_options(options, |_, dest| {
+        extracted = true;
+        fs::create_dir_all(dest).unwrap();
+        fs::write(dest.join("binding.gyp"), "{}").unwrap();
+        fs::write(dest.join("package.json"), "{").unwrap();
+        Ok(())
+    });
+    assert!(extracted);
+    assert!(!root.join("node_modules/dep").exists());
+    result.unwrap_err()
+}
+
+// npm/cli rebuild.js:1039, unreviewed. The error must precede execution.
+#[test]
+fn unreviewed_native_with_invalid_extracted_manifest() {
+    let error = malformed_native(None, true);
+    assert_eq!(error.code, "ESTRICTALLOWSCRIPTS");
+    let command = "dep@1.0.0 (install: node-gyp rebuild)";
+    assert!(error.message.contains(command), "{error}");
+}
+
+// A fresh malformed extraction has no validated package identity to reuse.
+// Neither an allow nor a deny decision can make it safe to publish.
 #[test]
 fn invalid_extracted_manifest_rolls_back_before_native_build() {
-    for approved in [false, true] {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let project = json!({
-            "name":"project","version":"1.0.0","dependencies":{"dep":"1.0.0"}
-        });
-        fs::write(root.join("package.json"), project.to_string()).unwrap();
-        let lock = json!({
-            "name":"project","version":"1.0.0","lockfileVersion":3,
-            "packages":{"":project,"node_modules/dep":{
-                "version":"1.0.0",
-                "resolved":"https://registry.npmjs.org/dep/-/dep-1.0.0.tgz",
-                "integrity":"sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk="
-            }}
-        });
-        fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
-        let mut arb = Arborist::new(root).with_script_options(
-            Default::default(),
-            Some(root.join("must-not-run")),
-            false,
-        );
-        if approved {
-            arb = arb.with_script_policy(json!({"dep":true}));
+    for decision in [None, Some(false), Some(true)] {
+        assert_eq!(malformed_native(decision, false).code, "EJSONPARSE");
+        if decision.is_some() {
+            assert_eq!(malformed_native(decision, true).code, "EJSONPARSE");
         }
-        let options = ReifyOptions {
-            strict_allow_scripts: true,
-            ..Default::default()
-        };
-        let mut extracted = false;
-        let result = arb.reify_with_options(options, |_, dest| {
-            extracted = true;
-            fs::create_dir_all(dest).unwrap();
-            fs::write(dest.join("binding.gyp"), "{}").unwrap();
-            fs::write(dest.join("package.json"), "{").unwrap();
-            Ok(())
-        });
-        assert!(extracted);
-        assert_eq!(result.unwrap_err().code, "EJSONPARSE");
-        assert!(!root.join("node_modules/dep").exists());
     }
+}
+
+#[test]
+fn approved_native_after_extraction_validation() {
+    use crate::signal_handling::ReifyStep;
+    use std::sync::{Arc, OnceLock};
+
+    let temp = locked_project();
+    let root = temp.path();
+    let staged = Arc::new(OnceLock::<std::path::PathBuf>::new());
+    let stage = staged.clone();
+    let arb = Arborist::new(root)
+        .with_script_policy(json!({"dep":true}))
+        .with_reify_checkpoint(move |step| {
+            if step == ReifyStep::Extract {
+                let dep = stage.get().unwrap();
+                // Damage the manifest after the package identity was checked.
+                fs::write(dep.join("package.json"), "{").unwrap();
+                native::native_stub(dep);
+            }
+            None
+        });
+    let options = ReifyOptions {
+        strict_allow_scripts: true,
+        ..Default::default()
+    };
+    arb.reify_with_options(options, |_, dest| {
+        staged.set(dest.to_owned()).unwrap();
+        fs::create_dir_all(dest).unwrap();
+        let pkg = json!({"name":"dep","version":"1.0.0"});
+        fs::write(dest.join("package.json"), pkg.to_string()).unwrap();
+        fs::write(dest.join("binding.gyp"), "{}").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let dep = root.join("node_modules/dep");
+    let raw = fs::read(dep.join("probe.json")).unwrap();
+    let probe: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    assert_eq!(probe["event"], "install");
+    assert_eq!(probe["script"], "node-gyp rebuild");
+    assert_eq!(probe["args"], json!(["rebuild"]));
+    assert_eq!(fs::read_to_string(dep.join("package.json")).unwrap(), "{");
 }

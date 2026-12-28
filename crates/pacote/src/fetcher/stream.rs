@@ -69,7 +69,11 @@ pub fn tarball_stream<T>(
     let start = Instant::now();
     let result = cached();
     let elapsed = start.elapsed().as_millis();
-    log(json!(["http", "cache", format!("{spec} {elapsed}ms (cache hit)")]));
+    log(json!([
+        "http",
+        "cache",
+        format!("{spec} {elapsed}ms (cache hit)")
+    ]));
     let error = match result {
         Ok(value) => return Ok(value),
         Err(error) => error,

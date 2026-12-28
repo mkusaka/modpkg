@@ -10,8 +10,18 @@ fn selected_registry<'a>(
     name: &str,
     manifest: &'a Value,
     cfg: &'a modpkg_config::Config,
+    diagnostics: Option<&mut modpkg_config::Diagnostics>,
 ) -> Result<&'a str, String> {
     let settings = (manifest["name"] == name).then(|| &manifest["publishConfig"]);
+    let values = settings.and_then(Value::as_object);
+    if let (Some(diagnostics), Some(values)) = (diagnostics, values) {
+        for key in values.keys().filter(|key| {
+            cfg.source(key) != Some(modpkg_config::Source::Cli)
+                && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) {
+            diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
+        }
+    }
     let setting = |key: &str| -> Result<Option<&'a str>, String> {
         if cfg.source(key) != Some(modpkg_config::Source::Cli)
             && let Some(value) = settings.and_then(|data| data.get(key))
@@ -46,6 +56,54 @@ fn validate_spec(spec: &modpkg_npm_package_arg::PackageSpec, force: bool) -> Res
         );
     }
     Ok(())
+}
+
+fn requested_package(
+    path: &std::path::Path,
+    raw: Option<&str>,
+    force: bool,
+) -> Result<(modpkg_npm_package_arg::PackageSpec, Value), String> {
+    // npm validates explicit requests before loading local publishConfig.
+    let explicit = if let Some(raw) = raw {
+        let spec = npa(raw, path).map_err(|e| e.to_string())?;
+        validate_spec(&spec, force)?;
+        Some(spec)
+    } else {
+        None
+    };
+    let manifest = if path
+        .join("package.json")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        PackageJson::load(path)
+            .map_err(|e| {
+                if let Some(reason) = e.strip_prefix("EJSONPARSE:") {
+                    format!("EJSONPARSE: Invalid package.json:{reason}")
+                } else {
+                    e
+                }
+            })?
+            .content
+    } else {
+        Value::Null
+    };
+    let spec = if let Some(spec) = explicit {
+        spec
+    } else {
+        let name = manifest["name"]
+            .as_str()
+            .ok_or("EUSAGE: missing package name")?;
+        let spec = resolve(
+            Some(name),
+            manifest["version"].as_str().unwrap_or("*"),
+            path,
+        )
+        .map_err(|e| e.to_string())?;
+        validate_spec(&spec, force)?;
+        spec
+    };
+    Ok((spec, manifest))
 }
 
 pub fn unpublish(args: &[String]) -> Result<(), String> {
@@ -89,6 +147,7 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
     }
     let mut diagnostics = modpkg_config::Diagnostics::default();
     let mut plans = Vec::new();
+    let raw = args.first().map(String::as_str);
     for (member, path) in selection.targets {
         if path.join("package.json").is_symlink() {
             return Err("Refusing symlinked package.json".into());
@@ -101,46 +160,7 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         {
             return Err("Refusing workspace outside project".into());
         }
-        // npm validates explicit requests before loading local publishConfig.
-        let explicit = if let Some(raw) = args.first() {
-            let spec = npa(raw, &path).map_err(|e| e.to_string())?;
-            validate_spec(&spec, force)?;
-            Some(spec)
-        } else {
-            None
-        };
-        let manifest = if path
-            .join("package.json")
-            .try_exists()
-            .map_err(|e| e.to_string())?
-        {
-            PackageJson::load(&path)
-                .map_err(|e| {
-                    if let Some(reason) = e.strip_prefix("EJSONPARSE:") {
-                        format!("EJSONPARSE: Invalid package.json:{reason}")
-                    } else {
-                        e
-                    }
-                })?
-                .content
-        } else {
-            Value::Null
-        };
-        let spec = if let Some(spec) = explicit {
-            spec
-        } else {
-            let name = manifest["name"]
-                .as_str()
-                .ok_or("EUSAGE: missing package name")?;
-            let spec = resolve(
-                Some(name),
-                manifest["version"].as_str().unwrap_or("*"),
-                &path,
-            )
-            .map_err(|e| e.to_string())?;
-            validate_spec(&spec, force)?;
-            spec
-        };
+        let (spec, manifest) = requested_package(&path, raw, force)?;
         let name = spec.name.as_deref().ok_or("EUSAGE: missing package name")?;
         if !dry {
             if cfg.source("registry") != Some(modpkg_config::Source::Cli)
@@ -169,18 +189,8 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
                 }
             }
         }
-        if warn
-            && manifest["name"] == name
-            && let Some(settings) = manifest["publishConfig"].as_object()
-        {
-            for key in settings.keys().filter(|key| {
-                cfg.source(key) != Some(modpkg_config::Source::Cli)
-                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            }) {
-                diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
-            }
-        }
-        let registry = selected_registry(name, &manifest, &cfg)?;
+        let warnings = warn.then_some(&mut diagnostics);
+        let registry = selected_registry(name, &manifest, &cfg, warnings)?;
         let registry = if dry {
             registry
         } else {
@@ -368,5 +378,91 @@ mod completion_tests {
     #[test]
     fn extra_arguments() {
         assert!(completion(1, "").unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+    use modpkg_config::{Config, Diagnostics};
+    use serde_json::json;
+    use std::{collections::BTreeMap, fs};
+
+    const OTHER: &str = "https://other.registry.npmjs.org";
+    const PKG: &str = "test-package";
+
+    // npm/cli test/lib/commands/unpublish.js:424-548. Resolve options and
+    // credential scope without authorizing a deletion or making a request.
+    fn preflight(
+        raw: Option<&str>,
+        settings: Value,
+        cli_registry: bool,
+        scoped: bool,
+    ) -> Vec<String> {
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let manifest = json!({"name":PKG,"version":"1.0.0","publishConfig":settings});
+        fs::write(project.join("package.json"), manifest.to_string()).unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), home.path().display().to_string()),
+            ("PREFIX".into(), home.path().display().to_string()),
+        ]);
+        let mut rc = "//other.registry.npmjs.org/:_authToken=test-other-token\n".to_owned();
+        if scoped {
+            rc.push_str(&format!("@npm:registry={OTHER}\n"));
+        }
+        fs::write(home.path().join(".npmrc"), rc).unwrap();
+        let mut cli = BTreeMap::new();
+        if cli_registry {
+            cli.insert("registry".into(), OTHER.into());
+        }
+        let cfg = Config::load_from(&project, &env, &cli, None).unwrap();
+        let (spec, manifest) = requested_package(&project, raw, true).unwrap();
+        let name = spec.name.as_deref().unwrap();
+        assert_eq!(name, raw.unwrap_or(PKG));
+        assert_eq!(spec.raw_spec, if raw.is_some() { "*" } else { "1.0.0" });
+        let mut diagnostics = Diagnostics::default();
+        let registry = selected_registry(name, &manifest, &cfg, Some(&mut diagnostics)).unwrap();
+        assert_eq!(registry, OTHER);
+        let escaped = spec.escaped_name.as_deref().unwrap();
+        let target = super::super::ping::endpoint(registry, escaped).unwrap();
+        assert!(!modpkg_npm_registry_fetch::public_metadata(target.as_str(), &cfg).unwrap());
+        diagnostics.take_warnings()
+    }
+
+    #[test]
+    fn publish_config_without_spec() {
+        let settings = json!({"other":"not defined","registry":OTHER});
+        let warnings = preflight(None, settings, false, false);
+        assert_eq!(
+            warnings,
+            [concat!(
+                "Unknown publishConfig config \"other\". ",
+                "This will stop working in the next major version of npm. ",
+                "See `npm help npmrc` for supported config options."
+            )]
+        );
+    }
+
+    #[test]
+    fn cli_registry_over_publish_config_without_spec() {
+        let settings = json!({"registry":"http://publishconfig"});
+        assert!(preflight(None, settings, true, false).is_empty());
+    }
+
+    #[test]
+    fn publish_config_with_spec() {
+        let settings = json!({"registry":OTHER});
+        assert!(preflight(Some(PKG), settings, false, false).is_empty());
+    }
+
+    #[test]
+    fn scoped_registry_for_another_package() {
+        for registry in [OTHER, "https://unrelated.invalid"] {
+            let settings = json!({"registry":registry,"other":"ignored"});
+            let warnings = preflight(Some("@npm/test-package"), settings, false, true);
+            assert!(warnings.is_empty());
+        }
     }
 }

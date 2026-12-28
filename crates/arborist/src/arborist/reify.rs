@@ -1416,6 +1416,16 @@ impl Arborist {
                             inert.extend(tree.optional_set(location, &inert).unwrap());
                             continue;
                         }
+                        Err(error)
+                            if error.code == "EJSONPARSE"
+                                && options.strict_allow_scripts
+                                && !options.ignore_scripts
+                                && !self.allow_all_scripts
+                                && !flags[location].optional =>
+                        {
+                            let review = tree.native_review_error(self, node, &dest);
+                            return Err(review.unwrap_or(error));
+                        }
                         result => result?,
                     };
                     check_supported(&pkg)?;

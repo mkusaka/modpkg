@@ -102,7 +102,17 @@ impl Diagnostics {
         };
         let name = base.unwrap_or(key);
         // Do not include an unvalidated registry URL or scoped prefix.
-        self.queue_warning(name,&format!("Unknown {location} config {name:?}. See `npm help npmrc` for supported config options."));
+        let notice = if origin == Origin::PublishConfig {
+            " This will stop working in the next major version of npm."
+        } else {
+            ""
+        };
+        self.queue_warning(
+            name,
+            &format!(
+                "Unknown {location} config {name:?}.{notice} See `npm help npmrc` for supported config options."
+            ),
+        );
     }
 
     pub fn unknown(&self, source: Option<Origin>) -> impl Iterator<Item = &Unknown> {

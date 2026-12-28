@@ -441,6 +441,40 @@ impl Tree {
             && crate::install_scripts::omitted_decision(policy, name).is_some()
     }
 
+    // An unreadable manifest cannot authorize a build. For a known registry
+    // dependency we can still report a missing review before rolling back.
+    pub(super) fn native_review_error(
+        &self,
+        arb: &Arborist,
+        node: &crate::Node,
+        path: &Path,
+    ) -> Option<Error> {
+        let meta = &node.package;
+        let resolved = meta["resolved"].as_str()?;
+        let (name, version) = crate::script_allowed::version_from_tgz(resolved)?;
+        if node.registry_names.as_slice() != [name.as_str()]
+            || node.package_name() != name
+            || node.version.as_deref() != Some(version)
+            || meta["gypfile"] == false
+            || !path.join("binding.gyp").symlink_metadata().ok()?.is_file()
+        {
+            return None;
+        }
+        let policy = arb
+            .strict_review_policy
+            .as_ref()
+            .or(arb.script_policy.as_ref())
+            .unwrap_or(&self.root()?.package["allowScripts"]);
+        if is_script_allowed(policy, resolved, true).is_some() {
+            return None;
+        }
+        let mut names = Vec::new();
+        let source = crate::script_allowed::PolicySource::from_node(meta);
+        add_suggestion(&mut names, &source);
+        let entry = format!("  {name}@{version} (install: node-gyp rebuild)");
+        Some(strict_error(arb, &[entry], &names))
+    }
+
     pub(super) fn build_queues(
         &self,
         arb: &Arborist,

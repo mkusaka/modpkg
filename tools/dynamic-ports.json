@@ -9234,5 +9234,19 @@
         "rust": "tests/profile_upstream.rs::profile_completion"
       }
     ]
+  },
+  {
+    "crate": "arborist",
+    "file": "test/arborist/rebuild.js",
+    "line": 1039,
+    "expression": "approved ? 'approved' : 'unreviewed'",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "cases": [
+      {
+        "name": "unreviewed",
+        "rust": "src/arborist/rebuild/native_policy.rs::unreviewed_native_with_invalid_extracted_manifest"
+      }
+    ],
+    "expectedCases": 2
   }
 ]
