@@ -297,10 +297,17 @@ fn execute_with_source(
         use modpkg_libnpmpublish::provenance::{Build, Signing, Supplied};
 
         let (Some(identity), Some(issuer)) = (certificate_identity, certificate_issuer) else {
-            return Err("EUSAGE: expected --provenance-identity and --provenance-issuer together".into());
+            return Err(
+                "EUSAGE: expected --provenance-identity and --provenance-issuer together".into(),
+            );
         };
-        if preview || stage || use_workspaces || opts.registry_scope.is_some()
-            || !registry.as_deref().is_some_and(|raw| raw.starts_with("https://"))
+        if preview
+            || stage
+            || use_workspaces
+            || opts.registry_scope.is_some()
+            || !registry
+                .as_deref()
+                .is_some_and(|raw| raw.starts_with("https://"))
         {
             return Err("EUSAGE: verified provenance requires one direct HTTPS publish".into());
         }
@@ -308,15 +315,23 @@ fn execute_with_source(
             let root = super::audit::sigstore_trusted_root(config.offline())?;
             opts.supplied_provenance = Some(Supplied::load(path, &root, identity, issuer)?);
         } else {
-            if !opts.provenance || config.source("provenance") != Some(modpkg_config::Source::Cli)
-                || opts.access.as_deref() != Some("public") || opts.force
-                || registry.as_deref().map(|s| s.trim_end_matches('/')) != Some("https://registry.npmjs.org")
-                || config.get("cafile").is_some() || config.interpolated("registry")
-                || paths.len() != 1 || !paths[0].is_dir()
+            if !opts.provenance
+                || config.source("provenance") != Some(modpkg_config::Source::Cli)
+                || opts.access.as_deref() != Some("public")
+                || opts.force
+                || registry.as_deref().map(|s| s.trim_end_matches('/'))
+                    != Some("https://registry.npmjs.org")
+                || config.get("cafile").is_some()
+                || config.interpolated("registry")
+                || paths.len() != 1
+                || !paths[0].is_dir()
             {
                 return Err("EUSAGE: signing requires --provenance --access=public and an explicit npm registry".into());
             }
-            let build = match (std::env::var("GITHUB_ACTIONS").as_deref(),std::env::var("GITLAB_CI").as_deref()) {
+            let build = match (
+                std::env::var("GITHUB_ACTIONS").as_deref(),
+                std::env::var("GITLAB_CI").as_deref(),
+            ) {
                 (Ok("true"), Err(_)) => Build::Github,
                 (Err(_), Ok("true")) => Build::Gitlab,
                 _ => return Err("EUSAGE: expected GitHub Actions or GitLab CI".into()),

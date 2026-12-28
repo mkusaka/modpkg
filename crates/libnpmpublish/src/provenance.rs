@@ -1,9 +1,13 @@
 //! Structural validation of explicitly supplied npm provenance bundles.
 //! These checks cannot establish authenticity. Publishing still requires a trusted verifier.
+#[cfg(feature = "sigstore-tuf")]
+mod signing;
 mod statement;
 #[cfg(feature = "sigstore-tuf")]
 mod verified;
 use super::*;
+#[cfg(feature = "sigstore-tuf")]
+pub use signing::Signing;
 pub use statement::{Build, statement};
 use std::{fmt::Write, io::Read};
 #[cfg(feature = "sigstore-tuf")]

@@ -83,10 +83,17 @@ impl Trust {
             .ok()
             .and_then(|text| TrustedRoot::from_json(text).ok())
             .ok_or("ETUF: invalid Sigstore trust root")?;
-        Ok(Self { root, policy: VerificationPolicy::new(identity, issuer) })
+        Ok(Self {
+            root,
+            policy: VerificationPolicy::new(identity, issuer),
+        })
     }
 
-    pub(super) fn verify(&self, artifact: sigstore_verify::types::Artifact<'_>, value: &Value) -> Result<(), String> {
+    pub(super) fn verify(
+        &self,
+        artifact: sigstore_verify::types::Artifact<'_>,
+        value: &Value,
+    ) -> Result<(), String> {
         let bundle = Bundle::from_json(&value.to_string()).map_err(|_| INVALID)?;
         let outcome = sigstore_verify::verify(artifact, &bundle, &self.policy, &self.root)
             .map_err(|_| INVALID)?;

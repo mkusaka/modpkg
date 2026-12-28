@@ -69,12 +69,17 @@ fn issuer(url: &Url) -> bool {
 fn signing_issuer(raw: &str) -> Option<Url> {
     let mut url = Url::parse(raw).ok()?;
     if !trusted(&url)
-        || !matches!(url.host_str(), Some("pipelines.actions.githubusercontent.com" | "token.actions.githubusercontent.com"))
-        || url.query_pairs().any(|(key, _)| key.eq_ignore_ascii_case("audience"))
+        || !matches!(
+            url.host_str(),
+            Some("pipelines.actions.githubusercontent.com" | "token.actions.githubusercontent.com")
+        )
+        || url
+            .query_pairs()
+            .any(|(key, _)| key.eq_ignore_ascii_case("audience"))
     {
         return None;
     }
-    url.query_pairs_mut().append_pair("audience","sigstore");
+    url.query_pairs_mut().append_pair("audience", "sigstore");
     Some(url)
 }
 
@@ -82,11 +87,18 @@ fn signing_issuer(raw: &str) -> Option<Url> {
 /// This client uses only the fixed Actions origins and refuses redirects.
 pub fn github_signing_identity(raw: &str, authorization: &str) -> Option<String> {
     let url = signing_issuer(raw)?;
-    let value = read(agent().get(url.as_str())
-        .header("Accept", "application/json")
-        .header("Authorization", bearer(authorization)?)
-        .call().ok()?)?;
-    value["value"].as_str().filter(|token| !token.is_empty()).map(str::to_owned)
+    let value = read(
+        agent()
+            .get(url.as_str())
+            .header("Accept", "application/json")
+            .header("Authorization", bearer(authorization)?)
+            .call()
+            .ok()?,
+    )?;
+    value["value"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
 }
 
 fn read(mut response: ureq::http::Response<ureq::Body>) -> Option<Value> {

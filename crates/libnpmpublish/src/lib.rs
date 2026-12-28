@@ -48,9 +48,13 @@ impl Options {
     pub fn signs(&self) -> bool {
         #[cfg(feature = "sigstore-tuf")]
         if self.signing.is_some() {
-            return self.provenance && self.provenance_file.is_none()
-                && self.supplied_provenance.is_none() && !self.force && !self.stage
-                && self.registry_scope.is_none() && self.workspace_prefix.is_none()
+            return self.provenance
+                && self.provenance_file.is_none()
+                && self.supplied_provenance.is_none()
+                && !self.force
+                && !self.stage
+                && self.registry_scope.is_none()
+                && self.workspace_prefix.is_none()
                 && self.access.as_deref() == Some("public");
         }
         false
@@ -460,11 +464,12 @@ fn destination(
     if config.offline() {
         return Err("ENOTCACHED: publish requires network access".into());
     }
-    if opts.signs() && (
-        raw.trim_end_matches('/') != "https://registry.npmjs.org"
-        || config.source("provenance") != Some(modpkg_config::Source::Cli)
-        || config.get("provenance") != Some("true") || config.get("cafile").is_some()
-    ) {
+    if opts.signs()
+        && (raw.trim_end_matches('/') != "https://registry.npmjs.org"
+            || config.source("provenance") != Some(modpkg_config::Source::Cli)
+            || config.get("provenance") != Some("true")
+            || config.get("cafile").is_some())
+    {
         return Err("EUSAGE: signing requires an explicit public npm publication".into());
     }
     if (config.get("provenance") == Some("true") && !opts.signs())
