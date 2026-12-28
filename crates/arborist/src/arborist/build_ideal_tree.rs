@@ -770,7 +770,6 @@ impl Arborist {
                 requests = crate::place_dep::Requests::default();
             }
         }
-        drop(loads);
         drop(deps);
         let fix_flags = crate::timing::start("idealTree:fixDepFlags");
         // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous
@@ -828,7 +827,10 @@ impl Arborist {
                 .package["inBundle"] = true.into();
         }
         if extract.is_some() {
-            tree.validate_bundle_layout(false, global_archive)?;
+            // Include the layout scan even if no package needed extraction.
+            loads
+                .get_or_insert_with(|| crate::timing::Batch::new("reify:loadBundles"))
+                .measure(|| tree.validate_bundle_layout(false, global_archive))?;
         }
         Ok(tree)
     }

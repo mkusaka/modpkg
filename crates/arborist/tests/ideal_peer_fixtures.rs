@@ -170,19 +170,27 @@ fn unresolvable_peer_deps() {
 }
 
 // npm/cli reify.js:268, including node spans from the finished timers snapshot.
-// Compare against the actual install location, but use the supplied ideal
-// tree. There is no disk request, public save or retired-child restoration.
+// Use independent planning and installation instances on the same project.
+// The public lock records the full graph before peer omission.
 #[test]
 fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
+    use modpkg_arborist::timing::{listen_events, Event};
     use modpkg_arborist::{Flags, ReifyOptions};
     let tmp = tempfile::tempdir().unwrap();
-    let arb = Arborist::new(tmp.path());
+    let root = json!({"name":P,"version":"2.0.0","dependencies":{(B):"1",(D):"2"}});
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
-    let guard = modpkg_arborist::timing::listen(move |name, _| {
-        tx.send(name.to_owned()).unwrap();
+    let guard = listen_events(move |name, event| {
+        tx.send((name.to_owned(), event)).unwrap();
     });
-    let tree = direct(&arb);
-    let lock = tree.lockfile_v3().unwrap();
+    let planner = Arborist::new(tmp.path());
+    let tree = planner.build_ideal_tree_from_disk(&[], fetch).unwrap();
+    let arb = Arborist::new(tmp.path());
+    let mut save = modpkg_arborist::timing::Batch::save();
+    let lock = {
+        let _serialize = save.interval();
+        tree.lockfile_v3().unwrap().to_string()
+    };
     let options = ReifyOptions {
         omit: Flags {
             peer: true,
@@ -197,6 +205,13 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
         })
         .unwrap();
     assert!(!unchanged);
+    let path = arb.path.join("package-lock.json");
+    {
+        let _write = save.interval();
+        fs::write(&path, lock).unwrap();
+    }
+    drop(save);
+    let lock: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let mut omitted = 0;
     for (loc, meta) in lock["packages"].as_object().unwrap() {
         let peer = meta["peer"] == true;
@@ -209,11 +224,24 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
     assert!(flags.values().all(|flag| !flag.peer));
 
     drop(guard);
-    let mut events = rx.try_iter().collect::<Vec<_>>();
+    let mut running = std::collections::HashSet::new();
+    let mut events = Vec::new();
+    for (name, event) in rx.try_iter() {
+        match event {
+            Event::Start => assert!(running.insert(name.clone()), "duplicate start: {name}"),
+            Event::End(_) => {
+                assert!(running.remove(&name), "unstarted timer: {name}");
+                events.push(name);
+            }
+        }
+    }
+    assert!(running.is_empty(), "unfinished timers: {running:?}");
     events.sort();
     assert_eq!(
         events,
         [
+            "arborist:ctor",
+            "arborist:ctor",
             "build",
             "build:deps",
             "build:queue",
@@ -228,13 +256,18 @@ fn omit_peer_keeps_lock_and_installs_non_peer_nodes() {
             "idealTree:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-a",
             "idealTree:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-b",
             "idealTree:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-c",
+            "idealTree:userRequests",
             "reify",
             "reify:build",
             "reify:createSparse",
             "reify:diffTrees",
+            "reify:loadBundles",
+            "reify:loadTrees",
             "reify:retireShallow",
+            "reify:save",
             "reify:trash",
             "reify:unpack",
+            "reify:unretire",
             "reifyNode:node_modules/@isaacs/testing-peer-deps-b",
             "reifyNode:node_modules/@isaacs/testing-peer-deps-d",
             "reifyNode:node_modules/@isaacs/testing-peer-deps-d/node_modules/@isaacs/testing-peer-deps-a",

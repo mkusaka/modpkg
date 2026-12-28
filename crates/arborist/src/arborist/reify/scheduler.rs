@@ -85,7 +85,8 @@ impl Scheduler {
         if jobs.len() <= 1 || self.ceiling == 1 {
             return serial(jobs, extract);
         }
-        let report = crate::timing::extraction_reporter();
+        let locations = jobs.iter().map(|(node, _)| node.location.as_str());
+        let report = crate::timing::extraction_spans(locations);
         let timings = report
             .as_ref()
             .map(|_| (0..jobs.len()).map(|_| OnceLock::new()).collect::<Vec<_>>());
@@ -131,9 +132,9 @@ impl Scheduler {
         });
         self.observe(jobs.len(), launching, started.elapsed(), limited_to);
         if let (Some(report), Some(times)) = (report, timings) {
-            for ((node, _), slot) in jobs.iter().zip(times) {
+            for (span, slot) in report.into_iter().zip(times) {
                 if let Some(elapsed) = slot.into_inner() {
-                    report(&node.location, elapsed);
+                    span.finish(elapsed);
                 }
             }
         }
@@ -238,9 +239,10 @@ mod tests {
     fn parallel_timings_return_to_the_owner_in_job_order_including_errors() {
         let owner = std::thread::current().id();
         let (send, recv) = std::sync::mpsc::channel();
-        let listener = crate::timing::listen(move |name, _| {
+        use crate::timing::Event;
+        let listener = crate::timing::listen_events(move |name, event| {
             assert_eq!(std::thread::current().id(), owner);
-            send.send(name.to_owned()).unwrap();
+            send.send((name.to_owned(), event)).unwrap();
         });
         let nodes: Vec<_> = ["a", "b", "c", "d"]
             .into_iter()
@@ -259,8 +261,20 @@ mod tests {
         });
         assert_eq!(results[2].as_ref().unwrap_err().code, "EFETCH");
         drop(listener);
+        for node in &nodes {
+            let (name, event) = recv.try_recv().unwrap();
+            assert_eq!(name, format!("reifyNode:{}", node.location));
+            assert_eq!(event, Event::Start);
+        }
+        let completed: Vec<_> = recv
+            .try_iter()
+            .map(|(name, event)| {
+                assert!(matches!(event, Event::End(_)));
+                name
+            })
+            .collect();
         assert_eq!(
-            recv.try_iter().collect::<Vec<_>>(),
+            completed,
             [
                 "reifyNode:node_modules/a",
                 "reifyNode:node_modules/b",

@@ -6,7 +6,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Listener = Rc<dyn Fn(&str, Duration)>;
+/// Boundaries of a named operation, corresponding to npm's time events.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Event {
+    Start,
+    End(Duration),
+}
+
+type Listener = Rc<dyn Fn(&str, Event)>;
 
 thread_local! {
     static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
@@ -17,6 +24,16 @@ thread_local! {
 pub struct Guard(Listener);
 
 pub fn listen(callback: impl Fn(&str, Duration) + 'static) -> Guard {
+    listen_events(move |name, event| {
+        if let Event::End(duration) = event {
+            callback(name, duration);
+        }
+    })
+}
+
+/// Observe both boundaries. Parallel extractions begin at dispatch and
+/// report their worker durations on the calling thread in dispatch order.
+pub fn listen_events(callback: impl Fn(&str, Event) + 'static) -> Guard {
     let listener: Listener = Rc::new(callback);
     LISTENERS.with(|stack| stack.borrow_mut().push(listener.clone()));
     Guard(listener)
@@ -33,7 +50,24 @@ impl Drop for Guard {
 pub struct Span {
     name: Cow<'static, str>,
     start: Instant,
-    listener: Listener,
+    listener: Option<Listener>,
+}
+
+impl Span {
+    fn begin(listener: Listener, name: Cow<'static, str>) -> Self {
+        listener(&name, Event::Start);
+        Self {
+            name,
+            start: Instant::now(),
+            listener: Some(listener),
+        }
+    }
+
+    pub(crate) fn finish(mut self, duration: Duration) {
+        if let Some(listener) = self.listener.take() {
+            listener(&self.name, Event::End(duration));
+        }
+    }
 }
 
 /// The CLI prepares workspace edits before handing an updated manifest to
@@ -56,11 +90,7 @@ pub fn start_diff_trees() -> Option<Span> {
 /// The innermost invocation owns its spans. Skip the clock when timing is off.
 pub(crate) fn start(name: &'static str) -> Option<Span> {
     let listener = LISTENERS.with(|stack| stack.borrow().last().cloned())?;
-    Some(Span {
-        name: Cow::Borrowed(name),
-        start: Instant::now(),
-        listener,
-    })
+    Some(Span::begin(listener, Cow::Borrowed(name)))
 }
 
 /// A phase split across several operations. Count only the measured
@@ -100,8 +130,12 @@ impl Batch {
     }
 
     pub(crate) fn new(name: &'static str) -> Self {
+        let listener = LISTENERS.with(|stack| stack.borrow().last().cloned());
+        if let Some(notify) = &listener {
+            notify(name, Event::Start);
+        }
         Self {
-            listener: LISTENERS.with(|stack| stack.borrow().last().cloned()),
+            listener,
             name,
             elapsed: Duration::ZERO,
         }
@@ -116,33 +150,41 @@ impl Batch {
 impl Drop for Batch {
     fn drop(&mut self) {
         if let Some(listener) = &self.listener {
-            listener(self.name, self.elapsed);
+            listener(self.name, Event::End(self.elapsed));
         }
     }
 }
 
 /// Delay formatting node paths until there is an active listener.
 pub(crate) fn start_node(phase: &'static str, location: &str) -> Option<Span> {
-    let mut span = start(phase)?;
+    let listener = LISTENERS.with(|stack| stack.borrow().last().cloned())?;
     let label = if location.is_empty() {
         "#root"
     } else {
         location
     };
-    span.name = Cow::Owned(format!("{phase}:{label}"));
-    Some(span)
+    let name = Cow::Owned(format!("{phase}:{label}"));
+    Some(Span::begin(listener, name))
 }
 
 /// The listener stays on the caller thread. Pool workers record only
 /// durations, which are delivered to this observer in job order.
-pub(crate) fn extraction_reporter() -> Option<impl Fn(&str, Duration)> {
+pub(crate) fn extraction_spans<'a>(locations: impl Iterator<Item = &'a str>) -> Option<Vec<Span>> {
     let listener = LISTENERS.with(|stack| stack.borrow().last().cloned())?;
-    Some(move |location: &str, elapsed| listener(&format!("reifyNode:{location}"), elapsed))
+    let spans = locations
+        .map(|location| {
+            let name = Cow::Owned(format!("reifyNode:{location}"));
+            Span::begin(listener.clone(), name)
+        })
+        .collect();
+    Some(spans)
 }
 
 impl Drop for Span {
     fn drop(&mut self) {
-        (self.listener)(&self.name, self.start.elapsed());
+        if let Some(listener) = self.listener.take() {
+            listener(&self.name, Event::End(self.start.elapsed()));
+        }
     }
 }
 
@@ -150,6 +192,14 @@ impl Drop for Span {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn disabled_timers_do_not_enumerate_extractions_or_format_nodes() {
+        assert!(start_node("idealTree", "").is_none());
+        let locations = std::iter::once("").inspect(|_| panic!("unexpected dispatch"));
+        assert!(extraction_spans(locations).is_none());
+        assert!(Batch::save().listener.is_none());
+    }
 
     #[test]
     fn listeners_are_scoped_to_invocations_and_threads() {

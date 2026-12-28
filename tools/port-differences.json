@@ -104,19 +104,6 @@
     "difference": "Host selection is tested separately. npm mocks successful Git extraction. Rust rejects non-HTTP registry archive destinations."
   },
   {
-    "crate": "arborist",
-    "file": "test/arborist/reify.js",
-    "line": 268,
-    "name": "omit peer deps",
-    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
-    "kind": "test",
-    "rust": [
-      "tests/ideal_peer_fixtures.rs::omit_peer_keeps_lock_and_installs_non_peer_nodes",
-      "tests/timing.rs::build_reports_only_dispatched_scripts_and_bins"
-    ],
-    "difference": "The installation and lock assertions include peer omission. The set of completed native timer events still differs from the JS snapshot."
-  },
-  {
     "crate": "pacote",
     "file": "test/registry.js",
     "line": 487,
@@ -311,5 +298,53 @@
       "config:src/oidc/publish/tests.rs::visibility_failure_preserves_exchange"
     ],
     "difference": "Offline exchange and per-package provenance policy only. Publishing through the executable with a trusted identity provider remains open."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/login.js",
+    "line": 45,
+    "name": "basic login",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/login/legacy_tests.rs::basic_login"
+    ],
+    "difference": "The callback verifies provider selection, scoped storage and web 404 handling. The executable has no interactive legacy password provider."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/login.js",
+    "line": 69,
+    "name": "scoped login default registry",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/login/legacy_tests.rs::scoped_default"
+    ],
+    "difference": "The callback verifies provider selection, scoped storage and web 404 handling. The executable has no interactive legacy password provider."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/login.js",
+    "line": 91,
+    "name": "scoped login scoped registry",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/login/legacy_tests.rs::scoped_custom"
+    ],
+    "difference": "The callback verifies provider selection, scoped storage and web 404 handling. The executable has no interactive legacy password provider."
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/login.js",
+    "line": 156,
+    "name": "fallback",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "kind": "test",
+    "rust": [
+      "src/commands/login/legacy_tests.rs::web_not_supported"
+    ],
+    "difference": "The callback verifies provider selection, scoped storage and web 404 handling. The executable has no interactive legacy password provider."
   }
 ]

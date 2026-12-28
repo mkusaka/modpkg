@@ -30,14 +30,33 @@ fn poll_url(registry: &Url, done: Url) -> Url {
 
 fn login_web(
     cfg: &Config,
+    request: impl FnMut(&Url, bool) -> Result<Response, String>,
+    open: impl FnOnce(&Url),
+) -> Result<(), String> {
+    login_with(cfg, request, open, None)
+}
+
+type Legacy<'a> = &'a mut dyn FnMut(&Url) -> Result<String, String>;
+
+fn login_with(
+    cfg: &Config,
     mut request: impl FnMut(&Url, bool) -> Result<Response, String>,
     open: impl FnOnce(&Url),
+    legacy: Option<Legacy<'_>>,
 ) -> Result<(), String> {
     let invalid = "ELOGIN: invalid web login response";
     let (registry, scope) = super::logout::registry(cfg)?;
+    if cfg.get("auth-type") == Some("legacy") {
+        let authenticate = legacy.ok_or("ENOTSUP: legacy login requires an interactive provider")?;
+        return save_login(cfg, &registry, scope, authenticate(&registry)?);
+    }
     let url = super::ping::endpoint(registry.as_str(), "-/v1/login")?;
     let status_error = |status| format!("ELOGIN: registry login request failed with HTTP {status}");
     let bytes = match request(&url, true)? {
+        Response::UnexpectedStatus(404) => {
+            let authenticate = legacy.ok_or_else(|| status_error(404))?;
+            return save_login(cfg, &registry, scope, authenticate(&registry)?);
+        }
         Response::UnexpectedStatus(status) => return Err(status_error(status)),
         Response::Pending(_) => return Err(invalid.into()),
         Response::Complete(bytes) => bytes,
@@ -82,17 +101,26 @@ fn login_web(
                 let Value::String(token) = result.get_mut("token").ok_or(invalid)?.take() else {
                     return Err(invalid.into());
                 };
-                if token.is_empty()
-                    || !token
-                        .bytes()
-                        .all(|c| c.is_ascii_graphic() && !matches!(c, b'$' | b'"' | b'\'' | b'\\'))
-                {
-                    return Err(invalid.into());
-                }
                 break token;
             }
         }
     };
+    save_login(cfg, &registry, scope, token)
+}
+
+fn save_login(
+    cfg: &Config,
+    registry: &Url,
+    scope: Option<String>,
+    token: String,
+) -> Result<(), String> {
+    if token.is_empty()
+        || !token
+            .bytes()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, b'$' | b'"' | b'\'' | b'\\'))
+    {
+        return Err("ELOGIN: invalid web login response".into());
+    }
     let prefix = nerf_dart(registry.as_str()).map_err(|_| "invalid registry")?;
     let mut changes = BTreeMap::from([(format!("{prefix}:_authToken"), token)]);
     for key in ["_auth", "username", "_password", "always-auth"] {
@@ -100,7 +128,14 @@ fn login_web(
     }
     changes.insert("_token".into(), String::new());
     if let Some(scope) = scope {
-        changes.insert(scope, registry.to_string());
+        // Keep the registry spelling in npmrc, including a missing trailing
+        // slash. Only requests and auth keys need a normalized endpoint.
+        let value = cfg
+            .get(&scope)
+            .filter(|_| cfg.source("registry") != Some(Source::Cli))
+            .or_else(|| cfg.get("registry"))
+            .ok_or("invalid registry")?;
+        changes.insert(scope, value.into());
     }
     cfg.save(Source::User, &changes).map_err(|e| e.to_string())
 }
@@ -305,3 +340,6 @@ mod upstream {
         assert!(!d.path().join(".npmrc").exists());
     }
 }
+
+#[cfg(test)]
+mod legacy_tests;

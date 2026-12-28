@@ -255,6 +255,7 @@ impl Arborist {
     }
 
     pub fn new(path: impl AsRef<Path>) -> Self {
+        let _ctor = crate::timing::start("arborist:ctor");
         Self {
             path: path.as_ref().to_owned(),
             script_env: Default::default(),

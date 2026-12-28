@@ -13,6 +13,7 @@ fn failed_resolution_finishes_all_active_phases() {
     assert_eq!(
         rx.try_iter().collect::<Vec<_>>(),
         [
+            "arborist:ctor",
             "idealTree:init",
             "idealTree:#root",
             "idealTree:buildDeps",
@@ -87,7 +88,7 @@ fn user_request_timing_ends_before_dependency_resolution() {
     });
     arb.build_ideal_tree_from_disk(&[], |_| panic!("empty project"))
         .unwrap();
-    assert!(rx.try_recv().is_err());
+    rx.try_recv().expect("empty request set also finished");
     arb.build_ideal_tree_from_disk(&["abbrev".into()], |edge| {
         rx.try_recv().expect("request finished before fetch");
         Ok(json!({"name":edge.name,"version":"1.1.1"}))
@@ -109,7 +110,10 @@ fn failed_frozen_load_finishes_without_diff_or_save() {
     let _guard = listen(move |name, _| tx.send(name.to_owned()).unwrap());
     let result = Arborist::new(root.path()).reify(|_, _| panic!("invalid lock"));
     assert!(result.is_err());
-    assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["reify:loadTrees"]);
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        ["arborist:ctor", "reify:loadTrees"]
+    );
 }
 
 #[test]

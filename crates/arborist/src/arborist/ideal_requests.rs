@@ -13,6 +13,7 @@ impl Arborist {
         add: &[String],
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
+        let _loading = crate::timing::start_load_trees();
         let root = self.path.join("package.json");
         let mut manifest = match root.symlink_metadata() {
             Ok(meta) if meta.is_file() => super::reify::read_manifest(&self.path)?,
@@ -30,11 +31,9 @@ impl Arborist {
             Err(e) if e.kind() == io::ErrorKind::NotFound => self.load_actual()?,
             Err(e) => return Err(Error::new("EIO", e.to_string())),
         };
-        let preparing = if add.is_empty() && self.removals.is_empty() {
-            None
-        } else {
-            crate::timing::start_user_requests()
-        };
+        // npm measures request preparation even for an ordinary install
+        // with no explicit additions or removals.
+        let preparing = crate::timing::start_user_requests();
         let mut requests = indexmap::IndexSet::new();
         let sections = [
             "optionalDependencies",

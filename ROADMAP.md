@@ -766,7 +766,7 @@ always run together. The dedicated workflow also checks both full trees.
 ## Upstream inventory
 
 The reviewed
-literal count is 4,587 of 4,730, leaving 143 unmapped.
+literal count is 4,588 of 4,730, leaving 142 unmapped.
 297 dynamic sites have 3,235 reviewed cases tracked separately.
 Of 310 dynamic sites, 13 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 20 test
@@ -774,6 +774,10 @@ inputs across 9 active sites, including 1 in partial groups.
 The unresolved user auth variable case exercises an in-memory repair
 preview. It cannot send or persist a placeholder. Ordinary repair still
 rejects migration when an environment variable is missing.
+The peer omission port checks installed locations against the saved lock
+and checks timer pairing and 31 completion names. Legacy login tests use
+injected callbacks and temporary user config. Interactive password input
+is still unavailable.
 The OIDC utility tests use injected identity and registry responses. They
 cover transient config and option restoration. Tag tests record mock HTTPS
 GET, PUT and DELETE requests through the scoped header resolver. Live provider wiring

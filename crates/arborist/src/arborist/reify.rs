@@ -1293,6 +1293,11 @@ impl Arborist {
         drop(sparse);
         let modules = stage.0.join("node_modules");
         let current = self.path.join("node_modules");
+        // Our staged install retains unchanged payloads before publication.
+        // Include the initial check for a previous tree, but never count
+        // extraction time toward the cost of preserving existing files.
+        let mut unretire = incremental.then(|| crate::timing::Batch::new("reify:unretire"));
+        let check = unretire.as_mut().map(|timer| timer.interval());
         let has_modules =
             incremental && !self.linked && current.symlink_metadata().is_ok_and(|m| m.is_dir());
         let uncached = has_modules
@@ -1300,6 +1305,7 @@ impl Arborist {
                 .join(".package-lock.json")
                 .symlink_metadata()
                 .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        drop(check);
         let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
         let unpack = crate::timing::start("reify:unpack");
@@ -1331,11 +1337,13 @@ impl Arborist {
                     }
                     fs::create_dir(&dest).map_err(io_error)?;
                     attempted_extraction = true;
-                    if uncached
-                        && crate::diff::stage_version_only(&self.path, node, &dest)
+                    if uncached {
+                        let _reuse = unretire.as_mut().map(|timer| timer.interval());
+                        if crate::diff::stage_version_only(&self.path, node, &dest)
                             .map_err(io_error)?
-                    {
-                        reused.insert(location);
+                        {
+                            reused.insert(location);
+                        }
                     }
                     jobs.push((node, dest));
                 }
@@ -1496,6 +1504,7 @@ impl Arborist {
                                     .any(|event| pkg["scripts"][event].is_string())
                                 && !dest.join("binding.gyp").try_exists().map_err(io_error)?))
                     {
+                        let _reuse = unretire.as_mut().map(|timer| timer.interval());
                         crate::diff::retain_payload(&self.path, location, &dest, &pkg)
                             .map_err(io_error)?;
                     }
@@ -1541,6 +1550,7 @@ impl Arborist {
         }
         self.interrupted(ReifyStep::Extract)?;
         drop(unpack);
+        drop(unretire);
         staged.retain(|task| {
             !inert.contains(&task.location)
                 && (self.rebuild_bundle

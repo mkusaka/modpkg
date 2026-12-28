@@ -1,0 +1,3 @@
+[
+  ["arborist", "test/arborist/reify.js", 268, "omit peer deps", "tests/ideal_peer_fixtures.rs::omit_peer_keeps_lock_and_installs_non_peer_nodes"]
+]
