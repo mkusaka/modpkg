@@ -42,6 +42,7 @@ fn exercise(case: &str) {
     let mut server = Command::new("python3")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["../../tools/identity-mtls.py", case])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -97,9 +98,9 @@ fn exercise(case: &str) {
             break;
         }
     }
+    // EOF releases the server's temporary directory after the last upload.
+    drop(server.stdin.take());
     assert!(server.wait().unwrap().success());
-    let saved = fs::read_to_string(user).unwrap();
-    assert!(!saved.contains("exchange"));
 }
 
 #[test]

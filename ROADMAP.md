@@ -480,10 +480,12 @@ unselected owners. An exact incoming pin protects only its own provider.
 
 ## Compatibility backlog
 
-The Linux [tarball replay](tools/tarball-parity.py) constructs plain and gzip-compressed
+The [tarball replay](tools/tarball-parity.py) constructs plain and gzip-compressed
 USTAR, GNU and PAX packages and compares npm and mod under umasks 022 and 077. It
 checks binary bytes, Unicode and long paths, file and directory modes,
-empty directories, .gitignore and .npmignore ordering, and both lockfiles.
+empty directories, ignored links, repeated names, 512-byte boundaries,
+.gitignore and .npmignore ordering, and both lockfiles. Invalid gzip and
+non-tar inputs must fail with matching status and unchanged public locks.
 The comparison uses offline local archives with installation scripts disabled.
 
 Checked items have a repeatable test for the stated scope. They do not certify

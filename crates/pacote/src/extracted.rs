@@ -9,10 +9,19 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+struct CachedFile {
+    path: PathBuf,
+    #[cfg(unix)]
+    permissions: std::fs::Permissions,
+}
+
 struct Unpacked {
     archive: Box<[u8]>,
     dir: tempfile::TempDir,
-    files: HashSet<PathBuf>,
+    files: Vec<CachedFile>,
 }
 
 type Slot = Arc<OnceLock<Option<Unpacked>>>;
@@ -63,14 +72,38 @@ impl ExtractionCache {
             }
         };
         let cached = slot.get_or_init(|| {
+            // Use a fresh directory, never an installed tree. Restrict Unix
+            // access at creation, before writing any archive bytes.
+            #[cfg(unix)]
+            let dir = tempfile::Builder::new()
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .ok()?;
+            #[cfg(not(unix))]
             let dir = tempfile::tempdir().ok()?;
-            let files = super::extract_files(data, dir.path()).ok()?;
-            if files.len() > 4096 {
+            let paths = super::extract_files(data, dir.path()).ok()?;
+            if paths.len() > 4096 {
                 return None;
             }
             let mut remaining = 32 * 1024 * 1024_u64;
-            for path in &files {
-                remaining = remaining.checked_sub(dir.path().join(path).metadata().ok()?.len())?;
+            let mut files = Vec::with_capacity(paths.len());
+            for path in paths {
+                // Capture the final mode after duplicate handling and umask.
+                // Once published, no extraction or lifecycle writes this tree.
+                let meta = dir.path().join(&path).symlink_metadata().ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                #[cfg(unix)]
+                if meta.nlink() != 1 {
+                    return None;
+                }
+                remaining = remaining.checked_sub(meta.len())?;
+                files.push(CachedFile {
+                    path,
+                    #[cfg(unix)]
+                    permissions: meta.permissions(),
+                });
             }
             Some(Unpacked {
                 archive: data.into(),
@@ -88,11 +121,15 @@ impl ExtractionCache {
             return super::extract(data, dest);
         }
         let mut dirs = HashSet::new();
-        for relative in &source.files {
+        for file in &source.files {
+            let relative = &file.path;
             super::ensure_dirs(dest, relative.parent().unwrap_or(Path::new("")), &mut dirs)?;
             let mut input = File::open(source.dir.path().join(relative))?;
             let mut output = File::create_new(dest.join(relative))?;
             materialize(&mut input, &mut output)?;
+            #[cfg(unix)]
+            output.set_permissions(file.permissions.clone())?;
+            #[cfg(not(unix))]
             output.set_permissions(input.metadata()?.permissions())?;
         }
         Ok(())
@@ -238,7 +275,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn cached_alias_modes_follow_extraction_and_isolate_mutations() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
 
         let mut tar = tar::Builder::new(Vec::new());
         for i in 0..8 {
@@ -254,6 +291,9 @@ mod tests {
         link.set_size(0);
         link.set_mode(0o777);
         tar.append_link(&mut link, "package/link", "alias-mode-0")
+            .unwrap();
+        link.set_entry_type(tar::EntryType::Link);
+        tar.append_link(&mut link, "package/hard", "package/alias-mode-0")
             .unwrap();
         let raw = tar.into_inner().unwrap();
         let mut gzip = flate2::read::GzEncoder::new(&raw[..], flate2::Compression::fast());
@@ -276,11 +316,14 @@ mod tests {
         for _ in 0..8 {
             let dest = dir();
             cache.extract(&hint, &archive, dest.path()).unwrap();
-            assert!(dest.path().join("link").symlink_metadata().is_err());
+            for name in ["link", "hard"] {
+                assert!(dest.path().join(name).symlink_metadata().is_err());
+            }
             for i in 0..8 {
                 let name = format!("alias-mode-{i}");
                 let file = dest.path().join(&name);
                 assert_eq!(mode(&file), mode(&reference.path().join(name)));
+                assert_eq!(file.metadata().unwrap().nlink(), 1);
                 assert_eq!(fs::read(&file).unwrap(), b"data");
                 fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
                 fs::write(&file, b"edited").unwrap();
@@ -297,7 +340,9 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(original).unwrap(), b"data");
         let slots = cache.entries.lock().unwrap();
-        assert!(slots[&hint].get().unwrap().is_some());
+        let private = slots[&hint].get().unwrap().as_ref().unwrap();
+        assert_eq!(mode(private.dir.path()), 0o700);
+        assert_eq!(private.files.len(), 8);
     }
 
     #[test]

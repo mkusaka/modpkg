@@ -232,6 +232,9 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
             server.handle_request()
             target = f"/team/-/stage/package/{name}" if stage else server.lookup
             assert server.events[1:] == [("POST" if stage else "PUT", target, True)], server.events
+            assert (root / "user.npmrc").read_text() == settings
+        assert sys.stdin.read(1) == ""
+        assert (root / "user.npmrc").read_text() == settings
         sys.exit(0)
     if fixture:
         scope = f"//127.0.0.1:{server.server_port}/team/"

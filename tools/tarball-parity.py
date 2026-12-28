@@ -22,6 +22,10 @@ def archive(fmt, compressed):
         ("lib/binary", bytes(range(256)), 0o444),
         ("lib/hello world", b"line\r\n", 0o755),
         ("lib/public", b"public", 0o775),
+        ("lib/repeated", b"first version", 0o644),
+        ("lib/repeated", b"last", 0o644),
+        ("lib/block-boundary", bytes(range(256)) * 2, 0o644),
+        ("lib/over-boundary", bytes(range(256)) * 2 + b"!", 0o644),
         ("src/.gitignore", b"renamed", 0o644),
         ("first/.npmignore", b"native", 0o644),
         ("first/.gitignore", b"unused", 0o644),
@@ -41,10 +45,16 @@ def archive(fmt, compressed):
             entry.size = len(data)
             entry.mode = mode
             tar.addfile(entry, io.BytesIO(data))
+        for name, kind, target in (("alias", tarfile.SYMTYPE, "lib/public"),
+                                   ("hard", tarfile.LNKTYPE, "package/lib/public")):
+            entry = tarfile.TarInfo("package/" + name)
+            entry.type = kind
+            entry.linkname = target
+            tar.addfile(entry)
     return buf.getvalue()
 
 
-def install(root, command, payload, mask, filename):
+def install(root, command, payload, mask, filename, *, invalid=False):
     root.mkdir()
     (root / filename).write_bytes(payload)
     manifest = {"name": "app", "version": "1.0.0", "dependencies": {"sample": "file:" + filename}}
@@ -58,10 +68,21 @@ def install(root, command, payload, mask, filename):
     env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "PATHEXT", "COMSPEC", "TEMP", "TMP")
            if k in os.environ}
     env.update(HOME=str(root), USERPROFILE=str(root), LANG="C.UTF-8")
-    subprocess.run([*command, "ci", "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
-                    "--cache", str(root / "cache")], env=env, cwd=root, check=True, umask=mask,
-                   stdout=subprocess.DEVNULL, timeout=40)
+    result = subprocess.run(
+        [*command, "ci", "--offline", "--ignore-scripts", "--no-fund", "--no-audit",
+         "--cache", str(root / "cache")], env=env, cwd=root, check=not invalid, umask=mask,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE if invalid else None, timeout=40)
     base = root / "node_modules/sample"
+    if invalid:
+        if result.returncode <= 0 or (base / "package.json").exists():
+            raise AssertionError(("expected a rejected archive", command, result.returncode))
+        if (root / "package-lock.json").read_bytes() != json.dumps(lock).encode():
+            raise AssertionError("ci modified the lock after a rejected archive")
+        return result.returncode
+    if (base / "lib/repeated").read_bytes() != b"last":
+        raise AssertionError("duplicate file did not keep final bytes")
+    if any(os.path.lexists(base / name) for name in ("alias", "hard")):
+        raise AssertionError("archive links must be omitted")
     for folder, content in (("src", b"renamed"), ("first", b"native"), ("second", b"native")):
         if (base / folder / ".npmignore").read_bytes() != content:
             raise AssertionError(f"Wrong ignore file in {folder}")
@@ -73,6 +94,15 @@ def install(root, command, payload, mask, filename):
 
 
 def replay(mod, npm):
+    mask = -1 if os.name == "nt" else 0o022
+    for kind, invalid in [("not-tar", b"not a package archive" * 40),
+                          ("invalid-gzip", b"\x1f\x8b\x08" + bytes(20))]:
+        with tempfile.TemporaryDirectory() as tmp:
+            codes = [install(Path(tmp) / name, command, invalid, mask, "sample.tgz", invalid=True)
+                     for name, command in [("npm", npm), ("mod", mod)]]
+            if codes[0] != codes[1]:
+                raise AssertionError((kind, codes))
+            print(kind, "both rejected, exit", codes[0], "and public locks unchanged")
     for kind, fmt in (("ustar", tarfile.USTAR_FORMAT), ("gnu", tarfile.GNU_FORMAT),
                       ("pax", tarfile.PAX_FORMAT)):
         for filename in ("sample.tgz", "sample.tar"):
