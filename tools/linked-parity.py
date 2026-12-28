@@ -320,17 +320,79 @@ def external_no_bins(base, commands, *, dependencies=False, populated=False):
                       "preinstalled_sibling": populated}))
 
 
+def optional_workspace_links(base, commands):
+    # A root dependency keeps node_modules and its hidden lock present even
+    # when every peer is omitted. Each case starts with a clean project.
+    members = {
+        "kit": {},
+        "regular": {"dependencies": {"kit": "*"}},
+        "peer": {"peerDependencies": {"kit": "*"}},
+        "optional": {"optionalDependencies": {"kit": "*"}},
+        "optional-peer": {"peerDependencies": {"kit": "*"},
+                          "peerDependenciesMeta": {"kit": {"optional": True}}},
+    }
+    for case, omit in enumerate([(), ("peer",), ("optional",), ("peer", "optional")]):
+        expected = {"node_modules/regular": "ws/regular", "ws/regular/node_modules/kit": "ws/kit"}
+        if "peer" not in omit:
+            expected["ws/peer/node_modules/kit"] = "ws/kit"
+        roots, snapshots = [], []
+        for label, command in zip(("npm", "mod"), commands):
+            home = base / "optional-workspace" / str(case) / label
+            root = home / "proj"
+            roots.append(root)
+            project = {"workspaces": ["ws/*"], "dependencies": {"regular": "*"}}
+            for name, fields in {"proj": project, **members}.items():
+                path = root if name == "proj" else root / "ws" / name
+                path.mkdir(parents=True)
+                manifest = {"name": name, "version": VERSION, **fields}
+                (path / "package.json").write_text(json.dumps(manifest) + "\n")
+            env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                       npm_config_userconfig=str(home / ".npmrc"), npm_config_update_notifier="false")
+            subprocess.run([*command, "install", "--install-strategy=linked", "--offline",
+                            "--ignore-scripts", "--no-fund", "--no-audit", *(f"--omit={k}" for k in omit)],
+                           cwd=root, env=env, check=True, timeout=60)
+            # snapshot walks actual member node_modules as well as the root,
+            # recording file hashes, modes and symlink text without following links.
+            entries = tree["snapshot"](root)
+            snapshots.append(entries)
+            for key, links in (("package-lock.json", {f"node_modules/{n}": f"ws/{n}" for n in members}),
+                               (tree["HIDDEN"], expected)):
+                packages = json.loads((root / key).read_bytes())["packages"]
+                actual = {k: v["resolved"] for k, v in packages.items() if v.get("link")}
+                if actual != links:
+                    raise AssertionError((label, omit, key, links, actual))
+            for member in members:
+                slot = f"ws/{member}/node_modules/kit"
+                if (slot in entries) != (slot in expected):
+                    raise AssertionError((label, omit, slot, entries.get(slot)))
+            for slot, target in expected.items():
+                path = root / slot
+                if not path.is_symlink() or path.resolve(strict=True) != root / target:
+                    raise AssertionError((label, omit, slot, target))
+        a, b = snapshots
+        changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+        if changes:
+            locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
+            raise AssertionError(("optional workspace", omit, locks, changes[:12]))
+        print("optional workspace", omit, tree["summary"](a), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("oracle", type=Path)
     args = parser.parse_args()
+    try:
+        args.oracle = tree["pinned_npm"](args.oracle)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.routes = registry(server.server_port)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             compare(args, Path(tmp), server.server_port)
             commands = [["node", str(args.oracle.resolve())], [str(args.binary.resolve())]]
+            optional_workspace_links(Path(tmp), commands)
             blocked_hooks(Path(tmp), commands)
             approved_hooks(Path(tmp), commands)
             external_no_bins(Path(tmp), commands)

@@ -18,14 +18,23 @@ fn node_args(package: &Path, source: &Path) -> Option<String> {
         return None;
     }
     let file = std::fs::File::open(source).ok()?;
-    let mut line = String::new();
-    if BufReader::new(file).take(2048).read_line(&mut line).ok()? == 2048 {
-        return None;
+    // cmd-shim trims the entire UTF-8 source before taking its first line.
+    // Count any BOM and blank lines against the same bounded read.
+    fn js_space(c: char) -> bool {
+        c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
     }
-    let line = line
-        .trim_end_matches(['\n', '\r'])
-        .strip_prefix("#!")?
-        .trim_start();
+    let mut input = BufReader::new(file).take(2048);
+    let mut line = String::new();
+    let line = loop {
+        line.clear();
+        if input.read_line(&mut line).ok()? == 0 || input.limit() == 0 {
+            return None;
+        }
+        let first = line.trim_matches(js_space);
+        if !first.is_empty() {
+            break first.strip_prefix("#!")?.trim_start_matches(js_space);
+        }
+    };
     // cmd-shim allows horizontal whitespace between env, -S and node.
     // Preserve the exact separators between switches in the emitted bytes.
     fn word(line: &str) -> Option<(&str, &str)> {
@@ -229,6 +238,29 @@ mod tests {
             std::fs::write(&source, format!("#!{line}{flags}\n")).unwrap();
             assert!(super::node_args(root.path(), &source).is_none());
         }
+    }
+
+    #[test]
+    fn cmd_shim_trims_leading_whitespace_within_the_source_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("tool.js");
+        let target = "../pkg/tool.js";
+        let flags = "--enable-source-maps\t--trace-deprecation";
+        let render = |prefix: &str| {
+            let line = format!("{prefix}#!/usr/bin/env -S node {flags}\r\n");
+            std::fs::write(&source, line).unwrap();
+            super::for_source(root.path(), &source, target)
+        };
+        for prefix in ["\u{feff}", " \t", "\r\n \n\t"] {
+            let scripts = render(prefix);
+            assert_eq!(scripts, super::render(target, flags));
+            for (index, script) in scripts.iter().enumerate() {
+                let old = super::launcher_target(script, index);
+                assert_eq!(old.as_deref(), Some(target));
+            }
+        }
+        assert_eq!(render("word\n"), scripts(target));
+        assert_eq!(render(&"\n".repeat(2048)), scripts(target));
     }
 
     fn only_entry_name_changes(index: usize) {

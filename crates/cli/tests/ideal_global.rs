@@ -4631,7 +4631,8 @@ fn run_grouped_update(
         let mut changes = vec![json!({"from":outer,"to":outer})];
         if !named {
             for name in installed {
-                let child = json!({"name":name,"version":"1.0.0","path":nested.join(name)});
+                let target = nested.join(name.split('/').collect::<PathBuf>());
+                let child = json!({"name":name,"version":"1.0.0","path":target});
                 changes.push(json!({"from":child,"to":child}));
             }
         }

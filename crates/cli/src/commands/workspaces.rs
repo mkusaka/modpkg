@@ -232,11 +232,14 @@ pub(super) fn select_at(
 // Script commands load npmrc after locating the root. An empty initial
 // selection can still acquire that root via include-workspace-root.
 pub(super) fn select_for_scripts(args: &[String]) -> Result<Selection, String> {
+    // --prefix changes localPrefix, but BaseCommand.setWorkspaces still
+    // resolves sibling filters from the invoking directory inside it.
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     select_at_inner(
         args,
         true,
         super::prefix::local_prefix()?,
-        &std::env::current_dir().map_err(|e| e.to_string())?,
+        crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd),
         Lookup::Scripts,
     )
 }
@@ -587,8 +590,9 @@ impl Selection {
         if include_root {
             effective.push("--include-workspace-root".into());
         }
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let mut selected = select_at(&effective, false, prefix.clone(), &cwd)?;
+        let current = std::env::current_dir().map_err(|e| e.to_string())?;
+        let cwd = crate::utils::cmd_list::invocation_directory().unwrap_or(&current);
+        let mut selected = select_at(&effective, false, prefix.clone(), cwd)?;
         selected.args.clone_from(&self.args);
         Ok(Some(selected))
     }

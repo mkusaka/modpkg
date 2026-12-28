@@ -15,6 +15,27 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 HIDDEN = "node_modules/.package-lock.json"
+GIT_PROJECT = "socketio/socket.io 14be6b2215da7c359cc3fd4cd7d5b8e0d1850f6f"
+
+
+def pinned_npm(oracle):
+    """Require the same npm entry point and package used for the release comparison."""
+    entry = oracle.resolve(strict=True)
+    package = entry.parent.parent
+    if entry != package / "bin/npm-cli.js" or not entry.is_file():
+        raise ValueError(f"Expected npm's bin/npm-cli.js, got {entry}")
+    manifest = json.loads((package / "package.json").read_bytes())
+    if not isinstance(manifest, dict) or (manifest.get("name"), manifest.get("version")) != ("npm", "12.2.3"):
+        raise ValueError(f"Expected npm 12.2.3 in {package}")
+    return entry
+
+
+def scheduled_projects(projects, jobs):
+    # The pinned Git dependency still needs network access on warm runs.
+    # Begin it alongside other projects instead of leaving one worker at the end.
+    if jobs > 1:
+        return sorted(projects, key=lambda project: project != GIT_PROJECT)
+    return projects
 
 
 def snapshot(root):
@@ -217,7 +238,7 @@ def compare(args, project):
         # Socket.IO pins a direct Git dependency. Both clients need
         # network access because the npm tarball cache is insufficient.
         flags.append("--prefer-offline")
-        if project == "socketio/socket.io 14be6b2215da7c359cc3fd4cd7d5b8e0d1850f6f":
+        if project == GIT_PROJECT:
             flags.append("--allow-git=root")
         if args.production:
             flags.append("--omit=dev")
@@ -289,7 +310,7 @@ def main():
     parser.add_argument("--production", action="store_true")
     parser.add_argument("--all", action="store_true", help="Include the extended corpus")
     args = parser.parse_args()
-    args.mod, args.npm, args.cache = args.mod.resolve(), args.npm.resolve(), args.cache.resolve()
+    args.mod, args.cache = args.mod.resolve(), args.cache.resolve()
     projects = args.projects.read_text().splitlines()
     if not args.all:
         projects = projects[:3]
@@ -297,7 +318,8 @@ def main():
         parser.error("Expected a positive job count")
     try:
         validate_projects(projects)
-    except ValueError as error:
+        args.npm = pinned_npm(args.npm)
+    except (OSError, ValueError) as error:
         parser.error(str(error))
 
     if args.npm_checkout:
@@ -315,7 +337,7 @@ def main():
         return result
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        counts = totals(list(pool.map(check, projects)))
+        counts = totals(list(pool.map(check, scheduled_projects(projects, args.jobs))))
     print(f"Matched entries {counts['entries']}, hidden locks {counts['hidden']}, "
           f"hidden locks absent on both sides {counts['absent']}")
     print(f"{counts['identical']}/{len(projects)} identical")

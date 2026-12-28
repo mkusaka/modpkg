@@ -19,6 +19,37 @@ class ProjectPins(unittest.TestCase):
         harness["validate_projects"](projects)
         self.assertGreaterEqual(len(projects), 87)
 
+    def test_oracle_is_the_pinned_cli_entry(self):
+        check = harness["pinned_npm"]
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp).resolve()
+            cli = package / "bin/npm-cli.js"
+            cli.parent.mkdir()
+            cli.touch()
+            manifest = package / "package.json"
+            for data in ('{"name":"npm","version":"11.21.3"}', '{"name":"other","version":"12.2.3"}', '[]'):
+                manifest.write_text(data)
+                with self.subTest(data=data), self.assertRaises(ValueError):
+                    check(cli)
+            manifest.write_text('{"name":"npm","version":"12.2.3"}')
+            self.assertEqual(check(cli), cli)
+            other = cli.with_name("npx-cli.js")
+            other.touch()
+            with self.assertRaises(ValueError):
+                check(other)
+
+    def test_parallel_schedule_keeps_shards_and_serial_order(self):
+        schedule = harness["scheduled_projects"]
+        projects = Path(__file__).with_name("projects.txt").read_text().splitlines()
+        git = harness["GIT_PROJECT"]
+        self.assertIn(git, projects)
+        for shard in range(4):
+            rows = projects[shard::4]
+            expected = [git] + [row for row in rows if row != git] if git in rows else rows
+            self.assertEqual(schedule(rows, 2), expected)
+            self.assertEqual(schedule(rows, 1), rows)
+        self.assertEqual(schedule(projects[:3], 2), projects[:3])
+
     def test_reject_ambiguous_or_unpinned_inputs(self):
         sha = "a" * 40
         for projects in ([], [""], ["org/name main"], ["org/name abcdef1"],

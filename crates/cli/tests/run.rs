@@ -1512,3 +1512,49 @@ fn missing_script_uses_npmrc_output_settings_and_honors_cli_overrides() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("mod error Missing script: \"xyzzy\""), "{err}");
 }
+
+// npm/cli@7acc3775 lib/base-cmd.js setWorkspaces and lib/utils/get-workspaces.js.
+#[test]
+fn prefixed_run_resolves_sibling_filters_from_invocation_before_forwarding() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    for name in ["a", "b"] {
+        let member = root.join("packages").join(name);
+        fs::create_dir_all(&member).unwrap();
+        let pkg = serde_json::json!({"name": name, "scripts": {"show": "node ../../show.cjs"}});
+        fs::write(member.join("package.json"), pkg.to_string()).unwrap();
+    }
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "console.log(process.env.npm_package_name, JSON.stringify(process.argv.slice(2)))",
+    )
+    .unwrap();
+    let leading = ["--prefix", "../..", "run", "show", "-w", "../b"];
+    let trailing = ["run", "show", "-C", "../..", "--workspace=../b"];
+    let configured = ["--prefix", "../..", "run", "show"];
+    for (args, npmrc) in [
+        (&leading[..], ""),
+        (&trailing, ""),
+        (&configured, "workspace=../b\n"),
+    ] {
+        fs::write(root.join(".npmrc"), npmrc).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root.join("packages/a"))
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(args)
+            .args(["--silent", "--", "--workspace=child", "two words"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{args:?}: {result:?}");
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap().trim(),
+            r#"b ["--workspace=child","two words"]"#
+        );
+    }
+}
