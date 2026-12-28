@@ -209,6 +209,98 @@ impl Tree {
             requests.add(self, next);
             self.apply_overrides()?;
         }
+        if strategy == InstallStrategy::Hoisted
+            && matches!(action, Placement::Keep | Placement::Replace)
+            && edge.kind == crate::EdgeType::Prod
+            && edge.override_key.is_none()
+            && self.prune_placed_leaves(&location, policy)
+        {
+            *requests = Requests::default();
+        }
         Ok(location)
     }
+
+    // PlaceDep.pruneDedupable also visits filesystem children. Only prune
+    // ordinary leaves when the chosen root package is the next provider.
+    // Visiting all unrelated names here would restructure a valid lock.
+    fn prune_placed_leaves(&mut self, location: &str, policy: CanPlaceDep) -> bool {
+        let provider = &self.inventory.nodes[location];
+        let by_name = || self.inventory.query("name", Some(&provider.name));
+        if provider.in_node_modules() != Some("")
+            || by_name().nth(1).is_none()
+            || self.root().is_some_and(|root| {
+                root.package.get("overrides").is_some() || root.package.get("workspaces").is_some()
+            })
+            || !self.registry_leaf(provider)
+        {
+            return false;
+        }
+        let mut obsolete = std::collections::HashSet::new();
+        for node in by_name() {
+            let Some(parent) = self.parent_of(&node.location) else {
+                continue;
+            };
+            let Some(above) = self.ancestry(&parent.location).nth(1) else {
+                continue;
+            };
+            if self.resolve(&above.location, &node.name).as_deref() != Some(location)
+                || !self.registry_leaf(node)
+                || (node.version == provider.version
+                    && !crate::diff::same_source(&node.package, &provider.package))
+                || !self.can_dedupe(&node.location, policy.prefer_dedupe, policy.explicit_request)
+            {
+                continue;
+            }
+            if !self
+                .inventory
+                .query("realpath", Some(&node.location))
+                .any(|other| other.target.is_some())
+            {
+                obsolete.insert(node.location.clone());
+            }
+        }
+        if obsolete.is_empty() {
+            return false;
+        }
+        // Even leaves can have extraneous physical children. Protect their
+        // ancestors in one inventory pass, including filesystem directories.
+        for (path, _) in self.inventory.iter() {
+            for (index, _) in path.match_indices('/') {
+                obsolete.remove(&path[..index]);
+            }
+        }
+        if obsolete.is_empty() {
+            return false;
+        }
+        for path in obsolete {
+            self.inventory.delete(&path);
+        }
+        self.resolve_edges();
+        true
+    }
+
+    fn registry_leaf(&self, node: &Node) -> bool {
+        node.target.is_none()
+            && node.errors.is_empty()
+            && !node.inert()
+            && node.version.is_some()
+            && node.name == node.package_name()
+            && node.edges_out.is_empty()
+            && node.package["inBundle"] != true
+            && (node.package["resolved"].is_null()
+                || node.package["resolved"].as_str().is_some_and(|url| {
+                    url.starts_with("https://") || url.starts_with("http://")
+                }))
+            && node.edges_in.iter().all(|(from, key)| {
+                let edge = &self.inventory.nodes[from].edges_out[key];
+                edge.kind == crate::EdgeType::Prod
+                    && !edge.spec.starts_with("npm:")
+                    && edge.override_key.is_none()
+                    && self.edge_valid(edge)
+            })
+            && self.registry_package_names(node) == [node.name.as_str()]
+    }
 }
+
+#[cfg(test)]
+mod descendants;

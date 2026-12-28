@@ -260,6 +260,24 @@
         "rust": [
           "tests/place_requests.rs::nested_peer_placement_from_both_steps"
         ]
+      },
+      {
+        "calls": [
+          [397, 7, "equal"],
+          [398, 7, "equal"],
+          [401, 7, "equal"]
+        ],
+        "rust": [
+          "src/place_dep/descendants.rs::keep_but_dedupe"
+        ]
+      },
+      {
+        "calls": [
+          [549, 7, "strictSame"]
+        ],
+        "rust": [
+          "src/place_dep/descendants.rs::replace_higher_up_and_dedupe_descendants"
+        ]
       }
     ]
   },

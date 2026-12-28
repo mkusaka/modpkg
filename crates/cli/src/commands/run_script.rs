@@ -171,7 +171,10 @@ pub fn run(args: &[String], command: &str) -> Result<i32, String> {
                 pos.extend(it.cloned());
                 break;
             }
-            s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported run option {s}")),
+            // nopt leaves a lone dash among positional arguments.
+            s if s.len() > 1 && s.starts_with('-') => {
+                return Err(format!("EUSAGE: unsupported run option {s}"));
+            }
             _ => pos.push(s.clone()),
         }
     }

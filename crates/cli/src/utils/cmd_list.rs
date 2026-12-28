@@ -311,6 +311,8 @@ fn project_boolean(flag: &str) -> bool {
                     | "save-peer"
                     | "save-prod"
                     | "package-lock-only"
+                    | "workspaces"
+                    | "include-workspace-root"
                     | "if-present"
                     | "ignore-scripts"
                     | "foreground-scripts"
@@ -382,6 +384,16 @@ fn project_options(args: &mut Vec<String>, run: bool) {
             flag.push_str(&value);
             read += 1;
         }
+        // Workspace selection consumes positive assignments. nopt negates
+        // an explicit boolean after --no-* before selecting the projects.
+        if !opaque
+            && let Some(option) = args[write].strip_prefix("--no-")
+            && let Some((key, value)) = option.split_once('=')
+            && matches!(key, "workspaces" | "include-workspace-root")
+            && matches!(value, "true" | "false")
+        {
+            args[write] = format!("--{key}={}", value == "false");
+        }
         write += 1;
     }
     args.drain(write..read);
@@ -440,10 +452,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             | "-H"
             | "-h"
             | "--usage"
-            | "--no-workspaces"
-            | "--dry-run"
-            | "--workspaces"
-            | "--include-workspace-root" => i += 1,
+            | "--dry-run" => i += 1,
             "--logs-dir" | "--logs-max" | "--lockfile-version" | "--save-prefix" | "--tag"
             | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
             | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,
@@ -783,6 +792,25 @@ fn leading_boolean_operands_stay_with_their_command_family() {
         normalize(&mut args).unwrap();
         args
     };
+    for (alias, cmd) in [("i", "install"), ("ci", "ci"), ("rum", "run")] {
+        assert_eq!(
+            parse(&["--ws", "true", alias, "--iwr", "false"]),
+            [cmd, "--workspaces=true", "--include-workspace-root=false"]
+        );
+        assert_eq!(
+            parse(&[
+                "--no-workspaces",
+                "false",
+                alias,
+                "--no-include-workspace-root=true"
+            ]),
+            [cmd, "--workspaces=true", "--include-workspace-root=false"]
+        );
+    }
+    assert_eq!(
+        parse(&["rum", "test", "--", "--ws", "true", "--iwr", "false"]),
+        ["run", "test", "--", "--ws", "true", "--iwr", "false"]
+    );
     for (alias, command) in [
         ("it", "install-test"),
         ("cit", "install-ci-test"),

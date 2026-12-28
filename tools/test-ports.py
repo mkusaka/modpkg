@@ -352,6 +352,14 @@ suite_calls = [{"crate": file["crate"], "file": file["file"],
                 "revision": file["revision"], **record}
                for file in files for record in file["records"]
                if record["suite"] and record.get("calls")]
+call_total = sum(len(s["calls"]) for s in suite_calls)
+call_mapped = sum("rust" in c for s in suite_calls for c in s["calls"])
+if args.check_roadmap:
+    expected = (f"Excluding fixture creation leaves {call_total:,} candidate calls in "
+                f"{len(suite_calls):,} parent suites. "
+                f"[Suite mappings](tools/suite-ports.json) link {call_mapped:,} calls to Rust tests.")
+    if expected not in " ".join((root / "ROADMAP.md").read_text().split()):
+        raise ValueError(f"Update ROADMAP.md from the current suite inventory: {expected}")
 if args.suite_details:
     for suite in suite_calls:
         print(json.dumps(suite))
@@ -373,12 +381,13 @@ elif args.pending or args.pending_details:
 elif args.json:
     print(json.dumps(dict(total=total, summary=summary, files=files,
                           upstream_inactive=upstream_inactive,
+                          suite_review=dict(suites=len(suite_calls), calls=call_total,
+                                            mapped=call_mapped, unmapped=call_total - call_mapped),
                           dynamic_review=dict(sites=reviewed_groups, cases=reviewed_cases, **progress)), indent=2))
 else:
     print(f"{'crate':28}", *(f"{k:>9}" for k in total))
     print(f"Suite call review: {len(suite_calls)} suites with "
-          f"{sum(len(s['calls']) for s in suite_calls)} candidate calls, "
-          f"{sum('rust' in c for s in suite_calls for c in s['calls'])} with mappings")
+          f"{call_total} candidate calls, {call_mapped} with mappings")
     print(f"Reviewed dynamic cases: {reviewed_cases} from {reviewed_groups} registration sites")
     print(f"Dynamic sites: {progress['unreviewed']} unreviewed, {progress['partial']} partial "
           f"({progress['known_missing']} known cases outstanding in partial sites)")

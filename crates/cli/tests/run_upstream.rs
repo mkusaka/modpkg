@@ -441,3 +441,42 @@ fn missing_workspace_does_not_consume_forwarded_flags_or_stop_later_members() {
         );
     }
 }
+
+// npm/cli lib/lifecycle-cmd.js forwards through run. Only the main event
+// gets arguments, including a lone dash before nopt's option terminator.
+#[test]
+fn run_and_test_aliases_preserve_dash_and_child_options() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let script = "node show.cjs";
+    manifest(
+        root,
+        json!({"scripts":{"pretest":script,"test":script,"posttest":script,"-":script}}),
+    );
+    fs::write(
+        root.join("show.cjs"),
+        "console.log(JSON.stringify([process.env.npm_lifecycle_event,...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for alias in ["t", "tst", "rum", "urn", "run-script"] {
+        let mut args = vec!["--silent", alias];
+        if !matches!(alias, "t" | "tst") {
+            args.push("test");
+        }
+        args.extend(["-", "--", "--ignore-scripts", "--json", "--", "two words"]);
+        let rows: Vec<Value> = output(root, &args)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                json!(["pretest"]),
+                json!(["test", "-", "--ignore-scripts", "--json", "--", "two words"]),
+                json!(["posttest"])
+            ],
+            "{alias}"
+        );
+    }
+    assert_eq!(output(root, &["run", "-", "-s"]), "[\"-\"]\n");
+}

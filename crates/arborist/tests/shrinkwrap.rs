@@ -589,7 +589,10 @@ fn legacy_lookup_from_disk_keeps_scoped_metadata() {
         lock.packages[nested],
         json!({"resolved":"fake resolved value","integrity":"the integrity is not valid, clearly"})
     );
-    for absent in ["package/not/found", "node_modules/old/node_modules/notfound"] {
+    for absent in [
+        "package/not/found",
+        "node_modules/old/node_modules/notfound",
+    ] {
         assert!(!lock.packages.contains_key(absent));
     }
 }

@@ -507,7 +507,10 @@ mod tests {
     fn explicit_progress() {
         let mut flat = Options::new();
         flatten_progress(None, &mut flat, true, true, true);
-        assert_eq!(flat, Options::from_iter([("progress".into(), json!(false))]));
+        assert_eq!(
+            flat,
+            Options::from_iter([("progress".into(), json!(false))])
+        );
         for (tty, terminal, expected) in [
             (true, true, true),
             (false, true, false),

@@ -396,3 +396,20 @@ fn cli_rejects_abbreviations_and_accepts_workspace_aliases() {
         })
     );
 }
+
+// npm config shorthands expand before nopt consumes a boolean operand.
+#[test]
+fn workspace_switches_consume_boolean_operands() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let all = ["--ws", "true", "test", "--silent", "--iwr", "true"];
+    assert_eq!(text(root, &all), "root\ntool\n@test/a\nb\n");
+    let members = ["test", "--silent", "--workspaces", "true", "--iwr=false"];
+    assert_eq!(text(root, &members), "tool\n@test/a\nb\n");
+    let single = ["--iwr", "false", "test", "-w", "b", "--silent"];
+    assert_eq!(text(root, &single), "b\n");
+    let root_only = ["test", "--silent", "--ws", "false"];
+    assert_eq!(text(root, &root_only), "root\n");
+    let negated = ["--no-workspaces", "false", "test", "--silent"];
+    assert_eq!(text(root, &negated), "tool\n@test/a\nb\n");
+}
