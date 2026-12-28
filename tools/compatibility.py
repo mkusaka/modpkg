@@ -748,6 +748,16 @@ def funding_output(root, command):
         result = subprocess.run(command + ["fund", ".", *flags], cwd=root, env=env,
                                 timeout=30, capture_output=True, check=True)
         outputs.append(result.stdout)
+    env["npm_config_prefix"] = str(root / "prefix")
+    before = (root / "package.json").read_bytes()
+    for alias, code in (("ln", b"ELINKGLOBAL"), ("fund", b"EFUNDGLOBAL")):
+        for flags in (("--global", "true", alias), ("-L", "global", alias),
+                      (alias, "--no-global", "false"), (alias, "--local", "--global")):
+            result = subprocess.run([*command, *flags], cwd=root, env=env,
+                                    timeout=30, capture_output=True)
+            assert result.returncode == 1 and code in result.stderr, (flags, result)
+            assert (root / "package.json").read_bytes() == before
+            assert not (root / "node_modules").exists()
     return outputs
 
 
@@ -1012,7 +1022,7 @@ def rebuild_scope(home, command):
     outputs = {}
     for i, args in enumerate((("--global", "true", "rb"), ("rebuild", "--no-global=false"),
                               ("-L", "global", "rb"), ("--global", "false", "rebuild"),
-                              ("rb", "--global", "--local"))):
+                              ("rb", "--global", "--local"), ("rb", "--node-gyp", "--global"))):
         prefix = home / str(i)
         for base in (prefix, prefix / "lib"):
             pkg = base / "node_modules/demo"

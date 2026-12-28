@@ -244,3 +244,33 @@ fn mismatched_registry_pin_does_not_authorize_rebuild() {
         assert!(!root.join("node_modules/canvas/ran").exists());
     }
 }
+
+#[test]
+fn node_gyp_path_named_global_does_not_retarget_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let child = root.join("node_modules/demo");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","dependencies":{"demo":"1.0.0"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","bin":"demo.js"}"#,
+    )
+    .unwrap();
+    fs::write(child.join("demo.js"), "#!/usr/bin/env node\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_prefix", root.join("prefix"))
+        .args(["rb", "--node-gyp", "--global", "--ignore-scripts", "demo"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(root.join("node_modules/.bin/demo").is_file());
+    assert!(!root.join("prefix/bin/demo").exists());
+}

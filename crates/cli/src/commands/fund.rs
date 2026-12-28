@@ -27,7 +27,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
     let selection = super::workspaces::select_implicit(args)?;
     let scope = selection.scope(args);
     let (cfg, fields) = super::config::parse_options(&selection.args)?;
-    if cfg.get("global") == Some("true") {
+    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
         return Err("EFUNDGLOBAL: `npm fund` does not support global packages".into());
     }
     let which = cfg

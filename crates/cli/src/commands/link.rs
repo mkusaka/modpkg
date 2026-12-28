@@ -141,12 +141,15 @@ fn file_spec(root: &Path, source: &Path) -> Result<String, String> {
     Ok(format!("file:{spec}"))
 }
 
+fn global_error() -> String {
+    "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local".into()
+}
+
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let mut flags = Vec::new();
     let selected = super::workspaces::select_implicit(args)?;
     let mut save = false;
     let mut section = None;
-    let mut global_flag = None;
     let mut allow_all = false;
     let mut prefix = None;
     let mut specs = vec![];
@@ -175,8 +178,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             _ if takes_value || boolean => flags.push(arg.clone()),
             "--no-audit" | "--no-fund" => flags.push(arg.clone()),
-            "--global" | "-g" | "--global=true" => global_flag = Some(true),
-            "--local" | "--no-global" | "--global=false" => global_flag = Some(false),
+            "--global" | "-g" | "--global=true" => return Err(global_error()),
+            "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
             "--save" | "--save=true" | "-S" => save = true,
             "--no-save" | "--save=false" => save = false,
             "-D" | "--save-dev" | "-P" | "--save-prod" | "-O" | "--save-optional"
@@ -198,11 +201,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let dry = cfg.get("dry-run") == Some("true");
     let strict = cfg.get("strict-allow-scripts") == Some("true");
     let ignore = cfg.get("ignore-scripts") == Some("true");
-    if global_flag.unwrap_or_else(|| cfg.get("global") == Some("true")) {
-        return Err(
-            "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local"
-                .into(),
-        );
+    if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
+        return Err(global_error());
     }
     if prefix.is_none() && cfg.source("prefix") == Some(Source::Project) {
         return Err("Project-defined global prefix is not supported".into());

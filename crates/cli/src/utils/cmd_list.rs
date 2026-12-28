@@ -729,9 +729,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         family,
         Some("install" | "update" | "uninstall" | "ci" | "install-test" | "install-ci-test")
     );
-    let dedupe = matches!(family, Some("dedupe" | "find-dupes"));
+    let local_only = matches!(family, Some("dedupe" | "find-dupes" | "fund" | "link"));
     let path_command = install
-        || dedupe
+        || local_only
         || matches!(
             family,
             Some("root" | "prefix" | "outdated" | "query" | "diff" | "rebuild")
@@ -842,7 +842,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             }
         }
         if install
-            || dedupe
+            || local_only
             || pkg
             || matches!(
                 command.as_str(),
@@ -851,7 +851,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         {
             // Re-read both sides after collapsing the scope flags. A local
             // prefix changes cwd, while a global prefix names the store.
-            let keep_local = dedupe || inspect;
+            let keep_local = local_only || inspect;
             end = normalize_global_scope(args, end, pkg, keep_local)?;
             prefixes.clear();
             i = 0;

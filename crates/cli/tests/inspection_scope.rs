@@ -55,8 +55,42 @@ fn inherited_scope_and_explicit_local_inspection_choose_the_right_project() {
                 } else {
                     "3.0.0"
                 };
-                assert_eq!(demo["version"], expected, "{key} {name} {explicit} {report}");
+                assert_eq!(
+                    demo["version"], expected,
+                    "{key} {name} {explicit} {report}"
+                );
             }
+        }
+    }
+}
+
+#[test]
+fn link_and_fund_reject_global_mode_before_changing_the_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let pkg = root.join("package.json");
+    let before = r#"{"name":"fixture","version":"1.0.0"}"#;
+    fs::write(&pkg, before).unwrap();
+    for (alias, code) in [("ln", "ELINKGLOBAL"), ("fund", "EFUNDGLOBAL")] {
+        for args in [
+            ["--global", "true", alias],
+            ["-L", "global", alias],
+            [alias, "--no-global", "false"],
+            [alias, "--local", "--global"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("npm_config_prefix", root.join("prefix"))
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{args:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(code), "{out:?}");
+            assert_eq!(fs::read_to_string(&pkg).unwrap(), before);
+            assert!(!root.join("node_modules").exists());
         }
     }
 }

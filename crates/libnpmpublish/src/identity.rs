@@ -1,0 +1,59 @@
+//! Scoped publishing with an application-supplied OIDC transport.
+use super::{Config, Options, Report, authorize, check_manifest, destination, publish_package};
+use modpkg_config::oidc::{self, Exchange, Identity, SharedConfig, publish::Publisher};
+use std::path::{Path, PathBuf};
+
+/// The caller binds the exchange to one named package and registry.
+/// Never derive the exchange transport from the package manifest.
+pub struct PackageIdentity<'a, P> {
+    pub name: &'a str,
+    pub identity: Identity<'a>,
+    pub sigstore_available: bool,
+    pub publisher: &'a P,
+}
+
+/// A failed exchange may use the original scoped identity. Each call owns
+/// temporary options, so a workspace cannot inherit another member's token.
+pub fn publish_with_identity<P: Publisher>(
+    root: &Path,
+    opts: &Options,
+    workspaces: &[PathBuf],
+    registry: (&str, &Config),
+    package: PackageIdentity<'_, P>,
+) -> Result<Report, String> {
+    let (raw, config) = registry;
+    let (manifest, _, _) = check_manifest(root, opts)?;
+    if manifest["name"] != package.name {
+        return Err("EMANIFESTMISMATCH: unexpected package for identity exchange".into());
+    }
+    let (base, target) = destination(raw, config, &manifest, opts.stage)?;
+    if base.scheme() != "https" {
+        return Err("EREGISTRY: identity exchange requires HTTPS".into());
+    }
+    if opts.provenance || opts.provenance_file.is_some() {
+        return Err("ENOTSUP: provenance publishing is unavailable".into());
+    }
+    let shared = SharedConfig::new(config.clone().into());
+    let temporary = oidc::Options::default();
+    let mut exchange = Exchange::default();
+    exchange.publish(
+        &shared,
+        &temporary,
+        base.as_str(),
+        package.identity,
+        package.sigstore_available,
+        package.publisher,
+    );
+    let inferred = temporary
+        .borrow()
+        .get("provenance")
+        .and_then(|v| v.as_bool());
+    if inferred == Some(true) {
+        return Err("ENOTSUP: automatic provenance signing is unavailable".into());
+    }
+    let active = shared.borrow().clone();
+    drop(exchange);
+    authorize(&active, &target, opts.stage, false)?;
+    let destination = Some((raw, &active));
+    publish_package(root, opts, workspaces, destination, Some(&target))
+}

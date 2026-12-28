@@ -63,9 +63,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
 }
 
 pub fn rebuild(args: &[String]) -> Result<(), String> {
-    let global = args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "-g" | "--global" | "--location=global"));
+    let global = crate::utils::cmd_list::global_requested(args);
     let mut names = Vec::new();
     let mut include_root = false;
     let mut filtered = false;

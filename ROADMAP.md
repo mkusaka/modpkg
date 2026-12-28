@@ -1186,3 +1186,12 @@ reduced the same reload to two allocations and two reallocations totaling
 16,163 requested bytes, with zero net retention. The fresh virtual probe
 was unchanged from e9919f5. The replay suite also exercised removal,
 reordering and restoration of edges.
+
+### Scoped identity publishing
+
+The libnpmpublish entry point accepts an application-supplied exchange
+provider and a named package. It checks destination and package identity,
+uses temporary config, then rechecks the bound target before running hooks.
+The Linux fixtures cover sequential PUTs, missing authorization and staged
+POSTs with a loopback CA and synthetic identity responses. The CLI does
+not yet supply a live provider. Automatic signing remains unavailable.

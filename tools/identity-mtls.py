@@ -182,6 +182,11 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     root = Path(directory)
     context = credentials(root)
     server.expected = None
+    publishing = sys.argv[1] in ("oidc-fallback", "oidc-missing", "oidc-stage")
+    if publishing:
+        context.verify_mode = ssl.CERT_OPTIONAL
+        server.timeout = 20
+        server.socket.settimeout(20)
     if sys.argv[2:] and sys.argv[2] in ("basic", "basic-scoped", "token", "stage-basic"):
         context.verify_mode = ssl.CERT_OPTIONAL
     fixture = sys.argv[1] in ("force-basic", "force-token", "always-auth", "scope-auth")
@@ -202,6 +207,32 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     server.events = []
     server.redirect = False
     server.socket = context.wrap_socket(server.socket, server_side=True)
+    if publishing:
+        scope = f"//127.0.0.1:{server.server_port}/team/"
+        fallback = sys.argv[1] == "oidc-fallback"
+        stage = sys.argv[1] == "oidc-stage"
+        settings = f"cafile={root}/ca.pem\nfetch-retries=0\nfetch-timeout=5000\n"
+        if fallback:
+            settings += f"{scope}:_authToken=existing-fallback\n"
+        (root / "user.npmrc").write_text(settings)
+        print(root, flush=True)
+        print(f"https:{scope}", flush=True)
+        operations = [("workflow-one", "first-exchange")]
+        if fallback:
+            operations.append(("workflow-two", "existing-fallback"))
+        if not stage:
+            operations.append(("workflow-three", "third-exchange"))
+        for name, identity in operations:
+            server.package = name
+            server.expected = f"Bearer {identity}"
+            server.lookup = f"/team/{name}"
+            server.events.clear()
+            server.handle_request()
+            assert server.events == [(server.lookup, True)], server.events
+            server.handle_request()
+            target = f"/team/-/stage/package/{name}" if stage else server.lookup
+            assert server.events[1:] == [("POST" if stage else "PUT", target, True)], server.events
+        sys.exit(0)
     if fixture:
         scope = f"//127.0.0.1:{server.server_port}/team/"
         (root / "user.npmrc").write_text(

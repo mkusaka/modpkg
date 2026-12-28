@@ -1,5 +1,7 @@
 //! Directory and tarball publishing and local preflight, adapted from npm/cli workspaces/libnpmpublish
 //! and lib/commands/publish.js.
+mod identity;
+pub use identity::{PackageIdentity, publish_with_identity};
 pub mod provenance;
 mod unpublish;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -200,11 +202,11 @@ pub fn publish(
             access: opts.access.clone(),
             ..Default::default()
         };
-        let package = publish_package(root, &preview, workspaces, None)?;
+        let package = publish_package(root, &preview, workspaces, None, None)?;
         provenance::check_subject(&subject, &package.contents)?;
         return Err("ENOTSUP: provenance signature verification is unavailable".into());
     }
-    publish_package(root, opts, workspaces, registry)
+    publish_package(root, opts, workspaces, registry, None)
 }
 
 fn publish_package(
@@ -212,7 +214,11 @@ fn publish_package(
     opts: &Options,
     workspaces: &[PathBuf],
     registry: Option<(&str, &Config)>,
+    bound_target: Option<&Url>,
 ) -> Result<Report, String> {
+    if root.is_file() && bound_target.is_some() {
+        return Err("EMANIFESTMISMATCH: expected a package directory".into());
+    }
     if root.is_file() {
         return publish_tarball(root, opts, registry);
     }
@@ -221,6 +227,11 @@ fn publish_package(
     let endpoint = registry
         .map(|(raw, config)| endpoint(raw, config, &manifest, opts.stage))
         .transpose()?;
+    if let Some(expected) = bound_target
+        && endpoint.as_ref().map(|(_, target)| target) != Some(expected)
+    {
+        return Err("EMANIFESTMISMATCH: package changed during identity exchange".into());
+    }
     lifecycle(root, &manifest, "prepublishOnly", opts, dry)?;
     let mut package = Package::load(root)
         .map_err(|e| e.to_string())?
@@ -366,6 +377,17 @@ fn endpoint(
     manifest: &Value,
     stage: bool,
 ) -> Result<(Url, Url), String> {
+    let (base, target) = destination(raw, config, manifest, stage)?;
+    authorize(config, &target, stage, true)?;
+    Ok((base, target))
+}
+
+fn destination(
+    raw: &str,
+    config: &Config,
+    manifest: &Value,
+    stage: bool,
+) -> Result<(Url, Url), String> {
     if config.offline() {
         return Err("ENOTCACHED: publish requires network access".into());
     }
@@ -432,16 +454,26 @@ fn endpoint(
     if target.origin() != base.origin() || !target.path().starts_with(base.path()) {
         return Err(invalid.into());
     }
+    Ok((base, target))
+}
+
+fn authorize(
+    config: &Config,
+    target: &Url,
+    stage: bool,
+    anonymous_loopback: bool,
+) -> Result<(), String> {
     let anonymous = public_metadata(target.as_str(), config)
         .map_err(|_| "ENEEDAUTH: invalid registry credentials")?;
     if anonymous
-        && !modpkg_npm_registry_fetch::publication_identity(&target, config, stage)
+        && !modpkg_npm_registry_fetch::publication_identity(target, config, stage)
             .map_err(|_| "ENEEDAUTH: invalid registry identity")?
-        && !matches!(target.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+        && !(anonymous_loopback
+            && matches!(target.host_str(), Some("127.0.0.1" | "[::1]" | "localhost")))
     {
         return Err("ENEEDAUTH: scoped credentials required for publishing".into());
     }
-    Ok((base, target))
+    Ok(())
 }
 
 fn build_metadata(
