@@ -199,7 +199,15 @@ fn unsafe_or_incomplete_branches_are_preserved_as_a_unit() {
     const Z: &str = "node_modules/x/node_modules/z";
     const TAIL: &str = "node_modules/x/node_modules/tail";
     for case in [
-        "link", "local", "extra", "alias", "optional", "bundle", "invalid", "workspace", "override",
+        "link",
+        "local",
+        "extra",
+        "alias",
+        "optional",
+        "bundle",
+        "invalid",
+        "workspace",
+        "override",
     ] {
         let mut packages = private_branch();
         match case {

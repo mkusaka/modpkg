@@ -118,6 +118,18 @@ impl Arborist {
         dry_run: bool,
         enabled: bool,
     ) -> Result<Vec<String>, Error> {
+        self.prune_with_snapshot(options, dry_run, enabled)
+            .map(|(removed, _)| removed)
+    }
+
+    /// Return the exact pre-prune tree used for the removal decisions so
+    /// callers can report versions and remaining funding without a second load.
+    pub fn prune_with_snapshot(
+        &self,
+        options: ReifyOptions,
+        dry_run: bool,
+        enabled: bool,
+    ) -> Result<(Vec<String>, Tree), Error> {
         let tree = self.load_actual()?;
         let retained = (!enabled).then(|| tree.non_workspace_closure());
         let root = self.path.canonicalize().map_err(io_error)?;
@@ -147,7 +159,7 @@ impl Arborist {
         }
         removals.sort();
         if dry_run {
-            return Ok(removals);
+            return Ok((removals, tree));
         }
         let mut baseline = None;
         let lock = if removals.is_empty() && !root.join("package-lock.json").is_file() {
@@ -159,7 +171,7 @@ impl Arborist {
             if let Some(editor) = lock {
                 editor.save(None, None)?;
             }
-            return Ok(removals);
+            return Ok((removals, tree));
         }
         let mut targets = HashSet::new();
         let mut bin_dirs = HashSet::new();
@@ -231,7 +243,7 @@ impl Arborist {
         };
         paths.extend(targets);
         retire(&root, &paths, lock.as_ref(), cache)?;
-        Ok(removals)
+        Ok((removals, tree))
     }
 }
 

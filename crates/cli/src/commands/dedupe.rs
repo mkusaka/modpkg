@@ -16,7 +16,9 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
     }) {
         return Err("EDEDUPEGLOBAL: dedupe does not work in global mode".into());
     }
+    super::workspaces::require_unfiltered_tree(args, if find { "find-dupes" } else { "dedupe" })?;
     let cfg = ci::config(args)?;
+    let json = json || cfg.get("json") == Some("true");
     let lock_only = cfg.get("package-lock-only") == Some("true");
     let dry = find || cfg.get("dry-run") == Some("true");
     if cfg.get("global") == Some("true") {

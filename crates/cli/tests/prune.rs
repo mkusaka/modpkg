@@ -59,6 +59,18 @@ fn dedupe_and_preview() {
     }
     for cmd in ["find-dupes", "dedupe"] {
         let result = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .args([cmd, "--json=true", "--dry-run", "--package-lock-only"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let plan = serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap();
+        assert_eq!(plan["removed"], 1);
+        assert_eq!(plan["remove"][0]["name"], "x");
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
+    for cmd in ["find-dupes", "dedupe"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_mod"))
             .args([cmd, "--json", "--package-lock-only"])
             .current_dir(root)
             .output()

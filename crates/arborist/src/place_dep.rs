@@ -284,14 +284,12 @@ impl Tree {
                 continue;
             }
             let scope = format!("{}/node_modules/", parent.location);
-            let branch = self.gather_dep_set(
-                indexmap::IndexSet::from([node.location.clone()]),
-                |edge| {
+            let branch =
+                self.gather_dep_set(indexmap::IndexSet::from([node.location.clone()]), |edge| {
                     edge.to.as_deref().is_some_and(|to| {
                         to != node.location && to.starts_with(&scope) && self.edge_valid(edge)
                     })
-                },
-            );
+                });
             if branch.iter().any(|path| {
                 let member = &self.inventory.nodes[path];
                 path == from

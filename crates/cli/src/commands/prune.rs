@@ -1,8 +1,12 @@
 //! Prune extraneous packages from the local installation.
+use crate::utils::reify_output;
+use crate::utils::reify_output::diff::{Details, Package};
 use crate::utils::resolve_allow_scripts::project;
 use modpkg_package_json::PackageJson;
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    super::workspaces::require_unfiltered_tree(args, "prune")?;
     let enabled = super::workspaces::enabled(args);
     let flags: Vec<_> = args
         .iter()
@@ -33,20 +37,60 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
             return Err(format!("EINVALIDPACKAGEDATA: {field}"));
         }
     }
-    let removed = pruner(&cfg, Path::new("."))?
-        .prune_with_workspaces(super::ci::options(&cfg, false), dry_run, enabled)
+    let arb = pruner(&cfg, Path::new("."))?;
+    let json = json || cfg.get("json") == Some("true");
+    let silent = cfg.get("loglevel") == Some("silent");
+    let long = cfg.get("long") == Some("true");
+    let fund = cfg.get("fund") != Some("false");
+    let show = json || dry_run || long;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let (removed, tree) = arb
+        .prune_with_snapshot(super::ci::options(&cfg, false), dry_run, enabled)
         .map_err(|e| e.to_string())?;
+    if silent {
+        return Ok(());
+    }
+    let mut details = Details::new(dry_run, long, json);
+    let mut funding = 0;
+    if show {
+        for loc in &removed {
+            let node = tree.inventory.get(loc);
+            let mut path = cwd.clone();
+            path.extend(loc.split('/'));
+            details.remove(Package {
+                name: node.map_or_else(
+                    || loc.rsplit("node_modules/").next().unwrap_or(loc),
+                    |n| n.name.as_str(),
+                ),
+                version: node.and_then(|n| n.version.as_deref()),
+                path: &path,
+            });
+        }
+    }
+    if fund {
+        let retained: HashSet<_> = tree
+            .inventory
+            .iter()
+            .map(|(loc, _)| loc)
+            .filter(|loc| removed.binary_search_by(|r| r.as_str().cmp(loc)).is_err())
+            .collect();
+        let info =
+            modpkg_libnpmfund::read_tree_with_options(&tree, None, true, Some(&retained))?;
+        funding = info["length"].as_u64().unwrap_or(0);
+    }
     if json {
+        println!("{}", details.report(funding));
+    } else {
+        for line in details.lines() {
+            println!("{line}");
+        }
         println!(
             "{}",
-            serde_json::json!({"added":0,"removed":removed.len(),"changed":0})
-        )
-    } else if dry_run {
-        for name in &removed {
-            println!("remove {name}")
+            reify_output::summary(0, removed.len(), 0, 0, started.elapsed().as_millis())
+        );
+        if let Some(message) = reify_output::funding(funding, false) {
+            println!("{message}");
         }
-    } else {
-        println!("removed {} packages", removed.len())
     }
     Ok(())
 }

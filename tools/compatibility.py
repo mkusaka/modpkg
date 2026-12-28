@@ -585,7 +585,7 @@ def dedupe_chain(home, command, registry, operation):
     for args in [("install",), operation, ("ci", "--offline")]:
         subprocess.run([*command, *args, *options], cwd=root, env=env, timeout=40,
                        check=True, stdout=subprocess.PIPE)
-        expected = initial if args[0] == "install" else survivors
+        expected = initial if args == ("install",) else survivors
         assert package.read_bytes() == original, args
         for path, entries in [(public, {"": manifest, **expected}), (hidden, expected)]:
             actual = json.loads(path.read_bytes())["packages"]
@@ -596,7 +596,7 @@ def dedupe_chain(home, command, registry, operation):
                               for file in ("package.json", "lib/index.js")}, (args, sorted(files))
         for loc, entry in expected.items():
             assert json.loads(files[f"{loc}/package.json"])["version"] == entry["version"], loc
-        if args[0] != "install":
+        if args != ("install",):
             for loc in (duplicate, branch, leaf):
                 assert not (root / loc).exists(), (args, loc)
         results.append((public.read_bytes(), hidden.read_bytes(), files))
