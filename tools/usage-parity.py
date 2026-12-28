@@ -140,6 +140,41 @@ def check(binary, oracle, root):
 
     manifest = root / "package.json"
     original = manifest.read_bytes()
+    # Reuse the pinned pkg.js fix fixture, then edit with several formats.
+    # Each client starts from the same bytes and advances its own manifest.
+    edits = [
+        ["fix"],
+        ["set", "scripts[test.unit]=./node_modules/.bin/tap test", "description=one=two"],
+        ["set", "contributors[].name=Ada", "contributors[].name=Bob"],
+        ["set", "--json", "private=true", "counts=[1.0,1e3,-0,2.5]"],
+        ["fix", "--json"],
+        ["delete", "contributors[0]", "counts[-1]"],
+        ["delete", "description", "scripts[test.unit]", "--json"],
+        ["fix"],
+    ]
+
+    def pkg_edits(command, initial):
+        manifest.write_bytes(initial)
+        states = []
+        for edit in edits:
+            result = run([*command, "pkg", *edit])
+            if result.returncode:
+                raise AssertionError((edit, result.returncode, result.stdout, result.stderr))
+            states.append((result.stdout, result.stderr, manifest.read_bytes()))
+        return states
+
+    try:
+        for initial in (b'{"name":"foo ","version":"v1.1.1"}',
+                        b'{\r\n\t"name": "foo ",\r\n\t"version": "v1.1.1"\r\n}\r\n'):
+            expected = pkg_edits(["node", oracle], initial)
+            actual = pkg_edits([binary], initial)
+            for edit, npm, native in zip(edits, expected, actual, strict=True):
+                if npm != native:
+                    raise AssertionError((edit, npm, native))
+    finally:
+        manifest.write_bytes(original)
+    print("Matched 16 pkg edits including output, compact JSON and CRLF manifest bytes")
+
     for args in (["-g", "pkg", "get", "name"], ["pkg", "get", "name", "--global", "--json"],
                  ["--global", "pkg", "set", "name=changed", "--json", "-s"],
                  ["pkg", "delete", "name", "--location=global", "--json"]):
@@ -149,6 +184,22 @@ def check(binary, oracle, root):
         if actual != expected or code != 1 or manifest.read_bytes() != original:
             raise AssertionError((args, expected, actual))
     print("Matched global pkg errors without modifying the manifest")
+
+    def pkg_usage(text):
+        text = text.replace("npm error", "mod error").replace("npm help pkg", "mod help pkg")
+        for syntax in ("set <", "set [", "get [", "delete <", "fix"):
+            text = text.replace("npm pkg " + syntax, "mod pkg " + syntax)
+        return text
+
+    for parts in ([], ["unknown"], ["set"], ["set", "malformed"], ["set", "name="], ["delete"]):
+        for flags in ([], ["--json"], ["--silent", "--json"]):
+            args = ["pkg", *parts, *flags]
+            code, out, err = missing(["node", oracle], args)
+            expected = code, pkg_usage(out), pkg_usage(err)
+            actual = missing([binary], args)
+            if actual != expected or code != 1 or manifest.read_bytes() != original:
+                raise AssertionError((args, expected, actual))
+    print("Matched 18 pkg usage errors and verified no manifest edits")
 
     data = b'{"name":"demo","keywords":["a"],"scripts":{"test":"echo test"}}'
     manifest.write_bytes(data)

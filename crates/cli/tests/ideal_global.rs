@@ -28,7 +28,12 @@ fn invoke(
     global: bool,
     oracle: Option<&Path>,
 ) -> Output {
-    let registry = Registry::start(&json!({"registry":packages}), false);
+    let graph = if packages.is_array() {
+        json!({"registry":packages})
+    } else {
+        packages.clone()
+    };
+    let registry = Registry::start(&graph, false);
     let mut cmd = match oracle {
         Some(script) => {
             let mut node = Command::new("node");
@@ -122,6 +127,15 @@ fn global() {
 fn empty_global_request() {
     let tmp = tempfile::tempdir().unwrap();
     let out = run(tmp.path(), &json!([]), &["install"], true);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EUSAGE"));
+}
+
+#[test]
+fn invalid_global_package_name() {
+    // test/lib/commands/install.js passes a single empty operand.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(tmp.path(), &json!([]), &["install", ""], true);
     assert!(!out.status.success(), "{out:?}");
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("EUSAGE"),
@@ -855,6 +869,76 @@ fn current_global_parent_refreshes_separate_option_operands() {
         assert_eq!(report["add"][0]["name"], "abbrev");
         assert_eq!(version(&modules(root).join("abbrev")), "1.1.1");
         assert_eq!(fs::read_dir(modules(root)).unwrap().count(), 1);
+    };
+    check(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        check(Some(Path::new(&oracle)));
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_added_and_removed_descendants_on_upgrade() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("parent");
+    let old = parent.join("node_modules/old-child");
+    let new = parent.join("node_modules/new-child");
+    let registry = json!([
+        {"name":"parent","version":"2.0.0","dependencies":{"new-child":"1"}},
+        {"name":"new-child","version":"1.0.0"}
+    ]);
+    let sequence = |oracle: Option<&Path>| {
+        write_package(
+            &parent,
+            &json!({"name":"parent","version":"1.0.0","dependencies":{"old-child":"1"}}),
+        );
+        write_package(&old, &json!({"name":"old-child","version":"1.0.0"}));
+        let mut reports = Vec::new();
+        for preview in [true, false] {
+            let mut args = vec!["update", "parent", "--json"];
+            if preview {
+                args.push("--dry-run");
+            }
+            let out = invoke(root, &registry, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["changed"], 1, "{report}");
+            assert_eq!(report["added"], 1, "{report}");
+            assert_eq!(report["removed"], 1, "{report}");
+            assert_eq!(report["add"][0]["name"], "new-child");
+            assert_eq!(report["remove"][0]["name"], "old-child");
+            assert_eq!(old.exists(), preview);
+            assert_eq!(new.exists(), !preview);
+            assert_eq!(version(&parent), if preview { "1.0.0" } else { "2.0.0" });
+            reports.push(report);
+        }
+        reports
+    };
+    let actual = sequence(None);
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        fs::remove_dir_all(root.join("prefix")).unwrap();
+        assert_eq!(actual, sequence(Some(Path::new(&oracle))));
+    }
+}
+
+#[test]
+fn current_global_parent_refreshes_default_tag_only_for_bare_names() {
+    let packages = json!({
+        "registry":[
+            {"name":"abbrev","version":"1.1.1"},
+            {"name":"abbrev","version":"2.0.0"}
+        ],
+        "distTags":{"abbrev":{"next":"2.0.0"}}
+    });
+    let check = |oracle: Option<&Path>| {
+        for (spec, expected) in [("abbrev", "2.0.0"), ("abbrev@latest", "1.1.1")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let args = ["install", spec, "--tag", "next"];
+            let out = invoke(root, &packages, &args, true, oracle);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(version(&modules(root).join("abbrev")), expected);
+        }
     };
     check(None);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {

@@ -88,6 +88,11 @@ impl Registry {
             let doc = packuments.entry(format!("/{name}")).or_insert_with(
                 || json!({"name":name,"dist-tags":{"latest":version},"versions":{}}),
             );
+            if let Some(tags) = graph["distTags"][&name].as_object() {
+                for (key, value) in tags {
+                    doc["dist-tags"][key] = value.clone();
+                }
+            }
             doc["versions"][version] = pkg;
         }
         for (name, doc) in packuments {

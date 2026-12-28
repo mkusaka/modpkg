@@ -54,7 +54,7 @@ pub fn missing_lstat(message: &str) -> Option<&str> {
 
 // npm prints these codes on a separate terminal line. The JSON summary
 // contains only the message and does not repeat the code.
-pub(super) fn separate_code(code: &str) -> bool {
+pub fn separate_code(code: &str) -> bool {
     matches!(
         code,
         "EUNKNOWNCONFIG"

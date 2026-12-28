@@ -120,9 +120,22 @@ fn stripped(path: &Path) -> io::Result<PathBuf> {
     }
     Ok(out)
 }
+// Match Path::join while reusing the destination storage. Always reset
+// to the complete base before appending a validated relative path.
+fn destination<'a>(dest: &Path, relative: &Path, buffer: &'a mut PathBuf) -> &'a Path {
+    dest.clone_into(buffer);
+    buffer.push(relative);
+    buffer.as_path()
+}
+
 // Create only ordinary directories. create_dir_all would follow an existing
 // symbolic link in a destination supplied by a caller.
-fn ensure_dirs(dest: &Path, relative: &Path, dirs: &mut HashSet<PathBuf>) -> io::Result<()> {
+fn ensure_dirs(
+    dest: &Path,
+    relative: &Path,
+    dirs: &mut HashSet<PathBuf>,
+    buffer: &mut PathBuf,
+) -> io::Result<()> {
     if relative.as_os_str().is_empty() || dirs.contains(relative) {
         return Ok(());
     }
@@ -130,8 +143,8 @@ fn ensure_dirs(dest: &Path, relative: &Path, dirs: &mut HashSet<PathBuf>) -> io:
     for part in relative.components() {
         current.push(part);
         if !dirs.contains(&current) {
-            let path = dest.join(&current);
-            match fs::create_dir(&path) {
+            let path = destination(dest, &current, buffer);
+            match fs::create_dir(path) {
                 Ok(()) => {}
                 Err(e)
                     if e.kind() == ErrorKind::AlreadyExists
@@ -270,6 +283,7 @@ fn visit_archive(
     let mut dirs = HashSet::new();
     let mut files = HashSet::new();
     let mut ignores = HashSet::new();
+    let mut buffer = PathBuf::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
@@ -329,12 +343,12 @@ fn visit_archive(
                 .checked_sub(entry.size())
                 .ok_or_else(|| Error::other("extraction cache size limit exceeded"))?;
         }
-        ensure_dirs(dest, rel.parent().unwrap(), &mut dirs)?;
-        let path = dest.join(&rel);
+        ensure_dirs(dest, rel.parent().unwrap(), &mut dirs, &mut buffer)?;
+        let path = destination(dest, &rel, &mut buffer);
         // Only replace files created by this archive, never a pre-existing
         // filesystem entry. Recreate so the last entry determines the mode.
         if !files.insert(rel) {
-            fs::remove_file(&path)?;
+            fs::remove_file(path)?;
         }
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -414,6 +428,34 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let err = extract(&data, other.path()).unwrap_err();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+    }
+
+    #[test]
+    fn archive_destinations_reset_between_parents_and_replacements() {
+        let mut archive = tar::Builder::new(Vec::new());
+        for (name, payload) in [
+            ("package/a/long/path/to/data", "first"),
+            ("package/b/x", "second"),
+            ("package/x", "third"),
+            ("package/b/x", "last"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, name, payload.as_bytes())
+                .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let files = extract_files(&archive.into_inner().unwrap(), dir.path()).unwrap();
+        assert_eq!(files.len(), 3);
+        for (name, expected) in [
+            ("a/long/path/to/data", "first"),
+            ("b/x", "last"),
+            ("x", "third"),
+        ] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), expected);
+        }
     }
 
     #[test]

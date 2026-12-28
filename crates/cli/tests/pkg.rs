@@ -394,3 +394,15 @@ fn pkg_color_does_not_reflow_objects_or_color_json() {
         get(&["--json", "dependencies"])
     );
 }
+
+#[test]
+fn pkg_usage_errors_prefix_each_line_of_the_command_reference() {
+    for action in ["set", "delete"] {
+        let out = run(&["pkg", action, "--logs-max=0"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(err.starts_with("mod error code EUSAGE\nmod error\nmod error npm pkg "));
+        assert!(err.contains("\nmod error Usage:\nmod error mod pkg set "));
+        assert!(err.lines().all(|line| line.starts_with("mod error")));
+    }
+}

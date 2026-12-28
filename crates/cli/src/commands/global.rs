@@ -75,10 +75,6 @@ fn identical_payload(source: &Path, installed: &Path) -> io::Result<bool> {
     Ok(existing.next().is_none())
 }
 
-fn install_one(cfg: &Config, base: &Path, spec: &str, dry: bool) -> Result<(String, bool), String> {
-    install_for(cfg, base, spec, dry, None)
-}
-
 /// A missing npm link source uses the invoking project's script policy.
 /// Ordinary global installs resolve policy in their isolated staging root.
 pub(super) fn install_for(
@@ -93,6 +89,7 @@ pub(super) fn install_for(
 
 enum Refresh {
     None,
+    Upgrade(modpkg_node_semver::SemVer),
     All,
     Named(std::collections::BTreeSet<(String, String)>),
 }
@@ -164,7 +161,7 @@ fn install_tree(
             }
             let name = arg.name.ok_or("Missing package name")?;
             let request = if spec == name {
-                "latest".to_string()
+                cfg.get("tag").unwrap_or("latest").to_owned()
             } else {
                 arg.raw_spec
             };
@@ -273,7 +270,7 @@ fn install_tree(
     let options = super::ci::options(cfg, false);
     let mut replacements = Vec::new();
     let mut refresh_parent = false;
-    let refresh_nested = !matches!(refresh, Refresh::None);
+    let refresh_nested = matches!(refresh, Refresh::All | Refresh::Named(_));
     if refresh_nested {
         let actual = Arborist::new_global(base, &[])
             .and_then(|global| global.load_global_actual(|candidate| candidate == name))
@@ -403,6 +400,40 @@ fn install_tree(
                     Some(&child.wanted),
                 );
             }
+        } else if matches!(refresh, Refresh::Upgrade(_)) {
+            use crate::utils::reify_output::diff::Package;
+            let actual = Arborist::new_global(base, &[])
+                .and_then(|global| global.load_global_actual(|candidate| candidate == name))
+                .map_err(|e| e.to_string())?;
+            let prefix = format!("{top}/node_modules/");
+            let paths = actual
+                .inventory
+                .iter()
+                .chain(ideal.inventory.iter())
+                .map(|(path, _)| path)
+                .filter(|path| path.starts_with(&prefix))
+                .collect::<std::collections::BTreeSet<_>>();
+            for path in paths.into_iter().rev() {
+                let old = actual.inventory.get(path);
+                if let Some(next) = ideal.inventory.get(path) {
+                    let version = old.and_then(|node| node.version.as_deref());
+                    if old.is_none() || version != next.version.as_deref() {
+                        report.record(
+                            &base.join(path),
+                            &next.name,
+                            version,
+                            next.version.as_deref(),
+                        );
+                    }
+                } else if let Some(old) = old {
+                    report.details.remove(Package {
+                        name: &old.name,
+                        version: old.version.as_deref(),
+                        path: &base.join(path),
+                    });
+                    report.removal(1);
+                }
+            }
         } else if previous.is_none() {
             let prefix = format!("{top}/node_modules/");
             let mut nested: Vec<_> = ideal
@@ -500,6 +531,12 @@ fn install_tree(
         }
         if manifest["name"] != name {
             return Err("EMANIFESTMISMATCH".into());
+        }
+        if let Refresh::Upgrade(expected) = refresh {
+            let value = manifest["version"].as_str().unwrap_or_default();
+            if modpkg_node_semver::SemVer::parse(value).ok() != Some(expected) {
+                return Err("EMANIFESTMISMATCH".into());
+            }
         }
         replace_installation(
             base,
@@ -829,40 +866,18 @@ fn update_one(
     if wanted <= installed {
         return Ok(false);
     }
-    report.record(
-        &target,
-        name,
-        old["version"].as_str(),
-        next["version"].as_str(),
-    );
-    if cfg.get("dry-run") == Some("true") {
-        return Ok(true);
-    }
-    if cfg.get("bin-links") != Some("false") {
-        check_global_bins(&target, &next, Some(&old))?;
-    }
-    // Build a new prefix before removing any of the existing files.
-    let stage = tempfile::tempdir_in(base).map_err(io_error)?;
-    let staged_base = if cfg!(windows) {
-        stage.path().to_owned()
-    } else {
-        stage.path().join("lib")
-    };
-    install_one(cfg, &staged_base, &format!("{name}@{wanted}"), false)?;
-    let source = staged_base.join("node_modules").join(name);
-    let manifest = PackageJson::load(&source)?.content;
-    if manifest["name"] != name || version(&manifest)? != wanted {
-        return Err("EMANIFESTMISMATCH".into());
-    }
-    replace_installation(
+    // Share the staged installation and its ideal inventory with dry runs.
+    // The prefix remains untouched until the extracted manifest is verified.
+    install_tree(
+        cfg,
         base,
-        &target,
-        &source,
-        &old,
-        &manifest,
-        cfg.get("bin-links") != Some("false"),
-    )?;
-    Ok(true)
+        &format!("{name}@{wanted}"),
+        cfg.get("dry-run") == Some("true"),
+        None,
+        Refresh::Upgrade(wanted),
+        Some(report),
+    )
+    .map(|(_, changed)| changed)
 }
 
 fn replace_installation(

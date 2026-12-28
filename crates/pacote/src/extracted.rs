@@ -127,11 +127,18 @@ impl ExtractionCache {
             return super::extract(data, dest);
         }
         let mut dirs = HashSet::new();
+        let mut buffer = PathBuf::new();
         for file in &source.files {
             let relative = &file.path;
-            super::ensure_dirs(dest, relative.parent().unwrap_or(Path::new("")), &mut dirs)?;
-            let mut input = File::open(source.dir.path().join(relative))?;
-            let mut output = File::create_new(dest.join(relative))?;
+            super::ensure_dirs(
+                dest,
+                relative.parent().unwrap_or(Path::new("")),
+                &mut dirs,
+                &mut buffer,
+            )?;
+            let source_path = super::destination(source.dir.path(), relative, &mut buffer);
+            let mut input = File::open(source_path)?;
+            let mut output = File::create_new(super::destination(dest, relative, &mut buffer))?;
             materialize(&mut input, &mut output)?;
             #[cfg(unix)]
             output.set_permissions(file.permissions.clone())?;

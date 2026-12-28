@@ -13,6 +13,7 @@ on:
       - 'tools/test-bench-cpu.py'
       - 'tools/bench-syscalls.py'
       - 'crates/arborist/examples/inventory-alloc.rs'
+      - 'crates/arborist/examples/lock-profile.rs'
       - 'crates/arborist/src/arborist/load_actual.rs'
       - 'crates/arborist/src/arborist/reify/partial.rs'
       - 'crates/arborist/src/arborist/reify/scheduler.rs'
@@ -72,6 +73,13 @@ jobs:
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - name: Measure release lock parsing, reuse and same-size invalidation
+        run: |
+          cargo build --locked --release -p modpkg-arborist --example lock-profile
+          for version in 2 3; do
+            /usr/bin/time -f "lock_profile_v=$version peak_kib=%M" \
+              target/release/examples/lock-profile "$version"
+          done
       - name: Measure flat and nested archive extraction allocations
         run: cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --extract
       - name: Build the release probes

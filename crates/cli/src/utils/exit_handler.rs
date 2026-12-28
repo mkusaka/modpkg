@@ -167,12 +167,17 @@ impl ExitHandler {
                 eprintln!("mod error enoent");
                 return;
             }
-            let coded = text
-                .split_once(": ")
-                .filter(|(code, _)| error_message::separate_code(code));
+            let coded = text.split_once(": ").filter(|(code, summary)| {
+                error_message::separate_code(code)
+                    || (*code == "EUSAGE" && summary.contains("\n\nUsage:\n"))
+            });
             if coded.is_some() || deprecated || message.starts_with("Missing script: ") {
                 let text = if let Some((code, summary)) = coded {
                     eprintln!("mod error code {code}");
+                    if code == "EUSAGE" {
+                        // BaseCommand.usageError starts with a newline.
+                        eprintln!("mod error");
+                    }
                     summary
                 } else {
                     text.as_ref()

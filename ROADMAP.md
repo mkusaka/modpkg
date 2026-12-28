@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Real projects on f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782049)
+passed for lowdb, actions/checkout and the Homebridge plugin template.
+[Command checks on the same revision](https://github.com/mkusaka/modpkg/actions/runs/52291782281/job/161720889843)
+passed global updates with separate option operands. The empty-directory
+test failed. The npm install test with an explicit empty operand and the
+case with no operands need separate assertions.
+
 See the [performance status](tools/optimization-bench.md#performance-status)
 for measurements and remaining limitations by PERF ID. The
 [workspace checks on f7b07e79](https://github.com/mkusaka/modpkg/actions/runs/52291782170/job/161717682703)
