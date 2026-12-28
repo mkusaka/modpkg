@@ -178,6 +178,14 @@
           "tests/node_provider.rs::with_meta",
           "tests/node_provider.rs::without_meta"
         ]
+      },
+      {
+        "calls": [
+          [194, 5, "matchSnapshot"]
+        ],
+        "rust": [
+          "src/node/initial_tree.rs::initial_load_with_some_deps"
+        ]
       }
     ]
   },

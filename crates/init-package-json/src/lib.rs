@@ -57,11 +57,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
         );
     }
     pkg["name"] = name.clone().into();
-    if pkg["version"]
-        .as_str()
-        .and_then(modpkg_node_semver::valid)
-        .is_none()
-    {
+    if pkg.get("version").is_none() {
         pkg["version"] = setting(cfg, "version").unwrap_or("1.0.0").into();
     }
     if pkg["description"].is_null() {
@@ -173,7 +169,11 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     {
         pkg["license"] = license.into()
     }
-    if pkg["type"].is_null() {
+    let kind = &pkg["type"];
+    if matches!(kind, Value::Null | Value::Bool(false))
+        || kind == ""
+        || kind.as_f64() == Some(0.0)
+    {
         pkg["type"] = setting(cfg, "type").unwrap_or("commonjs").into()
     }
     if pkg["private"].is_null()
@@ -268,11 +268,23 @@ fn load(dir: &Path) -> Result<PackageJson, String> {
     if file.is_symlink() {
         return Err("Refusing to update a symlinked manifest".into());
     }
-    let pkg = if file.try_exists().map_err(|e| e.to_string())? {
+    let mut pkg = if file.try_exists().map_err(|e| e.to_string())? {
         PackageJson::load(dir)?
     } else {
         PackageJson::create(dir)
     };
+    // init-package-json drops invalid versions before the prompt provider
+    // sees the manifest. Replacing one in place would change preview order.
+    if pkg.content["version"]
+        .as_str()
+        .and_then(modpkg_node_semver::valid)
+        .is_none()
+    {
+        pkg.content
+            .as_object_mut()
+            .ok_or("Expected a package object")?
+            .shift_remove("version");
+    }
     Ok(pkg)
 }
 

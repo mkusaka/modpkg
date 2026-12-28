@@ -5,7 +5,10 @@ use serde_json::Value;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Challenge<'a> {
     Prompt(&'static str),
-    Web { auth_url: &'a str, done_url: &'a str },
+    Web {
+        auth_url: &'a str,
+        done_url: &'a str,
+    },
 }
 
 /// The caller supplies terminal state and the operation. Web challenges are

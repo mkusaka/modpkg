@@ -48,7 +48,8 @@ impl Tree {
         }
         let next = Node::new(&location, dep.package.clone())?;
         inventory.add(next.clone());
-        let staged = Self::from_inventory(inventory, false);
+        let mut staged = Self::from_inventory(inventory, false);
+        staged.resolve_edges();
         let request = &staged.inventory.nodes[&location].edges_out[name];
         let provider = child_location("", name);
         if request.to.as_ref() != Some(&provider) || staged.edge_valid(request) {

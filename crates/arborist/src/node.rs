@@ -2,6 +2,8 @@
 pub mod detached;
 pub mod explain;
 mod graph;
+#[cfg(test)]
+mod initial_tree;
 mod move_parent;
 mod replace;
 pub mod tree_check;
@@ -93,8 +95,8 @@ impl Node {
 
     fn load_deps(&mut self) -> Result<(), Error> {
         use EdgeType::*;
-        // As in npm's CIMap the last spelling wins. Keep the source
-        // manifest unchanged and leave exact-name replacement in place.
+        // Edge detaches the old request before inserting a new one. A later
+        // declaration changes both precedence and traversal order.
         let mut names = crate::case_insensitive_map::Spellings::default();
         for (field, kind) in [
             ("peerDependencies", Peer),
@@ -120,7 +122,7 @@ impl Node {
                     .as_str()
                     .ok_or_else(|| Error::new("EINVALIDSPEC", format!("invalid {field}.{name}")))?;
                 names.replace_variant(&mut self.edges_out, name);
-                self.edges_out.insert(
+                let (index, previous) = self.edges_out.insert_full(
                     name.clone(),
                     Edge {
                         name: name.clone(),
@@ -137,6 +139,10 @@ impl Node {
                         kind,
                     },
                 );
+                if previous.is_some() {
+                    let last = self.edges_out.len() - 1;
+                    self.edges_out.move_index(index, last);
+                }
             }
         }
         Ok(())

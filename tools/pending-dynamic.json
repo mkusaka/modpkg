@@ -278,13 +278,6 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "titles": [
-      "prod dep directly on conflicted peer, newer",
-      "prod dep directly on conflicted peer, newer, force",
-      "prod dep directly on conflicted peer, newer, legacyPeerDeps",
-      "prod dep directly on conflicted peer, older",
-      "prod dep directly on conflicted peer, older, force",
-      "prod dep directly on conflicted peer, older, legacyPeerDeps",
-      "prod dep directly on conflicted peer, older, force",
       "have replacement for conflicted entry node",
       "replacing overlapping peer sets",
       "replacing partially overlapping peer sets, subset",
@@ -309,31 +302,6 @@
       "prune competing peerSet that can be nested, 2"
     ],
     "sources": [
-      [
-        1289
-      ],
-      [
-        1289,
-        100
-      ],
-      [
-        1289,
-        107
-      ],
-      [
-        1342
-      ],
-      [
-        1342,
-        100
-      ],
-      [
-        1342,
-        107
-      ],
-      [
-        1367
-      ],
       [
         1411
       ],

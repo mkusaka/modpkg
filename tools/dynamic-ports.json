@@ -330,6 +330,59 @@
           1180
         ],
         "rust": "tests/place_peer_walk.rs::replacement_preserves_satisfying_provider"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, older, force",
+        "inputs": [
+          1367
+        ],
+        "rust": "tests/place_peer_cycle.rs::older_peer_cycle_with_complete_group"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, older, legacyPeerDeps",
+        "inputs": [
+          1342,
+          107
+        ],
+        "rust": "tests/place_peer_cycle.rs::older_peer_cycle"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, older, force",
+        "inputs": [
+          1342,
+          100
+        ],
+        "rust": "tests/place_peer_cycle.rs::older_peer_cycle"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, older",
+        "inputs": [
+          1342
+        ],
+        "rust": "tests/place_peer_cycle.rs::older_peer_cycle"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, newer, legacyPeerDeps",
+        "inputs": [
+          1289,
+          107
+        ],
+        "rust": "tests/place_peer_cycle.rs::newer_peer_cycle"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, newer, force",
+        "inputs": [
+          1289,
+          100
+        ],
+        "rust": "tests/place_peer_cycle.rs::newer_peer_cycle"
+      },
+      {
+        "name": "prod dep directly on conflicted peer, newer",
+        "inputs": [
+          1289
+        ],
+        "rust": "tests/place_peer_cycle.rs::newer_peer_cycle"
       }
     ],
     "expectedCases": 75

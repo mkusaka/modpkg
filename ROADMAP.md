@@ -712,13 +712,13 @@ Compare times within each platform. File counts vary across platforms.
 
 The reviewed
 literal count is 4,563 of 4,730, leaving 167 unmapped.
-292 dynamic sites have 3,179 reviewed cases tracked separately.
-Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 31 known
-cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 76 test
-inputs across 16 active sites, including 31 in partial groups.
+292 dynamic sites have 3,186 reviewed cases tracked separately.
+Of 310 dynamic sites, 18 are unreviewed and 3 are partial with 24 known
+cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 69 test
+inputs across 16 active sites, including 24 in partial groups.
 The placement inventory now checks all 75 generated tests against the
 numbered placement and error snapshots, including three repeated titles.
-46 have mapped cases. The 29 pending entries include source lines for the
+53 have mapped cases. The 22 pending entries include source lines for the
 original calls and recursive force and legacy-peer variants. The install
 script matrix now covers local, optional, global and linked modes.
 The lockfile matrix checks 29 snapshot names. External packages require
@@ -744,9 +744,9 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 203 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 204 calls to Rust tests.
 The profile setter checks the submitted full name for ordinary, JSON and
-parseable output using an isolated registry. This leaves 11 candidate calls.
+parseable output using an isolated registry. The initial tree snapshot checks both metadata modes. This leaves 10 candidate calls.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures

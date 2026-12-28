@@ -327,3 +327,71 @@ printf '{"name":"example"}' > package.json
     );
     assert_eq!(read(root)["workspaces"], serde_json::json!(["pkg/one"]));
 }
+
+#[test]
+fn init_scoped_defaults_preserve_valid_fields_and_restore_missing_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let args = [
+        "--scope",
+        "team",
+        "--init-type",
+        "module",
+        "--init-version",
+        "2.3.4",
+        "init",
+        "--offline",
+        "-y",
+    ];
+    for (folder, initial, version, kind) in [
+        ("node-Demo.js", None, "2.3.4", "module"),
+        (
+            "existing",
+            Some(r#"{"name":"@old/demo","version":"1.0.1","type":"commonjs"}"#),
+            "1.0.1",
+            "commonjs",
+        ),
+        (
+            "repair",
+            Some(r#"{"version":"invalid","name":"@old/demo","type":""}"#),
+            "2.3.4",
+            "module",
+        ),
+    ] {
+        let root = tmp.path().join(folder);
+        fs::create_dir(&root).unwrap();
+        let file = root.join("package.json");
+        let run = |mut command: Command| {
+            if let Some(source) = initial {
+                fs::write(&file, source).unwrap();
+            }
+            let output = command
+                .current_dir(&root)
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path())
+                .env("npm_config_update_notifier", "false")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            (fs::read(&file).unwrap(), output.stdout)
+        };
+        let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")));
+        let manifest = read(&root);
+        assert_eq!(manifest["name"], "@team/demo");
+        assert_eq!(manifest["version"], version);
+        assert_eq!(manifest["type"], kind);
+        if folder == "repair" {
+            let fields = manifest.as_object().unwrap().keys().map(String::as_str);
+            assert!(fields.take(3).eq(["name", "type", "version"]));
+        }
+        let preview = serde_json::to_string_pretty(&manifest).unwrap();
+        let suffix = format!("package.json:\n\n{preview}\n\n\n");
+        assert!(actual.1.ends_with(suffix.as_bytes()));
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            fs::remove_file(&file).unwrap();
+            let mut npm = Command::new("node");
+            npm.arg(oracle);
+            assert_eq!(actual, run(npm), "{folder}");
+        }
+    }
+}
