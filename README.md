@@ -274,13 +274,20 @@ test suite. The build comparison includes emitted JavaScript and generated
 documentation. Each test command must pass. The workflow does not compare
 test runner logs or verify Git hook installation.
 
+For actions/labeler, install scripts are disabled. Both checkouts run
+the pinned TypeScript and ncc build, then Jest with npm configured for
+offline operation. The workflow compares all project files after both
+stages. It checks the number of tests per suite and compares passing
+test names, retaining duplicate titles for parameterized cases. The
+project's tests use mocked GitHub clients.
+
 For homebridge/homebridge-plugin-template, install scripts are disabled.
 Both npm and mod run the project's lint and TypeScript build commands
 offline. The workflow compares every emitted file by content and tests
 plugin registration against a synthetic Homebridge API. This template has
 no upstream test script. The full corpus below disables scripts.
 
-[Run 52242975628](https://github.com/mkusaka/modpkg/actions/runs/52242975628)
+[Run 52315206584](https://github.com/mkusaka/modpkg/actions/runs/52315206584)
 matched both lockfiles and every installation entry in each project. Project
 files outside the installed dependencies and Git metadata stayed unchanged
 during clean installation. Both runners passed the following checks.
@@ -288,6 +295,7 @@ during clean installation. Both runners passed the following checks.
 | Pinned project | Installation entries | Verified on npm and mod |
 | --- | ---: | --- |
 | actions/checkout | 16,734 | 133 matching project entries after build and 128 passing tests |
+| actions/labeler | 11,453 | 127 matching project entries after build and 130 passing tests across five suites |
 | typicode/lowdb | 819 | 27 passing tests |
 | homebridge/homebridge-plugin-template | 33,446 | Lint, build, 12 matching output files and plugin registration |
 

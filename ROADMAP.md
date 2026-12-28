@@ -25,6 +25,22 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 36c9ec6a](https://github.com/mkusaka/modpkg/actions/runs/52311960886)
+and [the two platform jobs](https://github.com/mkusaka/modpkg/actions/runs/52311961066)
+matched all 279 installations and 3,046,452 entries. Every public lock
+and all 270 present hidden locks matched, with nine absent on both sides.
+[Negative alias checks on d7797605](https://github.com/mkusaka/modpkg/actions/runs/52315206461/job/161795575400)
+rejected mismatched names and versions even with matching archive integrity.
+The existing installation and both locks were preserved on ext4 and XFS.
+
+[All four real projects passed on d7797605](https://github.com/mkusaka/modpkg/actions/runs/52315206584).
+[Labeler](https://github.com/mkusaka/modpkg/actions/runs/52315206584/job/161795577478)
+matched 11,453 installed entries and both locks. TypeScript and ncc
+produced the same 127-entry project snapshot after building and after
+testing. Both clients passed the same 130 Jest cases across five suites.
+Checkout passed 128 tests per client and lowdb passed 27. The Homebridge
+fixture passed lint, compilation and local registration checks.
+
 [The first labeler run on da678d1c](https://github.com/mkusaka/modpkg/actions/runs/52313692333/job/161790396444)
 matched the installed trees, both locks and the complete build output.
 The npm test report contained 130 passing cases in five suites. The
