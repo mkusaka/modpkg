@@ -1376,3 +1376,84 @@ fn direct_script_commands_use_the_installed_node_version() {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
     }
 }
+
+#[test]
+fn launcher_preserves_github_runner_type_when_another_ci_name_wins() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("ci.cjs"),
+        "console.log(process.env.npm_config_user_agent)",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["exec", "--offline", "--silent", "-c", "node ci.cjs"])
+        .env("MODPKG_LAUNCHER_NODE_VERSION", "v24.0.1")
+        .env("HOME", dir.path())
+        .env("USERPROFILE", dir.path())
+        .env("CI", "true")
+        .env("GITHUB_ACTIONS", "1")
+        .env("GITLAB_CI", "1")
+        .env("GITHUB_SERVER_URL", "https://github.com")
+        .env("RUNNER_ENVIRONMENT", "self-hosted")
+        .env_remove("npm_config_user_agent")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .ends_with(" ci/gitlab-ci/dotcom-selfhosted"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn explicit_user_agent_templates_reach_owner_and_script_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"),r#"{"name":"agent-test","version":"1.0.0","scripts":{"postinstall":"node show.cjs","show":"node show.cjs"}}"#).unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "console.log(JSON.stringify(process.env.npm_config_user_agent))",
+    )
+    .unwrap();
+    for cmd in [
+        &["exec", "-c", "node show.cjs"][..],
+        &["run", "show"],
+        &["install"],
+        &["ci"],
+    ] {
+        for (flags, expected) in [
+            (
+                &["--user-agent", "test/{node-version} {workspaces}"][..],
+                r#""test/v22.1.0 false""#,
+            ),
+            (
+                &["--user-agent=custom/{npm-version}"][..],
+                r#""custom/12.2.3""#,
+            ),
+            (&["--user-agent="][..], r#""""#),
+            (&["--user-agent"][..], r#""""#),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .arg(cmd[0])
+                .args(flags)
+                .args(["--silent", "--offline", "--no-audit"])
+                .args(&cmd[1..])
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("MODPKG_LAUNCHER_NODE_VERSION", "v22.1.0")
+                .env_remove("npm_config_user_agent")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{cmd:?} {flags:?} {out:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                expected,
+                "{cmd:?} {flags:?}"
+            );
+        }
+    }
+}

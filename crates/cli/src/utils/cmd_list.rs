@@ -219,7 +219,7 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 pub(crate) fn exec_config_value(flag: &str) -> bool {
     matches!(
         flag,
-        "--tag" | "--scope" | "--audit-level" | "--install-strategy"
+        "--tag" | "--scope" | "--user-agent" | "--audit-level" | "--install-strategy"
     )
 }
 
@@ -1499,9 +1499,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 i += 2;
             }
             "--userconfig" | "--globalconfig" => i += 2,
-            "--logs-dir" | "--lockfile-version" | "--save-prefix" | "--tag" | "--loglevel"
-            | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w" | "--workspace"
-            | "--omit" | "--include" | "--also" | "--only" => i += 2,
+            "--logs-dir" | "--lockfile-version" | "--save-prefix" | "--tag" | "--user-agent"
+            | "--loglevel" | "--node-gyp" | "--script-shell" | "--registry" | "--cache" | "-w"
+            | "--workspace" | "--omit" | "--include" | "--also" | "--only" => i += 2,
             "--prefix" => {
                 let value = args
                     .get(i + 1)
@@ -1819,8 +1819,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             expand_group(args, end);
             // A bare String option releases the next flag before scanning
             // operands. In particular, never take --ignore-scripts as a tag.
-            if (run || install)
-                && matches!(args[end].as_str(), "--scope" | "--tag")
+            if ((run || install) && matches!(args[end].as_str(), "--scope" | "--tag")
+                || ((run || install || command == "exec") && args[end] == "--user-agent"))
                 && args
                     .get(end + 1)
                     .is_none_or(|next| next.starts_with('-') && next != "-")

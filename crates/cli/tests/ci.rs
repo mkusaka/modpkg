@@ -3388,3 +3388,90 @@ fn bare_owner_string_options_leave_ignore_scripts_in_effect() {
         }
     }
 }
+
+#[test]
+fn named_local_adds_preserve_the_alias_and_real_package_after_ci() {
+    for (name, source, flags) in [
+        ("alias", "local", &[][..]),
+        ("@group/alias", "demo-2.1.0.tgz", &[][..]),
+        ("alias", "local", &["--install-links"][..]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"project","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::create_dir(root.join("local")).unwrap();
+        let package = br#"{"name":"demo","version":"2.1.0"}"#;
+        fs::write(root.join("local/package.json"), package).unwrap();
+        if source.ends_with(".tgz") {
+            invoke(root, &["pack", "./local"]);
+        }
+        let spec = format!("{name}@file:./{source}");
+        let location = format!("node_modules/{name}");
+        let read = |path: &str| fs::read(root.join(path)).unwrap();
+        for mut action in [vec!["install", &spec], vec!["ci"]] {
+            action.extend_from_slice(flags);
+            invoke(root, &action);
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&read("package.json")).unwrap();
+            assert_eq!(
+                manifest["dependencies"],
+                json!({(name): format!("file:{source}")})
+            );
+            assert_eq!(read(&format!("{location}/package.json")), package);
+            assert!(!root.join("node_modules/demo").exists());
+            for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let lock: serde_json::Value = serde_json::from_slice(&read(path)).unwrap();
+                let packages = &lock["packages"];
+                let entry = &packages[&location];
+                let metadata = if source == "local" && flags.is_empty() {
+                    assert_eq!(entry, &json!({"resolved":"local","link":true}));
+                    &packages["local"]
+                } else {
+                    entry
+                };
+                assert_eq!(metadata["name"], "demo");
+                assert_eq!(metadata["version"], "2.1.0");
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_local_request_names_do_not_rewrite_unnamed_manifests() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let local = root.join("local");
+    fs::create_dir(&local).unwrap();
+    let package = br#"{"version":"2.1.0"}"#;
+    fs::write(local.join("package.json"), package).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+    assert!(modpkg_libnpmpack::Package::load(&local).is_err());
+    assert!(modpkg_libnpmpack::Package::archive_for_install(&local, None).is_err());
+    let bytes = modpkg_libnpmpack::Package::archive_for_install(&local, Some("alias")).unwrap();
+    fs::write(root.join("sample.tgz"), bytes).unwrap();
+    assert!(modpkg_pacote::file::manifest(root, "file:sample.tgz").is_err());
+    for action in [
+        &["install", "alias@file:./sample.tgz", "other@file:./local"][..],
+        &["ci"][..],
+    ] {
+        invoke(root, action);
+        for name in ["alias", "other"] {
+            assert_eq!(
+                fs::read(root.join("node_modules").join(name).join("package.json")).unwrap(),
+                package
+            );
+        }
+        for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+            let lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap();
+            for key in ["local", "node_modules/alias"] {
+                assert_eq!(lock["packages"][key]["version"], "2.1.0");
+                assert!(lock["packages"][key].get("name").is_none(), "{path} {key}");
+            }
+        }
+    }
+}

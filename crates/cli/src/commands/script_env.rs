@@ -69,23 +69,9 @@ fn build_script_env(
         .filter(|v| modpkg_node_semver::clean(v).is_some())
     {
         let host = modpkg_npm_install_checks::Environment::current();
-        let ci_name = if std::env::var_os("CI").is_some_and(|v| v == "false") {
-            None
-        } else {
-            [
-                ("GITHUB_ACTIONS", "GitHub Actions"),
-                ("GITLAB_CI", "GitLab CI"),
-                ("CIRCLECI", "CircleCI"),
-            ]
-            .into_iter()
-            .find_map(|(name, provider)| {
-                std::env::var_os(name)
-                    .filter(|v| !v.is_empty())
-                    .map(|_| provider)
-            })
-        };
-        if ci_name == Some("GitHub Actions") {
-            for key in ["GITHUB_SERVER_URL", "RUNNER_ENVIRONMENT"] {
+        let ci_name = crate::utils::ci_info::current().name;
+        if ci_name.is_some() && std::env::var_os("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty()) {
+            for key in ["GITHUB_ACTIONS", "GITHUB_SERVER_URL", "RUNNER_ENVIRONMENT"] {
                 if let Ok(value) = std::env::var(key) {
                     env.insert(key.into(), value);
                 }
@@ -104,14 +90,6 @@ fn build_script_env(
         cfg.set_script_runtime(&mut env, runtime, workspace);
     } else {
         cfg.set_script_config(&mut env);
-    }
-    // npm exports the explicit spelling before flattening adds an @.
-    if command != "exec"
-        && cfg.source("scope") == Some(Source::Cli)
-        && !cfg.interpolated("scope")
-        && let Some(scope) = cfg.get("scope").filter(|value| !value.is_empty())
-    {
-        env.insert("npm_config_scope".into(), scope.into());
     }
     if !cfg.interpolated("node-gyp")
         && cfg.source("node-gyp") != Some(Source::Default)
@@ -140,6 +118,16 @@ pub(super) struct TypedOptions<'a> {
 
 impl<'a> TypedOptions<'a> {
     pub(super) fn record(&mut self, key: &'a str, value: Option<&'a str>) {
+        // nopt maps false to null only for nullable choices. Numbers,
+        // lists and non-nullable choices still validate the literal input.
+        let value = if value == Some("false")
+            && modpkg_config::typed_field::npm_choices(key)
+                .is_some_and(|choices| choices.contains(&"null"))
+        {
+            Some("null")
+        } else {
+            value
+        };
         if let Some((_, values)) = self.values.iter_mut().find(|(name, _)| *name == key) {
             if !matches!(key, "omit" | "include") {
                 values.clear();

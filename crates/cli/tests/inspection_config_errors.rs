@@ -3384,3 +3384,234 @@ fn query_semver_compares_empty_ranges_and_uses_first_attribute_lookup() {
         assert_eq!(rows.len(), count, "{query}");
     }
 }
+
+#[test]
+fn query_hex_escapes_do_not_introduce_a_descendant_combinator() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for (escaped, plain) in [
+        (r"#\70 rod", "#prod"),
+        (r"#\000070rod", "#prod"),
+        (r"#a\70 p > #p\72 od", "#app > #prod"),
+        (r":type(\72 ange)", ":type(range)"),
+        (
+            r":attr(de\70 endencies,[prod])",
+            ":attr(dependencies,[prod])",
+        ),
+    ] {
+        let expected = checked(&root, &["query", plain], 0);
+        assert_ne!(expected, b"[]\n", "{plain}");
+        assert_eq!(
+            checked(&root, &["query", escaped], 0),
+            expected,
+            "{escaped}"
+        );
+    }
+}
+
+#[test]
+fn query_distinguishes_a_hoisted_workspace_link_from_its_target() {
+    let tmp = workspace();
+    let root = tmp.path().canonicalize().unwrap();
+    let member = root.join("packages/lib");
+    let consumer = root.join("packages/consumer");
+    let child = root.join("node_modules/child");
+    fs::create_dir_all(&consumer).unwrap();
+    fs::create_dir_all(&child).unwrap();
+    fs::write(
+        consumer.join("package.json"),
+        r#"{"name":"consumer","version":"1.0.0","dependencies":{"lib":"1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","dependencies":{"child":"1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        r#"{"name":"child","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for name in ["consumer", "lib"] {
+        let target = root.join("packages").join(name);
+        let link = root.join("node_modules").join(name);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    }
+    for (query, expected) in [
+        ("#consumer > #lib:not(:empty)", None),
+        ("#consumer > #lib:not(:type(range))", None),
+        ("#consumer #lib:not(:empty)", Some("lib")),
+        (":root > #lib:not(:empty)", Some("lib")),
+        ("#consumer > #lib:empty", Some("lib")),
+        ("#consumer > #lib > #child", Some("child")),
+    ] {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", query], 0)).unwrap();
+        assert_eq!(rows.len(), usize::from(expected.is_some()), "{query}");
+        if let Some(name) = expected {
+            assert_eq!(rows[0]["name"], name, "{query}");
+        }
+    }
+}
+
+#[test]
+fn query_keeps_internal_store_links_until_location_ranking() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let modules = root.join("node_modules");
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"1.0.0","dependencies":{"foo":"1","bar":"1"}}"#,
+    )
+    .unwrap();
+    for name in ["foo", "bar", "child"] {
+        let target = modules.join(format!(".store/{name}-hash/node_modules/{name}"));
+        fs::create_dir_all(&target).unwrap();
+        let mut pkg = json!({"name":name,"version":"1.0.0"});
+        if name == "foo" {
+            pkg["dependencies"] = json!({"bar":"1","child":"1"});
+        }
+        fs::write(target.join("package.json"), pkg.to_string()).unwrap();
+        let mut links = Vec::new();
+        if name != "child" {
+            links.push(modules.join(name));
+        }
+        if name != "foo" {
+            links.push(modules.join(".store/foo-hash/node_modules").join(name));
+        }
+        for link in links {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&target, link).unwrap();
+        }
+    }
+    let locations = |query| {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", query], 0)).unwrap();
+        rows.into_iter()
+            .map(|item| item["location"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        locations(":root > *"),
+        ["node_modules/bar", "node_modules/foo"]
+    );
+    assert_eq!(
+        locations(":root > * > *"),
+        [
+            "node_modules/.store/foo-hash/node_modules/bar",
+            "node_modules/.store/foo-hash/node_modules/child"
+        ]
+    );
+    assert_eq!(
+        locations(":root *"),
+        [
+            "node_modules/bar",
+            "node_modules/.store/child-hash/node_modules/child",
+            "node_modules/foo"
+        ]
+    );
+    assert_eq!(
+        locations(":root :not(:empty)"),
+        ["node_modules/.store/foo-hash/node_modules/foo"]
+    );
+    assert_eq!(
+        locations("#bar ~ *"),
+        [
+            "node_modules/.store/foo-hash/node_modules/child",
+            "node_modules/foo"
+        ]
+    );
+    assert!(locations(":link > :not(:link)").is_empty());
+    assert_eq!(
+        locations("*"),
+        [
+            "",
+            "node_modules/bar",
+            "node_modules/.store/child-hash/node_modules/child",
+            "node_modules/.store/foo-hash",
+            "node_modules/foo",
+        ]
+    );
+    assert_eq!(
+        locations(":root :not(:link)"),
+        ["node_modules/.store/foo-hash/node_modules/foo"]
+    );
+    assert_eq!(locations("#foo-hash"), ["node_modules/.store/foo-hash"]);
+    assert!(locations(":missing").is_empty());
+}
+
+#[test]
+fn query_distinguishes_bare_pseudos_empty_nested_selectors_and_pending_combinators() {
+    let tmp = dependency_project();
+    let root = tmp.path().canonicalize().unwrap();
+    for (query, count) in [
+        (":is()", 4),
+        (":is", 0),
+        (":not()", 0),
+        (":not", 4),
+        (":root > :has()", 3),
+        (":root >", 1),
+        ("#none + #prod", 1),
+        ("#prod,", 1),
+        (":path", 0),
+        (":path()", 4),
+    ] {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", query], 0)).unwrap();
+        assert_eq!(rows.len(), count, "{query}");
+    }
+    for (query, key) in [(":type", "nodes"), (":attr", "nodes"), (":attr()", "type")] {
+        compare(
+            &root,
+            &["query", query],
+            Some(&format!(
+                "Cannot read properties of undefined (reading '{key}')"
+            )),
+        );
+    }
+}
+
+#[test]
+fn query_semver_validates_matcher_shape_before_matching_package_versions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    for (query, count) in [
+        (":semver(1.0.0,[version],eq,extra)", 1),
+        (":semver(1.0.0,[version],lt extra)", 0),
+        (r":semver(2.0.0,[version],\65 q)", 1),
+        (":semver(2,[version].prod)", 1),
+    ] {
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&checked(&root, &["query", query], 0)).unwrap();
+        assert_eq!(rows.len(), count, "{query}");
+    }
+    for query in [
+        ":semver(1,)",
+        ":semver(,1)",
+        ":semver(1,[version],)",
+        ":semver(1,:attr())",
+        ":attr(,[name])",
+    ] {
+        compare(
+            &root,
+            &["query", query],
+            Some("Cannot read properties of undefined (reading 'type')"),
+        );
+    }
+    for query in [":semver(bad,bar)", "#missing:attr(foo,bar)"] {
+        let error: serde_json::Value =
+            serde_json::from_slice(&checked(&root, &["query", query], 1)).unwrap();
+        assert_eq!(error["error"]["code"], "EQUERYATTR");
+    }
+}

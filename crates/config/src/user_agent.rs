@@ -18,7 +18,7 @@ fn ci_token(runtime: Runtime<'_>, env: &Env) -> String {
     };
     let name = name.to_lowercase().replace(' ', "-");
     let mut token = format!("ci/{name}");
-    if name == "github-actions"
+    if (name == "github-actions" || env.get("GITHUB_ACTIONS").is_some_and(|v| !v.is_empty()))
         && let Some(url) = env
             .get("GITHUB_SERVER_URL")
             .and_then(|url| url::Url::parse(url.trim()).ok())

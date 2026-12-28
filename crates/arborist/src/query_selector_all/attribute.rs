@@ -1,4 +1,4 @@
-use super::parser::{split, unquote};
+use super::parser::{compound, escaped_char, split, steps, unquote};
 use crate::Error;
 use modpkg_node_semver as semver;
 use serde_json::Value;
@@ -54,10 +54,11 @@ fn operator(val: &Value, op: &str, expected: &str, insensitive: bool) -> bool {
 // postcss-selector-parser separates the flag after a quoted string or
 // unescaped whitespace. Escaped spaces are part of the compared value.
 fn attribute_value(raw: &str) -> (String, bool) {
-    let mut chars = raw.chars().peekable();
-    let quote = chars.next_if(|ch| matches!(ch, '\'' | '"'));
+    let mut chars = raw.char_indices().peekable();
+    let quote = chars.next_if(|(_, ch)| matches!(ch, '\'' | '"'));
+    let quote = quote.map(|(_, c)| c);
     let mut value = String::new();
-    while let Some(ch) = chars.next() {
+    while let Some((_, ch)) = chars.next() {
         if quote == Some(ch) || quote.is_none() && ch.is_ascii_whitespace() {
             break;
         }
@@ -65,65 +66,110 @@ fn attribute_value(raw: &str) -> (String, bool) {
             value.push(ch);
             continue;
         }
-        // CSS hexadecimal escapes consume at most six digits. A shorter
-        // escape may consume one terminating space, including inside quotes.
-        let mut code = 0;
-        let mut digits = 0;
-        while digits < 6 {
-            let Some(digit) = chars.peek().and_then(|c| c.to_digit(16)) else {
-                break;
-            };
-            chars.next();
-            digits += 1;
-            code = code * 16 + digit;
-        }
-        if digits == 0 {
-            value.push(chars.next().unwrap_or('\\'));
-        } else {
-            if digits < 6 {
-                chars.next_if_eq(&' ');
-            }
-            value.push(
-                char::from_u32(code)
-                    .filter(|&c| c != '\0')
-                    .unwrap_or(char::REPLACEMENT_CHARACTER),
-            );
-        }
+        value.push(escaped_char(&mut chars).unwrap_or(ch));
     }
-    let flag = chars.find(|c| !c.is_ascii_whitespace());
-    let insensitive = matches!(flag, Some('i' | 'I')) && chars.all(|c| c.is_ascii_whitespace());
+    let flag = chars.find(|(_, c)| !c.is_ascii_whitespace());
+    let insensitive =
+        matches!(flag, Some((_, 'i' | 'I'))) && chars.all(|(_, c)| c.is_ascii_whitespace());
     (value, insensitive)
 }
 
-pub(super) fn attributes<'a>(pkg: &'a Value, selector: &str) -> Result<Vec<&'a Value>, Error> {
-    attribute_values(pkg, selector, false)
+// Keep the parsed attribute and lookup path for every candidate of a
+// selector. npm validates this syntax before visiting any inventory node.
+pub(super) struct AttributeMatcher<'a> {
+    path: Vec<String>,
+    key: &'a str,
+    op: &'static str,
+    value: String,
+    insensitive: bool,
 }
 
-fn attribute_values<'a>(
-    pkg: &'a Value,
-    selector: &str,
-    semver: bool,
-) -> Result<Vec<&'a Value>, Error> {
-    let mut objects = vec![pkg];
-    let mut looked_up = false;
-    let mut matcher = selector;
-    while let Some(inner) = matcher
-        .strip_prefix(":attr(")
-        .and_then(|s| s.strip_suffix(')'))
-    {
-        let mut path = split(inner)?;
-        matcher = path.pop().unwrap_or_default();
-        for key in path {
-            // semverPseudo returns from inside its lookup loop after the
-            // first property. Ordinary :attr walks the whole path.
-            if semver && looked_up {
-                break;
+fn first_token(selector: &str) -> Result<&str, Error> {
+    let Some(&(_, step)) = steps(selector)?.first() else {
+        return Ok(selector);
+    };
+    Ok(compound(step)?[0])
+}
+
+impl<'a> AttributeMatcher<'a> {
+    pub(super) fn parse(mut matcher: &'a str) -> Result<Self, Error> {
+        let mut path = Vec::new();
+        while let Some(inner) = matcher
+            .strip_prefix(":attr(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let mut parts = split(inner)?;
+            if parts.contains(&"") {
+                return Err(super::undefined_property("type"));
             }
-            looked_up = true;
-            let key = unquote(key);
+            matcher = first_token(parts.pop().unwrap_or_default())?;
+            path.extend(parts.into_iter().map(unquote));
+        }
+        if matcher == ":attr" {
+            return Err(super::undefined_property("nodes"));
+        }
+        let inner = matcher
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .ok_or_else(|| {
+                Error::new(
+                    "EQUERYATTR",
+                    "`:attr` pseudo-class expects an attribute matcher as the last value",
+                )
+            })?
+            .trim();
+        let (key, op, value) = if let Some((left, right)) = inner.split_once('=') {
+            let left = left.trim();
+            let op = match left.as_bytes().last() {
+                Some(b'~') => "~=",
+                Some(b'*') => "*=",
+                Some(b'|') => "|=",
+                Some(b'^') => "^=",
+                Some(b'$') => "$=",
+                _ => "=",
+            };
+            (&left[..left.len() + 1 - op.len()], op, right.trim())
+        } else {
+            (inner, "", "")
+        };
+        // qualifiedAttribute keeps the raw key spelling, unlike the decoded value.
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(Error::new(
+                "EQUERYATTR",
+                "`:attr` pseudo-class expects an attribute matcher as the last value",
+            ));
+        }
+        let (mut value, insensitive) = attribute_value(value);
+        if insensitive {
+            value = value.to_lowercase();
+        }
+        Ok(Self {
+            path,
+            key,
+            op,
+            value,
+            insensitive,
+        })
+    }
+
+    pub(super) fn first_key(&self) -> &str {
+        self.path.first().map_or(self.key, String::as_str)
+    }
+
+    pub(super) fn matches(&self, pkg: &Value) -> bool {
+        if self.path.is_empty() {
+            return test(&pkg[self.key], self.op, &self.value, self.insensitive);
+        }
+        !self.values(pkg, false).is_empty()
+    }
+
+    fn values<'b>(&self, pkg: &'b Value, semver: bool) -> Vec<&'b Value> {
+        let mut objects = vec![pkg];
+        for key in &self.path {
             let mut next = Vec::new();
             for obj in objects {
-                let item = if key == "[]" { obj } else { &obj[&key] };
+                let item = if key == "[]" { obj } else { &obj[key] };
                 if let Some(array) = item.as_array() {
                     next.extend(array);
                 } else if truthy(item) {
@@ -131,61 +177,32 @@ fn attribute_values<'a>(
                 }
             }
             objects = next;
+            // semverPseudo returns from inside its lookup loop after the
+            // first property. Ordinary :attr walks the whole path.
+            if semver {
+                break;
+            }
         }
+        objects
+            .into_iter()
+            .filter_map(|obj| {
+                let actual = &obj[self.key];
+                // validRange accepts an empty string as "*".
+                ((semver && self.op.is_empty())
+                    || test(actual, self.op, &self.value, self.insensitive))
+                .then_some(actual)
+            })
+            .collect()
     }
-    let inner = matcher
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .ok_or_else(|| {
-            Error::new(
-                "EQUERYATTR",
-                "`:attr` pseudo-class expects an attribute matcher as the last value",
-            )
-        })?
-        .trim();
-    let (key, op, value) = if let Some((left, right)) = inner.split_once('=') {
-        let left = left.trim();
-        let op = match left.as_bytes().last() {
-            Some(b'~') => "~=",
-            Some(b'*') => "*=",
-            Some(b'|') => "|=",
-            Some(b'^') => "^=",
-            Some(b'$') => "$=",
-            _ => "=",
-        };
-        (&left[..left.len() + 1 - op.len()], op, right.trim())
-    } else {
-        (inner, "", "")
-    };
-    // qualifiedAttribute keeps the raw key spelling, unlike the decoded value.
-    let key = key.trim();
-    if key.is_empty() {
-        return Err(Error::new(
-            "EQUERYATTR",
-            "`:attr` pseudo-class expects an attribute matcher as the last value",
-        ));
-    }
-    let (mut value, insensitive) = attribute_value(value);
-    if insensitive {
-        value = value.to_lowercase();
-    }
-    Ok(objects
-        .into_iter()
-        .filter_map(|obj| {
-            let actual = &obj[key];
-            // A bare semver matcher passes the attribute directly to
-            // validRange. In particular, the empty string means "*".
-            ((semver && op.is_empty()) || test(actual, op, &value, insensitive)).then_some(actual)
-        })
-        .collect())
 }
 
 // @npmcli/query's fixupSemverSpecs allows the static operand on either
 // side of the attribute. The comparison always uses the package value first.
 pub(super) struct SemverFilter<'a> {
     query: &'a str,
-    pub(super) matcher: &'a str,
-    op: &'a str,
+    pub(super) version_field: bool,
+    pub(super) matcher: AttributeMatcher<'a>,
+    op: String,
     version: bool,
 }
 
@@ -193,19 +210,22 @@ impl<'a> SemverFilter<'a> {
     pub(super) fn parse(args: &'a str) -> Result<Self, Error> {
         let parts = split(args)?;
         let op = parts.get(2).copied().unwrap_or("infer");
+        if op.is_empty() {
+            return Err(super::undefined_property("type"));
+        }
         let op = match op.chars().next() {
-            Some(ch @ ('"' | '\'')) => op
-                .strip_prefix(ch)
-                .and_then(|s| s.strip_suffix(ch))
-                .unwrap_or(op),
-            Some('[' | ':' | '.' | '#' | '*' | '>' | '~') => {
+            Some('"' | '\'') => attribute_value(op).0,
+            Some('[' | ':' | '.' | '#' | '*' | '>' | '~' | '+') => {
                 return Err(Error::new(
                     "ESEMVERFUNC",
                     "`:semver` pseudo-class expects a function name as last value",
                 ))
             }
-            _ => op,
+            _ => unquote(first_token(op)?),
         };
+        if parts.len() > 1 && parts[..2].contains(&"") {
+            return Err(super::undefined_property("type"));
+        }
         let is_static = |s: &str| !s.starts_with(['[', ':', '.', '#', '*', '"', '\'']);
         let (query, matcher) =
             match parts.as_slice() {
@@ -217,6 +237,9 @@ impl<'a> SemverFilter<'a> {
                     "`:semver` pseudo-class expects a static value in the first or second position",
                 )),
             };
+        let matcher = first_token(matcher)?;
+        let version_field = matcher == "[version]";
+        let matcher = AttributeMatcher::parse(matcher)?;
         if semver::Range::parse(query).is_err() {
             return Err(Error::new(
                 "EQUERYINVALIDSEMVER",
@@ -226,19 +249,19 @@ impl<'a> SemverFilter<'a> {
         Ok(Self {
             query,
             matcher,
+            version_field,
             op,
             version: semver::SemVer::parse(query).is_ok(),
         })
     }
 
     pub(super) fn test(&self, pkg: &Value) -> Result<bool, Error> {
-        let Self {
-            query,
-            matcher,
-            op,
-            version,
-        } = *self;
-        for actual in attribute_values(pkg, matcher, true)?
+        let query = self.query;
+        let op = self.op.as_str();
+        let version = self.version;
+        for actual in self
+            .matcher
+            .values(pkg, true)
             .iter()
             .filter_map(|v| v.as_str())
         {

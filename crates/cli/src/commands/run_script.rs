@@ -260,7 +260,7 @@ pub fn run(
                 };
                 typed.record(key, kind.map(str::trim));
             }
-            "--tag" | "--scope" | "--save-prefix" => {
+            "--tag" | "--scope" | "--user-agent" | "--save-prefix" => {
                 let value = it
                     .next_if(|arg| !arg.starts_with('-') || arg.as_str() == "-")
                     .cloned()
@@ -295,6 +295,7 @@ pub fn run(
                 || s.starts_with("--location=")
                 || s.starts_with("--tag=")
                 || s.starts_with("--scope=")
+                || s.starts_with("--user-agent=")
                 || s.starts_with("--save-prefix=")
                 || s.starts_with("--node-gyp=")
                 || s.starts_with("--script-shell=")
@@ -320,14 +321,13 @@ pub fn run(
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
-                if matches!(key, "only" | "also") {
+                if matches!(key, "only" | "also" | "audit-level") {
                     let value = if flag != key {
                         Some("null")
                     } else {
                         inline
                             .or_else(|| it.next_if(|next| *next != "--").map(String::as_str))
                             .map(str::trim)
-                            .map(|v| if v == "false" { "null" } else { v })
                     };
                     typed.record(key, value);
                     continue;

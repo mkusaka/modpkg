@@ -54,12 +54,14 @@ pub struct QueryItem<'a> {
     pub bundled: bool,
     // The selector itself tests the logical node, which may be a link.
     logical_bundle: bool,
+    logical_top: bool,
 }
 
 struct Query<'a> {
     tree: &'a Tree,
     warn: &'a (dyn Fn(&str) + Sync),
     items: Vec<QueryItem<'a>>,
+    inventory_len: usize,
     children: Vec<Set>,
     parents: Vec<Set>,
     root: usize,
@@ -139,7 +141,31 @@ impl Tree {
         } else {
             self.calc_dep_flags(Flags::default())
         };
+        // load-actual.js #findMissingEdges creates a dummy parent when
+        // resolving a sibling from a store slot. It does not read that
+        // directory's package.json or turn it into an install candidate.
+        let mut store_parents = BTreeSet::new();
+        if !virtual_tree {
+            for (_, node) in self.inventory.iter() {
+                let Some(slot) = node.store_slot() else {
+                    continue;
+                };
+                if !self.inventory.nodes.contains_key(slot)
+                    && node.edges_out.values().any(|edge| {
+                        edge.to
+                            .as_deref()
+                            .and_then(|loc| self.inventory.get(loc))
+                            .and_then(Node::in_node_modules)
+                            == Some(slot)
+                    })
+                {
+                    store_parents.insert(slot);
+                }
+            }
+        }
         Ok(QueryView {
+            store_parents,
+            virtual_tree,
             tree: self,
             warn: &|_| {},
             flags,
@@ -149,6 +175,8 @@ impl Tree {
 }
 
 pub struct QueryView<'a> {
+    store_parents: BTreeSet<&'a str>,
+    virtual_tree: bool,
     tree: &'a Tree,
     warn: &'a (dyn Fn(&str) + Sync),
     flags: indexmap::IndexMap<&'a str, Flags>,
@@ -188,31 +216,43 @@ impl<'a> QueryView<'a> {
                 bundled: bundled.contains(node.target.as_deref().unwrap_or(loc)),
                 advisories: None,
                 logical_bundle: bundled.contains(loc),
+                logical_top: node.is_top()
+                    || !self.virtual_tree
+                        && node.store_slot().is_some_and(|slot| {
+                            node.in_node_modules() == Some(slot)
+                                && !self.store_parents.contains(slot)
+                                && !tree.inventory.nodes.contains_key(slot)
+                        }),
                 overridden: tree.overridden(node),
             });
         }
-        let mut children = vec![Set::new(); items.len()];
+        for &slot in &self.store_parents {
+            let mut node = Node::new(slot, json!({}))?;
+            node.manifest_name = crate::node::ManifestName::Absent;
+            node.package = json!({});
+            items.push(QueryItem {
+                node: Cow::Owned(node),
+                flags: Flags::default(),
+                missing: false,
+                bundled: false,
+                advisories: None,
+                logical_bundle: false,
+                logical_top: true,
+                overridden: false,
+            });
+        }
+        let inventory_len = items.len();
+        let mut children = vec![Set::new(); inventory_len];
         let mut parents = children.clone();
         let mut workspace = Set::new();
         for (loc, node) in tree.inventory.iter() {
             let from = index[loc];
             for edge in node.edges_out.values() {
                 let to = if let Some(target) = &edge.to {
-                    let logical = index[target.as_str()];
-                    // Store-to-store links describe physical wiring only.
-                    // Traverse to their canonical dependency, keeping links
-                    // outside the store visible as logical package entries.
-                    if target.starts_with("node_modules/.store/") {
-                        items[logical]
-                            .node
-                            .target
-                            .as_deref()
-                            .filter(|path| path.starts_with("node_modules/.store/"))
-                            .and_then(|path| index.get(path).copied())
-                            .unwrap_or(logical)
-                    } else {
-                        logical
-                    }
+                    // Direct edges always point at their logical entry.
+                    // Store links and physical targets compete only after
+                    // the full selector has run, in Query's CLI projection.
+                    index[target.as_str()]
                 } else if edge.missing() {
                     let version = project.map_or(Cow::Borrowed(edge.spec.as_str()), |base| {
                         edge.display_spec(base)
@@ -230,6 +270,7 @@ impl<'a> QueryView<'a> {
                         bundled: false,
                         advisories: None,
                         logical_bundle: false,
+                        logical_top: false,
                         overridden: false,
                     });
                     parents.push(Set::new());
@@ -249,23 +290,17 @@ impl<'a> QueryView<'a> {
             if let Some(target) = &node.target {
                 let link = index[loc];
                 let target = index[target.as_str()];
-                // Combinators can follow a link, but npm's edgeIsType and
-                // sibling selection only follow actual incoming edges.
-                // A dev edge to a workspace link does not become a dev
-                // edge to the target or to every dependency of the target.
-                children[link] = children[target].clone();
-                // A linked store target backs the logical link. Its outgoing
-                // edges are visible through the link, but the backing node
-                // itself is not another direct dependency of the consumer.
-                if items[target]
-                    .node
-                    .in_node_modules()
-                    .is_some_and(|slot| slot.starts_with("node_modules/.store/"))
-                {
-                    continue;
-                }
-                for &parent in &parents[link] {
-                    children[parent].insert(target);
+                // hasParent only treats a top-level target as a direct
+                // child when its resolving parent owns a physical link.
+                // Other consumers of a hoisted link see just the link.
+                let actual = &items[target].node;
+                if actual.is_top() {
+                    if let Some(parent) = tree.parent_of(loc).filter(|p| {
+                        tree.resolve_parent_of(&actual.location)
+                            .is_some_and(|owner| owner.location == p.location)
+                    }) {
+                        children[index[parent.location.as_str()]].insert(target);
+                    }
                 }
                 if workspace.contains(&link) {
                     workspace.insert(target);
@@ -277,10 +312,11 @@ impl<'a> QueryView<'a> {
             .ok_or_else(|| Error::new("ENOENT", scope))?;
         // Synthetic missing nodes are not members of the initial inventory.
         let all = Selection {
-            nodes: (0..index.len()).collect(),
+            nodes: (0..inventory_len).collect(),
             targetless: Set::new(),
         };
         let q = Query {
+            inventory_len,
             tree,
             warn: self.warn,
             items,
@@ -329,16 +365,30 @@ impl<'a> QueryView<'a> {
 }
 
 impl Query<'_> {
+    fn link_target(&self, index: usize) -> Option<usize> {
+        let location = self.items[index].node.target.as_deref()?;
+        self.tree.inventory.nodes.get_index_of(location)
+    }
+
+    // hasParent compares against the link target, not a potentially
+    // incomplete snapshot of its edges taken while building the graph.
+    fn direct_children(&self, index: usize) -> &Set {
+        &self.children[self.link_target(index).unwrap_or(index)]
+    }
+
     fn expand(&self, relation: char, input: &Set) -> Set {
         match relation {
+            // Arborist implements no adjacent-sibling filter. A token
+            // following '+' starts from the complete inventory.
+            '+' => (0..self.inventory_len).collect(),
             '>' => input
                 .iter()
-                .flat_map(|i| self.children[*i].iter().copied())
+                .flat_map(|i| self.direct_children(*i).iter().copied())
                 .collect(),
             '~' => input
                 .iter()
                 .flat_map(|i| &self.parents[*i])
-                .flat_map(|p| &self.children[*p])
+                .flat_map(|p| self.direct_children(*p))
                 .filter(|i| !input.contains(i))
                 .copied()
                 .collect(),
@@ -346,8 +396,14 @@ impl Query<'_> {
                 let mut result = Set::new();
                 let mut stack: Vec<_> = input.iter().copied().collect();
                 while let Some(i) = stack.pop() {
-                    for &child in &self.children[i] {
+                    for &child in self.direct_children(i) {
                         if result.insert(child) {
+                            // hasAscendant also follows linksIn, including
+                            // the backing package of each store link. Visit
+                            // outgoing edges through the logical link.
+                            if let Some(target) = self.link_target(child) {
+                                result.insert(target);
+                            }
                             stack.push(child);
                         }
                     }
@@ -368,7 +424,11 @@ impl Query<'_> {
         advisories: &mut advisories::Advisories<'_>,
     ) -> Result<Selection, Error> {
         let mut result = Selection::default();
-        for branch in split(selector)? {
+        let mut branches = split(selector)?;
+        if branches.len() > 1 && branches.last() == Some(&"") {
+            branches.pop();
+        }
+        for branch in branches {
             let mut current = initial.nodes.clone();
             let mut targetless = initial.targetless.clone();
             for (op, step) in steps(branch)? {
@@ -387,7 +447,7 @@ impl Query<'_> {
                         // Inside :has, missingPseudo constructs a detached node
                         // using the candidate's constructor. A Link requires a
                         // realpath even when the combinator would reject the edge.
-                        if self.items.len() > self.tree.inventory.nodes.len()
+                        if self.items.len() > self.inventory_len
                             && matches!(scope, Scope::Node(i) if self.items[i].node.target.is_some())
                         {
                             return Err(Error::new(
@@ -395,10 +455,10 @@ impl Query<'_> {
                                 "must provide realpath for Link node",
                             ));
                         }
-                        if position == 0 && op != '=' {
+                        if position == 0 && matches!(op, '>' | '~' | ' ') {
                             current.retain(|i| self.items[*i].missing);
                         } else {
-                            current = (self.tree.inventory.nodes.len()..self.items.len()).collect();
+                            current = (self.inventory_len..self.items.len()).collect();
                         }
                         targetless.clear();
                         if !matches!(scope, Scope::Node(_)) && !current.is_empty() {
@@ -411,6 +471,23 @@ impl Query<'_> {
                     let (key, args) = token
                         .split_once('(')
                         .map_or((token, ""), |(k, v)| (k, v.strip_suffix(')').unwrap_or(v)));
+                    // Bare pseudos have no nested selectors. Empty
+                    // parentheses instead supply one empty selector.
+                    if token == key {
+                        match key {
+                            ":type" | ":attr" => return Err(undefined_property("nodes")),
+                            ":has" | ":is" => {
+                                current.clear();
+                                targetless.clear();
+                                continue;
+                            }
+                            ":not" => continue,
+                            _ => {}
+                        }
+                    }
+                    if key == ":attr" && args.trim().is_empty() {
+                        return Err(undefined_property("type"));
+                    }
                     if matches!(key, ":not" | ":is") {
                         // :is and :not evaluate against the pseudo AST node,
                         // which has neither a package scope nor a package root.
@@ -444,7 +521,11 @@ impl Query<'_> {
                     }
                     if key == ":path" {
                         // fixupPaths stringifies only the first selector.
-                        let args = split(args)?[0];
+                        let args = if token == key {
+                            "undefined"
+                        } else {
+                            split(args)?[0]
+                        };
                         if !args.is_empty() {
                             if !targetless.is_empty() {
                                 return Err(undefined_property("replace"));
@@ -476,11 +557,22 @@ impl Query<'_> {
                         }
                         continue;
                     }
-                    if key == ":semver" && args.trim().is_empty() {
+                    if key == ":semver" && (args.trim().is_empty() || split(args)?.len() > 3) {
                         (self.warn)("usage of :semver() with no parameters is deprecated");
                         continue;
                     }
-                    let predicate = Predicate::parse(key, args)?;
+                    // fixupOutdated keeps the first nested selector. Only
+                    // a bare pseudo has no kind and defaults to "any".
+                    let args = if key == ":outdated" {
+                        if token == key {
+                            "any"
+                        } else {
+                            split(args)?[0]
+                        }
+                    } else {
+                        args
+                    };
+                    let predicate = Predicate::parse(key, args, token)?;
                     if !targetless.is_empty() {
                         let keep = match &predicate {
                             Predicate::Any | Predicate::Prod => true,
@@ -505,15 +597,11 @@ impl Query<'_> {
                             Predicate::Private => return Err(undefined_property("private")),
                             Predicate::Empty => return Err(undefined_property("size")),
                             Predicate::Deduped => return Err(undefined_property("edgesIn")),
-                            Predicate::Semver(_) => return Err(undefined_property("version")),
-                            Predicate::Attr => {
-                                let key = token
-                                    .trim_start_matches('[')
-                                    .split([']', '=', '~', '^', '$', '*', '|'])
-                                    .next()
-                                    .unwrap_or_default()
-                                    .trim();
-                                return Err(undefined_property(key));
+                            Predicate::Semver(filter) => {
+                                return Err(undefined_property(filter.matcher.first_key()))
+                            }
+                            Predicate::Attr(matcher) => {
+                                return Err(undefined_property(matcher.first_key()))
                             }
                             _ => false,
                         };
@@ -556,7 +644,7 @@ impl Query<'_> {
                             Predicate::Private => attribute::truthy(&n.package["private"]),
                             Predicate::Extraneous => item.flags.extraneous,
                             Predicate::Link => {
-                                n.target.is_some() || n.is_top() && i != self.root && !item.missing
+                                n.target.is_some() || item.logical_top && i != self.root
                             }
                             Predicate::Deduped => {
                                 let target = n
@@ -595,15 +683,13 @@ impl Query<'_> {
                             Predicate::Prod => !item.flags.dev,
                             Predicate::EdgeType => self.edge_type(i, key),
                             Predicate::Semver(filter) => {
-                                if filter.matcher == "[version]" {
+                                if filter.version_field {
                                     filter.test(&n.package)?
                                 } else {
                                     filter.test(package()?.as_ref())?
                                 }
                             }
-                            Predicate::Attr => {
-                                !attribute::attributes(package()?.as_ref(), token)?.is_empty()
-                            }
+                            Predicate::Attr(matcher) => matcher.matches(package()?.as_ref()),
                             Predicate::Type(_) | Predicate::Registry | Predicate::UnknownType => {
                                 // typePseudo parses every incoming request, including
                                 // those following a successful match and unknown types.

@@ -77,10 +77,37 @@ impl Package {
         Self::load_directory(dir, false)
     }
 
+    /// Reify a local directory using the declared dependency key only
+    /// when the manifest lacks a name. This does not enable pack scripts
+    /// or change validation for explicit pack and publication requests.
+    pub fn archive_for_install(dir: &Path, dependency: Option<&str>) -> io::Result<Vec<u8>> {
+        let options = Options {
+            destination: dir.into(),
+            dry_run: true,
+            ignore_scripts: true,
+            foreground: false,
+            workspace_prefix: None,
+            global_ignore_file: None,
+        };
+        let archive = Self::from_directory(dir, false, dependency)?.archive(&options, &[])?;
+        Ok(archive.data)
+    }
+
     fn load_directory(dir: &Path, explicit_pack: bool) -> io::Result<Self> {
+        Self::from_directory(dir, explicit_pack, None)
+    }
+
+    fn from_directory(
+        dir: &Path,
+        explicit_pack: bool,
+        dependency: Option<&str>,
+    ) -> io::Result<Self> {
         let root = dir.canonicalize()?;
         let manifest = read_manifest(&root)?.content;
-        let name = manifest["name"].as_str().unwrap_or_default();
+        let name = manifest
+            .get("name")
+            .map_or(dependency, Value::as_str)
+            .unwrap_or_default();
         let version = manifest["version"].as_str().unwrap_or_default();
         // Explicit directory packing also supports unpublished names with
         // separators. Publication and downloaded manifests remain strict.

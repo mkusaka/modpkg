@@ -824,11 +824,17 @@ pub(super) fn install_with_config(
                 {
                     return Err("EALLOWFILE".into());
                 }
-                let manifest = modpkg_pacote::file::manifest(Path::new("."), &arg.raw_spec)?;
-                let name = manifest["name"]
-                    .as_str()
-                    .ok_or("Missing name in tarball")?
-                    .to_owned();
+                let manifest = modpkg_pacote::file::dependency_manifest(
+                    Path::new("."),
+                    &arg.raw_spec,
+                    arg.name.as_deref(),
+                )?;
+                // A named local request changes the dependency key, not
+                // the name stored in the package or its lockfile metadata.
+                let name = arg
+                    .name
+                    .or_else(|| manifest["name"].as_str().map(str::to_owned))
+                    .ok_or("Missing name in tarball")?;
                 // Arborist resolves an explicit file from the invocation
                 // directory. Save the request relative to its consumer but
                 // retain the project-relative resolved path in the lock.
@@ -863,9 +869,11 @@ pub(super) fn install_with_config(
                     arg.raw_spec.clone()
                 };
                 let (target, manifest) = arb.local_package(&spec).map_err(|e| e.to_string())?;
-                let name = manifest["name"]
-                    .as_str()
+                let package_name = manifest
+                    .get("name")
+                    .map_or(arg.name.as_deref(), Value::as_str)
                     .ok_or("Missing name in local package")?;
+                let name = arg.name.as_deref().unwrap_or(package_name);
                 let relative = if location.is_empty() {
                     target
                 } else {
@@ -879,11 +887,13 @@ pub(super) fn install_with_config(
                     {
                         return Err("EINVALIDLOCATION: expected another local package".into());
                     }
-                    if let Some(member) = members.get(name)
-                        && member.canonicalize().map_err(|e| e.to_string())?
-                            != project.join(&target)
-                    {
-                        return Err("EINVALIDLOCATION: conflicting workspace target".into());
+                    for key in std::iter::once(package_name).chain(arg.name.as_deref()) {
+                        if let Some(member) = members.get(key)
+                            && member.canonicalize().map_err(|e| e.to_string())?
+                                != project.join(&target)
+                        {
+                            return Err("EINVALIDLOCATION: conflicting workspace target".into());
+                        }
                     }
                     modpkg_npm_package_arg::relative(&dir, &project.join(&target))
                         .to_str()
@@ -1088,8 +1098,12 @@ pub(super) fn install_with_config(
                     {
                         return Err(Error::new("EALLOWFILE", &edge.name));
                     }
-                    return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
-                        .map_err(Error::archive_manifest);
+                    return modpkg_pacote::file::dependency_manifest(
+                        Path::new("."),
+                        &edge.spec,
+                        Some(&edge.name),
+                    )
+                    .map_err(Error::archive_manifest);
                 }
                 if let Ok(spec) =
                     modpkg_npm_package_arg::resolve(Some(&edge.name), &edge.spec, Path::new("."))

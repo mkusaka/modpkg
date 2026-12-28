@@ -3,19 +3,44 @@
 use crate::Error;
 use modpkg_npm_package_arg::Kind;
 
+// Called after a backslash. Scanning and decoding must agree on the
+// optional space terminating a short hexadecimal escape. In an ID this
+// space is part of the escape, not a descendant combinator.
+pub(super) fn escaped_char(
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+) -> Option<char> {
+    let mut code = 0;
+    let mut digits = 0;
+    while digits < 6 {
+        let Some(digit) = chars.peek().and_then(|(_, c)| c.to_digit(16)) else {
+            break;
+        };
+        chars.next();
+        digits += 1;
+        code = code * 16 + digit;
+    }
+    if digits == 0 {
+        return chars.next().map(|(_, c)| c);
+    }
+    if digits < 6 {
+        chars.next_if(|(_, c)| *c == ' ');
+    }
+    Some(
+        char::from_u32(code)
+            .filter(|&c| c != '\0')
+            .unwrap_or(char::REPLACEMENT_CHARACTER),
+    )
+}
+
 pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, Error> {
     let mut result = Vec::new();
     let mut pending = Vec::new();
     let mut quote = None;
-    let mut escape = false;
+    let mut input = text.char_indices().peekable();
     let invalid = |message: &str| Error::new("EQUERYNOSELECTOR", message);
-    for (i, ch) in text.char_indices() {
-        if escape {
-            escape = false;
-            continue;
-        }
+    while let Some((i, ch)) = input.next() {
         if ch == '\\' {
-            escape = true;
+            escaped_char(&mut input).ok_or_else(|| invalid(text))?;
             continue;
         }
         if let Some(q) = quote {
@@ -56,9 +81,6 @@ pub(super) fn boundaries(text: &str, chars: &str) -> Result<Vec<(usize, char)>, 
             "Expected a closing parenthesis."
         }));
     }
-    if escape {
-        return Err(invalid(text));
-    }
     Ok(result)
 }
 
@@ -77,7 +99,7 @@ pub(super) fn steps(text: &str) -> Result<Vec<(char, &str)>, Error> {
     let mut result = Vec::new();
     let mut start = 0;
     let mut relation = '=';
-    for (end, ch) in boundaries(text, " >~\n\t\r")? {
+    for (end, ch) in boundaries(text, " >+~\n\t\r")? {
         if start != end {
             result.push((relation, &text[start..end]));
             relation = ' ';
@@ -87,10 +109,11 @@ pub(super) fn steps(text: &str) -> Result<Vec<(char, &str)>, Error> {
         }
         start = end + 1;
     }
-    if start == text.len() {
-        return Err(Error::new("EQUERYNOSELECTOR", text));
+    // A pending combinator takes effect only when its right-hand
+    // selector runs. An empty selector keeps its initial items.
+    if start != text.len() {
+        result.push((relation, &text[start..]));
     }
-    result.push((relation, &text[start..]));
     Ok(result)
 }
 
@@ -108,11 +131,15 @@ pub(super) fn compound(text: &str) -> Result<Vec<&str>, Error> {
 }
 
 pub(super) fn unquote(text: &str) -> String {
-    let mut chars = text.trim().trim_matches(['\'', '"']).chars();
+    let mut chars = text
+        .trim()
+        .trim_matches(['\'', '"'])
+        .char_indices()
+        .peekable();
     let mut result = String::new();
-    while let Some(ch) = chars.next() {
+    while let Some((_, ch)) = chars.next() {
         result.push(if ch == '\\' {
-            chars.next().unwrap_or(ch)
+            escaped_char(&mut chars).unwrap_or(ch)
         } else {
             ch
         });
@@ -140,7 +167,7 @@ pub(super) enum Predicate<'a> {
     Prod,
     EdgeType,
     Semver(super::attribute::SemverFilter<'a>),
-    Attr,
+    Attr(super::attribute::AttributeMatcher<'a>),
     Type(Kind),
     Registry,
     UnknownType,
@@ -155,7 +182,10 @@ impl<'a> Predicate<'a> {
         if first.is_empty() {
             return Ok(Self::Any);
         }
-        let token = compound(steps(first)?[0].1)?[0];
+        let Some(&(_, step)) = steps(first)?.first() else {
+            return Ok(Self::UnknownType);
+        };
+        let token = compound(step)?[0];
         let value = if let Some(attr) = token.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
             attr.split_once('=')
                 .map_or_else(String::new, |(_, v)| unquote(v))
@@ -179,7 +209,7 @@ impl<'a> Predicate<'a> {
         })
     }
 
-    pub(super) fn parse(key: &str, args: &'a str) -> Result<Self, Error> {
+    pub(super) fn parse(key: &str, args: &'a str, token: &'a str) -> Result<Self, Error> {
         Ok(match key {
             "*" => Self::Any,
             ":root" => Self::Root,
@@ -198,9 +228,11 @@ impl<'a> Predicate<'a> {
             ".prod" => Self::Prod,
             ".dev" | ".optional" | ".peer" => Self::EdgeType,
             ":semver" => Self::Semver(super::attribute::SemverFilter::parse(args)?),
-            ":attr" => Self::Attr,
+            ":attr" => Self::Attr(super::attribute::AttributeMatcher::parse(token)?),
             ":type" => Self::request_type(args)?,
-            k if k.starts_with('[') => Self::Attr,
+            k if k.starts_with('[') => {
+                Self::Attr(super::attribute::AttributeMatcher::parse(token)?)
+            }
             k if k.starts_with('#') => Self::Id(unquote(&k[1..])),
             k if k.starts_with(':') => {
                 return Err(Error::new(

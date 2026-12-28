@@ -2300,6 +2300,183 @@ fn update_all_checks_the_offer_for_an_older_private_version_for_hooks() {
     );
 }
 
+#[test]
+fn named_update_preserves_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::Complete, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_replaces_a_scoped_private_owner_and_its_child() {
+    scoped_conflict_update(Layout::Complete, Offer::Current, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_child_of_a_scoped_private_owner_for_hooks() {
+    scoped_conflict_update(
+        Layout::Complete,
+        Offer::Current,
+        Update::RejectAll(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_repairs_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingPrivate, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_repairs_an_empty_directory_in_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::Empty, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_repairs_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingPrivate, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_rejects_a_hidden_hook_before_repairing_a_scoped_private_owner() {
+    scoped_conflict_update(
+        Layout::MissingPrivate,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_preserves_a_scoped_private_owner_and_child_despite_newer_offers() {
+    scoped_conflict_update(Layout::Complete, Offer::Both, Update::Named);
+}
+
+#[test]
+fn update_all_upgrades_a_scoped_private_owner_and_child() {
+    scoped_conflict_update(Layout::Complete, Offer::Both, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_new_offer_for_a_scoped_private_owner_for_hooks() {
+    scoped_conflict_update(
+        Layout::Complete,
+        Offer::Both,
+        Update::RejectAll(Hook::Owner),
+    );
+}
+
+#[test]
+fn update_all_checks_the_new_child_offer_of_a_scoped_private_owner_for_hooks() {
+    scoped_conflict_update(
+        Layout::Complete,
+        Offer::Both,
+        Update::RejectAll(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_restores_a_direct_version_beside_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_restores_a_direct_version_beside_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_restores_a_direct_version_beside_an_older_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingDirect, Offer::Both, Update::Named);
+}
+
+#[test]
+fn update_all_restores_a_direct_version_and_upgrades_a_scoped_private_owner_and_child() {
+    scoped_conflict_update(Layout::MissingDirect, Offer::Both, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_child_offer_before_restoring_a_direct_version_beside_a_scoped_private_owner()
+ {
+    scoped_conflict_update(
+        Layout::MissingDirect,
+        Offer::Both,
+        Update::RejectAll(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_corrects_an_invalid_direct_version_beside_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::InvalidDirect, Offer::Current, Update::Named);
+}
+
+#[test]
+fn update_all_corrects_an_invalid_direct_version_beside_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::InvalidDirect, Offer::Current, Update::All);
+}
+
+#[test]
+fn named_update_rejects_a_hidden_hook_on_an_invalid_direct_replacement_beside_a_scoped_private_owner()
+ {
+    scoped_conflict_update(
+        Layout::InvalidDirect,
+        Offer::Current,
+        Update::RejectNamed(Hook::Direct),
+    );
+}
+
+#[test]
+fn named_update_repairs_a_scoped_private_owner_without_upgrading_it() {
+    scoped_conflict_update(Layout::MissingPrivate, Offer::Owner, Update::Named);
+}
+
+#[test]
+fn update_all_repairs_and_upgrades_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingPrivate, Offer::Owner, Update::All);
+}
+
+#[test]
+fn update_all_checks_the_new_offer_before_repairing_a_scoped_private_owner() {
+    scoped_conflict_update(
+        Layout::MissingPrivate,
+        Offer::Owner,
+        Update::RejectAll(Hook::Owner),
+    );
+}
+
+#[test]
+fn named_update_checks_the_child_before_repairing_an_older_scoped_private_owner() {
+    scoped_conflict_update(
+        Layout::MissingPrivate,
+        Offer::Owner,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_repairs_two_private_requests_below_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::MissingPair, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_preserves_an_edited_sibling_below_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::Sibling, Offer::Current, Update::Named);
+}
+
+#[test]
+fn named_update_checks_both_child_archives_of_a_scoped_private_owner() {
+    scoped_conflict_update(
+        Layout::MissingPair,
+        Offer::Current,
+        Update::RejectNamed(Hook::Other),
+    );
+}
+
+#[test]
+fn named_update_checks_a_missing_child_beside_an_edited_sibling_of_a_scoped_private_owner() {
+    scoped_conflict_update(
+        Layout::Sibling,
+        Offer::Current,
+        Update::RejectNamed(Hook::Private),
+    );
+}
+
 // The direct slot is util@2. A private copy satisfies keep's util@1
 // request. Each case selects its installed layout independently from
 // available registry versions, command arguments and archive-only hooks.
@@ -2340,6 +2517,14 @@ enum Hook {
 }
 
 fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
+    conflict_under("keep", layout, offer, update);
+}
+
+fn scoped_conflict_update(layout: Layout, offer: Offer, update: Update) {
+    conflict_under("@scope/keep", layout, offer, update);
+}
+
+fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
     let all = matches!(
         update,
         Update::All | Update::AllIgnored | Update::RejectAll(_)
@@ -2365,8 +2550,8 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
     let root = tmp.path();
     let prefix = root.join("prefix");
     let mut outer =
-        json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2","keep":"1"}});
-    let mut keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"1"}});
+        json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2",(owner):"1"}});
+    let mut keep = json!({"name":owner,"version":"1.0.0","dependencies":{"util":"1"}});
     let util = json!({"name":"util","version":"1.0.0"});
     let direct = json!({"name":"util","version":"2.0.0"});
     if invalid {
@@ -2407,7 +2592,9 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
     }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
-        let retained = parent.join("node_modules").join("keep");
+        let retained = parent
+            .join("node_modules")
+            .join(owner.split('/').collect::<PathBuf>());
         if invalid {
             let tool = parent.join("node_modules").join("tool");
             write_package(&tool, &json!({"name":"tool","version":"2.0.0"}));
@@ -2467,7 +2654,7 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
                 offers.swap(2, selected);
                 "util"
             }
-            Hook::Owner => "keep",
+            Hook::Owner => owner,
             Hook::Other => "other",
         };
         return reject_unexpected_hook(root, registry, selected, !all);
@@ -2480,7 +2667,9 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
     let exercise = |oracle: Option<&Path>| {
         seed(root);
         let parent = modules(root).join("outer");
-        let retained = parent.join("node_modules").join("keep");
+        let retained = parent
+            .join("node_modules")
+            .join(owner.split('/').collect::<PathBuf>());
         let child = retained.join("node_modules").join("util");
         let entry = json!({"name":"outer","version":"1.0.0","path":parent});
         let mut changes = vec![json!({"from":entry,"to":entry})];
@@ -2507,11 +2696,11 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
             if paired {
                 direct.push(("other", "2.0.0"));
             }
-            direct.push(("keep", "1.0.0"));
+            direct.push((owner, "1.0.0"));
             for (name, version) in direct {
-                let entry = json!({"name":name,"version":version,"path":parent.join("node_modules").join(name)});
+                let entry = json!({"name":name,"version":version,"path":parent.join("node_modules").join(name.split('/').collect::<PathBuf>())});
                 let mut target = entry.clone();
-                if upgrade && name == "keep" {
+                if upgrade && name == owner {
                     target["version"] = json!("1.1.0");
                 }
                 changes.push(json!({"from":entry,"to":target}));
@@ -2630,7 +2819,7 @@ fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
             assert!(!parent.join("node_modules/util/local").exists());
             return;
         }
-        assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), owner);
         let shared = parent.join("node_modules/util");
         let (preserved, added) = if has_direct {
             (shared, child)
@@ -4708,6 +4897,22 @@ fn grouped_update_with_options(
 
 const PRIVATE_COPIES: [&str; 2] = ["other/node_modules/util", "keep/node_modules/util"];
 
+const SCOPED_PRIVATE_COPIES: [&str; 2] = [
+    "@scope/other/node_modules/util",
+    "@scope/keep/node_modules/util",
+];
+
+#[test]
+fn named_update_restores_private_copies_below_two_scoped_private_owners() {
+    grouped_update_with_options(
+        &["@scope/keep", "@scope/other", "util"],
+        &[("@scope/keep", &["util"]), ("@scope/other", &["util"])],
+        &SCOPED_PRIVATE_COPIES,
+        &[],
+        true,
+    );
+}
+
 #[test]
 fn named_update_adds_private_copies_below_two_retained_owners_with_scripts_enabled() {
     grouped_update_with_options(
@@ -5768,8 +5973,9 @@ fn run_grouped_update(
             } else if oracle.is_some()
                 && named
                 && scripts
-                && additions == PRIVATE_COPIES
-                && installed == ["keep", "other", "util"]
+                && ((additions == PRIVATE_COPIES && installed == ["keep", "other", "util"])
+                    || (additions == SCOPED_PRIVATE_COPIES
+                        && installed == ["@scope/keep", "@scope/other", "util"]))
                 && newer.is_empty()
                 && report != expected
             {

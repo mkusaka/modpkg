@@ -70,16 +70,23 @@ pub fn tarball(root: &Path, raw: &str, sri: &str) -> io::Result<Vec<u8>> {
 /// Read the manifest through the same extractor used at reification, including
 /// entry validation and unpacked-size checks. Never trust embedded lock fields.
 pub fn manifest(root: &Path, raw: &str) -> Result<Value, String> {
+    dependency_manifest(root, raw, None)
+}
+
+/// A named local dependency can supply the lookup name for an otherwise
+/// unnamed package. Do not synthesize a name in the returned manifest.
+pub fn dependency_manifest(root: &Path, raw: &str, name: Option<&str>) -> Result<Value, String> {
     let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    manifest_from_bytes(root, &bytes, &resolved)
+    local_manifest(root, &bytes, &resolved, false, name)
 }
+
 pub(crate) fn manifest_from_bytes(
     root: &Path,
     bytes: &[u8],
     resolved: &str,
 ) -> Result<Value, String> {
-    local_manifest(root, bytes, resolved, false)
+    local_manifest(root, bytes, resolved, false, None)
 }
 
 /// Global installs have no project lockfile. npm permits an explicitly
@@ -87,7 +94,7 @@ pub(crate) fn manifest_from_bytes(
 pub fn global_manifest(root: &Path, raw: &str) -> Result<Value, String> {
     let (path, resolved) = local_path(root, raw).map_err(|e| e.to_string())?;
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    local_manifest(root, &bytes, &resolved, true)
+    local_manifest(root, &bytes, &resolved, true, None)
 }
 
 fn local_manifest(
@@ -95,6 +102,7 @@ fn local_manifest(
     bytes: &[u8],
     resolved: &str,
     global: bool,
+    dependency: Option<&str>,
 ) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     super::extract(bytes, temp.path())
@@ -102,7 +110,10 @@ fn local_manifest(
     let mut manifest = modpkg_package_json::PackageJson::load(temp.path())?;
     manifest.normalize()?;
     let mut pkg = manifest.content;
-    let name = pkg["name"].as_str().ok_or("missing tarball package name")?;
+    let name = pkg
+        .get("name")
+        .map_or(dependency, Value::as_str)
+        .ok_or("missing tarball package name")?;
     let versionless = global
         && pkg.get("version").is_none()
         && pkg["bundleDependencies"]

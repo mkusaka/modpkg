@@ -1775,3 +1775,35 @@ fn lifecycle_scope_preserves_cli_spelling_and_releases_following_switches() {
         assert!(!dir.path().join("ran").exists());
     }
 }
+
+#[test]
+fn nullable_audit_level_resets_inherited_choice_without_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"test":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join(".npmrc"), "audit-level=critical\n").unwrap();
+    fs::write(
+        dir.path().join("probe.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_audit_level]))",
+    )
+    .unwrap();
+    for flag in [
+        "--audit-level=false",
+        "--no-audit-level",
+        "--audit-level=null",
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir.path())
+            .args(["test", "--loglevel=warn", "--audit-level=high", flag])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && out.stderr.is_empty(),
+            "{flag} {out:?}"
+        );
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"[""]"#);
+    }
+}

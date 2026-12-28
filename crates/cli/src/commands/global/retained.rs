@@ -91,6 +91,43 @@ impl Leaf {
         }
     }
 
+    // A scope contains both retained and disposable package directories.
+    // Check the staged version and the exact private placements separately
+    // from the installed copies that a named update keeps.
+    fn matches_scoped_offer(&self, path: &Path, name: &str) -> Result<bool, String> {
+        let checked = match &self.action {
+            Action::Keep => false,
+            Action::CheckedOffer(_)
+            | Action::Replace {
+                require_unpinned: true,
+                ..
+            } => true,
+            _ => return Ok(false),
+        };
+        let pkg = if let Some(children) = &self.nested {
+            self.nested_manifest(
+                path,
+                name,
+                children
+                    .staged_owner
+                    .as_deref()
+                    .unwrap_or_else(|| self.staged_version()),
+                &children.staged,
+                Some(&children.staged_dependencies),
+                false,
+            )?
+        } else if checked {
+            leaf_manifest(path, name, self.staged_version())?
+        } else {
+            return self.matches(path, name);
+        };
+        Ok(pkg.is_some_and(|pkg| {
+            !checked
+                || (same_runtime_entries(&pkg, &self.dependencies)
+                    && script_free_parent(&pkg, path))
+        }))
+    }
+
     fn matches(&self, path: &Path, name: &str) -> Result<bool, String> {
         if let Some(bin) = self.commands() {
             let pkg = super::checked_manifest(path, name, &self.version, &bin.manifest)?;
@@ -284,7 +321,7 @@ pub(super) fn script_free_additions(
             let installed = actual.inventory.get(location)?;
             let from = format!("{prefix}{owner}");
             let request = ideal.inventory.get(&from)?.edges_out.get(key)?;
-            if !direct_slot(owner, false)
+            if !direct_slot(owner, true)
                 || !direct_slot(key, false)
                 || !repairs.contains(&(top.to_owned(), key.to_owned()))
                 || !ideal.satisfied_by(request, installed)
@@ -370,7 +407,7 @@ pub(super) fn script_free_conflict(
         let owner = from.strip_prefix(&prefix)?;
         let location = format!("{from}/node_modules/{key}");
         let child = ideal.inventory.get(&location)?;
-        if !direct_slot(owner, false)
+        if !direct_slot(owner, true)
             || !direct_slot(key, false)
             || actual.inventory.get(&location).is_some()
             || !child.edges_out.is_empty()
@@ -841,13 +878,14 @@ fn check_update_offers(
                 leaf.action = Action::CheckedOffer(new.version.clone()?);
             } else {
                 transitive_offer |= !old.edges_in.iter().any(|(from, _)| from == top);
-                *leaf = checked_flat_leaf(
+                *leaf = checked_leaf(
                     &parent.join("node_modules").join(name),
                     &prefix,
                     name,
                     actual,
                     ideal,
                     &mut checked,
+                    false,
                 )?;
             }
         }
@@ -1254,13 +1292,14 @@ pub(super) fn complete_leaves(
                 let Some(member) = known.get_mut(&key) else {
                     return false;
                 };
-                let Some(verified) = checked_flat_leaf(
+                let Some(verified) = checked_leaf(
                     &modules.join(&key),
                     &prefix,
                     &key,
                     actual,
                     ideal,
                     &mut checked,
+                    false,
                 ) else {
                     return false;
                 };
@@ -1748,6 +1787,54 @@ fn missing_conflicts(
     Some(children)
 }
 
+fn check_scope_repair(
+    top: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    repairs: &BTreeSet<(String, String)>,
+    members: &mut [String],
+) -> Option<()> {
+    let Some((from, key)) = repairs.first() else {
+        return Some(());
+    };
+    let prefix = format!("{top}/node_modules/");
+    if from == top {
+        // Replacing an invalid direct leaf must not retire the
+        // private copy of the same name under a scoped owner.
+        let request = actual.inventory.get(top)?.edges_out.get(key)?;
+        if repairs.len() != 1
+            || !direct_slot(key, false)
+            || actual.edge_error(request) != Some("INVALID")
+            || !members.iter().any(|member| {
+                let path = format!("{prefix}{member}/node_modules/{key}");
+                actual.inventory.get(&path).is_some()
+            })
+        {
+            return None;
+        }
+        let direct = actual.inventory.get(&format!("{prefix}{key}"))?;
+        return direct.edges_out.is_empty().then_some(());
+    }
+    // Multiple members can need the same private version. Check each
+    // physical owner without scanning the entire scope per request.
+    members.sort_unstable();
+    for (source, child_name) in repairs {
+        let owner = source.strip_prefix(&prefix)?;
+        if !direct_slot(child_name, false)
+            || members
+                .binary_search_by(|member| member.as_str().cmp(owner))
+                .is_err()
+        {
+            return None;
+        }
+        let path = format!("{source}/node_modules/{child_name}");
+        if !ideal.inventory.get(&path)?.edges_out.is_empty() {
+            return None;
+        }
+    }
+    Some(())
+}
+
 pub(super) fn plan_conflict(
     parent: &Path,
     top: &str,
@@ -1772,9 +1859,22 @@ pub(super) fn plan_conflict(
     let mut invalid_owner = None;
     let mut hoists = 0;
     let mut pending = BTreeSet::new();
-    for entry in fs::read_dir(&modules).ok()? {
-        let entry = entry.ok()?;
-        let name = entry.file_name().into_string().ok()?;
+    let mut entries = fs::read_dir(&modules).ok()?;
+    let mut scoped = Vec::new().into_iter();
+    loop {
+        let name = if let Some(member) = scoped.next() {
+            member
+        } else {
+            let Some(entry) = entries.next() else { break };
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            if name.starts_with('@') {
+                let mut members = scope_members(&modules, &name)?;
+                check_scope_repair(top, actual, ideal, repairs, &mut members)?;
+                scoped = members.into_iter();
+                continue;
+            }
+            name
+        };
         if !seen.insert(name.to_ascii_lowercase()) {
             return None;
         }
@@ -1873,11 +1973,19 @@ pub(super) fn plan_conflict(
             return None;
         }
         let mut children = missing_conflicts(&prefix, actual, ideal, old, next, repairs)?;
+        let dir = modules.join(&name);
+        if name.starts_with('@')
+            && !children.needs_transfer()
+            && (children.staged.is_empty() || !repairs.is_empty())
+            && (old.version != next.version || children.installed != children.staged)
+        {
+            return None;
+        }
         if children.installed.is_empty() && children.needs_transfer() {
-            if !entry.file_type().ok()?.is_dir() {
+            if !dir.symlink_metadata().ok()?.is_dir() {
                 return None;
             }
-            children.empty_directory = match entry.path().join("node_modules").symlink_metadata() {
+            children.empty_directory = match dir.join("node_modules").symlink_metadata() {
                 Ok(meta) if meta.is_dir() => true,
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
                 _ => return None,
@@ -1906,7 +2014,7 @@ pub(super) fn plan_conflict(
             },
             nested: (!children.staged.is_empty()).then_some(children),
         };
-        if !leaf.matches(&entry.path(), &name).ok()? {
+        if !leaf.matches(&dir, &name).ok()? {
             return None;
         }
         leaves.insert(name, leaf);
@@ -2006,18 +2114,26 @@ fn scope_members(modules: &Path, scope: &str) -> Option<Vec<String>> {
     (!names.is_empty()).then_some(names)
 }
 
-fn checked_flat_leaf(
+fn checked_leaf(
     dir: &Path,
     prefix: &str,
     key: &str,
     actual: &Tree,
     ideal: &Tree,
     checked: &mut BTreeSet<String>,
+    allow_private: bool,
 ) -> Option<Leaf> {
     let path = format!("{prefix}{key}");
     let old = actual.inventory.get(&path)?;
     let new = ideal.inventory.get(&path)?;
     let top = prefix.strip_suffix("/node_modules/")?;
+    // Only a direct owner can retain a satisfying private placement
+    // when the root is missing a different version of the same name.
+    let nested = if allow_private && old.edges_in.len() == 1 {
+        nested_request(prefix, actual, ideal, old, new)
+    } else {
+        None
+    };
     if old.target.is_some()
         || !old.errors.is_empty()
         || !same_incoming(old, new)
@@ -2035,7 +2151,7 @@ fn checked_flat_leaf(
         })
         || !staged_package(ideal, new)
         || !same_runtime_entries(&new.package, &old.package["dependencies"])
-        || !stable_requests(prefix, actual, ideal, old, new, checked)
+        || (nested.is_none() && !stable_requests(prefix, actual, ideal, old, new, checked))
         || !script_free(&new.package, None)
         || !script_free_parent(&old.package, dir)
     {
@@ -2045,7 +2161,7 @@ fn checked_flat_leaf(
         version: old.version.clone()?,
         dependencies: old.package["dependencies"].clone(),
         hoisted: true,
-        nested: None,
+        nested,
         action: if old.version == new.version {
             Action::Keep
         } else {
@@ -2080,14 +2196,16 @@ pub(super) fn plan(
             for name in scope_members(&modules, &key)? {
                 let top = prefix.strip_suffix("/node_modules/")?;
                 let old = actual.inventory.get(&format!("{prefix}{name}"))?;
-                transitive_scope |= !old.edges_in.iter().any(|(from, _)| from == top);
-                let leaf = checked_flat_leaf(
+                let direct = old.edges_in.iter().any(|(from, _)| from == top);
+                transitive_scope |= !direct;
+                let leaf = checked_leaf(
                     &modules.join(&name),
                     prefix,
                     &name,
                     actual,
                     ideal,
                     &mut checked,
+                    direct,
                 )?;
                 leaves.insert(name, leaf);
             }
@@ -2281,18 +2399,7 @@ pub(super) fn validate_publication(
             for name in names {
                 let leaf = leaves.get(&name).ok_or("EEXIST: global scope changed")?;
                 let disposable = staged.join(&name);
-                let verified = match &leaf.action {
-                    Action::Keep => leaf.matches(&disposable, &name)?,
-                    Action::CheckedOffer(version)
-                    | Action::Replace {
-                        version,
-                        require_unpinned: true,
-                    } => leaf_manifest(&disposable, &name, version)?.is_some_and(|pkg| {
-                        same_runtime_entries(&pkg, &leaf.dependencies)
-                            && script_free_parent(&pkg, &disposable)
-                    }),
-                    _ => false,
-                };
+                let verified = leaf.matches_scoped_offer(&disposable, &name)?;
                 if !verified
                     && matches!(
                         leaf.action,
@@ -2404,9 +2511,9 @@ fn publish_with(
             {
                 return Err("EMANIFESTMISMATCH: unexpected nested dependency".into());
             }
-            fs::create_dir_all(&detached).map_err(io_error)?;
-            fs::rename(staged.join(key).join("node_modules"), detached.join(key))
-                .map_err(io_error)?;
+            let branch = detached.join(key);
+            fs::create_dir_all(branch.parent().ok_or("EINVALIDLOCATION")?).map_err(io_error)?;
+            fs::rename(staged.join(key).join("node_modules"), branch).map_err(io_error)?;
         }
         fs::remove_dir_all(staged.join(key)).map_err(io_error)?;
     }
@@ -3104,6 +3211,15 @@ mod tests {
 
     #[test]
     fn partial_transfer_rolls_back_new_leaves_without_replacing_existing_edits() {
+        partial_transfer_for("keep");
+    }
+
+    #[test]
+    fn scoped_private_owner_rollback_preserves_edits_after_partial_transfer() {
+        partial_transfer_for("@scope/keep");
+    }
+
+    fn partial_transfer_for(owner: &str) {
         for fail_at in [3, 4] {
             let tmp = tempfile::tempdir().unwrap();
             let base = tmp.path();
@@ -3111,13 +3227,13 @@ mod tests {
             let source = base.join("staged");
             let deps = json!({"old":"1","a":"1","b":"1"});
             let mut leaves = Leaves::new();
-            for key in ["keep", "z"] {
-                let dependencies = if key == "keep" {
+            for key in [owner, "z"] {
+                let dependencies = if key == owner {
                     deps.clone()
                 } else {
                     Value::Null
                 };
-                let nested = (key == "keep").then(|| Nested {
+                let nested = (key == owner).then(|| Nested {
                     installed: BTreeMap::from([("old".into(), "1.0.0".into())]),
                     staged: BTreeMap::from([
                         ("old".into(), "1.1.0".into()),
@@ -3163,7 +3279,7 @@ mod tests {
                     },
                 );
             }
-            let existing = target.join("node_modules/keep/node_modules");
+            let existing = target.join("node_modules").join(owner).join("node_modules");
             fs::write(existing.join("old/edit"), "preserve").unwrap();
             let mut moves = 0;
             let error = publish_with(base, &target, &source, &leaves, |from, to| {
@@ -3182,8 +3298,8 @@ mod tests {
                 "preserve"
             );
             assert!(
-                leaves["keep"]
-                    .matches(&target.join("node_modules/keep"), "keep")
+                leaves[owner]
+                    .matches(&target.join("node_modules").join(owner), owner)
                     .unwrap()
             );
             assert!(target.join("node_modules/z/package.json").is_file());
@@ -3219,12 +3335,32 @@ mod tests {
     }
 
     fn failed_transfer_with_directory(owners: usize, fail_at: usize, empty_directory: bool) {
+        failed_transfer_for(["a", "b", "c"], owners, fail_at, empty_directory);
+    }
+
+    #[test]
+    fn rollback_restores_a_scoped_private_owner_before_and_after_attaching_its_child() {
+        for empty in [true, false] {
+            for fail_at in [2, 3] {
+                failed_transfer_for(["@scope/a", "b", "c"], 1, fail_at, empty);
+            }
+        }
+    }
+
+    #[test]
+    fn rollback_restores_both_scoped_private_owners_after_an_attachment_fails() {
+        for fail_at in [4, 5] {
+            failed_transfer_for(["@scope/a", "@scope/b", "c"], 2, fail_at, false);
+        }
+    }
+
+    fn failed_transfer_for(keys: [&str; 3], owners: usize, fail_at: usize, empty_directory: bool) {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path();
         let target = base.join("installed");
         let source = base.join("staged");
         let mut leaves = Leaves::new();
-        for (index, key) in ["a", "b", "c"].into_iter().enumerate() {
+        for (index, key) in keys.into_iter().enumerate() {
             let with_child = index < owners;
             let mut pkg = json!({"name":key,"version":"1.0.0"});
             if with_child {

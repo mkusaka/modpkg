@@ -25,6 +25,10 @@ fn local_selectors() {
         (":private", "project"),
         (":root > #foo:has(> #bar:semver(1.4.0))", "foo"),
         ("#foo #bar", "bar"),
+        (r"#\66 oo #bar", "bar"),
+        (r"#\000066oo > #bar", "bar"),
+        (r"#@scope/\65xtra", "@scope/extra"),
+        (r":attr(de\70 endencies,[foo])", "project,cycle"),
         ("#foo ~ #tool", "tool"),
         (":root > #foo > :empty", "bar"),
         (":is(#bar, #foo):not(:empty)", "foo"),
@@ -250,4 +254,50 @@ fn private_package_selection_and_provider_inputs_use_the_same_truthiness() {
         .unwrap();
     assert!(selected.is_empty());
     assert_eq!(body, Some(json!({"public":["1.0.0"]})));
+}
+
+#[test]
+fn empty_nested_selectors_retain_the_candidates_and_bare_pseudos_have_no_children() {
+    let tree = graph();
+    let paths = |query| {
+        tree.query_selector_all(query, "")
+            .unwrap()
+            .into_iter()
+            .map(|item| item.node.location.clone())
+            .collect::<Vec<_>>()
+    };
+    for (query, equivalent) in [
+        (":is()", "*"),
+        (":has( )", "*"),
+        (":not", "*"),
+        (":not()", "#absent"),
+        (":has", "#absent"),
+        (":is", "#absent"),
+        (":scope > :is()", ":scope > *"),
+        (":scope > :not()", "#absent"),
+        (":root ~", ":root"),
+        (">", "*"),
+        ("~", "*"),
+        ("#absent+#foo", "#foo"),
+        ("#foo,", "#foo"),
+        (",#foo", "*"),
+        (":type(>)", "#absent"),
+    ] {
+        assert_eq!(paths(query), paths(equivalent), "{query}");
+    }
+}
+
+#[test]
+fn query_attribute_validation_precedes_empty_candidates_and_semver_evaluation() {
+    let tree = graph();
+    for (query, code) in [
+        ("#absent:attr(foo,bar)", "EQUERYATTR"),
+        (":semver(#foo,invalid)", "EQUERYATTR"),
+        (":semver([version],)", "EQUERYTARGET"),
+        (":semver(1,[version],+)", "ESEMVERFUNC"),
+        (":attr(,foo)", "EQUERYTARGET"),
+    ] {
+        let error = tree.query_selector_all(query, "").err().unwrap();
+        assert_eq!(error.code, code, "{query}");
+    }
 }

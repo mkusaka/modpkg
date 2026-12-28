@@ -83,6 +83,7 @@ fn exportable(key: &str) -> bool {
             | "save-peer"
             | "save-prefix"
             | "save-prod"
+            | "scope"
             | "script-shell"
             | "strict-peer-deps"
             | "tag"

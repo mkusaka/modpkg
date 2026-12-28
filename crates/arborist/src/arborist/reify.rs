@@ -546,7 +546,7 @@ impl Arborist {
                 prepared = Some(candidate);
             }
         }
-        let unnamed =
+        let (unnamed, copies) =
             self.validate_lock(&lock, options, &Default::default(), Some(&pkg), preview)?;
         let mut tree = match prepared {
             Some(candidate) => {
@@ -569,6 +569,20 @@ impl Arborist {
         tree.repair_shadowed_edges()?;
         self.verify_patches(&tree)?;
         self.validate_graph(&tree, true)?;
+        // Validate the original link graph first. A different install-links
+        // setting changes the materialized tree, never the public lock.
+        if !copies.is_empty() {
+            for copy in copies {
+                tree.inventory.add(copy);
+            }
+            tree.resolve_edges();
+            tree.prune_extraneous();
+            self.verify_patches(&tree)?;
+            self.validate_graph(&tree, true)?;
+            if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
+                tree.preflight_scripts(self, options)?;
+            }
+        }
         // A clean install trusts peerOptional lock entries but omits providers
         // reachable only through optional peer edges.
         if tree.inventory.iter().any(|(_, n)| {
@@ -588,7 +602,7 @@ impl Arborist {
         overlays: &super::Overlays,
         frozen_manifest: Option<&Value>,
         preview: bool,
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<(Vec<String>, Vec<Node>), Error> {
         let mut paths = std::collections::HashSet::new();
         let mut root = Node::new(
             "",
@@ -833,11 +847,31 @@ impl Arborist {
                 ));
             }
         }
-        Ok(locals
+        let unnamed = locals
             .iter()
             .filter(|(_, node)| node.unnamed_local)
             .map(|(loc, _)| loc.to_owned())
-            .collect())
+            .collect();
+        let mut copies = Vec::new();
+        if frozen && self.install_links && self.directories.is_none() {
+            for edge in root.edges_out.values() {
+                if edge.workspace() || edge.spec != edge.raw_spec {
+                    continue;
+                }
+                let Some(target) = super::local::edge_directory(edge) else {
+                    continue;
+                };
+                let location = format!("node_modules/{}", edge.name);
+                let Some(link) = locals.get(&location) else {
+                    continue;
+                };
+                if link.target.as_deref() == Some(target.as_str()) && !workspaces.contains(&target)
+                {
+                    copies.push(self.directory_copy(&location, &target, link.package.clone())?);
+                }
+            }
+        }
+        Ok((unnamed, copies))
     }
 
     fn validate_graph(&self, tree: &Tree, frozen: bool) -> Result<(), Error> {
@@ -1702,7 +1736,16 @@ impl Arborist {
                             ));
                         }
                     }
-                    if pkg["name"] != node.package_name()
+                    // A validated file: request may supply the install name
+                    // for a nameless local payload. Node::new inferred that
+                    // name from the location, but the archive stays untouched.
+                    let inferred_local = pkg.get("name").is_none()
+                        && node.package_name() == node.name
+                        && !tree.is_archive_member(node)
+                        && node.package["resolved"]
+                            .as_str()
+                            .is_some_and(|spec| spec.starts_with("file:"));
+                    if (!inferred_local && pkg["name"] != node.package_name())
                         || pkg["version"] != node.package["version"]
                     {
                         return Err(Error::new("EINVALIDPACKAGEDATA", location));

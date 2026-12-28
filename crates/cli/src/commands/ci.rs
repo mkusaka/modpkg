@@ -23,6 +23,7 @@ pub(super) fn takes_value(flag: &str) -> bool {
             | "--libc"
             | "--tag"
             | "--scope"
+            | "--user-agent"
             | "--depth"
             | "--script-shell"
             | "--node-gyp"
@@ -107,7 +108,7 @@ pub(super) fn config_from_flags(
             "-B" => "--save-bundle",
             _ => key,
         };
-        if matches!(arg.as_str(), "--no-only" | "--no-also") {
+        if matches!(arg.as_str(), "--no-only" | "--no-also" | "--no-audit-level") {
             typed.record(&arg[5..], Some("null"));
             continue;
         }
@@ -214,7 +215,7 @@ pub(super) fn config_from_flags(
                 Some(value) => value,
                 None => return Err("EUSAGE: missing value".into()),
             },
-            "--save-prefix" | "--scope" | "--tag" => value
+            "--save-prefix" | "--scope" | "--tag" | "--user-agent" => value
                 .or_else(|| iter.next().map(String::as_str))
                 .ok_or("EUSAGE: missing value")?,
             "--location" if value == Some("user") => "user",
@@ -435,16 +436,7 @@ pub(super) fn extract_node(
 // Git tracks files that npm excludes. Apply the same native packlist and
 // portable tar writer as pack, without authorizing any lifecycle hooks.
 fn pack_directory(dir: &Path) -> std::io::Result<Vec<u8>> {
-    let options = modpkg_libnpmpack::Options {
-        destination: dir.into(),
-        dry_run: true,
-        ignore_scripts: true,
-        foreground: false,
-        workspace_prefix: None,
-        global_ignore_file: None,
-    };
-    let archive = modpkg_libnpmpack::Package::load(dir)?.archive(&options, &[])?;
-    Ok(archive.data)
+    modpkg_libnpmpack::Package::archive_for_install(dir, None)
 }
 
 fn extract_with_cache(
@@ -548,7 +540,8 @@ fn extract_with_cache(
             return Err(Error::new("EINVALIDLOCATION", url));
         }
         let data =
-            pack_directory(Path::new(&source)).map_err(|e| Error::new("EPACK", e.to_string()))?;
+            modpkg_libnpmpack::Package::archive_for_install(Path::new(&source), Some(&node.name))
+                .map_err(|e| Error::new("EPACK", e.to_string()))?;
         return modpkg_pacote::extract_with_conflicts(&data, dest).map_err(archive_error);
     }
     let workspace = node
@@ -631,7 +624,15 @@ pub(super) fn script_arborist_with_history(
     history: Option<&super::run_script::NoticeHistory>,
 ) -> Result<Arborist, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let env = super::script_env::script_env(cfg, &cwd, command);
+    let env = if cfg
+        .source("user-agent")
+        .is_some_and(|source| source != modpkg_config::Source::Default)
+        && cfg.get("ignore-scripts") != Some("true")
+    {
+        super::script_env::script_env_for_selection(cfg, &cwd, command, false)
+    } else {
+        super::script_env::script_env(cfg, &cwd, command)
+    };
     let shell = cfg.script_shell().map(Into::into);
     let bypass = cfg.source("dangerously-allow-all-scripts") == Some(modpkg_config::Source::Cli)
         && cfg.get("dangerously-allow-all-scripts") == Some("true");
@@ -1008,8 +1009,12 @@ pub(super) fn reify_selected(
                     if cfg.get("allow-file") == Some("none") || !edge.from.is_empty() {
                         return Err(Error::new("EALLOWFILE", &edge.name));
                     }
-                    return modpkg_pacote::file::manifest(Path::new("."), &edge.spec)
-                        .map_err(Error::archive_manifest);
+                    return modpkg_pacote::file::dependency_manifest(
+                        Path::new("."),
+                        &edge.spec,
+                        Some(&edge.name),
+                    )
+                    .map_err(Error::archive_manifest);
                 }
                 modpkg_pacote::registry::manifest(cfg, &edge.name, &edge.spec)
                     .map_err(|e| Error::new("EFETCH", e))

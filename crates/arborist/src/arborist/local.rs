@@ -534,7 +534,12 @@ impl Arborist {
         Ok(locals)
     }
 
-    fn directory_copy(&self, location: &str, target: &str, mut pkg: Value) -> Result<Node, Error> {
+    pub(super) fn directory_copy(
+        &self,
+        location: &str,
+        target: &str,
+        mut pkg: Value,
+    ) -> Result<Node, Error> {
         super::reify::validate_parents(location, |key| key == location)?;
         if !super::bundles::names(&pkg)?.is_empty() {
             return Err(Error::new("ENOTSUP", "Bundled local directory copy"));

@@ -526,6 +526,15 @@ impl crate::Tree {
         // A link installed under an alias needs the original package name
         // even when the target folder itself already has that name.
         for (target, name) in aliased_targets {
+            // A frozen link inherits its target's inferred directory name.
+            // Do not promote that fallback to a declared package name.
+            if self
+                .inventory
+                .get(target)
+                .is_some_and(|node| node.unnamed_local)
+            {
+                continue;
+            }
             if let Some(entry) = packages.get_mut(target) {
                 entry["name"] = name.into();
             }

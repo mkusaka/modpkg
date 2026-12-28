@@ -52,7 +52,7 @@ fn json_file(path: &Path) -> Value {
 }
 
 #[test]
-fn explicit_internal_directory_remains_a_link_on_clean_replay() {
+fn explicit_internal_directory_follows_install_links_on_clean_replay() {
     for copy in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
@@ -60,16 +60,25 @@ fn explicit_internal_directory_remains_a_link_on_clean_replay() {
         fixture(&project, &lib);
         run(&project, &["install", "file:./lib"], copy);
         let target = project.join("node_modules/lib");
-        assert!(target.is_symlink());
-        assert_eq!(target.canonicalize().unwrap(), lib.canonicalize().unwrap());
+        assert_eq!(target.is_symlink(), !copy);
+        assert_eq!(
+            target.canonicalize().unwrap() == lib.canonicalize().unwrap(),
+            !copy
+        );
+        assert_eq!(target.join("private.txt").exists(), !copy);
         let lockfile = project.join("package-lock.json");
         let lock = json_file(&lockfile);
-        assert_eq!(lock["packages"]["node_modules/lib"]["link"], true);
-        assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "lib");
+        let expected = if copy {
+            json!({"version":"1.0.0","resolved":"file:lib"})
+        } else {
+            json!({"link":true,"resolved":"lib"})
+        };
+        assert_eq!(lock["packages"]["node_modules/lib"], expected);
         let bytes = fs::read(&lockfile).unwrap();
         fs::write(lib.join("index.js"), "version two").unwrap();
         run(&project, &["ci"], copy);
-        assert!(target.is_symlink());
+        assert_eq!(target.is_symlink(), !copy);
+        assert_eq!(target.join("private.txt").exists(), !copy);
         assert_eq!(
             fs::read_to_string(target.join("index.js")).unwrap(),
             "version two"
@@ -197,4 +206,37 @@ fn linked_sibling_keeps_bin_metadata_without_modifying_the_source() {
     // the sibling from a lockfile on a subsequent invocation.
     denied(&project, &["install", strategy, "--no-bin-links"], false);
     check();
+}
+
+#[test]
+fn frozen_install_links_can_pack_a_locked_link_without_rewriting_the_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let lib = project.join("lib");
+    fixture(&project, &lib);
+    run(&project, &["install", "file:./lib"], false);
+    let target = project.join("node_modules/lib");
+    let public = project.join("package-lock.json");
+    let hidden = project.join("node_modules/.package-lock.json");
+    let bytes = fs::read(&public).unwrap();
+    let linked = fs::read(&hidden).unwrap();
+    assert!(target.is_symlink());
+    run(&project, &["ci"], true);
+    assert!(!target.is_symlink());
+    assert!(!target.join("private.txt").exists());
+    assert_eq!(
+        fs::read_to_string(target.join("index.js")).unwrap(),
+        "version one"
+    );
+    assert_eq!(
+        json_file(&hidden)["packages"],
+        json!({
+            "node_modules/lib": {"version":"1.0.0", "resolved":"file:lib"}
+        })
+    );
+    assert_eq!(fs::read(&public).unwrap(), bytes);
+    run(&project, &["ci"], false);
+    assert!(target.is_symlink());
+    assert_eq!(fs::read(&hidden).unwrap(), linked);
+    assert_eq!(fs::read(&public).unwrap(), bytes);
 }

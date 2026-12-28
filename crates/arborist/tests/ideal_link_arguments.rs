@@ -112,3 +112,25 @@ fn explicit_link_argument_resolves_to_its_target() {
     assert_eq!(err.code, "EINVALIDLOCATION");
     assert!(arb.authorize_link_argument(&case, &alias).is_err());
 }
+
+#[test]
+fn internal_link_argument_records_only_the_selected_target_with_install_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let boundary = tmp.path().canonicalize().unwrap();
+    let root = boundary.join("project");
+    let local = root.join("local");
+    let alias = boundary.join("alias");
+    fs::create_dir_all(&local).unwrap();
+    fs::write(
+        local.join("package.json"),
+        r#"{"name":"a","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    link(&local, &alias);
+    let mut arb = Arborist::new(&root).with_install_links(true);
+    assert_eq!(
+        arb.authorize_link_argument(&boundary, &alias).unwrap(),
+        "local"
+    );
+    assert!(arb.authorize_link_argument(&root, &alias).is_err());
+}

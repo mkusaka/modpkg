@@ -123,6 +123,10 @@ impl Arborist {
     /// be named explicitly and cannot grant access to any other directory.
     /// Absolute arguments are returned as portable file: request paths.
     pub fn authorize_directory(&mut self, spec: &str) -> Result<String, Error> {
+        self.authorize_directory_source(spec, self.install_links)
+    }
+
+    fn authorize_directory_source(&mut self, spec: &str, copy: bool) -> Result<String, Error> {
         let invalid = || Error::new("EINVALIDLOCATION", spec);
         let root = self.path.canonicalize().map_err(|_| invalid())?;
         let relative = self.directory_argument(spec)?;
@@ -146,7 +150,14 @@ impl Arborist {
             sibling = Some(source);
             relative
         } else {
-            self.local_path(&relative)?.0
+            let location = self.local_path(&relative)?.0;
+            // In-project copies need no sibling authorization. Creating an
+            // empty external-directory context here would incorrectly turn
+            // an explicit file: request into a link under --install-links.
+            if copy {
+                return Ok(location);
+            }
+            location
         };
         let dirs = self.directories.get_or_insert_with(|| {
             Arc::new(Directories {
@@ -252,7 +263,9 @@ impl Arborist {
         if relative.starts_with("../") {
             self.authorize_directory_within(&boundary, &relative)?;
         } else {
-            self.authorize_directory(&relative)?;
+            // An explicit link argument still needs its validated mapping,
+            // even if ordinary file requests would be packed as copies.
+            self.authorize_directory_source(&relative, false)?;
         }
         let dirs = Arc::make_mut(self.directories.as_mut().ok_or_else(invalid)?);
         dirs.siblings.insert(relative.clone(), target);

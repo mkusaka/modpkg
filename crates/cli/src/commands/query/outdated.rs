@@ -9,7 +9,9 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct Releases {
     versions: HashMap<String, Vec<(SemVer, String)>>,
-    outdated: HashMap<String, Value>,
+    // A packument is shared by name, but queryContext is attached only
+    // to the particular nodes visited by an :outdated selector.
+    visited: HashMap<String, Value>,
 }
 
 fn candidates(doc: &Value, cutoff: Option<i64>) -> Vec<(SemVer, String)> {
@@ -43,11 +45,14 @@ impl Releases {
     }
 
     pub(super) fn context(&self, node: &Node) -> Value {
+        let Some(ranges) = self.visited.get(&node.location) else {
+            return serde_json::json!({});
+        };
         let Some(versions) = self.versions(&node.name) else {
             return serde_json::json!({});
         };
         let mut result = serde_json::json!({"versions":versions});
-        if let Some(ranges) = self.outdated.get(&node.location) {
+        if !ranges.is_null() {
             result["outdated"] = ranges.clone();
         }
         result
@@ -83,11 +88,12 @@ impl Releases {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let opts = pick_options(cfg, name).map_err(|e| Error::new("EUSAGE", e))?;
                 entry.insert(load(name, opts.before).unwrap_or_else(|_| {
-                    eprintln!("mod warn query could not retrieve package metadata");
+                    super::warning(cfg, "could not retrieve package metadata");
                     Vec::new()
                 }))
             }
         };
+        let context = self.visited.entry(node.location.clone()).or_default();
         if matches!(kind, "in-range" | "out-of-range") {
             let inside = kind == "in-range";
             let mut matches = Vec::new();
@@ -115,15 +121,15 @@ impl Releases {
                 return Ok(false);
             }
             let key = if inside { "inRange" } else { "outOfRange" };
-            self.outdated.entry(node.location.clone()).or_default()[key] = Value::Array(matches);
+            context[key] = Value::Array(matches);
             return Ok(true);
         }
-        if !matches!(kind, "" | "any" | "major" | "minor" | "patch") {
+        if !matches!(kind, "any" | "major" | "minor" | "patch") {
             return Ok(false);
         }
         Ok(list.iter().any(|(parsed, raw)| {
             parsed > &installed
-                && (matches!(kind, "" | "any")
+                && (kind == "any"
                     || diff(node.version.as_deref().unwrap_or_default(), raw)
                         .ok()
                         .flatten()

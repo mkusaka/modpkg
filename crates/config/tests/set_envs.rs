@@ -221,3 +221,28 @@ fn empty_dependency_filters_only_export_when_resetting_an_inherited_list() {
         }
     }
 }
+
+#[test]
+fn scope_is_exported_before_flattening_with_resets_and_interpolation_guards() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (project, cli, expected) in [
+        ("", None, None),
+        ("", Some(""), None),
+        ("scope=demo\n", None, Some("demo")),
+        ("scope=demo\n", Some("@other"), Some("@other")),
+        ("scope=demo\n", Some(""), Some("")),
+        ("scope=${TEST_SCOPE}\n", None, None),
+    ] {
+        fs::write(root.join(".npmrc"), project).unwrap();
+        let flags = cli.map(|value| ("scope", value));
+        let cfg = load(root, &[("TEST_SCOPE", "demo")], flags.as_slice());
+        let mut child = Env::new();
+        cfg.set_script_config(&mut child);
+        assert_eq!(
+            child.get("npm_config_scope").map(String::as_str),
+            expected,
+            "{project:?}, {cli:?}"
+        );
+    }
+}

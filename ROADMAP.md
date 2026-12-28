@@ -37,6 +37,38 @@ matched eight local directory installations and replays, including
 optional and development omissions. That job had one Nextest failure
 in 5,720 cases, the Git case above.
 
+Fourteen Linux comparisons against npm 12.2.3 matched local alias
+installations and clean replays. The checks include named and unnamed
+local manifests, scoped archive aliases, directory copies, symlinks and
+a frozen switch between link and copy. Manifest and public and hidden
+lock bytes were compared, including inferred names. The public lock
+remains unchanged when the installation mode changes during ci.
+
+[The macOS run on a1b53d1d](https://github.com/mkusaka/modpkg/actions/runs/52401801683/job/162091871278)
+exposed three failures in forced-color script listings, a Git subdirectory
+case and an npm oracle request missing from a global outdated fixture.
+Listing now reads terminal color policy independently of script execution.
+The Git fetch boundary on a446fa2f rejects ambiguous paths even when
+npm-package-arg truncates them. The earlier Linux library rerun on
+a1b53d1d passed 1,234 of 1,235 tests with that Git case failing.
+
+[The workspace and archive job on a1b53d1d](https://github.com/mkusaka/modpkg/actions/runs/52401801754)
+passed, as did [the Arborist replay](https://github.com/mkusaka/modpkg/actions/runs/52401801795)
+and [workspace flags](https://github.com/mkusaka/modpkg/actions/runs/52401801728).
+The earlier Linux stable run passed 1,481 Arborist tests across six shards
+and 13 doctests. Its CLI run passed 2,994 of 2,995 cases. The sole failure
+was the obsolete install strategy assertion corrected in cdcef732.
+The rerun on a1b53d1d passed formatting and workspace Clippy with warnings
+denied. Report any subsequent suite results against their own revision.
+
+The Rust CI detector agreed with the pinned ci-info 4.4.0 module for
+all 53 bundled providers and six additional environment combinations.
+The native executable matched npm user agents in ten workspace cases
+without a launcher and in 16 explicit template cases across run, exec,
+install and ci, including empty values. Native install and ci without
+a user-agent override or launcher still omit the default user agent
+when no Node version is available. No npm process supplies these values.
+
 [Full installation comparison on 8fbf4e0d](https://github.com/mkusaka/modpkg/actions/runs/52397054352)
 matched 87 pinned projects in each of three modes (`ci`, `install` and
 `ci --omit=dev`). All 261 public lockfiles matched. The hidden lock matched
@@ -3016,6 +3048,23 @@ all six sibling orders in each fixture. Tests compare complete records,
 keep an existing private change immediately after its owner, and require
 one fixed native order for both preview and write. The private additions
 remain in the same order in every accepted report.
+
+The [global prefix matrix](tools/global-prefix-parity.py) starts from
+16 npm installations per run. Each case combines an unscoped or
+scoped owner with one of eight layouts or registry changes. The
+runner edits installed files, copies the same prefix for each engine,
+then checks named and update-all previews and writes. The loopback
+registry serves the same version offers for raw and encoded names.
+
+On Linux with Node 24.24.0 and npm 12.2.3, all 64 local comparisons
+passed (32 with scripts enabled and 32 with `--ignore-scripts`).
+Every preview preserved the prefix, and every write matched npm on
+paths, file bytes, modes and symlink targets. Both reports matched
+exactly in 49 comparisons. In the other 15, npm visited the owner
+before the direct dependency in at least one report. The runner
+checks complete records in either observed npm order and requires
+one deterministic native order. These fixtures contain no install
+hooks. Archive-only hook rejection is tested separately in Rust.
 
 On Unix, a dangling global link with an already normalized relative
 target produces a versionless change record. Four local comparisons

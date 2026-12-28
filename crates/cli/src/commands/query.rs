@@ -29,6 +29,14 @@ fn virtual_tree(arborist: &Arborist) -> Result<Tree, String> {
     })
 }
 
+fn warning(config: &modpkg_config::Config, message: &str) {
+    if !matches!(config.get("loglevel"), Some("silent" | "error")) {
+        let color = config.color_for_tty(std::io::stderr().is_terminal());
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", "query", color);
+        eprintln!("{prefix} {message}");
+    }
+}
+
 pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let selection = super::workspaces::select_query(input)?;
     let mut global = false;
@@ -178,13 +186,7 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
     let workspace_root = tree
         .root()
         .is_some_and(|n| n.package.get("workspaces").is_some());
-    let warn = |message: &str| {
-        if !matches!(config.get("loglevel"), Some("silent" | "error")) {
-            let color = config.color_for_tty(std::io::stderr().is_terminal());
-            let prefix = modpkg_cli::display::log_prefix("mod", "warn", "query", color);
-            eprintln!("{prefix} {message}");
-        }
-    };
+    let warn = |message: &str| warning(&config, message);
     let view = tree
         .query_view(frozen)
         .map_err(|e| e.to_string())?

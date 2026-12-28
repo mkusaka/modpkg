@@ -56,6 +56,7 @@ mod commands {
     pub mod workspaces;
 }
 mod utils {
+    pub mod ci_info;
     pub mod cmd_list;
     pub mod exit_handler;
     pub mod is_windows;

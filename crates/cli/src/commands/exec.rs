@@ -168,7 +168,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 cli.insert("color".into(), "always".into());
             }
             "--no-install" => yes = Some(false),
-            "--no-only" | "--no-also" => {
+            "--no-only" | "--no-also" | "--no-audit-level" => {
                 typed.record(&arg[5..], Some("null"));
             }
             "--production=null" | "--optional=null" => {
@@ -189,11 +189,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     rest = tail;
                     (&s[2..], value.as_str())
                 };
-                let kind = match (key, kind.trim()) {
-                    ("only" | "also", "false") => "null",
-                    (_, value) => value,
-                };
-                typed.record(key, Some(kind));
+                typed.record(key, Some(kind.trim()));
             }
             "--save-prefix" => {
                 let (prefix, tail) = rest.split_first().ok_or("EUSAGE: missing save prefix")?;
@@ -294,9 +290,6 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     {
         env.insert("npm_config_package".into(), packages.join("\n\n"));
     }
-    if let Some(scope) = cli.get("scope") {
-        env.insert("npm_config_scope".into(), scope.clone());
-    }
     // npm/cli lib/commands/exec.js callExec uses the invocation directory
     // unless a workspace supplies runPath. Keep localPrefix for package
     // resolution and metadata, including when --prefix changed our cwd.
@@ -377,21 +370,7 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
             }
         };
         let interactive = (call.is_none() && rest.is_empty()).then(|| {
-            let ci = std::env::var_os("CI").is_none_or(|v| v != "false")
-                && [
-                    "CI",
-                    "GITHUB_ACTIONS",
-                    "CI_APP_ID",
-                    "CI_BUILD_ID",
-                    "CI_BUILD_NUMBER",
-                    "CI_NAME",
-                    "CONTINUOUS_INTEGRATION",
-                    "BUILD_ID",
-                    "BUILD_NUMBER",
-                    "RUN_ID",
-                ]
-                .iter()
-                .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+            let ci = crate::utils::ci_info::current().active;
             modpkg_libnpmexec::Interactive {
                 workspace: workspace.as_deref(),
                 tty: std::io::stdin().is_terminal(),

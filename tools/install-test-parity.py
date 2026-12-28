@@ -1,10 +1,13 @@
 """Compare composite lifecycle dispatch and lockfiles with pinned npm offline."""
+import gzip
+import io
 import json
 import os
 import signal
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -13,7 +16,7 @@ def exercise(root, command):
     home.mkdir(parents=True)
     env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "ComSpec", "PATHEXT")
            if key in os.environ}
-    env.update(HOME=str(home), USERPROFILE=str(home), npm_config_cache=str(home / "cache"),
+    env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=str(home), npm_config_cache=str(home / "cache"),
                npm_config_offline="true", npm_config_update_notifier="false")
     scripts = {event: "node probe.cjs" for event in ("pretest", "test", "posttest")}
     probe = """
@@ -37,6 +40,55 @@ def exercise(root, command):
 
     results = []
     label = "npm" if command[0] == "node" else "mod"
+    # Identical tar bytes on both sides keep integrity values comparable.
+    named = b'{"name":"demo","version":"2.1.0"}'
+    unnamed = b'{"version":"2.1.0"}'
+    for index, (name, source, flags, package_bytes) in enumerate((
+        ("alias", "local", [], named),
+        ("@group/alias", "demo.tgz", [], named),
+        ("alias", "local", ["--install-links"], named),
+        ("alias", "local", [], unnamed),
+        ("@group/alias", "demo.tgz", [], unnamed),
+        ("alias", "local", ["--install-links"], unnamed),
+    )):
+        archive = io.BytesIO()
+        with tarfile.open(mode="w", fileobj=archive) as tar:
+            entry = tarfile.TarInfo("package/package.json")
+            entry.size = len(package_bytes)
+            tar.addfile(entry, io.BytesIO(package_bytes))
+        case = root / f"local-alias-{index}"
+        (case / "local").mkdir(parents=True)
+        (case / "local/package.json").write_bytes(package_bytes)
+        (case / "demo.tgz").write_bytes(gzip.compress(archive.getvalue(), mtime=0))
+        (case / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        for action in (["install", f"{name}@file:./{source}"], ["ci"]):
+            invoke(case, *action, "--ignore-scripts", *flags)
+            installed = case / "node_modules" / name
+            assert (installed / "package.json").read_bytes() == package_bytes
+            assert not (case / "node_modules/demo").exists()
+            assert installed.samefile(case / "local") == (source == "local" and not flags)
+            results.append(tuple((case / path).read_bytes() for path in
+                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
+    switch = root / "copy-locked-link"
+    (switch / "lib").mkdir(parents=True)
+    (switch / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (switch / "lib/package.json").write_text(json.dumps({
+        "name": "lib", "version": "1.0.0", "files": ["index.js"],
+    }))
+    (switch / "lib/index.js").write_text("one")
+    (switch / "lib/private.txt").write_text("excluded")
+    invoke(switch, "install", "file:./lib", "--ignore-scripts", "--no-install-links")
+    public = (switch / "package-lock.json").read_bytes()
+    target = switch / "node_modules/lib"
+    for flag, link in [("--install-links", False), ("--no-install-links", True)]:
+        invoke(switch, "ci", "--ignore-scripts", flag)
+        assert target.samefile(switch / "lib") == link
+        assert (target / "private.txt").exists() == link
+        assert (target / "index.js").read_text() == "one"
+        assert (switch / "package-lock.json").read_bytes() == public
+        results.append((public, (switch / "node_modules/.package-lock.json").read_bytes()))
+
     reports = root / "reify-output"
     local = reports / "local"
     local.mkdir(parents=True)
@@ -81,7 +133,8 @@ def exercise(root, command):
                  ["ci", "--audit-level=bad", "--audit-level=low"],
                  ["ci", "--install-strategy=other"], ["--install-strategy", "linked", "install"],
                  ["ci", "--install-strategy=invalid", "--install-strategy=hoisted"],
-                 ["ci", "--only=bogus"], ["install", "--also=bogus"]):
+                 ["ci", "--only=bogus"], ["install", "--also=bogus"],
+                 ["ci", "--only=false"], ["ci", "--also=false"]):
         out = subprocess.run([*command, *args, "--dry-run", "--no-fund", "--no-audit", "--offline", "--loglevel=warn"],
                              cwd=switches, env=env, capture_output=True, timeout=30)
         assert out.returncode == 0, (args, out)
@@ -94,6 +147,15 @@ def exercise(root, command):
                              cwd=switches, env=env, capture_output=True, timeout=30)
         assert out.returncode == 0 and len(out.stderr.splitlines()) == 2, (args, out)
         results.append((events(switches), out.stderr.replace(b"npm warn", b"mod warn")))
+
+    for args in (["ci"], ["run", "preinstall"], ["exec", "-c", "node probe.cjs"]):
+        for flag in ("--audit-level=false", "--no-audit-level"):
+            out = subprocess.run([*command, *args, "--dry-run", "--offline", "--no-fund", "--no-audit",
+                                  "--loglevel=warn", flag], cwd=switches, env=env, capture_output=True, timeout=30)
+            assert out.returncode == 0 and not out.stderr, (args, flag, out)
+            rows = events(switches)
+            assert len(rows) == 1 and rows[0][5] == "", (args, flag, rows)
+            results.append(rows)
 
     kinds = root / "reify-kinds"
     (kinds / "dev").mkdir(parents=True)
@@ -452,6 +514,15 @@ def exercise(root, command):
         (scope_test / "scope").unlink()
         assert observed == [scope], (args, observed)
         results.append(observed)
+    (scope_test / ".npmrc").write_text("scope=demo\n")
+    for action in (["run", "preinstall"], ["ci"], ["exec", "-c", "node scope.cjs"]):
+        for flags, scope in (([], "demo"), (["--scope="], "")):
+            invoke(scope_test, *action, "--dry-run", *flags)
+            observed = json.loads((scope_test / "scope").read_bytes())
+            (scope_test / "scope").unlink()
+            assert observed == [scope], (action, flags, observed)
+            results.append(observed)
+    (scope_test / ".npmrc").unlink()
     for action in ("ci", "install"):
         for key in ("--tag", "--scope"):
             invoke(scope_test, action, key, "--ignore-scripts", "--dry-run")
