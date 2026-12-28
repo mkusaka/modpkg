@@ -146,3 +146,34 @@ fn lock_only_reports_no_physical_removals() {
         assert!(root.join(location).join("package.json").is_file());
     }
 }
+
+#[test]
+fn disabled_workspaces_keep_nested_copies_outside_the_physical_diff() {
+    for disabled_in_project in [false, true] {
+        let (temp, registry) = fixture();
+        let root = temp.path();
+        let config = format!("workspaces={}\n", !disabled_in_project);
+        fs::write(root.join(".npmrc"), config).unwrap();
+        let public = fs::read(root.join(PUBLIC)).unwrap();
+        let hidden = fs::read(root.join(HIDDEN)).unwrap();
+        let mut preview = vec!["find-dupes", "--no-dry-run"];
+        let mut apply = vec!["dedupe"];
+        if !disabled_in_project {
+            preview.push("--no-workspaces");
+            apply.push("--workspaces=false");
+        }
+        let diff = invoke(root, &registry, &preview);
+        assert_eq!(diff["removed"], 0, "{diff}");
+        let all = invoke(root, &registry, &["find-dupes", "--workspaces"]);
+        assert_eq!(all["removed"], 2, "{all}");
+        assert_eq!(fs::read(root.join(PUBLIC)).unwrap(), public);
+        assert_eq!(fs::read(root.join(HIDDEN)).unwrap(), hidden);
+        let diff = invoke(root, &registry, &apply);
+        assert_eq!(diff["removed"], 0, "{diff}");
+        for location in [A, B] {
+            assert!(root.join(location).join("package.json").is_file());
+            assert!(lock(root, PUBLIC)["packages"].get(location).is_none());
+            assert_eq!(lock(root, HIDDEN)["packages"][location]["version"], "1.0.0");
+        }
+    }
+}

@@ -12,23 +12,23 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }
     let mut selection = super::workspaces::select_implicit(args)?;
-    let scope = if let Some(root) = &selection.workspace_prefix {
-        let scope = selection.scope(args);
-        if !scope.filtered() {
-            return Err("No workspaces found!".into());
-        }
+    if let Some(root) = &selection.workspace_prefix {
         std::env::set_current_dir(root).map_err(|e| e.to_string())?;
-        if find {
-            selection.args.push("--dry-run".into());
-        }
-        if json {
-            selection.args.push("--json".into());
-        }
-        Some(scope)
-    } else {
-        None
-    };
+    }
+    // Config can select a root-only reify after parsing. find-dupes always
+    // needs the dry-run option on that path, including after --no-dry-run.
+    if find {
+        selection.args.push("--dry-run".into());
+    }
+    if json {
+        selection.args.push("--json".into());
+    }
     let cfg = ci::config(&selection.args)?;
+    let scope = selection.configured_scope(args, &cfg);
+    if selection.workspace_prefix.is_some() && !scope.filtered() {
+        return Err("No workspaces found!".into());
+    }
+    let scope = scope.filtered().then_some(scope);
     if find && scope.is_some() && cfg.get("dry-run") != Some("true") {
         return Err("EUSAGE: missing find-dupes option value".into());
     }

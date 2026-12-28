@@ -639,7 +639,12 @@ mod projection {
             expected.extend(["dependencies", "engines", "license"]);
             let node = crate::Node::new("node_modules/a", package).unwrap();
             let meta = Shrinkwrap::meta_from_node(&node, crate::Flags::default()).unwrap();
-            let keys: Vec<_> = meta.as_object().unwrap().keys().map(String::as_str).collect();
+            let keys: Vec<_> = meta
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
             assert_eq!(keys, expected, "mask {mask}");
         }
     }

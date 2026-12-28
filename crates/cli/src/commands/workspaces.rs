@@ -466,12 +466,9 @@ fn explicit_switch(args: &[String]) -> Option<bool> {
         .iter()
         .position(|arg| arg == "--")
         .unwrap_or(args.len());
-    args[..end]
-        .iter()
-        .rev()
-        .find_map(|arg| match arg.as_str() {
-            "--no-workspaces" | "--workspaces=false" => Some(false),
-            "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
-            _ => None,
-        })
+    args[..end].iter().rev().find_map(|arg| match arg.as_str() {
+        "--no-workspaces" | "--workspaces=false" => Some(false),
+        "--workspaces" | "--workspaces=true" | "-ws" => Some(true),
+        _ => None,
+    })
 }

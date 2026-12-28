@@ -115,6 +115,28 @@ pub(super) struct Task {
     pub link: bool,
 }
 
+// Review reads the task identity without copying the manifest or lock
+// record. Executable tasks continue to own their inputs for the build queue.
+struct ScriptReview<'a> {
+    location: &'a str,
+    manifest: &'a Value,
+    metadata: &'a Value,
+    flags: Flags,
+    link: bool,
+}
+
+impl<'a> From<&'a Task> for ScriptReview<'a> {
+    fn from(task: &'a Task) -> Self {
+        Self {
+            location: &task.location,
+            manifest: &task.manifest,
+            metadata: &task.metadata,
+            flags: task.flags,
+            link: task.link,
+        }
+    }
+}
+
 impl Task {
     // Check the parent chain from the staging root before removing any
     // package or bin. Lifecycle hooks may have replaced it with a link.
@@ -364,11 +386,11 @@ impl Tree {
         Some(serde_json::json!({"resolved":url}))
     }
 
-    fn script_decision(&self, task: &Task, policy: &Value, global: bool) -> Option<bool> {
+    fn script_decision(&self, task: &ScriptReview<'_>, policy: &Value, global: bool) -> Option<bool> {
         if task.metadata["inBundle"] == true || task.flags.extraneous {
             return None;
         }
-        let node = self.inventory.get(&task.location)?;
+        let node = self.inventory.get(task.location)?;
         // npm/cli rebuild.js treats workspace hooks as owner code even
         // under explicit deny or strict policy. Require the real manifest
         // name and exact link selected by the root workspace declaration.
@@ -382,7 +404,7 @@ impl Tree {
                         .and_then(|root| root.edges_out.get(&node.name))
                         .is_some_and(|edge| {
                             edge.kind == crate::EdgeType::Workspace
-                                && edge.to.as_deref() == Some(task.location.as_str())
+                                && edge.to.as_deref() == Some(task.location)
                                 && edge.raw_spec.strip_prefix("file:") == Some(target)
                                 && self.edge_valid(edge)
                         })
@@ -434,7 +456,7 @@ impl Tree {
                 .as_deref()
                 .filter(|t| !t.is_empty() && !t.starts_with("node_modules/"))
             {
-                let key = crate::install_scripts::local_link_key(&task.location, target);
+                let key = crate::install_scripts::local_link_key(task.location, target);
                 if let Some(allowed) = policy.get(&key).and_then(Value::as_bool) {
                     return Some(allowed);
                 }
@@ -445,14 +467,14 @@ impl Tree {
 
     // A positive review can acknowledge a lockless registry request by
     // name. It cannot turn that name into an authenticated execution grant.
-    fn reviewed(&self, task: &Task, policy: &Value, global: bool) -> bool {
+    fn reviewed(&self, task: &ScriptReview<'_>, policy: &Value, global: bool) -> bool {
         if self.script_decision(task, policy, global).is_some() {
             return true;
         }
         if task.link || task.flags.extraneous || task.metadata.get("resolved").is_some() {
             return false;
         }
-        let Some(node) = self.inventory.get(&task.location) else {
+        let Some(node) = self.inventory.get(task.location) else {
             return false;
         };
         let names = self.registry_package_names(node);
@@ -640,7 +662,8 @@ impl Tree {
                 if arb.allow_all_scripts {
                     run = true;
                 } else if !bundled {
-                    let decision = self.script_decision(&task, policy, global.is_some());
+                    let identity = ScriptReview::from(&task);
+                    let decision = self.script_decision(&identity, policy, global.is_some());
                     run = decision == Some(true);
                     let review = arb
                         .strict_review_policy
@@ -648,7 +671,7 @@ impl Tree {
                         .filter(|_| options.strict_allow_scripts);
                     let reviewed = review.map_or_else(
                         || decision.is_some(),
-                        |policy| self.reviewed(&task, policy, global.is_some()),
+                        |policy| self.reviewed(&identity, policy, global.is_some()),
                     );
                     if !reviewed {
                         report.unreviewed.push(task.location.clone());
@@ -1376,12 +1399,10 @@ impl Arborist {
             {
                 continue;
             }
-            let path = self.path.join(loc);
-            let task = Task {
-                location: loc.into(),
-                path: path.clone(),
-                manifest: node.package.clone(),
-                metadata: node.package.clone(),
+            let task = ScriptReview {
+                location: loc,
+                manifest: &node.package,
+                metadata: &node.package,
                 flags: flags[loc],
                 link: false,
             };
@@ -1395,6 +1416,7 @@ impl Arborist {
             ) {
                 continue;
             }
+            let path = self.path.join(loc);
             let safe = super::reify::validate_parents(loc, |_| true).is_ok()
                 && path
                     .ancestors()

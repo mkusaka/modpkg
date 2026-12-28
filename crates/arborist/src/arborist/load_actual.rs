@@ -628,7 +628,10 @@ mod leaf_directories {
         assert_eq!(link.name, "alias");
         assert_eq!(link.package_name(), "local");
         assert_eq!(link.edges_out.capacity(), 0);
-        assert_eq!(tree.inventory.get(target).unwrap().edges_out["dep"].spec, "1");
+        assert_eq!(
+            tree.inventory.get(target).unwrap().edges_out["dep"].spec,
+            "1"
+        );
         let meta = crate::Shrinkwrap::meta_from_node(link, crate::Flags::default()).unwrap();
         assert_eq!(meta, json!({"resolved":target,"link":true}));
 

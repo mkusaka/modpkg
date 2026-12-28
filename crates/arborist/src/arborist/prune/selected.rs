@@ -112,6 +112,92 @@ pub(super) fn prepare(
     result
 }
 
+fn check_removal(
+    root: &Path,
+    tree: &Tree,
+    workspaces: &BTreeSet<String>,
+    loc: &str,
+    link_target: Option<&str>,
+) -> Result<(), Error> {
+    let (base, relative) = if loc.starts_with("node_modules/") {
+        ("", loc)
+    } else {
+        workspace_modules::split(loc, workspaces)
+            .ok_or_else(|| Error::new("EINVALIDLOCATION", loc))?
+    };
+    reify::validate_parents(relative, |part| {
+        let path = if base.is_empty() {
+            part.to_owned()
+        } else {
+            format!("{base}/{part}")
+        };
+        tree.inventory
+            .get(&path)
+            .is_some_and(|parent| parent.target.is_none())
+    })?;
+    let path = root.join(loc);
+    let info = path.symlink_metadata().map_err(io_error)?;
+    let resolved = path.canonicalize().map_err(io_error)?;
+    let valid = match link_target {
+        Some(target) => {
+            info.is_symlink()
+                && workspaces.contains(target)
+                && resolved == root.join(target)
+                && path.parent().is_some_and(|parent| {
+                    parent.canonicalize().is_ok_and(|actual| actual == parent)
+                })
+        }
+        None => info.is_dir() && resolved == path,
+    };
+    if !valid {
+        return Err(Error::new("EINVALIDLOCATION", loc));
+    }
+    Ok(())
+}
+
+// build-ideal-tree.js prune() schedules workspace-only packages separately
+// from the filtered reify diff. Only the latter changes filtered lock entries.
+pub(super) fn disabled(
+    root: &Path,
+    tree: &Tree,
+    workspaces: &BTreeSet<String>,
+    omit: Flags,
+    dry_run: bool,
+) -> Result<(Vec<String>, Option<Value>), Error> {
+    workspace_modules::check(root, workspaces)?;
+    let filtered = plan(root, tree, workspaces, Some(&HashSet::new()), true, omit)?;
+    let cache = if dry_run {
+        None
+    } else {
+        hidden(root, tree, &filtered)?
+    };
+    let mut removals: BTreeSet<_> = filtered.into_iter().collect();
+    let retained = tree.exclude_workspaces_dependency_set();
+    let flags = tree.calc_dep_flags(Flags::default());
+    for (loc, node) in tree.inventory.iter() {
+        if tree.parent_of(loc).is_none()
+            || tree.is_project_root(node)
+            || node.inert()
+            || retained.contains(loc)
+            || flags[loc].extraneous
+            || removals.contains(loc)
+            || (!loc.starts_with("node_modules/") && workspace_modules::split(loc, workspaces).is_none())
+        {
+            continue;
+        }
+        if node.target.is_some() && !tree.is_workspace(node) {
+            return Err(Error::new("EINVALIDLOCATION", loc));
+        }
+        check_removal(root, tree, workspaces, loc, node.target.as_deref())?;
+        removals.insert(loc.to_owned());
+    }
+    let removals: Vec<_> = removals.into_iter().collect();
+    check_subtrees(tree, &removals, |loc| {
+        retained.contains(loc) && !tree.should_omit_at(loc, flags[loc], omit)
+    })?;
+    Ok((removals, cache))
+}
+
 fn plan(
     root: &Path,
     tree: &Tree,
@@ -193,33 +279,21 @@ fn plan(
             }
             continue;
         }
-        let (base, relative) = if loc.starts_with("node_modules/") {
-            ("", loc)
-        } else {
-            workspace_modules::split(loc, workspaces)
-                .ok_or_else(|| Error::new("EINVALIDLOCATION", loc))?
-        };
-        reify::validate_parents(relative, |part| {
-            let path = if base.is_empty() {
-                part.to_owned()
-            } else {
-                format!("{base}/{part}")
-            };
-            tree.inventory
-                .get(&path)
-                .is_some_and(|parent| parent.target.is_none())
-        })?;
-        let path = root.join(loc);
-        if !path.symlink_metadata().map_err(io_error)?.is_dir()
-            || path.canonicalize().map_err(io_error)? != path
-        {
-            return Err(Error::new("EINVALIDLOCATION", loc));
-        }
+        check_removal(root, tree, workspaces, loc, None)?;
         removals.push(loc.to_owned());
     }
     if removals.is_empty() {
         return Ok(removals);
     }
+    check_subtrees(tree, &removals, |loc| protected.contains(loc))?;
+    Ok(removals)
+}
+
+fn check_subtrees(
+    tree: &Tree,
+    removals: &[String],
+    protected: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
     // Retiring a directory also removes its physical children. Block
     // aliases, referenced targets and any protected subtree in that case.
     let targets: HashSet<_> = removals.iter().map(String::as_str).collect();
@@ -230,13 +304,14 @@ fn plan(
                 .any(|(i, _)| targets.contains(&path[..i]))
     };
     for (loc, node) in tree.inventory.iter() {
-        if (inside(loc) && (protected.contains(loc) || node.target.is_some()))
+        let retiring_link = targets.contains(loc) && tree.is_workspace(node);
+        if (inside(loc) && (protected(loc) || node.target.is_some() && !retiring_link))
             || node.target.as_deref().is_some_and(inside)
         {
             return Err(Error::new("EINVALIDLOCATION", loc));
         }
     }
-    Ok(removals)
+    Ok(())
 }
 
 // Preserve the installed cache's source metadata and all unselected entries.

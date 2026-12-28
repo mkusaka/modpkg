@@ -316,7 +316,10 @@ fn current_global_parent_refreshes_only_changed_nested_leaves() {
     let actual = refresh_leaves(None);
     if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
         let expected = refresh_leaves(Some(Path::new(&oracle)));
-        compare_prefix(&actual.path().join("prefix"), &expected.path().join("prefix"));
+        compare_prefix(
+            &actual.path().join("prefix"),
+            &expected.path().join("prefix"),
+        );
     }
 }
 

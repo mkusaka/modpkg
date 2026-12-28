@@ -856,7 +856,11 @@ fn json_lists_use_layer_then_insertion_order_after_redaction() {
     fs::create_dir(root.join("etc")).unwrap();
     fs::create_dir(root.join("project")).unwrap();
     fs::write(root.join("project/package.json"), "{}").unwrap();
-    fs::write(root.join("etc/npmrc"), "init-license=MIT\nfetch-retries=3\n").unwrap();
+    fs::write(
+        root.join("etc/npmrc"),
+        "init-license=MIT\nfetch-retries=3\n",
+    )
+    .unwrap();
     fs::write(
         root.join(".npmrc"),
         "tag=user\n//example.invalid/:_authToken=hidden-value\naudit-level=high\n",

@@ -772,9 +772,8 @@ fn update(cfg: &Config, args: &[String], delete: bool) -> Result<(), String> {
             if !valid_option(key) {
                 // Echo ordinary option names, never a registry credential,
                 // an interpolated name, or any part of the attempted value.
-                let plain = |part: &str| {
-                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase())
-                };
+                let plain =
+                    |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase());
                 if !is_private(key, "") && key.len() <= 64 && key.split('-').all(plain) {
                     return Err(format!("`{key}` is not a valid npm option"));
                 }

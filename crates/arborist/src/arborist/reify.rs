@@ -354,10 +354,14 @@ impl Arborist {
     // npm ci validates the ideal inventory against the lock. Changes to
     // registry edges are possible without new resolutions when every new
     // requirement is satisfied by a reachable package at the root.
-    fn frozen_registry_edits(&self, lock: &Shrinkwrap, pkg: &Value) -> Result<bool, Error> {
+    fn frozen_registry_edits(
+        &self,
+        lock: &std::sync::Arc<Shrinkwrap>,
+        pkg: &Value,
+    ) -> Result<bool, Error> {
         let mut original = lock.packages[""].clone();
         restore_overrides(&mut original, pkg);
-        let previous = self.read_virtual(lock.clone(), Some(original))?;
+        let previous = self.read_virtual_shared(std::sync::Arc::clone(lock), Some(original))?;
         self.validate_graph(&previous, true)?;
         let flags = previous.calc_dep_flags(Flags::default());
         let empty = serde_json::Map::new();
@@ -475,19 +479,35 @@ impl Arborist {
             .into_iter()
             .filter_map(|path| lock.packages.shift_remove(&path).map(|meta| (path, meta)))
             .collect();
+        // All planning views share this immutable input. Their nodes remain
+        // independent, including any preview pruned for an edited manifest.
+        let lock = std::sync::Arc::new(lock);
         if edited && !self.frozen_registry_edits(&lock, &pkg)? {
             return Err(Error::new("EUSAGE", "Lockfile out of sync: dependencies"));
         }
+        let mut prepared = None;
         if options.strict_allow_scripts && !options.ignore_scripts && !self.allow_all_scripts {
-            let mut preview = self.read_virtual(lock.clone(), Some(pkg.clone()))?;
+            let mut candidate =
+                self.read_virtual_shared(std::sync::Arc::clone(&lock), Some(pkg.clone()))?;
             if edited {
-                preview.prune_extraneous();
+                candidate.prune_extraneous();
             }
-            preview.preflight_scripts(self, options)?;
+            candidate.preflight_scripts(self, options)?;
+            // Preflight only borrows this tree. A pruned preview must never
+            // substitute for the full inventory during final validation.
+            if !edited {
+                prepared = Some(candidate);
+            }
         }
         let unnamed =
             self.validate_lock(&lock, options, &Default::default(), Some(&pkg), preview)?;
-        let mut tree = self.read_virtual(lock, Some(pkg))?;
+        let mut tree = match prepared {
+            Some(candidate) => {
+                drop(lock);
+                candidate
+            }
+            None => self.read_virtual_shared(lock, Some(pkg))?,
+        };
         for location in unnamed {
             if let Some(node) = tree.inventory.nodes.get_mut(&location) {
                 node.unnamed_local = true;

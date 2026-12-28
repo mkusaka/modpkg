@@ -185,7 +185,11 @@ pub fn extract_verified(
         ));
     }
     content.rewind()?;
-    super::unpack(io::BufReader::new(content), dest, super::ArchiveMode::Extract)?;
+    super::unpack(
+        io::BufReader::new(content),
+        dest,
+        super::ArchiveMode::Extract,
+    )?;
     Ok(())
 }
 
@@ -387,10 +391,16 @@ mod tests {
         io::copy(&mut gzip, &mut compressed).unwrap();
         for data in [&raw[..], &compressed[..]] {
             for (bytes_left, max_files, reason) in [(9, 1, "file"), (8, 2, "size")] {
-                let mode = ArchiveMode::Cache { bytes_left, max_files };
+                let mode = ArchiveMode::Cache {
+                    bytes_left,
+                    max_files,
+                };
                 let dir = tempfile::tempdir().unwrap();
                 let error = extract_with_mode(data, dir.path(), mode).unwrap_err();
-                assert_eq!(error.to_string(), format!("extraction cache {reason} limit exceeded"));
+                assert_eq!(
+                    error.to_string(),
+                    format!("extraction cache {reason} limit exceeded")
+                );
                 assert_eq!(fs::read(dir.path().join(".npmignore")).unwrap(), b"new");
                 assert!(!dir.path().join("lib").exists());
             }
@@ -432,7 +442,9 @@ mod tests {
             .unwrap();
         let archive = tar.into_inner().unwrap().finish().unwrap();
         assert!(archive.len() < 4 * 1024 * 1024);
-        let hint = modpkg_ssri::from_data(&archive, "sha512").unwrap().to_string();
+        let hint = modpkg_ssri::from_data(&archive, "sha512")
+            .unwrap()
+            .to_string();
         let pin = modpkg_ssri::Integrity::parse(&hint).unwrap();
         let rounds = if cfg!(debug_assertions) { 1 } else { 3 };
         for trial in 1..=rounds {

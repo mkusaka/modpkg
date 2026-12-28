@@ -64,6 +64,50 @@ fn gates_and_explicit_decisions() {
 }
 
 #[test]
+fn borrowed_review_distinguishes_installed_and_locked_identities() {
+    let (_root, arb, mut tree) = fixture(json!({"canvas":"*"}));
+    add(&mut tree, "canvas");
+    let node = tree.inventory.get("node_modules/canvas").unwrap();
+    let original = serde_json::to_vec(&node.package).unwrap();
+    let mut task = Task {
+        location: node.location.clone(),
+        path: arb.path.join(&node.location),
+        manifest: json!({"name":"canvas","version":"1.0.0"}),
+        metadata: node.package.clone(),
+        flags: Flags::default(),
+        link: false,
+    };
+    let allow = json!({"canvas@1.0.0":true});
+    let deny = json!({"canvas":false});
+    let review = ScriptReview::from(&task);
+    assert!(std::ptr::eq(review.manifest, &task.manifest));
+    assert!(std::ptr::eq(review.metadata, &task.metadata));
+    assert_eq!(tree.script_decision(&review, &allow, false), Some(true));
+    assert_eq!(tree.script_decision(&review, &deny, false), Some(false));
+    assert!(tree.reviewed(&review, &deny, false));
+
+    task.manifest["version"] = json!("2.0.0");
+    let mismatch = ScriptReview::from(&task);
+    assert_eq!(tree.script_decision(&mismatch, &allow, false), None);
+    assert!(!tree.reviewed(&mismatch, &allow, false));
+
+    task.manifest["version"] = json!("1.0.0");
+    task.metadata = Value::Null;
+    let lockless = ScriptReview::from(&task);
+    assert_eq!(
+        tree.script_decision(&lockless, &json!({"canvas":true}), false),
+        None
+    );
+    assert_eq!(tree.script_decision(&lockless, &deny, false), Some(false));
+
+    let strict_error = tree.preflight_scripts(&arb, strict()).unwrap_err();
+    assert_eq!(strict_error.code, "ESTRICTALLOWSCRIPTS");
+    let reviewed = arb.with_script_policy(deny);
+    tree.preflight_scripts(&reviewed, strict()).unwrap();
+    assert_eq!(serde_json::to_vec(&node.package).unwrap(), original);
+}
+
+#[test]
 fn global_guidance() {
     let (_root, arb, mut tree) = fixture(json!({"canvas":"*"}));
     add(&mut tree, "canvas");

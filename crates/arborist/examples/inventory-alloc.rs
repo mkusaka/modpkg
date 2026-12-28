@@ -234,7 +234,10 @@ fn frozen_trees() {
             });
             assert_eq!(tree.inventory.iter().len(), count);
             assert_eq!(tree.root().unwrap().edges_out.len(), count - 1);
-            assert_eq!(tree.inventory.get("node_modules/frozen-0").is_none(), edited);
+            assert_eq!(
+                tree.inventory.get("node_modules/frozen-0").is_none(),
+                edited
+            );
             let lock = tree.hidden_lockfile().unwrap();
             for i in usize::from(edited)..COUNT {
                 let path = format!("node_modules/frozen-{i}");

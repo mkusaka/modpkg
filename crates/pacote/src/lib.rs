@@ -148,11 +148,7 @@ fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
     extract_with_mode(data, dest, ArchiveMode::Extract)
 }
 
-fn extract_with_mode(
-    data: &[u8],
-    dest: &Path,
-    mode: ArchiveMode,
-) -> io::Result<HashSet<PathBuf>> {
+fn extract_with_mode(data: &[u8], dest: &Path, mode: ArchiveMode) -> io::Result<HashSet<PathBuf>> {
     if !dest.symlink_metadata()?.is_dir() {
         return Err(Error::new(
             ErrorKind::InvalidInput,

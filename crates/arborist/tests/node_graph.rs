@@ -115,7 +115,13 @@ fn logical_identity_respects_portable_legacy_metadata() {
     for (a, b, expected) in cases {
         let a = Node::new("node_modules/x", package(a)).unwrap();
         let b = Node::new("node_modules/y/node_modules/x", package(b)).unwrap();
-        assert_eq!(a.matches(&b), expected, "{:?} vs {:?}", a.package, b.package);
+        assert_eq!(
+            a.matches(&b),
+            expected,
+            "{:?} vs {:?}",
+            a.package,
+            b.package
+        );
         assert_eq!(b.matches(&a), expected);
         inputs.push(json!([a.package, b.package, expected]));
     }

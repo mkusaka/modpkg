@@ -453,3 +453,57 @@ fn unselected_consumer_does_not_protect_a_selected_members_own_dev_tools() {
     }
     assert!(select(true).is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn disabled_members_are_unlinked_with_their_private_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    package(
+        root,
+        "",
+        json!({
+            "name":"root","workspaces":["packages/*"],
+            "dependencies":{"shared":"1"},"devDependencies":{"tool":"1"}
+        }),
+    );
+    package(
+        root,
+        "packages/member",
+        json!({
+            "name":"member","version":"1.0.0",
+            "dependencies":{"shared":"1","nested":"1","hoist":"1"}
+        }),
+    );
+    let nested = "packages/member/node_modules/nested";
+    for loc in [
+        nested,
+        "node_modules/hoist",
+        "node_modules/shared",
+        "node_modules/tool",
+    ] {
+        let name = loc.rsplit('/').next().unwrap();
+        package(root, loc, json!({"name":name,"version":"1.0.0"}));
+    }
+    let link = "node_modules/member";
+    std::os::unix::fs::symlink("../packages/member", root.join(link)).unwrap();
+    let arb = Arborist::new(root);
+    let mut options = ReifyOptions::default();
+    assert_eq!(
+        arb.prune_with_workspaces(options, true, false).unwrap(),
+        ["node_modules/hoist", link, nested]
+    );
+    assert!(root.join(link).is_symlink());
+    assert!(root.join(nested).is_dir());
+    options.omit.dev = true;
+    let expected = ["node_modules/hoist", link, "node_modules/tool", nested];
+    assert_eq!(
+        arb.prune_with_workspaces(options, false, false).unwrap(),
+        expected
+    );
+    for loc in expected {
+        assert!(root.join(loc).symlink_metadata().is_err(), "{loc}");
+    }
+    assert!(root.join("node_modules/shared/package.json").is_file());
+    assert!(root.join("packages/member/package.json").is_file());
+}

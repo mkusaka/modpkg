@@ -210,7 +210,17 @@ def main():
                             assert path.is_symlink() and path.is_dir(), (phase, path)
                         else:
                             assert not path.is_symlink() and not path.exists(), (phase, path)
-            if "--workspace=beta" in options:
+            if "--workspaces=false" in options:
+                assert npm_lock == public
+                # npm reattaches out-of-filter actual records even after
+                # retiring the corresponding packages on disk.
+                if "--omit=dev" not in options:
+                    assert npm_hidden == (source / TREE["HIDDEN"]).read_bytes()
+                omitted = {"node_modules/dual", "node_modules/dev-parent", "node_modules/dev-peer"}
+                keep = {key: value for key, value in expected.items()
+                        if "--omit=dev" not in options or key not in omitted}
+                assert flags(json.loads(npm_hidden)) == keep
+            elif "--workspace=beta" in options:
                 # Including the root adds its dependency edges, while
                 # unrelated root entries remain outside the filter.
                 selected = dict(expected)
@@ -279,26 +289,22 @@ def main():
                 assert (oracle_project / extras[0]).is_dir() == ("--workspace=beta" in options)
                 assert (oracle_project / NESTED / "package.json").is_file()
 
-        # npm's workspaces-disabled prune explicitly retires packages, then
-        # reattaches unfiltered actual nodes before serializing its hidden lock.
-        # Record both the physical and lock inventories independently.
+        # Disabled workspace members lose their links and private packages.
+        # The directories backing the links stay outside the removal set.
         for options in (["--workspaces=false"], ["--workspaces=false", "--omit=dev"]):
             with tempfile.TemporaryDirectory(dir=root) as trial:
-                state = prepare(Path(trial))
-                project, _ = state
-                shutil.copytree(source, project, dirs_exist_ok=True, symlinks=True)
-                files, lock, hidden = install("npm", npm, "prune", options, state)
-                print(json.dumps({
-                    "phase": "npm prune without workspaces", "options": options,
-                    "paths": sorted(files), "unchanged_public": lock == public,
-                    "public": flags(json.loads(lock)), "hidden": flags(json.loads(hidden)),
-                    "unchanged_hidden": hidden == (source / TREE["HIDDEN"]).read_bytes(),
-                }), flush=True)
-                assert "node_modules/shared-prod/package.json" in files
-                assert "node_modules/ws-dev" not in files
-                assert "node_modules/beta" not in files
-                assert (project / "packages/beta/package.json").is_file()
-                assert ("node_modules/dev-parent" in files) == ("--omit=dev" not in options)
+                pair = [prepare(Path(trial) / name) for name in ("expected", "actual")]
+                for project, _ in pair:
+                    shutil.copytree(source, project, dirs_exist_ok=True, symlinks=True)
+                compare("prune", options, pair, "prune without workspaces")
+                for project, _ in pair:
+                    assert (project / "node_modules/shared-prod/package.json").is_file()
+                    assert (project / "node_modules/dev-parent").is_dir() == ("--omit=dev" not in options)
+                    for member in ("alpha", "beta"):
+                        assert not (project / "node_modules" / member).is_symlink()
+                        assert (project / "packages" / member / "package.json").is_file()
+                    for path in [NESTED, "node_modules/ws-dev", "node_modules/peer-only"]:
+                        assert not (project / path).exists(), path
 
         # Change omission policy without resetting the installed store,
         # lockfiles or cache. Stop this chain if the starting trees diverge.

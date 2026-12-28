@@ -107,6 +107,14 @@ impl Arborist {
         lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
+        self.read_virtual_shared(std::sync::Arc::new(lock), manifest)
+    }
+
+    pub(super) fn read_virtual_shared(
+        &self,
+        lock: std::sync::Arc<Shrinkwrap>,
+        manifest: Option<Value>,
+    ) -> Result<Tree, Error> {
         // Keep the parsed lock intact as the original. Only node manifests
         // need mutable copies. Paths, link records and extras stay borrowed.
         let has_root = lock.packages.contains_key("");
@@ -130,12 +138,9 @@ impl Arborist {
                     }
                 })
                 .chain((!replace_root).then_some(("", &root_node.package)));
-            let workspaces = modpkg_map_workspaces::map_virtual_entries(
-                &root_node.package,
-                entries,
-                base,
-            )
-            .map_err(|e| Error::new(e.code, e.message))?;
+            let workspaces =
+                modpkg_map_workspaces::map_virtual_entries(&root_node.package, entries, base)
+                    .map_err(|e| Error::new(e.code, e.message))?;
             root_node.load_workspaces(workspaces, base)?;
         }
         let count = lock.packages.len() + usize::from(!has_root);
@@ -176,7 +181,7 @@ impl Arborist {
             inventory.add(link);
         }
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
-        tree.original = Some(std::sync::Arc::new(lock));
+        tree.original = Some(lock);
         tree.resolve_edges();
         tree.apply_overrides()?;
         Ok(tree)
@@ -202,7 +207,9 @@ impl Tree {
             let base = std::path::Path::new("");
             let members = modpkg_map_workspaces::map_virtual_entries(
                 &expected.package,
-                lock.packages.iter().map(|(path, value)| (path.as_str(), value)),
+                lock.packages
+                    .iter()
+                    .map(|(path, value)| (path.as_str(), value)),
                 base,
             )
             .map_err(|e| Error::new(e.code, e.message))?;
@@ -401,6 +408,62 @@ mod borrowed_lock {
     }
 
     #[test]
+    fn frozen_preflight_retains_validation_order_and_detached_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let public = dir.path().join("package-lock.json");
+        let manifest = dir.path().join("package.json");
+        let orphan = "node_modules/gone/node_modules/orphan";
+        let mut data = json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"project","dependencies":{"a":"1.0.0"}},
+                "node_modules/a":{
+                    "version":"1.0.0",
+                    "resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz",
+                    "hasInstallScript":true
+                }
+            }
+        });
+        data["packages"][orphan] = json!({"version":"1.0.0","extraneous":true});
+        fs::write(&manifest, data["packages"][""].to_string()).unwrap();
+        fs::write(&public, data.to_string()).unwrap();
+        let arb = Arborist::new(dir.path());
+        let strict = crate::ReifyOptions {
+            strict_allow_scripts: true,
+            ..Default::default()
+        };
+        // Script review precedes the missing-digest error even when the
+        // same graph can be retained for the final planning phase.
+        let error = arb.frozen_tree_with_options(strict).unwrap_err();
+        assert_eq!(error.code, "ESTRICTALLOWSCRIPTS");
+        let pkg = &mut data["packages"]["node_modules/a"];
+        pkg.as_object_mut().unwrap().shift_remove("hasInstallScript");
+        fs::write(&public, data.to_string()).unwrap();
+        let error = arb.frozen_tree_with_options(strict).unwrap_err();
+        assert_eq!(error.code, "ENOTSUP");
+
+        data["packages"]["node_modules/a"]["integrity"] = modpkg_ssri::from_data(b"a", "sha512")
+            .unwrap()
+            .to_string()
+            .into();
+        fs::write(&public, data.to_string()).unwrap();
+        for edited in [false, true] {
+            if edited {
+                fs::write(&manifest, r#"{"name":"project","dependencies":{"a":"^1"}}"#).unwrap();
+            }
+            let tree = arb.frozen_tree_with_options(strict).unwrap();
+            let original = tree.original.as_ref().unwrap();
+            assert_eq!(std::sync::Arc::strong_count(original), 1);
+            assert_eq!(original.packages[""]["dependencies"]["a"], "1.0.0");
+            assert_eq!(tree.flags_suspect(true).unwrap(), edited);
+            assert!(tree.inventory.get(orphan).is_none());
+            let hidden = tree.hidden_lockfile().unwrap();
+            assert_eq!(hidden["packages"][orphan], data["packages"][orphan]);
+            assert_eq!(fs::read_to_string(&public).unwrap(), data.to_string());
+        }
+    }
+
+    #[test]
     fn workspace_projection_preserves_root_slot_and_original_order() {
         let lock = Shrinkwrap::from_json(json!({
             "lockfileVersion":3,
@@ -431,13 +494,19 @@ mod borrowed_lock {
             let base = std::path::Path::new("");
             let mut expected = Node::new("", package).unwrap();
             expected
-                .load_workspaces(modpkg_map_workspaces::map_virtual(&data, base).unwrap(), base)
+                .load_workspaces(
+                    modpkg_map_workspaces::map_virtual(&data, base).unwrap(),
+                    base,
+                )
                 .unwrap();
             let tree = Arborist::load_from_shrinkwrap(lock.clone(), manifest).unwrap();
             let root = tree.root().unwrap();
             assert!(root.edges_out.keys().eq(expected.edges_out.keys()));
             assert!(root.edges_out.contains_key("second"));
-            assert_eq!(tree.flags_suspect(true).unwrap(), root.package_name() == "edited");
+            assert_eq!(
+                tree.flags_suspect(true).unwrap(),
+                root.package_name() == "edited"
+            );
             assert_eq!(
                 serde_json::to_vec(&tree.original.as_ref().unwrap().packages).unwrap(),
                 bytes

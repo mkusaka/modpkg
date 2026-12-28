@@ -94,7 +94,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Check rollback and retained package identity on partial installs
-        run: cargo test --locked -p modpkg-arborist --lib -- 'spec_from_lock::' 'reify::partial' 'reify::scheduler' 'load_actual::leaf_directories' 'tree_check::tests' 'shrinkwrap::projection' 'load_virtual::borrowed_lock'
+        run: cargo test --locked -p modpkg-arborist --lib -- 'spec_from_lock::' 'reify::partial' 'reify::scheduler' 'load_actual::leaf_directories' 'tree_check::tests' 'shrinkwrap::projection' 'load_virtual::borrowed_lock' 'rebuild::preflight::borrowed_review'
       - name: Observe strict native rebuild review without running untrusted scripts
         run: cargo test --locked -p modpkg-arborist --lib 'rebuild::native_policy'
       - name: Run Arborist vulnerability snapshots
