@@ -164,15 +164,29 @@ def run(args):
                     diff = sorted(k for k in trees["npm"].keys() | trees["mod"].keys()
                                   if trees["npm"].get(k) != trees["mod"].get(k))
                     raise RuntimeError(f"{phase}: output differs at {diff[:8]}")
-        # A same-length mutation must force clean extraction. Never retain
-        # a writable checkout solely because the lock and manifest match.
+        # Keep these mutation checks out of the timed samples. A matching
+        # package.json is not proof that its archive payload remains safe.
         target = native / "node_modules" / names[0] / "asset.bin"
         payload = target.read_bytes()
-        target.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
-        for label in tools:
-            invoke(label, "install", "--offline", "--omit=dev")
-        if target.read_bytes() != payload or snapshot(native) != snapshot(npm) or server.connections != connections:
-            raise RuntimeError("A modified payload was retained during the offline edit")
+        external = work / "outside"
+        external.write_bytes(payload)
+        for i, change in enumerate(("same-length", "executable", "hardlink", "symlink")):
+            if change == "same-length":
+                target.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
+            elif change == "executable":
+                target.chmod(0o755)
+            else:
+                target.unlink()
+                if change == "hardlink":
+                    target.hardlink_to(external)
+                else:
+                    target.symlink_to(external)
+            for label in tools:
+                invoke(label, "install", "--offline", "--omit=dev" if i % 2 == 0 else "--include=dev")
+            if (target.is_symlink() or target.stat().st_nlink != 1 or target.read_bytes() != payload
+                    or external.read_bytes() != payload or external.stat().st_nlink != 1
+                    or snapshot(native) != snapshot(npm) or server.connections != connections):
+                raise RuntimeError(f"A {change} mutation survived or affected the offline edit")
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,

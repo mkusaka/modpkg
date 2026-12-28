@@ -93,7 +93,7 @@ fn config(root: &Path, explicit: bool) -> Config {
     Config::load_from(root, &Default::default(), &cli, None).unwrap()
 }
 
-fn infer(source: &impl PublishSource, config: &Config, name: &str, has_file: bool) -> bool {
+fn infer(source: &impl PublishSource, config: &Config, name: &str, has_file: bool) -> (Config, bool) {
     let publisher = source.publisher(REGISTRY, name, config).unwrap();
     let (active, inferred) = exchange_options(
         REGISTRY,
@@ -108,7 +108,8 @@ fn infer(source: &impl PublishSource, config: &Config, name: &str, has_file: boo
     );
     assert_eq!(active.get(KEY), Some("fixture-exchange"));
     assert_eq!(config.get(KEY), Some("existing-fallback"));
-    inferred || active.get("provenance") == Some("true")
+    let enabled = inferred || active.get("provenance") == Some("true");
+    (active, enabled)
 }
 
 fn archive(root: &Path, manifest: &Value) -> Archive {
@@ -132,7 +133,8 @@ fn auto(gitlab: bool, explicit: bool) {
     let config = config(dir.path(), explicit);
     let calls = RefCell::default();
     let publisher = source(gitlab, &calls);
-    assert!(infer(&publisher, &config, PKG, false));
+    let (active, inferred) = infer(&publisher, &config, PKG, false);
+    assert!(inferred);
     let expected = match (gitlab, explicit) {
         (true, _) => vec![
             "exchange:@npmcli%2ftest-package",
@@ -179,19 +181,36 @@ fn auto(gitlab: bool, explicit: bool) {
     );
     provenance::check_subject(&body["subject"][0], &archive.contents).unwrap();
     let bundle = json!({"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","dsseEnvelope":{"payload":STANDARD.encode(statement)}});
-    assert_attachment(&archive, &bundle);
+    assert_attachment(&active, archive, &bundle);
 }
 
-fn assert_attachment(archive: &Archive, bundle: &Value) {
+fn assert_attachment(active: &Config, mut archive: Archive, bundle: &Value) {
     let doc = metadata_document(
         &Url::parse(REGISTRY).unwrap(),
-        archive,
+        &archive,
         &Options::default(),
         "latest",
         "public",
     )
     .unwrap();
     let doc = provenance::attach(doc, bundle, "latest").unwrap();
+    let target = Url::parse("https://registry.npmjs.org/@npmcli%2ftest-package").unwrap();
+    let mut posted = None;
+    crate::finish_upload(
+        &mut archive,
+        &target,
+        false,
+        &serde_json::to_vec(&doc).unwrap(),
+        None,
+        |url, payload, stage| {
+            assert!(!stage);
+            let auth = modpkg_npm_registry_fetch::get_auth(url.as_str(), active).unwrap().unwrap();
+            assert!(auth == format!("Bearer {}", active.get(KEY).unwrap()).as_str());
+            posted = Some(serde_json::from_slice::<Value>(payload).unwrap());
+            Ok(b"{}".to_vec())
+        },
+    ).unwrap();
+    let doc = posted.unwrap();
     let data = doc["_attachments"]["@npmcli/test-package-1.0.0.sigstore"]["data"]
         .as_str()
         .unwrap();
@@ -244,7 +263,8 @@ fn supplied(in_manifest: bool) {
     assert_eq!(selected, Some(file.as_path()));
     let calls = RefCell::default();
     let publisher = source(false, &calls);
-    assert!(!infer(&publisher, &config, PKG, selected.is_some()));
+    let (active, inferred) = infer(&publisher, &config, PKG, selected.is_some());
+    assert!(!inferred);
     assert_eq!(
         *calls.borrow(),
         ["identity", "exchange:@npmcli%2ftest-package"]
@@ -281,7 +301,7 @@ fn supplied(in_manifest: bool) {
     let (loaded, subject) = provenance::read_bundle(selected.unwrap()).unwrap();
     provenance::check_subject(&subject, &archive.contents).unwrap();
     assert_eq!(loaded, bundle);
-    assert_attachment(&archive, &loaded);
+    assert_attachment(&active, archive, &loaded);
 }
 
 #[test]
@@ -313,7 +333,7 @@ fn workspace_inference_does_not_leak_to_file_member() {
     let observed = inputs
         .iter()
         .map(|(name, file)| {
-            let auto = infer(&publisher, &config, name, file.is_some());
+            let (_, auto) = infer(&publisher, &config, name, file.is_some());
             (*name, auto, file.as_deref())
         })
         .collect::<Vec<_>>();

@@ -22,7 +22,8 @@ fn caller_owned_packument_cache_is_shared() {
     )
     .unwrap();
     let cache = PackumentCache::new(&config);
-    let key = "corgi:http://127.0.0.1:1/asdf";
+    // Offline fetchers always select full metadata, even for plain ranges.
+    let key = "full:http://127.0.0.1:1/asdf";
     let arb = Arborist::new(dir.path());
     for version in ["1.2.3", "1.2.4"] {
         let document = Arc::new(json!({
@@ -39,6 +40,7 @@ fn caller_owned_packument_cache_is_shared() {
                 &[],
                 |edge| {
                     let mut fetcher = cache.fetcher(&edge.name, &edge.spec, None).unwrap();
+                    assert!(fetcher.full_metadata());
                     assert!(std::ptr::eq(
                         fetcher.packument().unwrap(),
                         document.as_ref()

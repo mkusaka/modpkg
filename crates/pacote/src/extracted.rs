@@ -193,10 +193,7 @@ pub fn matches_install(content: VerifiedContent, dest: &Path) -> io::Result<bool
 
 /// Require all regular files in the package to match the verified archive.
 /// Nested dependencies, generated files and links force a clean installation.
-pub fn matches_verified(
-    content: VerifiedContent,
-    dest: &Path,
-) -> io::Result<bool> {
+pub fn matches_verified(content: VerifiedContent, dest: &Path) -> io::Result<bool> {
     compare(content, dest, false)
 }
 
@@ -262,7 +259,9 @@ pub(super) fn compare_file<R: io::Read>(
         return Err(io::Error::other("file metadata changed"));
     }
     #[cfg(unix)]
-    if strict && (meta.nlink() != 1 || meta.mode() & 0o7777 != (0o644 | (entry.header().mode()? & 0o111))) {
+    if strict
+        && (meta.nlink() != 1 || meta.mode() & 0o7777 != (0o644 | (entry.header().mode()? & 0o111)))
+    {
         return Err(io::Error::other("file permissions or links changed"));
     }
     #[cfg(not(unix))]

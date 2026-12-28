@@ -1,0 +1,301 @@
+{
+  "clobbering edge": {
+    "dev": false,
+    "error": null,
+    "invalid": false,
+    "missing": false,
+    "name": "b",
+    "optional": false,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "*",
+    "type": "prod",
+    "valid": true,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "a",
+      "packageName": "a",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [
+        "b"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "b",
+      "packageName": "b",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  },
+  "invalid dependency": {
+    "dev": false,
+    "error": "INVALID",
+    "invalid": true,
+    "missing": false,
+    "name": "b",
+    "optional": true,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "1.69.420-nice",
+    "type": "optional",
+    "valid": false,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "a",
+      "packageName": "a",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [
+        "b"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "b",
+      "packageName": "b",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  },
+  "missing optional dep is fine": {
+    "dev": false,
+    "error": null,
+    "invalid": false,
+    "missing": false,
+    "name": "missing",
+    "optional": true,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "",
+    "to": null,
+    "type": "optional",
+    "valid": true,
+    "workspace": false,
+    "from": {
+      "isTop": true,
+      "name": "top",
+      "packageName": "top",
+      "version": "1.2.3",
+      "parent": null,
+      "edgesOut": [
+        "missing"
+      ],
+      "edgesIn": 0
+    }
+  },
+  "new location, found dep": {
+    "dev": false,
+    "error": null,
+    "invalid": false,
+    "missing": false,
+    "name": "aa",
+    "optional": false,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "",
+    "type": "prod",
+    "valid": true,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "b",
+      "packageName": "bb",
+      "version": "1.2.3",
+      "parent": "a",
+      "edgesOut": [
+        "aa"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "aa",
+      "packageName": "aa",
+      "version": "1.2.3",
+      "parent": "a",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  },
+  "new location, missing dep again": {
+    "dev": false,
+    "error": "MISSING",
+    "invalid": false,
+    "missing": true,
+    "name": "aa",
+    "optional": false,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "",
+    "to": null,
+    "type": "prod",
+    "valid": false,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "b",
+      "packageName": "bb",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [
+        "aa"
+      ],
+      "edgesIn": 0
+    }
+  },
+  "old location, missing dep": {
+    "dev": false,
+    "error": null,
+    "invalid": false,
+    "missing": false,
+    "name": "aa",
+    "optional": false,
+    "peer": false,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "",
+    "type": "prod",
+    "valid": true,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "b",
+      "packageName": "bb",
+      "version": "1.2.3",
+      "parent": "b",
+      "edgesOut": [
+        "aa"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "aa",
+      "packageName": "aa",
+      "version": "1.2.3",
+      "parent": "a",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  },
+  "peer dep at top level, nesting allowed": {
+    "dev": false,
+    "error": null,
+    "invalid": false,
+    "missing": false,
+    "name": "a",
+    "optional": false,
+    "peer": true,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "1.2.3",
+    "type": "peer",
+    "valid": true,
+    "workspace": false,
+    "from": {
+      "isTop": true,
+      "name": "top",
+      "packageName": "top",
+      "version": "1.2.3",
+      "parent": null,
+      "edgesOut": [
+        "a"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "a",
+      "packageName": "a",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  },
+  "peer dep below top level, nesting disallowed": {
+    "dev": false,
+    "error": "PEER LOCAL",
+    "invalid": false,
+    "missing": false,
+    "name": "aa",
+    "optional": false,
+    "peer": true,
+    "peerConflicted": false,
+    "peerLocal": true,
+    "spec": "1.2.3",
+    "type": "peer",
+    "valid": false,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "a",
+      "packageName": "a",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [
+        "aa"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "aa",
+      "packageName": "aa",
+      "version": "1.2.3",
+      "parent": "a",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  },
+  "peer dep below top level, parallel allowed": {
+    "dev": false,
+    "error": null,
+    "invalid": false,
+    "missing": false,
+    "name": "b",
+    "optional": false,
+    "peer": true,
+    "peerConflicted": false,
+    "peerLocal": false,
+    "spec": "1.2.3",
+    "type": "peer",
+    "valid": true,
+    "workspace": false,
+    "from": {
+      "isTop": false,
+      "name": "a",
+      "packageName": "a",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [
+        "b"
+      ],
+      "edgesIn": 0
+    },
+    "to": {
+      "isTop": false,
+      "name": "b",
+      "packageName": "b",
+      "version": "1.2.3",
+      "parent": "top",
+      "edgesOut": [],
+      "edgesIn": 1
+    }
+  }
+}

@@ -27,6 +27,27 @@ fn names(path: &Path) -> Option<BTreeSet<String>> {
     path.read_dir().ok()?.map(|entry| entry.ok()?.file_name().into_string().ok()).collect()
 }
 
+// Keep the original descriptors live so a replacement cannot reuse the
+// same inode. Never send an unrelated directory to stage cleanup on rollback.
+fn pin(parent: &std::os::fd::OwnedFd, name: &str, directory: bool) -> Result<fs::File, Error> {
+    let descriptor = rustix::fs::openat(
+        parent, name, OFlags::PATH | OFlags::NOFOLLOW, Mode::empty(),
+    ).map_err(|e| io_error(e.into()))?;
+    let file = fs::File::from(descriptor);
+    let meta = file.metadata().map_err(io_error)?;
+    if (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
+        return Err(Error::new("ESTALE", "Unexpected incremental entry type"));
+    }
+    Ok(file)
+}
+
+fn same_entry(parent: &std::os::fd::OwnedFd, name: &str, original: &fs::File) -> bool {
+    let id = |f: &fs::File| f.metadata().ok().map(|m| (m.dev(), m.ino()));
+    original.metadata().is_ok_and(|m| {
+        pin(parent, name, m.is_dir()).is_ok_and(|current| id(&current) == Some((m.dev(), m.ino())))
+    })
+}
+
 pub(super) struct Plan {
     name: String,
     adding: bool,
@@ -145,6 +166,10 @@ impl Plan {
         };
         let live = directory(current)?;
         let source = directory(staged)?;
+        let next = pin(&source, LOCK, false)?;
+        let prior = pin(&live, LOCK, false)?;
+        let name = self.name.as_str();
+        let package = pin(if self.adding { &source } else { &live }, name, true)?;
         if names(staged).as_ref() != Some(&expected)
             || self.stamps.iter().any(|(path, old)| stamp(path).as_ref() != Some(old)) {
             return Err(stale());
@@ -157,15 +182,16 @@ impl Plan {
         let exclusive = RenameFlags::NOREPLACE;
         renameat_with(&source, LOCK, &backup, LOCK, exclusive).map_err(|e| io_error(e.into()))?;
         let (from, to) = if self.adding { (&source, &live) } else { (&live, &backup) };
-        let name = self.name.as_str();
         renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
         let exchange = || renameat_with(&backup, LOCK, &live, LOCK, RenameFlags::EXCHANGE);
         let swapped = exchange();
         let committed = swapped.is_ok();
         let result = swapped.map_err(|e| io_error(e.into())).and_then(|()| finish());
         if let Err(cause) = result {
-            let lock_error = committed && exchange().is_err();
-            let package_error = renameat_with(to, name, from, name, exclusive).is_err();
+            let lock_error = committed && (!same_entry(&live, LOCK, &next)
+                || !same_entry(&backup, LOCK, &prior) || exchange().is_err());
+            let package_error = !same_entry(to, name, &package)
+                || renameat_with(to, name, from, name, exclusive).is_err();
             if lock_error || package_error {
                 return Err(Error::new("EREIFYROLLBACK", format!(
                     "Failed to restore incremental installation. Recovery directory: {}. Cause: {}",
@@ -238,6 +264,26 @@ mod tests {
         }).unwrap().path();
         assert_eq!(fs::read_to_string(saved.join("development/asset")).unwrap(), "payload");
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+    }
+
+    #[test]
+    fn an_unrelated_replacement_cannot_be_discarded_during_rollback() {
+        let (root, current, staged, plan) = fixture(true);
+        let failure = plan.publish(&current, &staged, || {
+            fs::rename(current.join(LOCK), root.path().join("exchanged")).unwrap();
+            fs::write(current.join(LOCK), "concurrent").unwrap();
+            fs::rename(current.join("development"), root.path().join("moved")).unwrap();
+            fs::create_dir(current.join("development")).unwrap();
+            fs::write(current.join("development/foreign"), "foreign").unwrap();
+            Err(Error::new("EINTR", "interrupted"))
+        }).unwrap_err();
+        assert_eq!(failure.code, "EREIFYROLLBACK");
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "concurrent");
+        assert_eq!(fs::read_to_string(current.join("development/foreign")).unwrap(), "foreign");
+        let saved = root.path().read_dir().unwrap().flatten().find(|entry| {
+            entry.file_name().to_string_lossy().starts_with(".modpkg-restore-")
+        }).unwrap().path();
+        assert_eq!(fs::read_to_string(saved.join(LOCK)).unwrap(), "previous");
     }
 
     #[test]

@@ -1,0 +1,16 @@
+[
+  [
+    "libnpmpublish",
+    "test/publish.js",
+    414,
+    "publish existing package with provenance in gha",
+    "src/provenance/signing/upstream.rs::github_provenance_attachment"
+  ],
+  [
+    "libnpmpublish",
+    "test/publish.js",
+    1019,
+    "publish existing package with provenance in gitlab",
+    "src/provenance/signing/upstream.rs::gitlab_provenance_attachment"
+  ]
+]

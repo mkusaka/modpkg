@@ -990,7 +990,14 @@ inputs. CLI listings redact active credentials before formatting.
 [Project checks at fbc23946](https://github.com/mkusaka/modpkg/actions/runs/52256623518)
 passed on actions/checkout, lowdb and the Homebridge template.
 
-The reviewed literal count is 4,714 of 4,730, leaving 16 unmapped.
+[Provenance uploads on 718ad7fa](https://github.com/mkusaka/modpkg/actions/runs/52259315206)
+checked the encoded destination, serialized packument, artifact digests,
+provider-specific predicates, notices and returned transparency log URL.
+Both attachment tests passed in default and sigstore-tuf builds. These use
+an in-memory signing fixture and recording transport. They do not test
+live credential exchange or a public upload.
+
+The reviewed literal count is 4,716 of 4,730, leaving 14 unmapped.
 304 dynamic sites have 3,253 reviewed cases tracked separately.
 Of 310 dynamic sites, 6 are unreviewed and 0 are partial with 0 known
 cases outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 2 test

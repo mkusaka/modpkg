@@ -343,6 +343,96 @@
         "rust": [
           "tests/edge_module.rs::request_validation_order"
         ]
+      },
+      {
+        "calls": [
+          [
+            196,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            205,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/edge_getters.rs::top_level_and_optional"
+        ]
+      },
+      {
+        "calls": [
+          [
+            213,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            222,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/edge_getters.rs::nested_and_parallel_peers"
+        ]
+      },
+      {
+        "calls": [
+          [
+            530,
+            1,
+            "not"
+          ]
+        ],
+        "rust": [
+          "tests/edge_getters.rs::unrelated_override_does_not_change_range"
+        ]
+      },
+      {
+        "calls": [
+          [
+            574,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            585,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/edge_getters.rs::clobbering_and_invalid_edges"
+        ]
+      },
+      {
+        "calls": [
+          [
+            600,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            604,
+            1,
+            "not"
+          ],
+          [
+            605,
+            1,
+            "matchSnapshot"
+          ],
+          [
+            608,
+            1,
+            "matchSnapshot"
+          ]
+        ],
+        "rust": [
+          "tests/edge_getters.rs::moving_refreshes_resolution_and_explanation"
+        ]
       }
     ]
   },

@@ -6,8 +6,8 @@ mod scheduler;
 use super::workspace_modules as workspace;
 use crate::{Arborist, Error, Flags, Node, Shrinkwrap, Tree};
 use indexmap::IndexSet;
-use modpkg_pacote::extracted::VerifiedContent;
 use modpkg_npm_install_checks::{check_platform, Environment};
+use modpkg_pacote::extracted::VerifiedContent;
 use serde_json::Value;
 use std::{
     fs, io,
@@ -1072,9 +1072,14 @@ impl Arborist {
             extract(node, dest, reuse)
         };
         let mut scheduler = scheduler::Scheduler::new(limit);
-        self.install_tree(tree, options, mode, scheduler.batch_size(), Some(&verified), |jobs| {
-            scheduler.run(jobs, &extract)
-        })
+        self.install_tree(
+            tree,
+            options,
+            mode,
+            scheduler.batch_size(),
+            Some(&verified),
+            |jobs| scheduler.run(jobs, &extract),
+        )
     }
 
     pub fn validate_ideal(&self, tree: &Tree, options: ReifyOptions) -> Result<(), Error> {
@@ -1355,8 +1360,14 @@ impl Arborist {
         drop(check);
         #[cfg(target_os = "linux")]
         let partial = _verified
-            .filter(|_| has_modules && !uncached && options.ignore_scripts
-                && declared.is_empty() && workspaces.is_empty() && !creating_manifest())
+            .filter(|_| {
+                has_modules
+                    && !uncached
+                    && options.ignore_scripts
+                    && declared.is_empty()
+                    && workspaces.is_empty()
+                    && !creating_manifest()
+            })
             .and_then(|verify| partial::Plan::prepare(self, &tree, &flags, &inert, verify));
         let mut skipped_patches = Vec::new();
         let mut attempted_extraction = false;
