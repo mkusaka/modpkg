@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux installs on d7797605](https://github.com/mkusaka/modpkg/actions/runs/52315206422)
+matched 87 projects under 261 script-disabled conditions.
+[Windows on dbabf279](https://github.com/mkusaka/modpkg/actions/runs/52316542664/job/161800151868)
+passed 4,546 Nextest cases, including the corrected config path check.
+[Foreground hooks on d519ad07](https://github.com/mkusaka/modpkg/actions/runs/52318415088/job/161806584763)
+matched all 12 events for ci and install, including which executable
+won a name collision, the denied hook and both lockfiles. Rebuild after
+an initial script-disabled installation is a separate case.
+
 [Linux on 36c9ec6a](https://github.com/mkusaka/modpkg/actions/runs/52311960886)
 and [the two platform jobs](https://github.com/mkusaka/modpkg/actions/runs/52311961066)
 matched all 279 installations and 3,046,452 entries. Every public lock

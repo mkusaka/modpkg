@@ -22,12 +22,39 @@ impl indexmap::Equivalent<Option<Arc<str>>> for Lookup<'_> {
 // Most names and real paths have one entry. Small groups share a compact
 // list of interned locations. Bound linear scans before upgrading to an
 // ordered hash set, and avoid repeated upgrades around the cutoff.
-const SMALL_GROUP: usize = 16;
+// Keep the vector header out of singleton buckets. Storing it inline grows
+// every secondary-index entry, including the usually unique real paths.
+#[derive(Debug)]
+struct SmallGroup {
+    entries: Vec<Arc<str>>,
+}
+
+impl SmallGroup {
+    fn pair(first: Arc<str>, second: Arc<str>) -> Self {
+        let mut entries = Vec::with_capacity(4);
+        entries.extend([first, second]);
+        Self { entries }
+    }
+
+    fn insert(&mut self, location: &Arc<str>) -> Option<IndexSet<Arc<str>>> {
+        if self.entries.contains(location) {
+            return None;
+        }
+        if self.entries.len() < 16 {
+            self.entries.push(location.clone());
+            return None;
+        }
+        let mut indexed = IndexSet::with_capacity(self.entries.len() + 1);
+        indexed.extend(std::mem::take(&mut self.entries));
+        indexed.insert(location.clone());
+        Some(indexed)
+    }
+}
 
 #[derive(Debug)]
 enum Locations {
     One(Arc<str>),
-    Few(Vec<Arc<str>>),
+    Few(Box<SmallGroup>),
     Many(Box<IndexSet<Arc<str>>>),
 }
 
@@ -35,20 +62,10 @@ impl Locations {
     fn insert(&mut self, location: &Arc<str>) {
         match self {
             Self::One(old) if old != location => {
-                let mut entries = Vec::with_capacity(4);
-                entries.extend([old.clone(), location.clone()]);
-                *self = Self::Few(entries);
+                *self = Self::Few(Box::new(SmallGroup::pair(old.clone(), location.clone())));
             }
-            Self::Few(entries) => {
-                if entries.contains(location) {
-                    return;
-                }
-                if entries.len() < SMALL_GROUP {
-                    entries.push(location.clone());
-                } else {
-                    let mut indexed = IndexSet::with_capacity(entries.len() + 1);
-                    indexed.extend(std::mem::take(entries));
-                    indexed.insert(location.clone());
+            Self::Few(group) => {
+                if let Some(indexed) = group.insert(location) {
                     *self = Self::Many(Box::new(indexed));
                 }
             }
@@ -62,7 +79,8 @@ impl Locations {
     fn remove_last(&mut self, location: &str) -> bool {
         match self {
             Self::One(old) => old.as_ref() == location,
-            Self::Few(entries) => {
+            Self::Few(group) => {
+                let entries = &mut group.entries;
                 if let Some(index) = entries.iter().position(|entry| entry.as_ref() == location) {
                     entries.remove(index);
                     if entries.len() == 1 {
@@ -83,7 +101,7 @@ impl Locations {
     fn iter(&self) -> impl Iterator<Item = &Arc<str>> {
         let (small, many) = match self {
             Self::One(location) => (std::slice::from_ref(location), None),
-            Self::Few(entries) => (entries.as_slice(), None),
+            Self::Few(group) => (group.entries.as_slice(), None),
             Self::Many(entries) => (&[][..], Some(entries.as_ref())),
         };
         small.iter().chain(many.into_iter().flatten())

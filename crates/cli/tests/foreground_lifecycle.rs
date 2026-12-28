@@ -88,21 +88,21 @@ fn approved_foreground_hooks_and_shared_bin_use_english_path_order() {
     }
     fs::write(seed.join("package.json"), project.to_string()).unwrap();
     let native = || Command::new(env!("CARGO_BIN_EXE_mod"));
-    let oracle = || {
-        std::env::var_os("MODPKG_NPM_ORACLE").map(|path| {
+    let oracle = std::env::var_os("MODPKG_NPM_ORACLE").map(|path| {
+        move || {
             let mut cmd = Command::new("node");
-            cmd.arg(path);
+            cmd.arg(&path);
             cmd
-        })
-    };
+        }
+    });
     run(
         seed,
-        oracle().unwrap_or_else(native),
+        oracle.as_ref().map_or_else(native, |npm| npm()),
         &["install", "--package-lock-only", "--ignore-scripts"],
     );
     let lock = fs::read(seed.join("package-lock.json")).unwrap();
-    for action in ["ci", "install"] {
-        let replay = |command: Command| {
+    for action in ["ci", "install", "rebuild"] {
+        let replay = |command: &dyn Fn() -> Command| {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path();
             for name in PACKAGES {
@@ -111,9 +111,14 @@ fn approved_foreground_hooks_and_shared_bin_use_english_path_order() {
             }
             fs::copy(seed.join("package.json"), root.join("package.json")).unwrap();
             fs::write(root.join("package-lock.json"), &lock).unwrap();
+            if action == "rebuild" {
+                run(root, command(), &["ci", "--ignore-scripts", "--omit=dev"]);
+                assert!(!root.join("events").exists());
+                assert!(root.join("node_modules/.package-lock.json").is_file());
+            }
             run(
                 root,
-                command,
+                command(),
                 &[
                     action,
                     "--foreground-scripts",
@@ -143,9 +148,9 @@ fn approved_foreground_hooks_and_shared_bin_use_english_path_order() {
                 }
             }
         }
-        let actual = replay(native());
+        let actual = replay(&native);
         assert_eq!(actual.0, expected, "{action}");
-        if let Some(npm) = oracle() {
+        if let Some(npm) = &oracle {
             assert_eq!(actual, replay(npm), "{action}");
         }
     }

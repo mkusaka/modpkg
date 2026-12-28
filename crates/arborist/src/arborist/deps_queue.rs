@@ -26,11 +26,8 @@ impl Entry {
 /// and the lifecycle and bin queues in rebuild.js.
 pub(super) fn compare_paths(a: &str, b: &str) -> Ordering {
     static ENGLISH: LazyLock<icu_collator::CollatorBorrowed<'static>> = LazyLock::new(|| {
-        icu_collator::Collator::try_new(
-            icu_locale_core::locale!("en").into(),
-            Default::default(),
-        )
-        .expect("compiled English collation data")
+        icu_collator::Collator::try_new(icu_locale_core::locale!("en").into(), Default::default())
+            .expect("compiled English collation data")
     });
     ENGLISH.compare(a, b)
 }
