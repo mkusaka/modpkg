@@ -939,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,649 of 4,730, leaving 81 unmapped.
+The reviewed literal count is 4,651 of 4,730, leaving 79 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
@@ -1300,3 +1300,8 @@ The two outstanding registry-fetch auth cases are tracked in
 [port differences](tools/port-differences.json). The Rust client
 does not expand a path-scoped identity to a whole host or transmit
 credentials over cleartext HTTP.
+
+The linked and workspace reify audit snapshots passed in [the focused run](https://github.com/mkusaka/modpkg/actions/runs/52250078445/job/161579065684).
+That run also identified public lock and manifest differences in the exec cache.
+The new transitive audit repair path covers one unambiguous branch. Multiple branches,
+mixed direct repairs and workspace selection still require verification.

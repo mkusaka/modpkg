@@ -261,10 +261,29 @@ impl Arborist {
     /// handles shared dependencies and pruning after replacement.
     pub fn build_audit_transitive_update(
         &self,
-        mut lock: Tree,
+        lock: Tree,
         summary: &super::AuditSummary,
         name: &str,
         mut packument: impl FnMut(&str) -> Result<Value, Error>,
+    ) -> Result<Tree, Error> {
+        self.build_audit_transitive_update_with(lock, summary, name, |edge, avoid| {
+            let pack = packument(&edge.name)?;
+            let policy = Options {
+                avoid: avoid.map(str::to_owned),
+                ..Default::default()
+            };
+            pick_manifest(&pack, &edge.spec, &policy).map_err(|e| Error::new(e.code, e.message))
+        })
+    }
+
+    /// Use the installer's manifest resolver for archive integrity, identity
+    /// and release policy checks. The avoided range applies only to the target.
+    pub fn build_audit_transitive_update_with(
+        &self,
+        mut lock: Tree,
+        summary: &super::AuditSummary,
+        name: &str,
+        mut resolve: impl FnMut(&Edge, Option<&str>) -> Result<Value, Error>,
     ) -> Result<Tree, Error> {
         let invalid = || Error::new("EAUDIT", "Invalid transitive dependency repair");
         let record = &summary.json["vulnerabilities"][name];
@@ -297,20 +316,8 @@ impl Arborist {
             lock.inventory.delete(key);
         }
         lock.resolve_edges();
-        let options = Options {
-            avoid: Some(raw.to_owned()),
-            ..Default::default()
-        };
-        let default = Options::default();
         let tree = self.build_ideal_tree_at(project, Some(&lock), &[], |edge| {
-            let pack = packument(&edge.name)?;
-            let policy = if edge.name == name {
-                &options
-            } else {
-                &default
-            };
-            let manifest = pick_manifest(&pack, &edge.spec, policy)
-                .map_err(|e| Error::new(e.code, e.message))?;
+            let manifest = resolve(edge, (edge.name == name).then_some(raw))?;
             if manifest["name"] != edge.name {
                 return Err(invalid());
             }

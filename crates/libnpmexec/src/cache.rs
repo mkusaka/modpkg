@@ -10,7 +10,8 @@ use modpkg_package_json::PackageJson;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::Ordering,
 };
@@ -81,6 +82,26 @@ pub struct RegistryCache<'a> {
     pub policy: Policy,
     pub reify: ReifyOptions<'a>,
 }
+// Publish the cache lock under the same lease as the installed modules.
+// An untrusted cache entry must never redirect this write through a link.
+fn save_lock(dir: &Path, tree: &modpkg_arborist::Tree, manifest: &Value) -> io::Result<()> {
+    let path = dir.join("package-lock.json");
+    let original = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => fs::read(&path)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        _ => return Err(io::Error::other("Expected ordinary cache lockfile")),
+    };
+    let mut lock = tree.lockfile_v3().map_err(io::Error::other)?;
+    lock["packages"][""] = json!({"dependencies": manifest["dependencies"]});
+    let text = modpkg_arborist::Shrinkwrap::render(&lock, &original).map_err(io::Error::other)?;
+    if text.as_bytes() != original {
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(text.as_bytes())?;
+        file.persist(path).map_err(|error| error.error)?;
+    }
+    Ok(())
+}
+
 impl RegistryCache<'_> {
     /// Install a registry request set into its own npm-compatible directory.
     /// The cache path must be supplied by the application, not the package.
@@ -190,8 +211,11 @@ impl RegistryCache<'_> {
         let install = std::path::absolute(&install).map_err(|e| e.to_string())?;
         let arb = Arborist::new(&install);
         let mut tree = arb
-            .build_ideal_tree_with_bundles(root.clone(), None, &[], fetch, &mut extract)
+            .build_ideal_tree_with_bundles(root, None, &[], fetch, &mut extract)
             .map_err(|e| e.to_string())?;
+        // npm saves ranges for the selected versions. The original specs
+        // remain in _npx.packages and determine the cache directory.
+        let mut saved = json!({"dependencies":{},"_npx":{"packages":packages}});
         let ids = names
             .iter()
             .map(|name| {
@@ -204,6 +228,7 @@ impl RegistryCache<'_> {
                     .as_deref()
                     .and_then(modpkg_node_semver::valid)
                     .ok_or("Invalid registry version")?;
+                saved["dependencies"][name] = format!("^{version}").into();
                 Ok(format!("{name}@{version}"))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -238,7 +263,7 @@ impl RegistryCache<'_> {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => PackageJson::create(&install),
                 _ => return Err(io::Error::other("Expected ordinary cache manifest")),
             };
-            manifest.content = root;
+            manifest.content = saved;
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));
             }
@@ -264,7 +289,7 @@ impl RegistryCache<'_> {
                 extract(node, path)
             };
             let mut cached_alias = None;
-            if reuse {
+            let installed = if reuse {
                 // The cache was verified against the requested archives. A
                 // changed packument must not rename their installed commands.
                 for name in &names {
@@ -290,14 +315,16 @@ impl RegistryCache<'_> {
                         tree.inventory.add(node);
                     }
                 }
-                arb.reify_incremental(tree, opts, materialize).map(|_| ())
+                arb.reify_incremental(tree, opts, materialize)
+                    .map(|(tree, _)| tree)
             } else {
-                arb.reify_tree(tree, opts, materialize).map(|_| ())
+                arb.reify_tree(tree, opts, materialize)
             }
             .map_err(io::Error::other)?;
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));
             }
+            save_lock(&install, &installed, &manifest.content)?;
             consume(&install, &names, cached_alias).map_err(io::Error::other)
         })
         .map_err(|e| e.to_string())

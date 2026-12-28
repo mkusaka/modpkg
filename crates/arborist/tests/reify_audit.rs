@@ -17,7 +17,6 @@ fn write(dir: &Path, package: &Value) {
     fs::write(dir.join("package.json"), package.to_string()).unwrap();
 }
 
-
 fn install(arb: &Arborist, ideal: Tree, expected: &str) -> Tree {
     let (installed, unchanged) = arb
         .reify_incremental(ideal, Default::default(), |node, dest| {
@@ -49,7 +48,8 @@ fn calculate(report: &AuditReport<'_>, expected: Value, bulk: &Value) -> Value {
 }
 
 fn check_request(report: &AuditReport<'_>) {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/audit-outdated.json")).unwrap();
     let records = calculate(report, json!({"kind-of":["6.0.0"]}), &fixture["bulk"]);
     assert!(records.get("minimist").is_none());
     assert_eq!(records.as_object().unwrap().len(), 1);
@@ -78,7 +78,8 @@ fn linked_install_reports_the_logical_dependency() {
     let tmp = tempfile::tempdir().unwrap();
     let arb = Arborist::new(tmp.path()).with_install_strategy(InstallStrategy::Linked);
     let root = tmp.path();
-    let fixtures: Value = serde_json::from_str(include_str!("fixtures/audit-lockfiles.json")).unwrap();
+    let fixtures: Value =
+        serde_json::from_str(include_str!("fixtures/audit-lockfiles.json")).unwrap();
     let source = &fixtures["audit-one-vuln"];
     write(root, &source["manifest"]);
     let path = root.join("package-lock.json");
@@ -113,7 +114,11 @@ fn linked_install_reports_the_logical_dependency() {
         root.canonicalize().unwrap().join("node_modules/minimist")
     );
     assert!(link.join("package.json").is_file());
-    check(&AuditReport::for_install(&arb, &installed, Default::default()));
+    check(&AuditReport::for_install(
+        &arb,
+        &installed,
+        Default::default(),
+    ));
 }
 
 // Normalize the temporary path prefix when comparing printTree's snapshot.
@@ -155,9 +160,15 @@ fn check_resulting_tree(tree: &Tree, root: &Path) {
     assert_eq!(dep.name, "kind-of");
     assert_eq!(dep.version(), "6.0.0");
     assert_eq!(dep.package["resolved"], KIND_URL);
-    assert_eq!(dep.edges_in, vec![(String::from("packages/a"), String::from("kind-of"))]);
+    assert_eq!(
+        dep.edges_in,
+        vec![(String::from("packages/a"), String::from("kind-of"))]
+    );
     #[cfg(unix)]
-    assert_eq!(fs::read_link(root.join("node_modules/a")).unwrap(), Path::new("../packages/a"));
+    assert_eq!(
+        fs::read_link(root.join("node_modules/a")).unwrap(),
+        Path::new("../packages/a")
+    );
 }
 
 // reify.js:2584. Both workspaces exist in the ideal tree, only a is installed.
@@ -174,8 +185,8 @@ fn workspace_install_reports_only_the_selected_dependencies() {
     let arb = Arborist::new(root);
     let pkg = json!({"workspaces":["packages/*"]});
     write(root, &pkg);
-    let tree = arb.build_ideal_tree_at(pkg, None, &[], |edge| {
-        match edge.name.as_str() {
+    let tree = arb
+        .build_ideal_tree_at(pkg, None, &[], |edge| match edge.name.as_str() {
             "kind-of" => Ok(json!({
                 "name":"kind-of","version":"6.0.0","integrity":KIND_PIN,"resolved":KIND_URL
             })),
@@ -185,8 +196,8 @@ fn workspace_install_reports_only_the_selected_dependencies() {
                 "integrity":"sha1-hX/Kv8M5fSYluCKCYuhqp6ARsF0="
             })),
             name => panic!("unexpected lookup for {name}"),
-        }
-    }).unwrap();
+        })
+        .unwrap();
     assert_eq!(
         json!(AuditReport::new(&tree, &[]).prepare_bulk_data()),
         json!({"kind-of":["6.0.0"],"minimist":["0.0.8"]})

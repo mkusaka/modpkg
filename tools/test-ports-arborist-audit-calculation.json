@@ -15,5 +15,7 @@
   ["arborist", "test/audit-report.js", 342, "a dep vuln that also has its own advisory against it", "tests/audit_snapshots.rs::dependency_with_own_advisory"],
   ["arborist", "test/audit-report.js", 443, "audit supports alias deps", "tests/audit_snapshots.rs::alias_snapshot"],
   ["arborist", "test/audit-report.js", 549, "audit with filterSet limiting to only mkdirp and minimist", "tests/audit_snapshots.rs::filter_set_snapshot"],
-  ["arborist", "test/audit-report.js", 571, "determinism: multiple metavulns with identical range but different dependencies", "tests/audit_nonregistry.rs::identical_ranges_keep_both_dependencies_independent_of_arrival_order"]
+  ["arborist", "test/audit-report.js", 571, "determinism: multiple metavulns with identical range but different dependencies", "tests/audit_nonregistry.rs::identical_ranges_keep_both_dependencies_independent_of_arrival_order"],
+  ["arborist", "test/arborist/reify.js", 226, "linked strategy audits the non-isolated tree", "tests/reify_audit.rs::linked_install_reports_the_logical_dependency"],
+  ["arborist", "test/arborist/reify.js", 2584, "reify audit only workspace deps when reifying workspace", "tests/reify_audit.rs::workspace_install_reports_only_the_selected_dependencies"]
 ]

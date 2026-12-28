@@ -304,7 +304,19 @@ fn registry_requires_yes_and_uses_persistent_cache() {
         } else {
             "26c669cd0814ac40"
         };
-        let cached = root.join("cache/_npx").join(hash).join("node_modules/demo");
+        let dir = root.join("cache/_npx").join(hash);
+        let metadata: Value =
+            serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap();
+        assert!(metadata.get("private").is_none());
+        assert_eq!(metadata["dependencies"], json!({"demo": "^1.0.0"}));
+        let lock: Value =
+            serde_json::from_slice(&fs::read(dir.join("package-lock.json")).unwrap()).unwrap();
+        assert_eq!(lock["name"], hash);
+        assert_eq!(
+            lock["packages"][""]["dependencies"],
+            metadata["dependencies"]
+        );
+        let cached = dir.join("node_modules/demo");
         assert_eq!(
             Path::new(data[1].as_str().unwrap()).canonicalize().unwrap(),
             cached.canonicalize().unwrap()

@@ -6,6 +6,7 @@ use modpkg_arborist::{
 use serde_json::{Value, json};
 mod fix;
 mod signatures;
+mod transitive;
 
 pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let started = std::time::Instant::now();
@@ -75,20 +76,30 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
     let bulk = query(&cfg, &report)?;
     let (result, fail) = report.report(&bulk, level).map_err(|e| e.to_string())?;
     let (result, fail) = if fixing {
-        let (summary, fail) = fix::plan(
-            &cfg,
-            &mut tree,
-            &bulk,
-            &result,
-            level,
-            if preview {
-                fix::Mode::Preview
-            } else {
-                fix::Mode::Apply
-            },
-        )?;
+        let mode = if preview {
+            fix::Mode::Preview
+        } else {
+            fix::Mode::Apply
+        };
+        let records = result["vulnerabilities"].as_object().unwrap();
+        let rebuilt = if selected.is_none()
+            && has_dependents(&tree, &result)
+            && records.values().all(|entry| entry["isDirect"] == false)
+        {
+            transitive::plan(&cfg, &arborist, &mut tree, &bulk, level)?
+        } else {
+            None
+        };
+        let (summary, fail) = match rebuilt {
+            Some(plan) => plan,
+            None => fix::plan(&cfg, &mut tree, &bulk, &result, level, mode)?,
+        };
+        let additions = summary["add"].as_array().unwrap().len();
+        let removals = summary["remove"].as_array().unwrap().len();
+        let changes = summary["change"].as_array().unwrap().len();
+        let total = additions + removals + changes;
         let mut added = 0;
-        if !preview && summary["changed"] != 0 {
+        if !preview && total != 0 {
             let path = "package-lock.json";
             let reference = std::fs::read(path).map_err(|e| e.to_string())?;
             let mut lock = tree.lockfile().map_err(|e| e.to_string())?;
@@ -129,10 +140,14 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
                     change["to"]["version"].as_str().unwrap().escape_default()
                 );
             }
-            println!("Dry run, {} proposed changes", summary["changed"]);
+            println!("Dry run, {total} proposed changes");
         } else {
-            let changed = summary["change"].as_array().unwrap().len() - added;
-            let parts = [("added", added), ("changed", changed)]
+            let counts = [
+                ("added", additions + added),
+                ("removed", removals),
+                ("changed", changes - added),
+            ];
+            let parts = counts
                 .into_iter()
                 .filter(|(_, count)| *count > 0)
                 .map(|(action, count)| {
