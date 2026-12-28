@@ -91,6 +91,15 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
             entry.linkname = target
             tar.addfile(entry)
         if special:
+            # node-tar's OldGnuLongPath overrides just the following header.
+            long_path = b"package/" + b"docs/" * 20 + b".gitignore\0"
+            for name, kind, data in (("meta", b"N", long_path),
+                                     ("fallback", b"0", b"rules"),
+                                     ("after-long-path", b"0", b"next")):
+                entry = tarfile.TarInfo("package/" + name)
+                entry.type = kind
+                entry.size = len(data)
+                tar.addfile(entry, io.BytesIO(data))
             # strip: 1 leaves no filename. node-tar keeps the extraction root.
             for name, data in (("README", b"a" * 513), ("NOTICE", b"after")):
                 entry = tarfile.TarInfo(name)

@@ -246,3 +246,78 @@ fn archive_children_follow_the_store_parent_without_own_store_key() {
     assert_eq!(plan.packages.len(), 1);
     assert_eq!(plan.links["node_modules/which"], parent);
 }
+
+// npm/cli 7acc3775 isolated-reifier.js #assignCommonProperties and
+// #processDeps. Only required local edges get a workspace consumer link.
+#[test]
+fn optional_workspace_providers_do_not_create_consumer_links() {
+    for (declarations, required, peer) in [
+        (json!({"dependencies":{"kit":"*"}}), true, false),
+        (json!({"peerDependencies":{"kit":"*"}}), true, true),
+        (json!({"optionalDependencies":{"kit":"*"}}), false, false),
+        (
+            json!({
+                "peerDependencies":{"kit":"*"},
+                "peerDependenciesMeta":{"kit":{"optional":true}}
+            }),
+            false,
+            true,
+        ),
+    ] {
+        let mut app = json!({"name":"app","version":"1.0.0"});
+        app.as_object_mut()
+            .unwrap()
+            .extend(declarations.as_object().unwrap().clone());
+        let tree = load(json!({
+            "":{"name":"root","version":"1.0.0","workspaces":["ws/*"]},
+            "node_modules/app":{"link":true,"resolved":"ws/app"},
+            "node_modules/kit":{"link":true,"resolved":"ws/kit"},
+            "ws/app":app,
+            "ws/kit":{"name":"kit","version":"1.0.0"}
+        }));
+        for mask in 0..8 {
+            let omit = Flags {
+                dev: mask & 1 != 0,
+                optional: mask & 2 != 0,
+                peer: mask & 4 != 0,
+                ..Default::default()
+            };
+            let plan = tree.isolated_tree(omit, &Default::default()).unwrap();
+            assert_eq!(plan.workspaces.len(), 2);
+            assert!(plan.packages.is_empty());
+            let link = plan.links.get("ws/app/node_modules/kit");
+            assert_eq!(
+                link.map(String::as_str),
+                (required && !(peer && omit.peer)).then_some("ws/kit"),
+                "{declarations} mask={mask}"
+            );
+        }
+    }
+}
+
+// The same workspace is reachable as an optional external proxy directly
+// and a required local proxy via another dependency. npm hashes both.
+#[test]
+fn optional_and_required_workspace_paths_have_distinct_proxy_identities() {
+    let mut consumer = reg("consumer", json!({"via":"1"}));
+    consumer["optionalDependencies"] = json!({"kit":"*"});
+    let tree = load(json!({
+        "":{"name":"proj","version":"1.0.0","dependencies":{"consumer":"1"},"workspaces":["ws/*"]},
+        "node_modules/consumer":consumer,
+        "node_modules/via":reg("via", json!({"kit":"*"})),
+        "node_modules/kit":{"link":true,"resolved":"ws/kit"},
+        "ws/kit":{"name":"kit","version":"1.0.0"}
+    }));
+    let plan = tree
+        .isolated_tree(Flags::default(), &Default::default())
+        .unwrap();
+    let consumer = "node_modules/.store/consumer@1.0.0-YzcKQpgmu-Ksn0CDMdv9oA/node_modules";
+    let via = "node_modules/.store/via@1.0.0-4ti-sV9sOglLQ1jR-ZHBSg/node_modules";
+    assert_eq!(
+        plan.links["node_modules/consumer"],
+        format!("{consumer}/consumer")
+    );
+    assert_eq!(plan.links[&format!("{consumer}/via")], format!("{via}/via"));
+    assert_eq!(plan.links[&format!("{via}/kit")], "ws/kit");
+    assert!(!plan.links.contains_key(&format!("{consumer}/kit")));
+}

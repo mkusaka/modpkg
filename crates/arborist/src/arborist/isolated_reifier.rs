@@ -54,6 +54,7 @@ use std::{
 struct Dependency<'a> {
     name: &'a str,
     target: &'a str,
+    optional_workspace: bool,
 }
 
 struct Proxy<'a> {
@@ -134,11 +135,13 @@ type Graph<'a> = IndexMap<&'a str, Proxy<'a>>;
 fn get_key(graph: &Graph<'_>, start: &str) -> String {
     let node = graph[start].node;
     let mut seen = HashSet::new();
-    let mut stack = vec![(start, 0)];
+    let mut stack = vec![(start, 0, false)];
     let mut branch = String::new();
     let mut deps = Vec::new();
-    while let Some((loc, len)) = stack.pop() {
-        if !seen.insert(loc) {
+    while let Some((loc, len, optional_workspace)) = stack.pop() {
+        // npm caches external and workspace proxies separately. One workspace
+        // can occur in both roles on different paths from a registry package.
+        if !seen.insert((loc, optional_workspace)) {
             continue;
         }
         branch.truncate(len);
@@ -149,8 +152,8 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         }
         branch.push_str(proxy.package_name);
         branch.push('@');
-        // npm workspace proxies expose no version property.
-        branch.push_str(if next.is_top() {
+        // Only the ordinary workspace proxy has no version property.
+        branch.push_str(if next.is_top() && !optional_workspace {
             "undefined"
         } else {
             next.version.as_deref().unwrap_or("")
@@ -162,7 +165,7 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
         }
         deps.push(record);
         for child in proxy.dependencies.iter().rev() {
-            stack.push((child.target, branch.len()));
+            stack.push((child.target, branch.len(), child.optional_workspace));
         }
     }
     deps.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
@@ -526,6 +529,7 @@ impl Tree {
                 let edge = Dependency {
                     name,
                     target: dep.location.as_str(),
+                    optional_workspace: is_optional && dep.is_top() && self.is_workspace(dep),
                 };
                 if is_optional {
                     optional.push(edge);
@@ -676,6 +680,11 @@ impl Tree {
             }
             let folder = &paths[loc].0;
             for dep in &proxy.dependencies {
+                // #processDeps looks for optional targets in the store. A
+                // workspace has no such slot, but still contributes to getKey.
+                if dep.optional_workspace {
+                    continue;
+                }
                 if virtual_only.contains(dep.target) {
                     let records = omitted_links.as_deref_mut();
                     if let Some(records) = records.filter(|_| !proxy.node.is_top()) {

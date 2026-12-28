@@ -257,17 +257,25 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());
     }
+    // Explicit selectors are relative to localPrefix. Config discovers an
+    // implicit member as an absolute path, even in a subdirectory of it.
+    let project = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(Path::parent)
+        .unwrap_or(&cwd);
+    if workspaces.is_empty()
+        && cfg.get("workspaces") != Some("false")
+        && cfg.source("workspace") == Some(modpkg_config::Source::Default)
+        && let Some(member) = cfg.get("workspace")
+    {
+        let relative = Path::new(member)
+            .strip_prefix(project)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or("Invalid workspace directory")?;
+        workspaces.push(relative);
+    }
     let workspace_mode = !workspaces.is_empty() || cfg.get("workspaces") == Some("true");
-    // npm resolves explicit workspace selectors against localPrefix even
-    // when called from an uninitialized subdirectory or an existing member.
-    // The ordinary template (including --include-workspace-root) uses cwd.
-    let project = if workspace_mode || explicit_prefix {
-        cfg.path(modpkg_config::Source::Project)
-            .and_then(Path::parent)
-            .unwrap_or(&cwd)
-    } else {
-        &cwd
-    };
     let workspaces = workspaces
         .into_iter()
         .map(|raw| workspace_path(project, raw))
@@ -374,8 +382,8 @@ fn initialize_packages(
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
     })?;
-    // init creates only explicit -w targets. An unfiltered --workspaces
-    // still validates the root, but never rewrites all existing members.
+    // With no explicit or implicit target, --workspaces validates the root
+    // but never rewrites all existing members.
     if workspaces.is_empty() {
         return Ok(false);
     }

@@ -842,3 +842,48 @@ fn ordinary_init_does_not_create_or_require_prefix_directory() {
     assert_eq!(read(&invocation)["name"], "invocation");
     assert!(!tmp.path().join("absent").exists());
 }
+
+// npm/cli@7acc3775 lib/npm.js and lib/commands/init.js:
+// Init.ignoreImplicitWorkspace is false. A nested cwd belongs to its member.
+#[test]
+fn nested_init_uses_implicit_member_unless_workspaces_are_disabled() {
+    for (extra, member_init, cwd_init, update) in [
+        (&[][..], true, false, true),
+        (
+            &["--include-workspace-root", "--no-workspaces-update"],
+            true,
+            true,
+            false,
+        ),
+        (&["--no-workspaces"], false, true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let member = root.join("packages/a");
+        let nested = member.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let project = r#"{"name":"root","workspaces":["packages/*"]}"#;
+        fs::write(root.join("package.json"), project).unwrap();
+        fs::write(root.join(".npmrc"), "init-license=MIT\n").unwrap();
+        fs::write(
+            member.join("package.json"),
+            r#"{"name":"a","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut args = vec!["-y", "--offline", "--ignore-scripts"];
+        args.extend_from_slice(extra);
+        init(&nested, &args, true);
+        let manifest = read(&member);
+        assert_eq!(manifest["license"].as_str(), member_init.then_some("MIT"));
+        assert_eq!(nested.join("package.json").exists(), cwd_init);
+        if cwd_init {
+            assert_eq!(read(&nested)["name"], "nested");
+        }
+        let saved = fs::read_to_string(root.join("package.json")).unwrap();
+        assert_eq!(saved, project);
+        assert_eq!(root.join("package-lock.json").exists(), update);
+        assert_eq!(root.join("node_modules/a").is_symlink(), update);
+        assert!(!member.join("package-lock.json").exists());
+        assert!(!nested.join("package-lock.json").exists());
+    }
+}

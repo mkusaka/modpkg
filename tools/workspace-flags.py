@@ -221,16 +221,22 @@ def compare_cycles(root, npm, binary, seed, common, env, fixtures):
 
 def compare_nested_init(root, npm, binary, env):
     """Exercise init's cwd template, project prefix and relative config on reify."""
-    def run(base, command, include):
+    def run(base, command, include, implicit):
         project = base / "project"
-        cwd = project / "nested"
+        member = project / "packages/a"
+        cwd = (member if implicit else project) / "nested"
         cwd.mkdir(parents=True)
-        (project / "package.json").write_text(json.dumps({"name": "root", "version": VERSION}))
+        root_manifest = {"name": "root", "version": VERSION}
+        if implicit:
+            root_manifest["workspaces"] = ["packages/*"]
+            (member / "package.json").write_text(json.dumps({"name": "a", "version": VERSION}))
+        (project / "package.json").write_text(json.dumps(root_manifest))
         (project / ".npmrc").write_text("init-version=2.3.4\n")
         # Both template generation and the subsequent install must see this file.
         (cwd / "start").write_text("init-license=MIT\nlockfile-version=2\n")
         options = ["--include-workspace-root"] if include else []
-        args = [*command, "init", "-y", "-w", "packages/a", "--userconfig=start",
+        selector = [] if implicit else ["-w", "packages/a"]
+        args = [*command, "init", "-y", *selector, "--userconfig=start",
                 "--offline", "--ignore-scripts", "--cache", base / "cache", *options]
         isolated = dict(env, HOME=str(base), USERPROFILE=str(base))
         proc = subprocess.run(args, cwd=cwd, env=isolated, capture_output=True, timeout=30)
@@ -243,21 +249,21 @@ def compare_nested_init(root, npm, binary, env):
         assert link.is_symlink() and link.resolve(strict=True) == (project / "packages/a").resolve(), args
         paths = ["package.json", "packages/a/package.json", "package-lock.json", TREE["HIDDEN"]]
         if include:
-            paths.append("nested/package.json")
+            paths.append((cwd / "package.json").relative_to(project).as_posix())
         return {path: json.loads((project / path).read_bytes()) for path in paths}
 
-    for include in (False, True):
+    for include, implicit in itertools.product((False, True), repeat=2):
         with tempfile.TemporaryDirectory(dir=root) as trial:
-            want = run(Path(trial) / "npm", npm, include)
+            want = run(Path(trial) / "npm", npm, include, implicit)
             member = want["packages/a/package.json"]
-            assert (member["version"], member["license"]) == ("2.3.4", "MIT")
-            assert want["package.json"]["workspaces"] == ["packages/a"]
+            assert (member["version"], member["license"]) == (VERSION if implicit else "2.3.4", "MIT")
+            assert want["package.json"]["workspaces"] == ["packages/*" if implicit else "packages/a"]
             lock = want["package-lock.json"]
             assert lock["lockfileVersion"] == 2
             assert lock["packages"]["node_modules/a"] == {"resolved": "packages/a", "link": True}
-            actual = run(Path(trial) / "mod", [binary], include)
+            actual = run(Path(trial) / "mod", [binary], include, implicit)
             for path, expected in want.items():
-                assert actual[path] == expected, (include, path, expected, actual[path])
+                assert actual[path] == expected, (include, implicit, path, expected, actual[path])
     print("Matched nested workspace init manifests, links and both locks", flush=True)
 
 

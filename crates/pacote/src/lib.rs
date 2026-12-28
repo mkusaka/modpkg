@@ -321,13 +321,34 @@ fn visit_archive(
     let mut files = HashSet::new();
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
+    let mut old_long_path = None;
     let mut saw_entry = false;
     let mut skipped_special = false;
     for entry in archive.entries()? {
         let mut entry = entry?;
         saw_entry = true;
         let kind = entry.header().entry_type();
-        if kind.is_pax_global_extensions() || kind.is_hard_link() || kind.is_symlink() {
+        // npm/cli 7acc3775, node-tar parse.js: OldGnuLongPath ('N')
+        // supplies the next member's path. tar-rs only folds 'L' itself.
+        if kind.as_byte() == b'N' && !mode.is_checkout() {
+            let size = entry.size();
+            if size > 1024 * 1024 {
+                return Err(Error::new(ErrorKind::InvalidData, "oversized GNU path"));
+            }
+            remaining = remaining
+                .checked_sub(size)
+                .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
+            let mut bytes = vec![0; size as usize];
+            io::Read::read_exact(&mut entry, &mut bytes)?;
+            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+            old_long_path = Some(String::from_utf8_lossy(&bytes[..end]).into_owned());
+            continue;
+        }
+        if kind.is_pax_global_extensions() {
+            continue;
+        }
+        let long_path = old_long_path.take();
+        if kind.is_hard_link() || kind.is_symlink() {
             continue;
         }
         // Pacote admits only files. Never materialize a device or pipe,
@@ -354,11 +375,17 @@ fn visit_archive(
             ));
         }
         // Windows treats a backslash as a separator before Path::components.
-        let raw_path = entry.path_bytes();
+        let raw_path = match &long_path {
+            Some(name) => std::borrow::Cow::Borrowed(name.as_bytes()),
+            None => entry.path_bytes(),
+        };
         if raw_path.contains(&b'\\') {
             return Err(Error::new(ErrorKind::InvalidData, "invalid tarball path"));
         }
-        let mut rel = stripped(&entry.path()?)?;
+        let mut rel = match &long_path {
+            Some(name) => stripped(Path::new(name))?,
+            None => stripped(&entry.path()?)?,
+        };
         // node-tar header.js recognizes legacy directory headers by the
         // trailing slash even when the type flag says regular file.
         let legacy_dir = kind.is_file() && entry.size() == 0 && raw_path.ends_with(b"/");
@@ -563,6 +590,50 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let err = extract(&data, other.path()).unwrap_err();
         assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+    }
+
+    #[test]
+    fn old_gnu_path_requires_complete_bounded_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::new(b'N'));
+        header.set_path("package/meta").unwrap();
+        header.set_mode(0o644);
+        for (size, expected) in [
+            (7, ErrorKind::UnexpectedEof),
+            (1_048_577, ErrorKind::InvalidData),
+        ] {
+            header.set_size(size);
+            header.set_cksum();
+            let error = extract_files(header.as_bytes(), dir.path()).unwrap_err();
+            assert_eq!(error.kind(), expected);
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn old_gnu_path_names_one_member_and_uses_normal_ignore_rules() {
+        let mut archive = tar::Builder::new(Vec::new());
+        for (name, flag, payload) in [
+            ("package/meta", b'N', "package/docs/.gitignore\0"),
+            ("package/fallback", b'0', "rules"),
+            ("package/next", b'0', "next"),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::new(flag));
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            archive
+                .append_data(&mut header, name, payload.as_bytes())
+                .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive.into_inner().unwrap();
+        let files = extract_files(&bytes, dir.path()).unwrap();
+        assert_eq!(files.len(), 2);
+        let ignore = dir.path().join("docs/.npmignore");
+        assert_eq!(fs::read(ignore).unwrap(), b"rules");
+        assert_eq!(fs::read(dir.path().join("next")).unwrap(), b"next");
     }
 
     #[test]

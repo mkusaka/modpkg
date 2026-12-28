@@ -52,14 +52,17 @@ without fetching them but removed an existing package in the sibling's
 node_modules. The native regression requires that package to remain
 intact. The pinned comparison reports changes in the disposable npm
 sibling separately. Full equivalence for populated external sources is
-open. The new bin upgrade cases cover regular Node launchers. A stale
-Windows shim with custom Node arguments is outside the tested cases.
+open. The bin upgrade tests cover Node launchers with and without known
+switches. Unknown arguments and partially edited files must remain intact.
 
 The checkout test fixture embeds an absolute include.path in its temporary
 .gitconfig. The comparison requires a single reference to a newly created
 regular configuration file in the same test directory. It compares that
 file's contents and permissions together with the rest of .gitconfig.
-This change still needs a live replay.
+[Checkout on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628205/job/162042175753)
+passed 128 assertions across ten Jest suites and compared 54 temporary
+entries. The comparison preserves references between files while allowing
+each runner to generate its own temporary names.
 
 A Linux stable run on the local integration snapshot before the d9357bf
 rebase passed 5,466 Nextest cases with zero skips (1,215 library, 2,784
@@ -1197,6 +1200,15 @@ name to change. It checked routing for 503 spellings including
 for every command and option.
 
 ## Real projects
+
+[Linux projects on bcfa5f32](https://github.com/mkusaka/modpkg/actions/runs/52386628205)
+matched 62,452 installation entries, public locks and hidden locks with
+npm 12.2.3. Checkout and labeler built and passed 128 and 130 Jest tests,
+respectively. Lowdb passed 27 Node tests. The Homebridge template passed
+lint, build, output digest comparison and synthetic plugin registration.
+The [workspace run](https://github.com/mkusaka/modpkg/actions/runs/52386628030/job/162040401668)
+also matched 206 offline trees and both locks, including 96 combinations
+of shared cycles, omission and unsupported OS or engine constraints.
 
 [Linux at 3acf2491](https://github.com/mkusaka/modpkg/actions/runs/52263582791)
 repeated the 87 projects and all 261 conditions. All 2,880,906 entries and

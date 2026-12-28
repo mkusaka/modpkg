@@ -126,12 +126,28 @@ jobs:
           export MODPKG_NPM_ORACLE="$oracle"
           # Preserve the complete oracle comparison after an individual mismatch.
           cargo nextest run --locked --no-fail-fast -p modpkg-cli --test workspace_inspection --test outdated_scope --test inspection_missing --test outdated_global_tree --test global_workspace_inspection --test inspection_workspace_matches --test inspection_config_errors --test inspection_workspace_warnings
-      - name: Compare local URL metadata and hosted Git archives with npm
+      - name: Compare CLI projections, workspace inspection, packing and links with npm
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
-          cargo test --locked -p modpkg-cli --test pkg_projections --test view_projections --test registry_json_options --test ping_options --test inspection_missing --test outdated_global_tree --test global_workspace_inspection --test inspection_workspace_matches --test inspection_config_errors --test inspection_workspace_warnings
-          cargo test --locked -p modpkg-cli --test package_urls --test search_operands --test package_operands --test list_operands --test registry_list_workspaces --test piped_color --test fund_project --test outdated_project --test outdated_omit --test outdated_order --test query_display --test ls_project_display --test explain_paths --test inspection_overrides --test inspection_leading --test view_workspace_options --test package_url_workspaces --test docs --test pack_git --test pack_destination --test pack_notices --test pack_hooks --test pack_existing --test pack_workspaces --test pack_remote --test link_batch
+          # Schedule independent CLI test binaries together on the existing runner.
+          cargo nextest run --locked --no-fail-fast -p modpkg-cli --test pkg_projections \
+            --test view_projections --test registry_json_options --test ping_options \
+            --test inspection_missing --test outdated_global_tree \
+            --test global_workspace_inspection --test inspection_workspace_matches \
+            --test inspection_config_errors --test inspection_workspace_warnings \
+            --test package_urls --test search_operands --test package_operands --test list_operands \
+            --test registry_list_workspaces --test piped_color --test fund_project \
+            --test outdated_project --test outdated_omit --test outdated_order --test query_display \
+            --test ls_project_display --test explain_paths --test inspection_overrides \
+            --test inspection_leading --test view_workspace_options --test package_url_workspaces \
+            --test docs --test pack_git --test pack_destination --test pack_notices \
+            --test pack_hooks --test pack_existing --test pack_workspaces --test pack_remote \
+            --test link_batch
+      - name: Compare hosted Git archives with npm
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
+        run: |
+          export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           # Keep the full workspace feature set used by Nextest above. Resolving
           # each library alone rebuilds dependencies for each oracle check.
           cargo nextest run --locked --workspace --test git -E 'package(=modpkg-pacote)' hosted_duplicate_modes
