@@ -386,10 +386,11 @@ fn visit_archive(
             skipped_special = true;
             continue;
         }
-        // npm/cli 7acc3775 node-tar read-entry.js skips Solaris ACL,
-        // inode, continuation and volume records. Pacote also filters
-        // GNU dump directories. None can replace a package file.
-        let vendor = matches!(kind.as_byte(), b'A' | b'D' | b'I' | b'M' | b'V');
+        // npm/cli 7acc3775 node-tar read-entry.js ignores unknown vendor
+        // records. Pacote also filters GNU dump directories. Keep long
+        // names, sparse files and extended headers on their own paths.
+        let flag = kind.as_byte();
+        let vendor = flag.is_ascii_uppercase() && !matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X');
         let metadata = vendor && !mode.is_checkout();
         let directory = kind.is_dir() || metadata;
         if !directory && !kind.is_file() && !kind.is_contiguous() {
@@ -789,6 +790,8 @@ mod tests {
             ("package/doc/old", b'0', "old"),
             ("package/acl", b'A', "attributes"),
             ("package/inode", b'I', "inode"),
+            ("package/unknown", b'Z', "ignored"),
+            ("package/doc/old", b'Q', "replacement"),
             ("package/doc/old", b'M', "continuation"),
             ("package/doc", b'D', "Ynew\0\0"),
             ("package/doc/new", b'0', "new"),
@@ -805,7 +808,7 @@ mod tests {
         let bytes = archive.into_inner().unwrap();
         let files = extract_files(&bytes, dir.path()).unwrap();
         assert_eq!(files.len(), 2);
-        for name in ["volume", "acl", "inode"] {
+        for name in ["volume", "acl", "inode", "unknown"] {
             assert!(!dir.path().join(name).exists());
         }
         for name in ["old", "new"] {

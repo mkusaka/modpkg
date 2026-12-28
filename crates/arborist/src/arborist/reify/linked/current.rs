@@ -49,7 +49,7 @@ pub(in crate::arborist::reify) fn reuse(
         declared,
     };
     let logical = tree.hidden_lockfile_for(flags, inert)?;
-    let expected = layout.hidden(&logical)?;
+    let expected = Layout::hidden_for(tree, &layout.plan, &logical)?;
     let transition = previous != expected;
     if transition {
         // The initial install writes integrity. On replay npm gets integrity
