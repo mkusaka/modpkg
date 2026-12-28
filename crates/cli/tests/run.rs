@@ -239,3 +239,79 @@ fn prefix_changes_project_without_consuming_child_options_or_init_cwd() {
         }
     }
 }
+
+#[test]
+fn run_omit_dev_reaches_each_hook_unless_dev_is_included() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let manifest = serde_json::json!({
+        "name":"fixture",
+        "scripts":{"prebuild":"node log.cjs","build":"node log.cjs","postbuild":"node log.cjs"}
+    });
+    fs::write(path.join("package.json"), manifest.to_string()).unwrap();
+    fs::write(
+        path.join("log.cjs"),
+        r#"const e = process.env
+require('node:fs').appendFileSync('events', [e.npm_lifecycle_event, e.NODE_ENV, ...process.argv.slice(2)].join(':') + '\n')
+"#,
+    )
+    .unwrap();
+    let events = path.join("events");
+    let check = |args: &[&str], mode: &str| {
+        fs::write(&events, "").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(path)
+            .env("NODE_ENV", "development")
+            .env_remove("npm_config_omit")
+            .env_remove("npm_config_include")
+            .args(args)
+            .args(["--silent", "--", "--omit=dev"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            fs::read_to_string(&events).unwrap(),
+            format!("prebuild:{mode}\nbuild:{mode}:--omit=dev\npostbuild:{mode}\n")
+        );
+    };
+    check(
+        &["--omit", "dev", "run", "build", "--omit=peer"],
+        "production",
+    );
+    check(
+        &["run", "build", "--include=dev", "--omit=dev"],
+        "development",
+    );
+    check(
+        &["run", "--omit=dev", "build", "--include", "dev"],
+        "development",
+    );
+    check(&["run", "build", "--omit=optional"], "development");
+}
+
+#[test]
+fn invalid_dependency_type_warns_without_losing_valid_values_or_exposing_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"scripts":{"check":"node -p process.env.NODE_ENV"}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .env("NODE_ENV", "development")
+        .args([
+            "run",
+            "check",
+            "--omit=dev",
+            "--omit=private-value",
+            "--loglevel=warn",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "production");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("invalid config omit=(protected)"));
+    assert!(!err.contains("private-value"));
+}

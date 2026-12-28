@@ -1,4 +1,4 @@
-//! Linux-only experiment. The expanded file is never an authority, even for
+//! Linux-only experiment. Expanded content is never an authority, even for
 //! a warm hit. Replay the verified archive over an isolated destination.
 //! No executable, nested or arbitrary paths are accepted by this probe.
 use super::{VerifiedContent, extract_verified, matches_install};
@@ -17,34 +17,52 @@ use std::{
 const SIZE: usize = 4 * 1024 * 1024;
 const CHILD: &str = "MODPKG_TEST_EXPANDED_PIN";
 
-fn snapshot(source: &Path, stage: &Path, archive: VerifiedContent) -> io::Result<&'static str> {
+const COUNT: &str = "MODPKG_TEST_EXPANDED_COUNT";
+
+fn filename(index: usize) -> String {
+    format!("payload-{index}")
+}
+
+fn snapshot(
+    source: &Path,
+    stage: &Path,
+    archive: VerifiedContent,
+    count: usize,
+) -> io::Result<&'static str> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let root = open(source, flags | OFlags::DIRECTORY, Mode::empty())?;
-    let file = File::from(openat(&root, "payload", flags, Mode::empty())?);
-    let m = file.metadata()?;
-    if !m.is_file() || m.nlink() != 1 || m.mode() & 0o7777 != 0o644 || m.len() != SIZE as u64 {
-        return Err(io::Error::other("ineligible candidate"));
+    let size = (SIZE / count) as u64;
+    let mut clones = 0;
+    for index in 0..count {
+        let name = filename(index);
+        let file = File::from(openat(&root, name.as_str(), flags, Mode::empty())?);
+        let m = file.metadata()?;
+        if !m.is_file() || m.nlink() != 1 || m.mode() & 0o7777 != 0o644 || m.len() != size {
+            return Err(io::Error::other("ineligible candidate"));
+        }
+        let mut dest = File::create_new(stage.join(name))?;
+        if ioctl_ficlone(&dest, &file).is_ok() {
+            clones += 1;
+        } else {
+            io::copy(&mut file.take(size + 1), &mut dest)?;
+        }
+        dest.set_permissions(Permissions::from_mode(0o644))?;
     }
-
-    let mut dest = File::create_new(stage.join("payload"))?;
-    let method = if ioctl_ficlone(&dest, &file).is_ok() {
-        "reflink"
-    } else {
-        io::copy(&mut file.take(SIZE as u64 + 1), &mut dest)?;
-        "copy"
-    };
-    dest.set_permissions(Permissions::from_mode(0o644))?;
-    drop(dest);
     if !matches_install(archive, stage)? {
         return Err(io::Error::other("expanded contents changed"));
     }
-    Ok(method)
+    Ok(match clones {
+        0 => "copy",
+        n if n == count => "reflink",
+        _ => "mixed",
+    })
 }
 
 // Keep the private parent alive until the caller accepts or discards the result.
 fn trial(
     root: &Path,
     pin: &Integrity,
+    count: usize,
     reuse: bool,
 ) -> io::Result<(tempfile::TempDir, &'static str)> {
     let archive = File::open(root.join("archive.tgz"))?;
@@ -56,7 +74,7 @@ fn trial(
     fs::create_dir(&stage)?;
     fs::set_permissions(&stage, Permissions::from_mode(0o755))?;
     let method = if reuse {
-        snapshot(&root.join("candidate"), &stage, content)?
+        snapshot(&root.join("candidate"), &stage, content, count)?
     } else {
         extract_verified(content, "", &stage, None)?;
         "extract"
@@ -64,28 +82,32 @@ fn trial(
     Ok((private, method))
 }
 
-fn measure(pin: &Integrity) {
+fn measure(pin: &Integrity, count: usize) {
     let mut times = [Vec::new(), Vec::new()];
     let mut methods = [""; 2];
     for round in 0..7 {
         for reuse in [round % 2 == 0, round % 2 != 0] {
             let start = Instant::now();
-            let (result, method) = trial(Path::new("."), pin, reuse).unwrap();
+            let (result, method) = trial(Path::new("."), pin, count, reuse).unwrap();
             let i = usize::from(reuse);
             times[i].push(start.elapsed().as_nanos());
             if round == 0 {
                 methods[i] = method;
             }
             assert_eq!(method, methods[i]);
-            let path = result.path().join("stage/payload");
-            assert_eq!(fs::read(&path).unwrap(), vec![0x5a; SIZE]);
-            fs::write(path, b"mutated destination").unwrap();
+            let stage = result.path().join("stage");
+            assert_eq!(fs::read_dir(&stage).unwrap().count(), count);
+            for index in 0..count {
+                let actual = fs::read(stage.join(filename(index))).unwrap();
+                assert_eq!(actual, vec![0x5a ^ index as u8; SIZE / count]);
+            }
+            fs::write(stage.join(filename(0)), b"mutated destination").unwrap();
         }
     }
     for (method, mut samples) in methods.into_iter().zip(times) {
         samples.sort_unstable();
         println!(
-            "cross_process method={method} bytes={SIZE} trials=7 median_ns={}",
+            "cross_process method={method} bytes={SIZE} files={count} trials=7 median_ns={}",
             samples[3]
         );
     }
@@ -94,23 +116,34 @@ fn measure(pin: &Integrity) {
 #[test]
 fn measure_cross_process_replay() {
     if let Ok(raw) = env::var(CHILD) {
-        measure(&Integrity::parse(&raw).unwrap());
+        let count = env::var(COUNT).unwrap().parse().unwrap();
+        assert!(matches!(count, 1 | 256));
+        measure(&Integrity::parse(&raw).unwrap(), count);
         return;
     }
+    for count in [1, 256] {
+        exercise(count);
+    }
+}
+
+fn exercise(count: usize) {
     let private = tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
     let root = private.path();
-    let payload = vec![0x5a; SIZE];
+    let payload = vec![0x5a; SIZE / count];
     let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut tar = tar::Builder::new(gzip);
     let mut header = tar::Header::new_gnu();
     header.set_size(payload.len() as u64);
     header.set_mode(0o644);
     header.set_cksum();
-    tar.append_data(&mut header, "package/payload", &payload[..])
-        .unwrap();
+    for index in 0..count {
+        let data = vec![0x5a ^ index as u8; payload.len()];
+        let path = format!("package/{}", filename(index));
+        tar.append_data(&mut header, path, &data[..]).unwrap();
+    }
     let mut bytes = tar.into_inner().unwrap().finish().unwrap();
     let raw = modpkg_ssri::from_data(&bytes, "sha512")
         .unwrap()
@@ -119,9 +152,21 @@ fn measure_cross_process_replay() {
     let archive = root.join("archive.tgz");
     fs::write(&archive, &bytes).unwrap();
     let candidate = root.join("candidate");
-    fs::create_dir(&candidate).unwrap();
-    let original = VerifiedContent::from_reader(&bytes[..], &pin, None).unwrap();
-    extract_verified(original, &raw, &candidate, None).unwrap();
+    let mut seeds = [0; 7];
+    for (round, elapsed) in seeds.iter_mut().enumerate() {
+        let start = Instant::now();
+        let (result, _) = trial(root, &pin, count, false).unwrap();
+        fs::rename(result.path().join("stage"), &candidate).unwrap();
+        *elapsed = start.elapsed().as_nanos();
+        if round != 6 {
+            fs::remove_dir_all(&candidate).unwrap();
+        }
+    }
+    seeds.sort_unstable();
+    println!(
+        "cross_process method=seed bytes={SIZE} files={count} trials=7 median_ns={}",
+        seeds[3]
+    );
 
     // A second process has no access to an in-memory extraction slot.
     let output = Command::new(env::current_exe().unwrap())
@@ -133,6 +178,7 @@ fn measure_cross_process_replay() {
         .env_clear()
         .env("TMPDIR", env::temp_dir())
         .env(CHILD, &raw)
+        .env(COUNT, count.to_string())
         .current_dir(root)
         .output()
         .unwrap();
@@ -145,16 +191,16 @@ fn measure_cross_process_replay() {
     }
     print!("{report}");
 
-    let file = candidate.join("payload");
-    let attempt = || trial(root, &pin, true);
+    let file = candidate.join(filename(0));
+    let attempt = || trial(root, &pin, count, true);
     let isolated = attempt().unwrap().0;
-    fs::write(&file, vec![0x5b; SIZE]).unwrap();
+    fs::write(&file, vec![0x5b; payload.len()]).unwrap();
     assert!(attempt().is_err());
     assert_eq!(
-        fs::read(isolated.path().join("stage/payload")).unwrap(),
+        fs::read(isolated.path().join("stage").join(filename(0))).unwrap(),
         payload
     );
-    assert!(trial(root, &pin, false).is_ok());
+    assert!(trial(root, &pin, count, false).is_ok());
     let saved = root.join("saved");
     fs::write(&saved, &payload).unwrap();
     fs::remove_file(&file).unwrap();

@@ -125,7 +125,8 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         .workspace_prefix
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
-    let mut cli = std::collections::BTreeMap::new();
+    let mut cli = std::collections::BTreeMap::<String, String>::new();
+    let mut invalid_types = Vec::new();
     let mut pos = vec![];
     let mut it = args.iter().peekable();
     while let Some(s) = it.next() {
@@ -144,6 +145,31 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             }
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
+            }
+            flag if matches!(flag, "--omit" | "--include")
+                || flag.starts_with("--omit=")
+                || flag.starts_with("--include=") =>
+            {
+                let (key, kind) = match flag[2..].split_once('=') {
+                    Some((key, value)) => (key, Some(value)),
+                    None => (
+                        &flag[2..],
+                        it.next_if(|next| *next != "--").map(String::as_str),
+                    ),
+                };
+                let Some(kind) = kind.map(str::trim).filter(|value| {
+                    matches!(*value, "dev" | "optional" | "peer")
+                        || (key == "include" && *value == "prod")
+                }) else {
+                    invalid_types.push((key, kind));
+                    continue;
+                };
+                // Preserve repeated entries in npm's array environment format.
+                let list = cli.entry(key.into()).or_default();
+                if !list.is_empty() {
+                    list.push_str("\n\n");
+                }
+                list.push_str(kind);
             }
             "--node-gyp" | "--script-shell" | "--loglevel" => {
                 cli.insert(
@@ -229,6 +255,25 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         }
     }
     let cfg = modpkg_config::Config::load_with_cli(prefix, &cli).map_err(|e| e.to_string())?;
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        for (key, value) in invalid_types {
+            // As in config set, never echo arbitrary invalid configuration.
+            let display = match value {
+                None => "true".into(),
+                Some(s) if s.len() <= 24 && s.bytes().all(|b| b.is_ascii_alphabetic()) => {
+                    format!("{s:?}")
+                }
+                _ => "(protected)".into(),
+            };
+            let choices = if key == "include" {
+                "prod, dev, optional, peer"
+            } else {
+                "dev, optional, peer"
+            };
+            eprintln!("mod warn invalid config {key}={display} set in command line options");
+            eprintln!("mod warn invalid config Must be one or more of: {choices}");
+        }
+    }
     crate::base_cmd::validate_extension_source(&cfg)?;
     let selection = selection
         .configured_targets(input, &cfg)?
@@ -239,6 +284,12 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         .unwrap_or(&selection.targets[0].1);
     let json = cfg.get("json") == Some("true");
     let parseable = cfg.get("parseable") == Some("true");
+    let mut env = super::script_env::script_env(&cfg, prefix, command);
+    // npm's buildOmitList sets NODE_ENV for all lifecycle stages. Keep the
+    // change in this command's child environment, never the parent process.
+    if cfg.dependency_omitted("dev") {
+        env.insert("NODE_ENV".into(), "production".into());
+    }
     let flags = Flags {
         if_present: cfg.get("if-present") == Some("true"),
         ignore: cfg.get("ignore-scripts") == Some("true"),
@@ -247,7 +298,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
             .get("script-shell")
             .filter(|s| !s.is_empty())
             .map(PathBuf::from),
-        env: super::script_env::script_env(&cfg, prefix, command),
+        env,
     };
     let mut notice = run_notices(&cfg);
     let mut aggregate = serde_json::json!({});

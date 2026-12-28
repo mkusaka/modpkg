@@ -208,17 +208,17 @@ pub use modpkg_cacache::VerifiedContent;
 
 /// A partial install must also preserve extraction modes and isolation.
 #[cfg(target_os = "linux")]
-pub fn matches_install(content: VerifiedContent, dest: &Path) -> io::Result<bool> {
-    compare(content, dest, true)
+pub fn matches_install(mut content: VerifiedContent, dest: &Path) -> io::Result<bool> {
+    compare(&mut content, dest, true)
 }
 
 /// Require all regular files in the package to match the verified archive.
 /// Nested dependencies, generated files and links force a clean installation.
-pub fn matches_verified(content: VerifiedContent, dest: &Path) -> io::Result<bool> {
-    compare(content, dest, false)
+pub fn matches_verified(mut content: VerifiedContent, dest: &Path) -> io::Result<bool> {
+    compare(&mut content, dest, false)
 }
 
-fn compare(mut content: VerifiedContent, dest: &Path, strict: bool) -> io::Result<bool> {
+fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Result<bool> {
     use io::{BufRead, BufReader};
     if !dest.symlink_metadata()?.is_dir() {
         return Ok(false);
@@ -309,6 +309,9 @@ pub(super) fn compare_file<R: io::Read>(
     not(any(target_arch = "sparc", target_arch = "sparc64"))
 ))]
 mod replay;
+
+#[cfg(all(test, target_os = "linux"))]
+mod stage;
 
 #[cfg(test)]
 mod tests {

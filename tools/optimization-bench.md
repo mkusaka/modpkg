@@ -81,7 +81,7 @@ report. A single platform profile does not cover every host or project.
 
 | ID | Production scope | Evidence and limits |
 | --- | --- | --- |
-| PERF-001 | Per-install extracted cache | [Four verified aliases](../ROADMAP.md#perf-001-and-perf-002-experiments) and [cache bounds](#temporary-extraction-limits-perf-001). No extracted data is trusted across invocations. |
+| PERF-001 | Per-install extracted cache | [Four verified aliases](../ROADMAP.md#perf-001-and-perf-002-experiments) and [cache bounds](#temporary-extraction-limits-perf-001). [Cross-process replay](#cross-process-replay-perf-001) validates an isolated snapshot. No extracted data is trusted across invocations. |
 | PERF-002 | Linux copy-on-write with ordinary copy fallback | [ext4 and XFS trials](../ROADMAP.md#perf-001-and-perf-002-experiments) checked clone counts and mutation isolation. Filesystem support varies. |
 | PERF-003 | Concurrent fetch | [Delayed transfers](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked request peaks under five explicit limits. |
 | PERF-004 | Concurrent extraction | [Offline replay](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) checked worker limits and CPU use. Timings include verification and installation. |
@@ -1058,6 +1058,41 @@ Use the npm 12.2.3 CLI script as `$oracle`. The release commands assume the
 default Cargo target directory. The hosted jobs record compiler and runtime
 versions, the binary digest, Linux CPU affinity and any visible cgroup v2
 CPU and memory limits with `tools/bench-host.py`.
+
+### Cross-process replay (PERF-001)
+
+```sh
+cargo test --release --locked -p modpkg-pacote --lib measure_cross_process_replay -- --nocapture
+```
+
+A parent process verifies and extracts one gzip archive containing a single
+4 MiB regular file. A fresh child alternates seven pairs of warm trials.
+Every timed trial starts by opening and checking the compressed archive
+against its original SHA-512 pin. The control extracts into fresh staging.
+The candidate opens one fixed filename without following links, copies or
+clones it into its own private staging area, then checks the destination
+against a full replay of the verified archive. A copy made after comparing
+the source would leave a window for subsequent changes. Startup, seeding,
+independent readback, mutation tests and removal are outside the timer.
+
+[Linux release on c624efe0](https://github.com/mkusaka/modpkg/actions/runs/52301902570/job/161750593340)
+checked both directions of mutation isolation, same-length corruption,
+mode changes, symlinks, hard links, and missing or corrupt archives.
+
+| Filesystem | Extract median ms | Replay median ms | Materialization |
+| --- | ---: | ---: | --- |
+| ext4 | 3.298 | 2.333 | Copy |
+| XFS | 2.982 | 1.529 | Reflink |
+
+On this Linux x86-64 AMD EPYC 9V74 runner, replay medians were 29% lower
+on ext4 and 49% lower on XFS. These results omit cache creation and
+cleanup costs. They do not establish a benefit for packages with many
+small files or for a complete install.
+
+The probe is test-only. It does not support arbitrary trees, execute
+package scripts or enable a shared cache. A successful comparison still
+requires decompression and full byte validation. A missing or damaged
+archive cannot be recovered from the expanded candidate.
 
 ### Temporary extraction limits (PERF-001)
 

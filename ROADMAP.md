@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The Rust workflow on 3041553f](https://github.com/mkusaka/modpkg/actions/runs/52300989341)
+passed formatting, Clippy, doctests, Nextest and the combined mapping
+check. Linux ran 4,764 tests, macOS 4,665 and Windows 4,533 with zero
+skips in each full Nextest run. The nine known differences remain outside
+the equivalence count. [The full project corpus on 9f82c7c3](https://github.com/mkusaka/modpkg/actions/runs/52299761505)
+matched 3efe2343 on all 261 results. [The cache experiment on c624efe0](https://github.com/mkusaka/modpkg/actions/runs/52301902570)
+measured one 4 MiB file. Candidate staging is test-only and does not
+authorize reuse across CLI invocations.
+
 [Workspace checks on c624efe0](https://github.com/mkusaka/modpkg/actions/runs/52301902543/job/161750593110)
 passed 194 Rust tests and all 88 offline installation comparisons. This
 includes the six combinations that previously retained orphan store

@@ -1296,6 +1296,61 @@ def command_aliases(root):
           f"{ambiguous} ambiguous)", flush=True)
 
 
+def lifecycle_omit_options(root):
+    """Compare build artifacts from hooks, including repeated dependency selectors."""
+    root.mkdir()
+    events = ("prebuild", "build", "postbuild")
+    manifest = root / "package.json"
+    source = json.dumps({"name": "modes", "scripts": {key: "node build.cjs" for key in events}})
+    manifest.write_text(source)
+    marker = root / "build.jsonl"
+    (root / "build.cjs").write_text("""
+        const e = process.env
+        const record = [e.npm_lifecycle_event, e.NODE_ENV, e.npm_config_omit,
+                        e.npm_config_include, process.argv.slice(2)]
+        require('node:fs').appendFileSync('build.jsonl', JSON.stringify(record) + '\\n')
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               NODE_ENV="development", npm_config_offline="true", npm_config_update_notifier="false")
+    for rc, args, mode in (
+        ("", ["--omit", "dev", "run", "build", "--omit=peer"], "production"),
+        ("", ["run", "build", "--omit=optional", "--omit=dev"], "production"),
+        ("", ["rum", "build", "--include=dev", "--omit=dev"], "development"),
+        ("", ["run-script", "--omit=dev", "build", "--include", "dev"], "development"),
+        ("", ["run", "build", "--omit=optional", "--include=prod"], "development"),
+        ("omit[]=dev\n", ["run", "build"], "production"),
+    ):
+        (root / ".npmrc").write_text(rc)
+        results = []
+        for command in (oracle, [binary]):
+            marker.unlink(missing_ok=True)
+            out = subprocess.run([*command, *args, "--silent", "--", "--omit=dev"], cwd=root,
+                                 env=env, timeout=20, capture_output=True)
+            assert out.returncode == 0 and marker.exists(), (args, out)
+            rows = [json.loads(line) for line in marker.read_bytes().splitlines()]
+            assert [row[0] for row in rows] == list(events), (args, rows)
+            assert all(row[1] == mode for row in rows), (command, args, rows)
+            assert all(row[-1] == (["--omit=dev"] if row[0] == "build" else []) for row in rows), rows
+            assert manifest.read_text() == source and not (root / "package-lock.json").exists()
+            results.append((out.stdout, out.stderr, marker.read_bytes()))
+        assert results[0] == results[1], (args, results)
+    print("Matched npm build artifacts under six run dependency selectors", flush=True)
+
+    (root / ".npmrc").unlink()
+    for flags in (["--omit=prod"], ["--include", "unknown"], ["--omit=dev", "--omit=unknown"],
+                  ["--include"], ["--omit=invalid", "--silent"]):
+        results = []
+        for command in (oracle, [binary]):
+            marker.unlink(missing_ok=True)
+            out = subprocess.run([*command, "run", "build", "--loglevel=warn", *flags], cwd=root,
+                                 env=env, timeout=20, capture_output=True, text=True)
+            assert out.returncode == 0 and marker.exists(), (flags, out)
+            err = out.stderr.replace("npm warn", "mod warn") if command == oracle else out.stderr
+            results.append((out.stdout, err, marker.read_bytes()))
+        assert results[0] == results[1], (flags, results)
+    print("Matched invalid run dependency selectors and preserved valid hook values", flush=True)
+
+
 def lifecycle_alias_options(root):
     """Compare the environment and argv of all three lifecycle stages."""
     root.mkdir()
@@ -1897,6 +1952,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     version_boundaries(Path(alias_root) / "version")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
+    lifecycle_omit_options(Path(alias_root) / "omit-hooks")
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
