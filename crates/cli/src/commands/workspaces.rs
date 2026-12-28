@@ -256,7 +256,8 @@ impl Selection {
     }
 
     /// Resolve configured selectors with the same declared paths as -w.
-    /// Keep explicit CLI targets unless config adds the root to the set.
+    /// A CLI -w overrides the configured filter. --workspaces and an
+    /// implicit member cwd only select workspace mode or its defaults.
     pub(super) fn configured_targets(
         &self,
         args: &[String],
@@ -277,10 +278,13 @@ impl Selection {
         if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
             return Err("Workspaces not supported for global packages".into());
         }
-        let include_root = options(args, false)?
+        let cli = options(args, false)?;
+        let include_root = cli
             .include_root
             .unwrap_or_else(|| cfg.get("include-workspace-root") == Some("true"));
-        if let Some(prefix) = &self.workspace_prefix {
+        if let Some(prefix) = &self.workspace_prefix
+            && (filters.is_empty() || !cli.filters.is_empty())
+        {
             if !include_root || self.targets.iter().any(|(_, path)| path == prefix) {
                 return Ok(None);
             }
@@ -295,7 +299,11 @@ impl Selection {
             }));
         }
 
-        let (_, prefix) = self.targets.first().ok_or("No workspaces found!")?;
+        let prefix = self
+            .workspace_prefix
+            .as_ref()
+            .or_else(|| self.targets.first().map(|(_, path)| path))
+            .ok_or("No workspaces found!")?;
         let mut effective = vec!["--workspaces".to_owned()];
         effective.extend(filters.iter().map(|name| format!("--workspace={name}")));
         if include_root {
@@ -368,11 +376,19 @@ impl Scope {
         &self,
         tree: &'a modpkg_arborist::Tree,
     ) -> Option<std::collections::HashSet<&'a str>> {
+        self.selected_members(tree, false)
+    }
+
+    fn selected_members<'a>(
+        &self,
+        tree: &'a modpkg_arborist::Tree,
+        include_root: bool,
+    ) -> Option<std::collections::HashSet<&'a str>> {
         if self.names.is_empty() {
             return None;
         }
         let names: Vec<_> = self.names.iter().map(String::as_str).collect();
-        let members = tree.workspace_dependency_set(&names, false, |_, _| {});
+        let members = tree.workspace_dependency_set(&names, include_root, |_, _| {});
         (!members.is_empty()).then(|| members.into_iter().collect())
     }
 
@@ -385,6 +401,16 @@ impl Scope {
         }
         let root = tree.exclude_workspaces_dependency_set();
         (!root.is_empty()).then(|| root.into_iter().collect())
+    }
+
+    pub(super) fn outdated_dependencies<'a>(
+        &self,
+        tree: &'a modpkg_arborist::Tree,
+    ) -> Option<std::collections::HashSet<&'a str>> {
+        if self.enabled {
+            return self.selected_members(tree, self.include_root);
+        }
+        self.explain_dependencies(tree)
     }
 
     pub fn dependencies<'a>(

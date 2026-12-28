@@ -550,6 +550,10 @@ fn global_uninstall_reports_the_whole_removed_branch() {
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(report["removed"], count, "{report}");
+            if count == 2 {
+                assert_eq!(report["remove"][0]["name"], "once");
+                assert_eq!(report["remove"][1]["name"], "wrappy");
+            }
             assert_eq!(report["remove"].as_array().unwrap().len(), count);
             assert_eq!(report["added"], 0);
             assert_eq!(report["changed"], 0);

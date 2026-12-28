@@ -11,10 +11,11 @@ pub struct Package<'a> {
 
 impl Package<'_> {
     fn entry(&self) -> Value {
-        let mut item = json!({"name":self.name,"path":self.path});
+        let mut item = json!({"name":self.name});
         if let Some(version) = self.version {
             item["version"] = version.into();
         }
+        item["path"] = json!(self.path);
         item
     }
 }

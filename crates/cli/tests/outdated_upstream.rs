@@ -37,6 +37,15 @@ fn case_with_options(site: &str, options: &[&str]) {
 }
 
 fn case_with_env(site: &str, options: &[&str], inherited: Option<(&str, &str)>) {
+    check_snapshot(site, options, inherited, None);
+}
+
+fn check_snapshot(
+    site: &str,
+    options: &[&str],
+    inherited: Option<(&str, &str)>,
+    replace_flag: Option<&str>,
+) {
     let test = &DATA["cases"][site];
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -52,6 +61,7 @@ fn case_with_env(site: &str, options: &[&str], inherited: Option<(&str, &str)>) 
         .unwrap()
         .iter()
         .map(|s| s.as_str().unwrap())
+        .filter(|arg| Some(*arg) != replace_flag)
         .collect::<Vec<_>>();
     let is_global = args.contains(&"--global");
     fs::create_dir(&project).unwrap();
@@ -329,4 +339,17 @@ fn local_scope_replaces_inherited_global_settings_in_outdated() {
         &["--location=project", "--no-global"],
         Some(("npm_config_location", "global")),
     );
+}
+
+#[test]
+fn inherited_output_and_depth_options_match_the_cli_snapshots() {
+    for (site, name) in [("362", "long"), ("399", "parseable"), ("424", "all")] {
+        let key = format!("npm_config_{name}");
+        let flag = format!("--{name}");
+        let disable = format!("--no-{name}");
+        // Supply the same option from the environment instead of argv.
+        check_snapshot(site, &[], Some((&key, "true")), Some(&flag));
+        case_with_env("311", &[&disable], Some((&key, "true")));
+        case_with_env(site, &[], Some((&key, "false")));
+    }
 }

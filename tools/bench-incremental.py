@@ -93,13 +93,15 @@ def observed(root, retained, asset):
     return [fingerprint(path) for path in paths]
 
 
-def run(args, *, nested=False):
+def run(args, *, nested=False, scoped=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
     if nested:
         names[-1] = "@fixture/" + names[-1]
     development = ["only-development", "other-development"] if nested else ["only-development"]
+    if scoped:
+        development = ["@fixture/" + name for name in development]
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
                     devDependencies=dict.fromkeys(development, "~1.0.0" if nested else spec))
     binary = str(args.binary.resolve())
@@ -159,6 +161,8 @@ def run(args, *, nested=False):
                         data = json.loads(lock.read_text())
                         data["version"] = data["packages"][""]["version"] = version
                         lock.write_text(json.dumps(data, indent=2) + "\n")
+                    parent = root / "node_modules" / "@fixture"
+                    scope_id = fingerprint(parent)[:2] if scoped else None
                     before = observed(root, names, asset)
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names, asset)
@@ -171,7 +175,9 @@ def run(args, *, nested=False):
                         hidden = root / "node_modules" / ".package-lock.json"
                         if json.loads(hidden.read_text())["version"] != version or any(changed[:-2]):
                             raise RuntimeError(f"{label}: stale version or replaced dependency files")
-                    if phase in ("omit-one", "restore-one") and any(changed[:-2]):
+                    if scoped:
+                        sample["scope_replaced"] = int(fingerprint(parent)[:2] != scope_id)
+                    if not scoped and phase in ("omit-one", "restore-one") and any(changed[:-2]):
                         raise RuntimeError(f"{label}: retained package files changed during {phase}")
                     sample.update(changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
@@ -182,6 +188,11 @@ def run(args, *, nested=False):
                         diff = sorted(k for k in trees["npm"].keys() | trees[label].keys()
                                       if trees["npm"].get(k) != trees[label].get(k))
                         raise RuntimeError(f"{label} {phase}: output differs at {diff[:8]}")
+        if scoped:
+            for (label, phase), samples in records.items():
+                if phase in ("omit-one", "restore-one"):
+                    print("Scoped edits", label, phase, json.dumps(samples), file=sys.stderr)
+            return
         # Keep these mutation checks out of the timed samples. A matching
         # package.json is not proof that its archive payload remains safe.
         target = native / "node_modules" / names[0] / asset
@@ -335,3 +346,4 @@ if __name__ == "__main__":
     run(args)
     # Additional untimed assertions for nested payloads and semver declarations.
     run(args, nested=True)
+    run(args, nested=True, scoped=True)

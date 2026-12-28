@@ -155,7 +155,11 @@ fn configured_run_listings_and_pack_dry_runs_select_the_same_members() {
     };
     check("workspace[]=a\n", &[], &["a"]);
     check("workspace[]=a\n", &["--workspace=b"], &["b"]);
-    check("workspace[]=a\n", &["--include-workspace-root"], &["team", "a"]);
+    check(
+        "workspace[]=a\n",
+        &["--include-workspace-root"],
+        &["team", "a"],
+    );
     check("workspaces=true\n", &[], &["a", "b"]);
     for name in ["a", "b", "team"] {
         assert!(!root.join(format!("{name}-1.0.0.tgz")).exists());
@@ -215,6 +219,8 @@ fn pkg_and_version_report_configured_members_and_respect_cli_overrides() {
     check(&root.join("packages/b"), &[], &["b"]);
     fs::write(root.join(".npmrc"), "workspace[]=a\n").unwrap();
     check(root, &[], &["a"]);
+    check(root, &["--workspaces"], &["a"]);
+    check(&root.join("packages/b"), &[], &["a"]);
     check(root, &["--workspace=b"], &["b"]);
     check(root, &["--include-workspace-root"], &["team", "a"]);
 }

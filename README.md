@@ -154,6 +154,15 @@ two cases use `--workspaces=false`. npm removes workspace links and private
 dependencies from disk while retaining their out-of-scope records in the
 hidden lockfile. The comparison checks both results independently.
 
+The same workflow sets `MODPKG_NPM_ORACLE` for CLI integration tests.
+These compare project `.npmrc` selectors and command-line overrides with
+npm for `ls`, `fund`, `explain`, `query :scope`, SPDX package names,
+`run --json` listings, `pack --dry-run` filenames, `pkg get`, project
+versions and local `diff --diff-name-only` output. Separate Rust tests
+check that `run` and `exec` write markers only in the chosen directory
+and that `pkg set` and `version` preserve unselected manifests. The edit
+tests disable version hooks, Git tags and workspace installation updates.
+
 The monorepo test copies npm's own lockfile and workspace manifests to an
 empty directory. It compares dry-run package paths, names and versions with
 and without development, optional and peer dependencies across all eight

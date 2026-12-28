@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux at af1e3493](https://github.com/mkusaka/modpkg/actions/runs/52277535280/job/161669392159)
+passed all 4,675 Nextest cases, Clippy, doctests, the CLI comparisons
+and the selected installation fixtures. This job does not include the
+full 87-project comparison. [Workspace checks at 17d61a82](https://github.com/mkusaka/modpkg/actions/runs/52279447156/job/161675796918)
+passed 119 tests and all 68 complete offline tree comparisons.
+
+[The af1e3493 command and audit run](https://github.com/mkusaka/modpkg/actions/runs/52277535291/job/161671901072)
+passed the ordered 190-field and 186-getter comparison, five override
+layers, array and scalar INI types, editor arguments, seven file updates,
+short and long listings and the mixed-edit rollback tests. The previous
+save-prefix ordering failure was resolved. This is a focused comparison.
+
 [Workspace tests at 92ac8718](https://github.com/mkusaka/modpkg/actions/runs/52278325602/job/161672049324)
 passed 112 focused Rust cases and 68 offline comparisons. Configured
 membership now covers install, ci, prune, rebuild and dedupe. The tests
@@ -44,7 +56,9 @@ matched seven npm inspection variants and all 68 complete offline trees.
 
 Global removal now plans all requested targets before retiring any path.
 The command comparison covers a dry run, removal with a nested dependency
-and a repeated removal. Its JSON output still needs oracle verification.
+and a repeated removal. [The first comparison](https://github.com/mkusaka/modpkg/actions/runs/52279447125/job/161676316226)
+matched removal counts but reported the nested dependency before its
+parent. The corrected traversal and field ordering need a new run.
 
 [The 44833f9a workspace run](https://github.com/mkusaka/modpkg/actions/runs/52276357770/job/161666349932)
 passed 108 focused tests and 68 offline tree comparisons, including
@@ -1039,6 +1053,12 @@ checking the input. With 1,000 installed packages and no hidden lock,
 six alternating runs checked all provenance fields. Parsing the actual
 inventory used 45,230 allocations instead of 60,278 and requested
 6,267,644 bytes instead of 8,395,701. No persistent cache file was added.
+
+For PERF-016, [config list on Linux](https://github.com/mkusaka/modpkg/actions/runs/52277535291/job/161671901072)
+took a median of 4.070 ms (p95 4.149 ms) when probing Node and 1.953 ms
+(p95 2.169 ms) with a validated runtime version supplied by the launcher.
+All 31 alternating pairs after two warmups produced identical bytes.
+This measures the debug Rust process only, excluding JavaScript startup.
 
 For PERF-016, 31 alternating Linux Ohm development process launches after
 two warmups produced median times of 8.42 to 7.06 ms for --version,

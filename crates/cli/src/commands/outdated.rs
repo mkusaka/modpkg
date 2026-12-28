@@ -146,7 +146,7 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
 
 pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
     let mut rest = vec![];
-    let (mut long, mut parseable, mut all) = (false, false, false);
+    let (mut long, mut parseable, mut all) = (None, None, None);
     let selection = super::workspaces::select_implicit(args)?;
     let mut omit = vec![];
     let mut iter = selection.args.iter().peekable();
@@ -163,7 +163,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         };
         if let Some(target) = target {
             let enabled = super::config::boolean_operand(inline, &mut iter)?;
-            *target = enabled != key.starts_with("--no-");
+            *target = Some(enabled != key.starts_with("--no-"));
             continue;
         }
         match arg.as_str() {
@@ -174,6 +174,9 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     let (cfg, names) = super::config::parse_options(&rest)?;
+    let long = long.unwrap_or_else(|| cfg.get("long") == Some("true"));
+    let parseable = parseable.unwrap_or_else(|| cfg.get("parseable") == Some("true"));
+    let all = all.unwrap_or_else(|| cfg.get("all") == Some("true"));
     let scope = selection.effective_scope(args, &cfg)?;
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let color = matches!(cfg.get("color"), Some("true" | "always"));
@@ -204,7 +207,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         arborist.load_actual()
     }
     .map_err(|e| e.to_string())?;
-    let selected = scope.dependencies(&tree);
+    let selected = scope.outdated_dependencies(&tree);
     let flags = tree.calc_dep_flags(Default::default());
     let root_name = cwd
         .file_name()
@@ -216,16 +219,10 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         if !all && names.is_empty() && !source.is_top() {
             continue;
         }
-        // npm filters the dependent, not the dependency, for scoped lookups.
-        if selected.as_ref().is_some_and(|set| {
-            !set.is_empty()
-                && !set.contains(source.location.as_str())
-                && !(source.location.is_empty()
-                    && selection
-                        .targets
-                        .iter()
-                        .any(|(name, path)| name.is_some() && path == &cwd))
-        }) {
+        // outdated.js #trackEdge matches edge.from.target. Including root
+        // dependencies adds their nodes, not the project node itself.
+        let target = source.target.as_deref().unwrap_or(&source.location);
+        if selected.as_ref().is_some_and(|set| !set.contains(target)) {
             continue;
         }
         for edge in source.edges_out.values() {

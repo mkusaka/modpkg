@@ -469,11 +469,6 @@ fn plan_removal(
         return Err("Package name mismatch".into());
     }
     paths.extend(modpkg_bin_links::owned_paths(&path, &pkg).map_err(io_error)?);
-    details.remove(Package {
-        name,
-        version: pkg["version"].as_str(),
-        path: &path,
-    });
     let mut count = 1;
     // Removing a workspace link never removes the linked project's tree.
     if !path.is_symlink() && path.join("node_modules").is_dir() {
@@ -481,17 +476,28 @@ fn plan_removal(
             .and_then(|arb| arb.load_global_actual(|candidate| candidate == name))
             .map_err(|e| e.to_string())?;
         let prefix = format!("node_modules/{name}/node_modules/");
-        for (location, node) in tree.inventory.iter() {
-            if location.starts_with(&prefix) {
-                details.remove(Package {
-                    name: &node.name,
-                    version: node.version.as_deref(),
-                    path: &base.join(location),
-                });
-                count += 1;
-            }
+        // Details reverses events for output. Queue descendants before
+        // their ancestors so the public report walks the branch top down.
+        let mut nested: Vec<_> = tree
+            .inventory
+            .iter()
+            .filter(|(location, _)| location.starts_with(&prefix))
+            .collect();
+        nested.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.0));
+        for (location, node) in nested {
+            details.remove(Package {
+                name: &node.name,
+                version: node.version.as_deref(),
+                path: &base.join(location),
+            });
+            count += 1;
         }
     }
+    details.remove(Package {
+        name,
+        version: pkg["version"].as_str(),
+        path: &path,
+    });
     paths.push(path);
     Ok(count)
 }

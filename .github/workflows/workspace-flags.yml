@@ -32,6 +32,8 @@ on:
       - 'crates/cli/src/commands/pkg.rs'
       - 'crates/cli/src/commands/version.rs'
       - 'crates/cli/src/commands/exec.rs'
+      - 'crates/cli/src/commands/outdated.rs'
+      - 'crates/cli/tests/outdated_scope.rs'
       - 'crates/cli/src/commands/diff.rs'
       - 'crates/cli/tests/rebuild_workspace_ports.rs'
       - 'crates/arborist/src/arborist/isolated_reifier.rs'
@@ -78,7 +80,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
-            cargo test --locked -p modpkg-cli --no-fail-fast --test dedupe_scope --test prune_scope --test rebuild_workspace_ports --test list_and_explain --test workspace_inspection --test reify_workspace
+            cargo test --locked -p modpkg-cli --no-fail-fast --test dedupe_scope --test prune_scope --test rebuild_workspace_ports --test list_and_explain --test workspace_inspection --test outdated_scope --test outdated_upstream --test reify_workspace
       - name: Check workspace flags and complete offline installations
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 tools/workspace-flags.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
