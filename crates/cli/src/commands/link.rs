@@ -261,6 +261,14 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         for (_, dir) in &selected.targets {
             review.check(dir, true)?;
         }
+        // A later member's occupied registration or command must be
+        // detected before publishing the first workspace. Repeat the
+        // checks at placement in case the prefix changes in between.
+        if !dry && selected.targets.len() > 1 {
+            for (_, dir) in &selected.targets {
+                place(dir, &global, true, bins, true)?;
+            }
+        }
         for (_, dir) in &selected.targets {
             linked.push(place(dir, &global, true, bins, dry)?);
         }
@@ -374,6 +382,11 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
 
         // Resolve all existing inputs and check save targets before allowing
         // a missing registry name to publish anything under the prefix.
+        for (_, dir) in &selected.targets {
+            if dir != project {
+                place(dir, &local, false, bins, true)?;
+            }
+        }
         let batch = !dry && requests.values().flatten().take(2).count() == 2;
         if batch {
             let missing =

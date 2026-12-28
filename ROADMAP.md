@@ -25,6 +25,25 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Arborist on 04e54572](https://github.com/mkusaka/modpkg/actions/runs/52390592815/job/162053825686)
+passed 105 tests. The added suites cover optional workspace providers,
+the omitted intermediate in a dependency cycle, repeated external
+installs and rechecking directory grants on each invocation.
+[Archive and lifecycle checks](https://github.com/mkusaka/modpkg/actions/runs/52390592719/job/162053824974)
+passed 55 Rust tests, 19 malformed archive comparisons and the two
+compression detection fixtures with both ignore-file collision orders.
+The latter check installed paths, contents and locks. Matching npm's
+TAR_ENTRY_ERROR warnings remains open, including suppression by log level
+and translating staging paths to the final installed locations.
+[The workspace suite at this revision](https://github.com/mkusaka/modpkg/actions/runs/52390592707/job/162054576747)
+also matched all 206 offline installations and four nested init cases.
+
+[Workspace comparison on d5076d81](https://github.com/mkusaka/modpkg/actions/runs/52389394652/job/162050348315)
+matched four explicit and implicit nested init cases and 206 offline
+installs. [macOS](https://github.com/mkusaka/modpkg/actions/runs/52389394525/job/162049824804)
+matched 82,572 entries over nine installs. The Windows comparison was
+cancelled.
+
 A Linux Ohm check and build of 986f886 passed the linked installation
 comparison with npm 12.2.3. All nine strategy transitions, four optional
 workspace combinations and eight external consumer snapshots matched.

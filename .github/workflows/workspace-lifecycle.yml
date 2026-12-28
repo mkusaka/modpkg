@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/workspace-lifecycle.yml'
       - 'tools/lifecycle-parity.py'
+      - 'crates/cli/src/commands/run_script.rs'
       - 'tools/tarball-parity.py'
       - 'crates/cli/tests/ci_archives.rs'
       - 'crates/pacote/src/lib.rs'
@@ -63,7 +64,7 @@ jobs:
       - name: Compare invalid archives and complete USTAR, GNU and PAX installs
         if: ${{ !cancelled() }}
         run: python3 tools/tarball-parity.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
-      - name: Compare repeated workspace builds against npm
+      - name: Compare repeated workspace builds and nested restarts against npm
         if: ${{ !cancelled() }}
         run: |
           python3 - <<'PY'
@@ -72,8 +73,9 @@ jobs:
           import runpy
           import tempfile
 
-          compare = runpy.run_path("tools/lifecycle-parity.py")["check_member"]
+          suite = runpy.run_path("tools/lifecycle-parity.py")
           npm = Path(os.environ["RUNNER_TEMP"]) / "oracle/node_modules/npm/bin/npm-cli.js"
-          with tempfile.TemporaryDirectory() as tmp:
-              compare(Path(tmp), ["node", npm], Path("target/debug/mod").resolve())
+          for check in ("check_member", "check_restart"):
+              with tempfile.TemporaryDirectory() as tmp:
+                  suite[check](Path(tmp), ["node", npm], Path("target/debug/mod").resolve())
           PY

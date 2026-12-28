@@ -714,6 +714,56 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
     diagnostic::render(&shell.to_string_lossy(), script, &opts.args)
 }
 
+// The implicit restart runs a second npm CLI for start. Interpret only
+// lifecycle switches here, keeping the validated shell and paths intact.
+fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
+    let mut it = std::mem::take(args).into_iter().peekable();
+    let mut ignore = false;
+    while let Some(arg) = it.next() {
+        if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
+            args.extend(it);
+            break;
+        }
+        if matches!(arg.as_str(), "--silent" | "-s") {
+            flags.silent = true;
+            flags
+                .env
+                .insert("npm_config_loglevel".into(), "silent".into());
+            continue;
+        }
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let target = match flag {
+            "--ignore-scripts" | "--no-ignore-scripts" => &mut ignore,
+            "--if-present" | "--no-if-present" => &mut flags.if_present,
+            _ => {
+                args.push(arg);
+                continue;
+            }
+        };
+        let value = match inline {
+            Some("true") => true,
+            Some("false") => false,
+            None => it
+                .next_if(|s| matches!(s.as_str(), "true" | "false"))
+                .is_none_or(|s| s == "true"),
+            _ => {
+                args.push(arg);
+                continue;
+            }
+        };
+        *target = value != flag.starts_with("--no-");
+    }
+    // Nested arguments cannot re-enable hooks suppressed by the caller.
+    if ignore {
+        flags.ignore = true;
+        flags
+            .env
+            .insert("npm_config_ignore_scripts".into(), "true".into());
+    }
+}
+
 fn run_at(
     root: &Path,
     pkg: &Value,
@@ -775,16 +825,7 @@ fn run_at(
                 .get("npm_config_local_prefix")
                 .map(Path::new)
                 .unwrap_or(root);
-            // The implicit restart invokes a second npm CLI for start.
-            // nopt consumes its first all-dash separator (two or more
-            // dashes), leaving later separators as literal child arguments.
             let mut start_args = opts.args;
-            if let Some(index) = start_args
-                .iter()
-                .position(|arg| arg.len() >= 2 && arg.bytes().all(|b| b == b'-'))
-            {
-                start_args.remove(index);
-            }
             for command in ["stop", "start"] {
                 let mut nested = flags.clone();
                 let (ignore, optional) = flags
@@ -805,6 +846,7 @@ fn run_at(
                 manifest.normalize()?;
                 nested.env.insert("npm_command".into(), command.into());
                 let forwarded = if command == "start" {
+                    restart_start_args(&mut start_args, &mut nested);
                     start_args.as_slice()
                 } else {
                     &[]
@@ -817,7 +859,11 @@ fn run_at(
                     command,
                     forwarded,
                     &nested,
-                    &mut child_notice,
+                    &mut |line| {
+                        if !nested.silent {
+                            child_notice(line);
+                        }
+                    },
                 )?;
                 if failure.is_some() {
                     return Ok(failure);

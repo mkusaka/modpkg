@@ -1612,3 +1612,76 @@ fn implicit_restart_consumes_one_nested_start_separator() {
         pkg["scripts"].as_object_mut().unwrap().remove("restart");
     }
 }
+
+// npm/cli@7acc3775 lib/commands/run.js starts a fresh npm start after stop.
+#[test]
+fn implicit_restart_limits_nested_switches_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","scripts":{
+            "stop":"echo stopped","prestart":"echo before","start":"node probe.cjs",
+            "poststart":"echo after","postrestart":"echo finished"
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_ignore_scripts")
+            .env_remove("npm_config_if_present")
+            .args(["restart", "--offline", "--loglevel=notice"])
+            .args(["--no-color", "--"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--ignore-scripts", "--silent", "--", "--if-present", "a b"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "stopped",
+            r#"["true","silent","--if-present","a b"]"#,
+            "finished"
+        ]
+    );
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("mod notice run demo@1.0.0 stop"), "{log}");
+    assert!(log.contains("mod notice run demo@1.0.0 postrestart"), "{log}");
+    assert!(!log.contains("mod notice run demo@1.0.0 start"), "{log}");
+
+    // The child parser cannot undo a hook restriction from the project.
+    fs::write(root.join(".npmrc"), "ignore-scripts=true\n").unwrap();
+    let restricted = run(&["--no-ignore-scripts", "--silent"]);
+    assert!(restricted.status.success(), "{restricted:?}");
+    let stdout = String::from_utf8_lossy(&restricted.stdout);
+    assert!(stdout.contains(r#"["true","silent"]"#), "{stdout}");
+    assert!(!stdout.contains("before") && !stdout.contains("after"));
+    fs::remove_file(root.join(".npmrc")).unwrap();
+
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"stop":"echo stopped","postrestart":"echo finished"}}"#,
+    )
+    .unwrap();
+    let optional = run(&["--if-present", "--", "--no-if-present"]);
+    assert!(optional.status.success(), "{optional:?}");
+    assert!(String::from_utf8_lossy(&optional.stdout).contains("finished"));
+    for args in [["--if-present", "false"], ["--", "--if-present"]] {
+        let required = run(&args);
+        assert_eq!(required.status.code(), Some(1), "{required:?}");
+        assert!(!String::from_utf8_lossy(&required.stdout).contains("finished"));
+    }
+}

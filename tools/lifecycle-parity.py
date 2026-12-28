@@ -264,11 +264,57 @@ console.log(JSON.stringify([
     print(f"Selected workspace run: 4 matching hook outputs, {len(traces[0][0])} matching entries")
 
 
+def check_restart(base, npm, mod):
+    # The default restart runs npm twice. Pin the nested CLI as well.
+    oracle = Path(npm[1]).resolve()
+    bindir = base / "bin"
+    bindir.mkdir()
+    if os.name == "nt":
+        (bindir / "npm.cmd").write_text(f'@node "{oracle}" %*\n')
+    else:
+        (bindir / "npm").symlink_to(oracle)
+    probe = r"""
+const e = process.env
+if (e.EXPECT_NPM && require('node:fs').realpathSync(e.npm_execpath) !== e.EXPECT_NPM)
+  throw new Error('restart ran a different npm')
+console.log(JSON.stringify([e.npm_lifecycle_event, ...process.argv.slice(2)]))
+"""
+    hooks = ["stop", "prestart", "start", "poststart", "postrestart"]
+    cases = [
+        (["--ignore-scripts", "--silent", "--", "--if-present", "a b"],
+         [["stop"], ["start", "--if-present", "a b"], ["postrestart"]]),
+        (["before", "---", "--ignore-scripts", "--"],
+         [["stop"], ["prestart"], ["start", "before", "--ignore-scripts", "--"],
+          ["poststart"], ["postrestart"]]),
+    ]
+    for label, command in [("npm", npm), ("mod", [mod])]:
+        cwd = base / label
+        cwd.mkdir()
+        env = dict(PATH=str(bindir) + os.pathsep + os.environ["PATH"], HOME=str(cwd),
+                   USERPROFILE=str(cwd), npm_config_update_notifier="false", npm_config_offline="true")
+        if label == "npm":
+            env["EXPECT_NPM"] = str(oracle)
+        (cwd / "probe.cjs").write_text(probe)
+        scripts = dict.fromkeys(hooks, "node probe.cjs")
+        (cwd / "package.json").write_text(json.dumps({"name": "app", "scripts": scripts}))
+        for arguments, expected in cases:
+            result = subprocess.run([*command, "restart", "--loglevel=notice", "--", *arguments],
+                                    cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+            if result.returncode:
+                raise ValueError((label, arguments, result.stderr[:1000]))
+            events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("[")]
+            if events != expected:
+                raise ValueError((label, arguments, events, expected))
+    print("Implicit restart hook order and nested arguments matched npm")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mod", type=Path)
     parser.add_argument("npm", type=Path, help="Path to the pinned npm-cli.js")
     args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as temp:
+        check_restart(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     with tempfile.TemporaryDirectory() as temp:
         check_local_archives(Path(temp), ["node", args.npm.resolve()], args.mod.resolve())
     with tempfile.TemporaryDirectory() as temp:

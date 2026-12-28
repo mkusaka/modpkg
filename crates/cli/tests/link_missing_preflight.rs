@@ -202,3 +202,74 @@ fn directory_manifest_supersedes_a_missing_named_request() {
         }
     }
 }
+
+// Extend npm/cli 7acc3775 test/lib/commands/link.js:68 to two members.
+// The native conflict policy preserves unrelated commands in the prefix.
+#[test]
+fn occupied_workspace_command_prevents_earlier_registrations() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(
+        &root.join("app"),
+        r#"{"name":"app","workspaces":["packages/*"]}"#,
+    );
+    manifest(&root.join("app/packages/a"), r#"{"name":"a"}"#);
+    let second = root.join("app/packages/b");
+    manifest(&second, r#"{"name":"b","bin":{"tool":"cli.js"}}"#);
+    fs::write(second.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
+    let prefix = root.join("global");
+    let bin = if cfg!(windows) {
+        prefix.join("tool.cmd")
+    } else {
+        prefix.join("bin/tool")
+    };
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "existing").unwrap();
+    for args in [
+        &["-w", "a", "-w", "b", "--dry-run"][..],
+        &["-w", "a", "-w", "b"],
+    ] {
+        blocked(root, args, "EEXIST");
+        assert_eq!(fs::read_to_string(&bin).unwrap(), "existing");
+        absent(&prefix.join("node_modules"));
+        absent(&prefix.join("lib/node_modules"));
+    }
+}
+
+#[test]
+fn occupied_workspace_link_precedes_missing_registry_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    manifest(&app, r#"{"name":"app","workspaces":["packages/*"]}"#);
+    let member = app.join("packages/a");
+    let original = r#"{"name":"a","version":"1.0.0"}"#;
+    manifest(&member, original);
+    let foreign = app.join("node_modules/a");
+    manifest(&foreign, r#"{"name":"unrelated"}"#);
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&app)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("npm_config_cache", root.join("empty-cache"))
+        .args(["link", "--offline", "--ignore-scripts", "--prefix"])
+        .arg(root.join("global"))
+        .args(["-w", "a", "--save", "missing-name"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("EEXIST"),
+        "{out:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(member.join("package.json")).unwrap(),
+        original
+    );
+    assert_eq!(
+        fs::read_to_string(foreign.join("package.json")).unwrap(),
+        r#"{"name":"unrelated"}"#
+    );
+    absent(&root.join("global"));
+    absent(&app.join("package-lock.json"));
+}

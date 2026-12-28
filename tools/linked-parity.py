@@ -29,14 +29,25 @@ STEPS = [
 ]
 
 
-def registry(port):
+def registry(port, *, optional_peer=None):
     routes = {}
-    for name, deps in [
+    packages = [
         ("leaf", {}), ("tool", {"leaf": VERSION}),
         ("@scope/extra", {}), ("real-package", {}), ("dev-only", {}), ("optional", {}),
         ("plugin", {}), ("host", {}), ("cycle-a", {"cycle-b": VERSION}), ("cycle-b", {"cycle-a": VERSION}),
-    ]:
-        pkg = {"name": name, "version": VERSION, "license": "MIT", "bin": {name.split("/")[-1]: "cli.js"}}
+    ]
+    if optional_peer is not None:
+        packages.extend([("consumer", {}), ("via", {})])
+    for name, deps in packages:
+        pkg = {"name": name, "version": VERSION, "license": "MIT"}
+        if name == "consumer":
+            pkg["optionalDependencies"] = {"via": VERSION}
+        elif name == "via":
+            pkg["peerDependencies"] = {"kit": "*"}
+            if optional_peer:
+                pkg["peerDependenciesMeta"] = {"kit": {"optional": True}}
+        else:
+            pkg["bin"] = {name.split("/")[-1]: "cli.js"}
         if name == "plugin":
             pkg["peerDependencies"] = {"host": VERSION}
         if deps:
@@ -377,6 +388,81 @@ def optional_workspace_links(base, commands):
         print("optional workspace", omit, tree["summary"](a), flush=True)
 
 
+def workspace_cycle(base, commands, server):
+    # npm/cli 7acc3775 isolated-reifier.js getKey walks the complete cycle
+    # before omission. Its inputs include this run's loopback registry port.
+    origin = f"http://127.0.0.1:{server.server_port}"
+
+    def store_path(order, optional_peer):
+        branch, records = [], []
+        for name in order:
+            version = "undefined" if name == "kit" and not optional_peer else VERSION
+            branch.append(f"{name}@{version}")
+            resolved = "null" if name == "kit" else f"{origin}/{name}/-/{name}-{VERSION}.tgz"
+            records.append("->".join(branch) + "::" + resolved)
+        digest = hashlib.shake_256(",".join(sorted(records)).encode()).digest(16)
+        key = base64.urlsafe_b64encode(digest).decode().rstrip("=")
+        return f"node_modules/.store/{order[0]}@{VERSION}-{key}/node_modules"
+
+    for optional_peer in (False, True):
+        server.routes = registry(server.server_port, optional_peer=optional_peer)
+        consumer = store_path(["consumer", "via", "kit"], optional_peer)
+        via = store_path(["via", "kit", "consumer"], optional_peer)
+        for omit in (False, True):
+            links = {"node_modules/consumer": f"{consumer}/consumer",
+                     "ws/kit/node_modules/consumer": f"{consumer}/consumer"}
+            if not omit:
+                links[f"{consumer}/via"] = f"{via}/via"
+                if not optional_peer:
+                    links[f"{via}/kit"] = "ws/kit"
+            roots, snapshots = [], []
+            for label, command in zip(("npm", "mod"), commands):
+                home = base / "workspace-cycle" / str(optional_peer) / str(omit) / label
+                root = home / "app"
+                roots.append(root)
+                member = root / "ws/kit"
+                member.mkdir(parents=True)
+                for name, path in [("app", root), ("kit", member)]:
+                    pkg = {"name": name, "version": VERSION, "dependencies": {"consumer": VERSION}}
+                    if path == root:
+                        pkg["workspaces"] = ["ws/*"]
+                    (path / "package.json").write_text(json.dumps(pkg) + "\n")
+                env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
+                           npm_config_registry=origin + "/", npm_config_update_notifier="false",
+                           npm_config_fetch_retries="0", npm_config_userconfig=str(home / ".npmrc"))
+                flags = ["--omit=optional"] if omit else []
+                subprocess.run([*command, "install", "--install-strategy=linked", "--ignore-scripts",
+                                "--no-fund", "--no-audit", *flags], cwd=root, env=env, check=True, timeout=60)
+                snapshots.append(tree["snapshot"](root))
+                public = json.loads((root / "package-lock.json").read_bytes())["packages"]
+                hidden = json.loads((root / tree["HIDDEN"]).read_bytes())["packages"]
+                provider = public["node_modules/via"]
+                peer_meta = {"kit": {"optional": True}} if optional_peer else {}
+                if (provider.get("optional") is not True or provider["peerDependencies"] != {"kit": "*"}
+                        or provider.get("peerDependenciesMeta", {}) != peer_meta
+                        or public["node_modules/consumer"]["optionalDependencies"] != {"via": VERSION}
+                        or public["ws/kit"]["dependencies"] != {"consumer": VERSION}):
+                    raise AssertionError((label, "lost cycle declaration", provider))
+                actual = {k: v["resolved"] for k, v in hidden.items() if v.get("link")}
+                if actual != links or f"{consumer}/consumer" not in hidden or (f"{via}/via" in hidden) == omit:
+                    raise AssertionError((label, optional_peer, omit, "hidden cycle", links, actual))
+                physical = {slot for slot in snapshots[-1] if (root / slot).is_symlink()}
+                if physical != links.keys():
+                    raise AssertionError((label, optional_peer, omit, "cycle links", physical))
+                for slot, target in links.items():
+                    path = root / slot
+                    if path.resolve(strict=True) != root / target:
+                        raise AssertionError((label, optional_peer, omit, slot, target))
+                if (root / via / "via").is_dir() == omit:
+                    raise AssertionError((label, omit, "unexpected via presence"))
+            a, b = snapshots
+            changes = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+            if changes:
+                locks = {key: tree["lock_difference"](*roots, key) for key in ("package-lock.json", tree["HIDDEN"])}
+                raise AssertionError(("workspace cycle", optional_peer, omit, locks, changes[:12]))
+            print("workspace cycle", optional_peer, omit, tree["summary"](a), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -398,6 +484,7 @@ def main():
             external_no_bins(Path(tmp), commands)
             external_no_bins(Path(tmp), commands, dependencies=True)
             external_no_bins(Path(tmp), commands, dependencies=True, populated=True)
+            workspace_cycle(Path(tmp), commands, server)
         finally:
             server.shutdown()
 
