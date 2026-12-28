@@ -6,6 +6,8 @@ on:
       - '.github/workflows/release-bench.yml'
       - 'tools/bench-release.py'
       - 'tools/bench.py'
+      - 'crates/pacote/src/inflight.rs'
+      - 'tools/identity-mtls.py'
       - 'tools/bench-project.py'
       - 'tools/test-bench-project.py'
       - 'tools/bench-syscalls.py'
@@ -79,6 +81,35 @@ jobs:
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
           python3 tools/bench-release.py "$binary" --oracle "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --runs "$REPEATS" "${options[@]}"
+      - name: Verify queued registry callers after a denied download (PERF-006)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          cargo test --locked --release -p modpkg-pacote --lib --no-run --message-format=json > "$RUNNER_TEMP/pacote.jsonl"
+          probe=$(jq -ser '.[] | select(.target.name == "modpkg_pacote" and .profile.test and .executable != null) | .executable' "$RUNNER_TEMP/pacote.jsonl")
+          test -x "$probe"
+          sha256sum "$probe"
+          for ((i=1; i<=REPEATS; i++)); do
+            /usr/bin/time -f "trial=$i max_rss_kib=%M" "$probe" --exact \
+              inflight::tests::verified_waiters_use_their_own_registry_after_a_denied_download --nocapture \
+              | tee "$RUNNER_TEMP/verified-$i.log"
+            grep -Fq 'verified_registry callers=4 denied=1 accepted=3 cold_gets=2 warm_gets=0' "$RUNNER_TEMP/verified-$i.log"
+          done
+      - name: Compare mixed-delay worker limits and the final one-package batch (PERF-010)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          test "$(node "$oracle" --version)" = 12.2.3
+          sha256sum target/release/mod
+          python3 tools/bench.py target/release/mod "$oracle" --compare-workers --count 257 \
+            --runs "$REPEATS" --delay-ms 5 --delay-every 5 --resources
       - name: Measure TLS reuse across one and two loopback origins
         if: runner.os == 'Linux'
         shell: bash

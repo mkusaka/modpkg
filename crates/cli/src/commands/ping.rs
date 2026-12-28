@@ -6,7 +6,10 @@ use std::time::Instant;
 pub(super) fn registry_options(args: &[String]) -> Result<modpkg_config::Config, String> {
     // Ping.exec() and Whoami.exec() ignore operands. A literal argument
     // after the option terminator must never select another registry.
-    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    let end = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
     let options = super::workspaces::unscoped_args(&args[..end])?;
     let (cfg, _) = super::config::parse_options(&options)?;
     Ok(cfg)
