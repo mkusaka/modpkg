@@ -500,7 +500,16 @@ impl crate::Tree {
                 .as_deref()
                 .filter(|_| node.name != node.package_name())
             {
-                aliased_targets.push((target, node.package_name()));
+                // A fresh link carries its alias into the target metadata.
+                // Replayed links use the target's own directory name instead.
+                let replayed = self
+                    .original
+                    .as_ref()
+                    .and_then(|lock| lock.packages.get(loc))
+                    .is_some_and(|entry| entry["link"] == true && entry["resolved"] == target);
+                if !replayed {
+                    aliased_targets.push((target, node.package_name()));
+                }
             }
             // A hidden lock keeps the project header but never packages[""].
             // Check the same root metadata errors without cloning all of the

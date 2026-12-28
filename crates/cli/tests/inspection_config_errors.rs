@@ -3615,3 +3615,83 @@ fn query_semver_validates_matcher_shape_before_matching_package_versions() {
         assert_eq!(error["error"]["code"], "EQUERYATTR");
     }
 }
+
+#[test]
+fn query_warns_once_for_a_scoped_offline_metadata_miss() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let demo = root.join("node_modules/@scope/demo");
+    fs::create_dir_all(&demo).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","dependencies":{"@scope/demo":"1"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        demo.join("package.json"),
+        r#"{"name":"@scope/demo","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "@scope:registry=http://127.0.0.1:1/path/\n",
+    )
+    .unwrap();
+    for level in ["--loglevel=warn", "--loglevel=error"] {
+        let args = ["query", ":outdated,:outdated(major)", level];
+        let check = |cmd: Command, tool: &str| {
+            let result = invoke(cmd, root, &args, 0, false);
+            assert_eq!(result.stdout, b"[]\n");
+            if level == "--loglevel=warn" {
+                assert_eq!(
+                    String::from_utf8(result.stderr).unwrap(),
+                    format!(
+                        "{tool} warn query could not retrieve packument for @scope/demo: request to http://127.0.0.1:1/path/@scope%2fdemo failed: cache mode is 'only-if-cached' but no cached response is available.\n"
+                    )
+                );
+            } else {
+                assert!(result.stderr.is_empty(), "{result:?}");
+            }
+        };
+        check(Command::new(env!("CARGO_BIN_EXE_mod")), "mod");
+        if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+            let mut npm = Command::new("node");
+            npm.arg(std::path::absolute(oracle).unwrap());
+            check(npm, "npm");
+        }
+    }
+}
+
+#[test]
+fn query_nested_attr_flattens_one_additional_array_per_pseudo() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(
+        root.join("package.json"),
+        json!({
+            "name":"app","version":"1.0.0",
+            "matrix":[[{"x":"hi"}]], "flat":[{"x":"hi"}],
+            "deep":[{"info":[[{"x":"hi"}]]}],
+            "config":{"x":"hi"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for (selector, matches) in [
+        (":attr(matrix,:attr([x=hi]))", true),
+        (":attr(matrix,[x])", false),
+        (":attr(matrix,[],[x])", false),
+        (":attr(flat,[x])", true),
+        (":attr(flat,:attr([x=hi]))", true),
+        (":attr(deep,:attr(info,[x]))", false),
+        (":attr(deep,:attr(info,:attr([x=hi])))", true),
+        (":attr(deep,info,:attr([x]))", true),
+        (":attr(config.value,[x])", true),
+        (r#":attr("config",[x])"#, false),
+        (":attr([extra],config,[x])", true),
+    ] {
+        let output = checked(root, &["query", selector], 0);
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&output).unwrap();
+        assert_eq!(rows.len(), usize::from(matches), "{selector}");
+    }
+}

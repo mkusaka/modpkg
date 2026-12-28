@@ -210,7 +210,7 @@ impl Task {
         // npm runs workspace hooks at node.target.path. Keep the logical
         // link path for bin placement and cleanup, but use the member path
         // for npm_package_json and the order of node_modules/.bin in PATH.
-        let mut opts = arb.script_options(&self.path, event);
+        let mut opts = arb.script_options(&self.path, event, &self.manifest);
         if self.link {
             if let Some(target) = tree
                 .inventory

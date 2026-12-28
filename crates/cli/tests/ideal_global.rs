@@ -2477,6 +2477,86 @@ fn named_update_checks_a_missing_child_beside_an_edited_sibling_of_a_scoped_priv
     );
 }
 
+#[test]
+fn update_all_repairs_and_refreshes_private_siblings_below_a_scoped_private_owner() {
+    scoped_conflict_update(Layout::Sibling, Offer::Current, Update::All);
+}
+
+#[test]
+fn update_all_rejects_a_hidden_sibling_hook_below_a_scoped_private_owner() {
+    scoped_conflict_update(
+        Layout::Sibling,
+        Offer::Current,
+        Update::RejectAll(Hook::Other),
+    );
+}
+
+#[test]
+fn named_update_preserves_a_scoped_private_child() {
+    conflict_under(
+        "keep",
+        "@scope/util",
+        Layout::Complete,
+        Offer::Current,
+        Update::Named,
+    );
+}
+
+#[test]
+fn update_all_refreshes_a_scoped_private_child() {
+    conflict_under(
+        "keep",
+        "@scope/util",
+        Layout::Complete,
+        Offer::Current,
+        Update::All,
+    );
+}
+
+#[test]
+fn update_all_rejects_a_hidden_hook_in_a_scoped_private_child() {
+    conflict_under(
+        "keep",
+        "@scope/util",
+        Layout::Complete,
+        Offer::Current,
+        Update::RejectAll(Hook::Private),
+    );
+}
+
+#[test]
+fn named_update_keeps_an_older_owner_of_a_scoped_private_child() {
+    conflict_under(
+        "keep",
+        "@scope/util",
+        Layout::Complete,
+        Offer::Owner,
+        Update::Named,
+    );
+}
+
+#[test]
+fn update_all_upgrades_the_owner_of_a_scoped_private_child() {
+    conflict_under(
+        "keep",
+        "@scope/util",
+        Layout::Complete,
+        Offer::Owner,
+        Update::All,
+    );
+}
+
+#[test]
+fn update_all_checks_the_owner_offer_of_a_scoped_private_child() {
+    conflict_under(
+        "keep",
+        "@scope/util",
+        Layout::Complete,
+        Offer::Owner,
+        Update::RejectAll(Hook::Owner),
+    );
+}
+
 // The direct slot is util@2. A private copy satisfies keep's util@1
 // request. Each case selects its installed layout independently from
 // available registry versions, command arguments and archive-only hooks.
@@ -2517,14 +2597,14 @@ enum Hook {
 }
 
 fn nested_conflict_update(layout: Layout, offer: Offer, update: Update) {
-    conflict_under("keep", layout, offer, update);
+    conflict_under("keep", "util", layout, offer, update);
 }
 
 fn scoped_conflict_update(layout: Layout, offer: Offer, update: Update) {
-    conflict_under("@scope/keep", layout, offer, update);
+    conflict_under("@scope/keep", "util", layout, offer, update);
 }
 
-fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
+fn conflict_under(owner: &str, child_name: &str, layout: Layout, offer: Offer, update: Update) {
     let all = matches!(
         update,
         Update::All | Update::AllIgnored | Update::RejectAll(_)
@@ -2546,14 +2626,15 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
         layout,
         Layout::MissingDirect | Layout::TwoPrivate | Layout::SharedOther
     );
+    let child_path = PathBuf::from("node_modules").join(child_name.split('/').collect::<PathBuf>());
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
     let mut outer =
-        json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2",(owner):"1"}});
-    let mut keep = json!({"name":owner,"version":"1.0.0","dependencies":{"util":"1"}});
-    let util = json!({"name":"util","version":"1.0.0"});
-    let direct = json!({"name":"util","version":"2.0.0"});
+        json!({"name":"outer","version":"1.0.0","dependencies":{(child_name):"2",(owner):"1"}});
+    let mut keep = json!({"name":owner,"version":"1.0.0","dependencies":{(child_name):"1"}});
+    let util = json!({"name":child_name,"version":"1.0.0"});
+    let direct = json!({"name":child_name,"version":"2.0.0"});
     if invalid {
         outer["dependencies"]["tool"] = json!("1");
     }
@@ -2566,7 +2647,7 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
         registry
             .as_array_mut()
             .unwrap()
-            .insert(2, json!({"name":"util","version":"1.1.0"}));
+            .insert(2, json!({"name":child_name,"version":"1.1.0"}));
     }
     if paired {
         let offer = if both || all { "1.0.0" } else { "1.1.0" };
@@ -2588,7 +2669,7 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
         registry
             .as_array_mut()
             .unwrap()
-            .insert(3, json!({"name":"util","version":"1.1.0"}));
+            .insert(3, json!({"name":child_name,"version":"1.1.0"}));
     }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
@@ -2614,18 +2695,18 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
             fs::create_dir_all(retained.join("node_modules")).unwrap();
         }
         if complete {
-            let private = retained.join("node_modules").join("util");
+            let private = retained.join(&child_path);
             write_package(&private, &util);
             fs::write(private.join("local"), "private").unwrap();
         }
-        let outdated = json!({"name":"util","version":"0.9.0"});
+        let outdated = json!({"name":child_name,"version":"0.9.0"});
         let installed = if has_direct {
             (
-                parent.join("node_modules/util"),
+                parent.join(&child_path),
                 if bad_direct { &outdated } else { &direct },
             )
         } else {
-            (retained.join("node_modules/util"), &util)
+            (retained.join(&child_path), &util)
         };
         for (dir, pkg) in [(parent, &outer), (retained, &keep), installed] {
             write_package(&dir, pkg);
@@ -2649,10 +2730,10 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
                 let offers = registry.as_array_mut().unwrap();
                 let selected = offers
                     .iter()
-                    .position(|pkg| pkg["name"] == "util" && pkg["version"] == version)
+                    .position(|pkg| pkg["name"] == child_name && pkg["version"] == version)
                     .unwrap();
                 offers.swap(2, selected);
-                "util"
+                child_name
             }
             Hook::Owner => owner,
             Hook::Other => "other",
@@ -2662,7 +2743,7 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
     if private_offer && !complete && scripts {
         // The registry defaults to tagging its first version, 1.0.0.
         // A satisfying latest would mask the new private offer.
-        registry = json!({"registry":registry,"distTags":{"util":{"latest":"2.0.0"}}});
+        registry = json!({"registry":registry,"distTags":{(child_name):{"latest":"2.0.0"}}});
     }
     let exercise = |oracle: Option<&Path>| {
         seed(root);
@@ -2670,7 +2751,7 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
         let retained = parent
             .join("node_modules")
             .join(owner.split('/').collect::<PathBuf>());
-        let child = retained.join("node_modules").join("util");
+        let child = retained.join(&child_path);
         let entry = json!({"name":"outer","version":"1.0.0","path":parent});
         let mut changes = vec![json!({"from":entry,"to":entry})];
         if invalid {
@@ -2681,17 +2762,17 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
             }));
         }
         if bad_direct {
-            let path = parent.join("node_modules").join("util");
+            let path = parent.join(&child_path);
             changes.push(json!({
-                "from":{"name":"util","version":"0.9.0","path":path},
-                "to":{"name":"util","version":"2.0.0","path":path}
+                "from":{"name":child_name,"version":"0.9.0","path":path},
+                "to":{"name":child_name,"version":"2.0.0","path":path}
             }));
         }
         if all {
             let mut direct = if !has_direct || bad_direct {
                 vec![]
             } else {
-                vec![("util", "2.0.0")]
+                vec![(child_name, "2.0.0")]
             };
             if paired {
                 direct.push(("other", "2.0.0"));
@@ -2708,8 +2789,8 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
             if complete || !has_direct {
                 let version = if child_upgrade { "1.1.0" } else { "1.0.0" };
                 changes.push(json!({
-                    "from":{"name":"util","version":"1.0.0","path":child},
-                    "to":{"name":"util","version":version,"path":child}
+                    "from":{"name":child_name,"version":"1.0.0","path":child},
+                    "to":{"name":child_name,"version":version,"path":child}
                 }));
             }
             if sibling {
@@ -2718,10 +2799,16 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
                 changes.push(json!({"from":entry,"to":entry}));
             }
         }
+        // Native changes are emitted by descending direct slot, with
+        // each owner's private children immediately after that owner.
+        let owner_first = all && complete && owner > child_name;
+        if owner_first {
+            changes[1..].rotate_left(1);
+        }
         let added = if has_direct {
-            json!({"name":"util","version":"1.0.0","path":child})
+            json!({"name":child_name,"version":"1.0.0","path":child})
         } else {
-            json!({"name":"util","version":"2.0.0","path":parent.join("node_modules").join("util")})
+            json!({"name":child_name,"version":"2.0.0","path":parent.join(&child_path)})
         };
         let mut additions = if complete { vec![] } else { vec![added] };
         if both {
@@ -2777,7 +2864,11 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
                 // npm emitted both complete sibling orders for this tree.
                 let mut alternate = expected.clone();
                 let records = alternate["change"].as_array_mut().unwrap();
-                records[1..].rotate_left(1);
+                if owner_first {
+                    records[1..].rotate_right(1);
+                } else {
+                    records[1..].rotate_left(1);
+                }
                 assert_eq!(report, alternate, "oracle={oracle:?}, preview={preview}");
             } else {
                 assert_eq!(report, expected, "oracle={oracle:?}, preview={preview}");
@@ -2807,7 +2898,7 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
             assert_eq!(version(&tool), "1.0.0");
             assert!(!tool.join("local").exists());
         }
-        assert_eq!(version(&parent.join("node_modules/util")), "2.0.0");
+        assert_eq!(version(&parent.join(&child_path)), "2.0.0");
         assert_eq!(
             version(&child),
             if child_upgrade { "1.1.0" } else { "1.0.0" }
@@ -2816,11 +2907,11 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
         if all {
             assert!(!retained.join("local").exists());
             assert!(!child.join("local").exists());
-            assert!(!parent.join("node_modules/util/local").exists());
+            assert!(!parent.join(&child_path).join("local").exists());
             return;
         }
         assert_eq!(fs::read_to_string(retained.join("local")).unwrap(), owner);
-        let shared = parent.join("node_modules/util");
+        let shared = parent.join(&child_path);
         let (preserved, added) = if has_direct {
             (shared, child)
         } else {
@@ -2829,7 +2920,10 @@ fn conflict_under(owner: &str, layout: Layout, offer: Offer, update: Update) {
         if bad_direct {
             assert!(!preserved.join("local").exists());
         } else {
-            assert_eq!(fs::read_to_string(preserved.join("local")).unwrap(), "util");
+            assert_eq!(
+                fs::read_to_string(preserved.join("local")).unwrap(),
+                child_name
+            );
         }
         if complete {
             assert_eq!(fs::read_to_string(added.join("local")).unwrap(), "private");

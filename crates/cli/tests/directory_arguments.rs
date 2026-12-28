@@ -240,3 +240,46 @@ fn frozen_install_links_can_pack_a_locked_link_without_rewriting_the_lock() {
     assert_eq!(fs::read(&hidden).unwrap(), linked);
     assert_eq!(fs::read(&public).unwrap(), bytes);
 }
+
+#[test]
+fn optional_and_peer_file_aliases_keep_their_save_sections_and_lock_metadata() {
+    for (flag, field, copy) in [
+        ("--save-peer", "peerDependencies", true),
+        ("--save-optional", "optionalDependencies", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        let lib = project.join("lib");
+        fixture(&project, &lib);
+        run(&project, &["install", "alias@file:./lib", flag], copy);
+        let manifest = json_file(&project.join("package.json"));
+        assert_eq!(manifest[field]["alias"], "file:lib");
+        assert!(manifest["dependencies"].get("alias").is_none());
+        let public = project.join("package-lock.json");
+        let bytes = fs::read(&public).unwrap();
+        let lock = json_file(&public);
+        let root = &lock["packages"][""];
+        assert_eq!(root[field]["alias"], "file:lib");
+        if copy {
+            assert_eq!(lock["packages"]["node_modules/alias"]["peer"], true);
+        } else {
+            assert_eq!(root["dependencies"]["alias"], "file:lib");
+            assert_eq!(lock["packages"]["lib"]["name"], "lib");
+        }
+        run(&project, &["ci"], copy);
+        assert_eq!(fs::read(&public).unwrap(), bytes);
+        let hidden = json_file(&project.join("node_modules/.package-lock.json"));
+        let installed = project.join("node_modules/alias");
+        assert_eq!(installed.is_symlink(), !copy);
+        assert_eq!(installed.join("private.txt").exists(), !copy);
+        if copy {
+            assert_eq!(hidden["packages"]["node_modules/alias"]["name"], "lib");
+            assert_eq!(hidden["packages"]["node_modules/alias"]["peer"], true);
+        } else {
+            assert_eq!(
+                hidden["packages"]["lib"],
+                json!({"version":"1.0.0","optional":true})
+            );
+        }
+    }
+}

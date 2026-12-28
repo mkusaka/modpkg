@@ -36,6 +36,21 @@ streams, plus gzip containing non-tar data. Its
 [workspace checks](https://github.com/mkusaka/modpkg/actions/runs/52404456316)
 also passed. The Rust matrix on that revision was superseded before testing.
 
+The Linux stable rerun at a1b53d1d passed 3,044 of 3,047 CLI cases.
+The three failures concerned forced colors in package and workspace
+listings. All three then passed in a 47-case Linux Ohm run with the
+listing correction from 60a21d29. The Git subdirectory test also
+passed after integrating a446fa2f. These targeted reruns are separate
+from the complete stable run.
+
+Direct native install and ci now resolve the default user agent on
+demand when executing hooks. Six comparisons against npm 12.2.3 matched
+preinstall, install, postinstall and prepare output with the default,
+a custom template and ignored scripts. A Unix recording executable
+confirmed zero Node version probes on a project with no hooks.
+Twenty local alias comparisons also matched manifest and lock bytes,
+including peer and optional saves and an install following ci.
+
 [Linux archive checks on a446fa2f](https://github.com/mkusaka/modpkg/actions/runs/52403069420/job/162096839466)
 passed the Git subdirectory test that failed on cdcef732. The fetcher
 rejects ambiguous raw subdirectory attributes before using the shorter
@@ -76,9 +91,7 @@ The Rust CI detector agreed with the pinned ci-info 4.4.0 module for
 all 53 bundled providers and six additional environment combinations.
 The native executable matched npm user agents in ten workspace cases
 without a launcher and in 16 explicit template cases across run, exec,
-install and ci, including empty values. Native install and ci without
-a user-agent override or launcher still omit the default user agent
-when no Node version is available. No npm process supplies these values.
+install and ci, including empty values. No npm process supplies these runtime values to mod.
 
 [Full installation comparison on 8fbf4e0d](https://github.com/mkusaka/modpkg/actions/runs/52397054352)
 matched 87 pinned projects in each of three modes (`ci`, `install` and

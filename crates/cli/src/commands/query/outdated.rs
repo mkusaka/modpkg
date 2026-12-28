@@ -37,6 +37,23 @@ fn candidates(doc: &Value, cutoff: Option<i64>) -> Vec<(SemVer, String)> {
     versions
 }
 
+// Format only locally reconstructed cache misses. Other errors can contain
+// arbitrary registry response text, so keep the generic warning for them.
+fn offline_miss(cfg: &Config, name: &str, error: &str) -> Option<String> {
+    if !cfg.offline()
+        || !error.starts_with("ENOTCACHED:")
+        || !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
+    {
+        return None;
+    }
+    let url =
+        modpkg_npm_registry_fetch::endpoint(cfg.registry_for(name), &name.replace('/', "%2f"))
+            .ok()?;
+    Some(format!(
+        "could not retrieve packument for {name}: request to {url} failed: cache mode is 'only-if-cached' but no cached response is available."
+    ))
+}
+
 impl Releases {
     pub(super) fn versions(&self, name: &str) -> Option<Vec<&str>> {
         self.versions
@@ -87,8 +104,14 @@ impl Releases {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let opts = pick_options(cfg, name).map_err(|e| Error::new("EUSAGE", e))?;
-                entry.insert(load(name, opts.before).unwrap_or_else(|_| {
-                    super::warning(cfg, "could not retrieve package metadata");
+                entry.insert(load(name, opts.before).unwrap_or_else(|error| {
+                    let message = offline_miss(cfg, name, &error);
+                    super::warning(
+                        cfg,
+                        message
+                            .as_deref()
+                            .unwrap_or("could not retrieve package metadata"),
+                    );
                     Vec::new()
                 }))
             }

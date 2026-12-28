@@ -89,6 +89,17 @@ def exercise(root, command):
         assert (switch / "package-lock.json").read_bytes() == public
         results.append((public, (switch / "node_modules/.package-lock.json").read_bytes()))
 
+    for save, copy in [("--save-peer", True), ("--save-optional", False)]:
+        case = root / ("alias" + save)
+        (case / "lib").mkdir(parents=True)
+        (case / "lib/package.json").write_text('{"name":"lib","version":"1.0.0"}')
+        (case / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        for action in (["install", "alias@file:./lib", save], ["ci"], ["install"]):
+            invoke(case, *action, "--ignore-scripts", "--install-links" if copy else "--no-install-links")
+            assert (case / "node_modules/alias").samefile(case / "lib") == (not copy)
+            results.append(tuple((case / path).read_bytes() for path in
+                                 ("package.json", "package-lock.json", "node_modules/.package-lock.json")))
+
     reports = root / "reify-output"
     local = reports / "local"
     local.mkdir(parents=True)

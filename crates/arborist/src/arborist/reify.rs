@@ -1272,7 +1272,7 @@ impl Arborist {
         options: ReifyOptions,
         inherit: bool,
     ) -> Result<(), Error> {
-        let mut opts = self.script_options(&self.path, event);
+        let mut opts = self.script_options(&self.path, event, package);
         opts.inherit |= inherit;
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());

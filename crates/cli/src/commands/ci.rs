@@ -528,11 +528,16 @@ fn extract_with_cache(
     {
         // Revalidate the declared source after root lifecycle hooks. Never
         // pack an arbitrary directory supplied only by lockfile metadata.
-        let declared = ["dependencies", "devDependencies", "optionalDependencies"]
-            .iter()
-            .filter_map(|key| root[*key][&node.name].as_str())
-            .find(|spec| spec.starts_with("file:") || spec.starts_with("./"))
-            .ok_or_else(|| Error::new("EINVALIDLOCATION", &node.name))?;
+        let declared = [
+            "dependencies",
+            "devDependencies",
+            "optionalDependencies",
+            "peerDependencies",
+        ]
+        .iter()
+        .filter_map(|key| root[*key][&node.name].as_str())
+        .find(|spec| spec.starts_with("file:") || spec.starts_with("./"))
+        .ok_or_else(|| Error::new("EINVALIDLOCATION", &node.name))?;
         let (source, _) = directories.local_package(declared)?;
         if url.strip_prefix("file:") != Some(source.as_str())
             || node.location != format!("node_modules/{}", node.name)
@@ -624,11 +629,10 @@ pub(super) fn script_arborist_with_history(
     history: Option<&super::run_script::NoticeHistory>,
 ) -> Result<Arborist, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let env = if cfg
+    let custom_user_agent = cfg
         .source("user-agent")
-        .is_some_and(|source| source != modpkg_config::Source::Default)
-        && cfg.get("ignore-scripts") != Some("true")
-    {
+        .is_some_and(|source| source != modpkg_config::Source::Default);
+    let env = if custom_user_agent && cfg.get("ignore-scripts") != Some("true") {
         super::script_env::script_env_for_selection(cfg, &cwd, command, false)
     } else {
         super::script_env::script_env(cfg, &cwd, command)
@@ -643,6 +647,18 @@ pub(super) fn script_arborist_with_history(
         policy(cfg, &cwd, Mode::Project)?
     };
     let mut arb = Arborist::new(".").with_cli_root_scripts(super::run_script::owner_diagnostic);
+    if !custom_user_agent
+        && cfg.launcher_node().is_none()
+        && cfg.get("ignore-scripts") != Some("true")
+    {
+        let workspace = cfg.get("workspaces") == Some("true")
+            || cfg.get_all("workspace").iter().any(|v| !v.is_empty());
+        arb = arb.with_script_user_agent(if workspace {
+            super::script_env::native_user_agent::<true>
+        } else {
+            super::script_env::native_user_agent::<false>
+        });
+    }
     if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
         && !cfg.interpolated("script-shell")
     {

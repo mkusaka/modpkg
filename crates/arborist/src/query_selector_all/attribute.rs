@@ -77,7 +77,8 @@ fn attribute_value(raw: &str) -> (String, bool) {
 // Keep the parsed attribute and lookup path for every candidate of a
 // selector. npm validates this syntax before visiting any inventory node.
 pub(super) struct AttributeMatcher<'a> {
-    path: Vec<String>,
+    // None is @npmcli/query's arrayDelimiter, not a literal property name.
+    path: Vec<Option<String>>,
     key: &'a str,
     op: &'static str,
     value: String,
@@ -103,7 +104,16 @@ impl<'a> AttributeMatcher<'a> {
                 return Err(super::undefined_property("type"));
             }
             matcher = first_token(parts.pop().unwrap_or_default())?;
-            path.extend(parts.into_iter().map(unquote));
+            // fixupAttr uses only the leading tag of each lookup selector.
+            for part in parts {
+                let token = first_token(part)?;
+                if !token.starts_with(['#', '[', ':', '.', '*', '"', '\'', '>', '+', '~', '&']) {
+                    path.push(Some(unquote(token)));
+                }
+            }
+            if matcher.starts_with(":attr(") {
+                path.push(None);
+            }
         }
         if matcher == ":attr" {
             return Err(super::undefined_property("nodes"));
@@ -154,7 +164,10 @@ impl<'a> AttributeMatcher<'a> {
     }
 
     pub(super) fn first_key(&self) -> &str {
-        self.path.first().map_or(self.key, String::as_str)
+        self.path
+            .first()
+            .and_then(Option::as_deref)
+            .unwrap_or(self.key)
     }
 
     pub(super) fn matches(&self, pkg: &Value) -> bool {
@@ -169,7 +182,7 @@ impl<'a> AttributeMatcher<'a> {
         for key in &self.path {
             let mut next = Vec::new();
             for obj in objects {
-                let item = if key == "[]" { obj } else { &obj[key] };
+                let item = key.as_ref().map_or(obj, |key| &obj[key]);
                 if let Some(array) = item.as_array() {
                     next.extend(array);
                 } else if truthy(item) {

@@ -818,6 +818,13 @@ pub(super) fn install_with_config(
                 updates.push(name);
                 continue;
             }
+            let mut save_local = |root: &mut Value, name: &str, relative: &str| {
+                let spec = format!("file:{relative}");
+                if save_section(root, name, requested) == "optionalDependencies" {
+                    optional_copies.push((name.to_owned(), spec.clone()));
+                }
+                save_dep(root, name, spec.into(), requested, bundle);
+            };
             if cmd == "install" && arg.kind == Kind::File {
                 if cfg.get("allow-file") == Some("none")
                     || (!location.is_empty() && cfg.get("allow-file").unwrap_or("all") != "all")
@@ -847,13 +854,7 @@ pub(super) fn install_with_config(
                     .to_str()
                     .ok_or("Invalid tarball path")?
                     .replace('\\', "/");
-                save_dep(
-                    &mut root,
-                    &name,
-                    format!("file:{relative}").into(),
-                    requested,
-                    bundle,
-                );
+                save_local(&mut root, &name, &relative);
                 selected.insert((location.clone(), name.clone()), manifest);
                 updates.push(name);
                 continue;
@@ -900,13 +901,7 @@ pub(super) fn install_with_config(
                         .ok_or("Invalid local directory path")?
                         .replace('\\', "/")
                 };
-                save_dep(
-                    &mut root,
-                    name,
-                    format!("file:{relative}").into(),
-                    requested,
-                    bundle,
-                );
+                save_local(&mut root, name, &relative);
                 continue;
             }
             // A bare add or explicit wildcard uses the spec already declared

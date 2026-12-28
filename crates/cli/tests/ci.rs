@@ -3475,3 +3475,56 @@ fn explicit_local_request_names_do_not_rewrite_unnamed_manifests() {
         }
     }
 }
+
+#[test]
+fn native_lifecycle_uses_node_version_only_for_executed_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |command: &str| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("CI", "false")
+            .env_remove("MODPKG_LAUNCHER_NODE_VERSION")
+            .env_remove("npm_config_user_agent")
+            .args([command, "--silent", "--offline", "--no-audit"]);
+        cmd
+    };
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let node = root.join("node");
+        fs::write(&node, "#!/bin/sh\ntouch unexpected-probe\nexit 1\n").unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!("{}:{}", root.display(), std::env::var("PATH").unwrap());
+        let out = run("install").env("PATH", path).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!root.join("unexpected-probe").exists());
+        fs::remove_file(node).unwrap();
+    }
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","scripts":{"postinstall":"node agent.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("agent.cjs"),
+        "console.log(process.env.npm_config_user_agent.includes(' node/'+process.version+' '))",
+    )
+    .unwrap();
+    for command in ["install", "ci"] {
+        let out = run(command).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "true",
+            "{out:?}"
+        );
+    }
+}

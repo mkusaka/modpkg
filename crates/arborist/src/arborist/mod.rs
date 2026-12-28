@@ -72,6 +72,7 @@ impl std::fmt::Debug for RootScriptNotices {
 pub struct Arborist {
     pub(crate) checkpoint: Option<crate::signal_handling::Checkpoint>,
     script_env: std::collections::BTreeMap<String, String>,
+    script_user_agent: Option<fn() -> Option<&'static str>>,
     script_shell: Option<PathBuf>,
     foreground_scripts: bool,
     rebuild_sibling: Option<PathBuf>,
@@ -233,9 +234,30 @@ impl Arborist {
         self
     }
 
-    fn script_options(&self, path: &Path, event: &str) -> modpkg_run_script::RunOptions {
+    /// Resolve the CLI runtime only if a lifecycle command will run.
+    pub fn with_script_user_agent(mut self, resolve: fn() -> Option<&'static str>) -> Self {
+        self.script_user_agent = Some(resolve);
+        self
+    }
+
+    fn script_options(
+        &self,
+        path: &Path,
+        event: &str,
+        package: &serde_json::Value,
+    ) -> modpkg_run_script::RunOptions {
         let mut options = modpkg_run_script::RunOptions::new(path, event);
         options.env.clone_from(&self.script_env);
+        if let Some(value) = self
+            .script_user_agent
+            .filter(|_| modpkg_run_script::script_command(&options, package).is_some())
+            .and_then(|resolve| resolve())
+        {
+            options
+                .env
+                .entry("npm_config_user_agent".into())
+                .or_insert_with(|| value.to_owned());
+        }
         options.script_shell.clone_from(&self.script_shell);
         options.inherit = self.foreground_scripts;
         options
@@ -309,6 +331,7 @@ impl Arborist {
         Self {
             path: path.as_ref().to_owned(),
             script_env: Default::default(),
+            script_user_agent: None,
             script_shell: None,
             checkpoint: None,
             foreground_scripts: false,

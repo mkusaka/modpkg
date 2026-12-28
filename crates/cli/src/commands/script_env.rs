@@ -219,3 +219,19 @@ pub(super) fn report_legacy(cfg: &Config, args: &[String]) {
     }
     super::config::report_deprecated(cfg, &order);
 }
+
+/// The native command has no launcher to supply process.version. Cache
+/// the default child value separately for workspace and root invocations.
+pub(super) fn native_user_agent<const WORKSPACE: bool>() -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static ROOT: OnceLock<Option<String>> = OnceLock::new();
+    static MEMBER: OnceLock<Option<String>> = OnceLock::new();
+    let cache = if WORKSPACE { &MEMBER } else { &ROOT };
+    cache
+        .get_or_init(|| {
+            let cfg = Config::default();
+            script_env_for_selection(&cfg, Path::new("."), "install", WORKSPACE)
+                .remove("npm_config_user_agent")
+        })
+        .as_deref()
+}

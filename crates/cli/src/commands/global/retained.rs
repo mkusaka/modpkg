@@ -185,26 +185,39 @@ impl Leaf {
         let mut count = 0;
         for entry in fs::read_dir(&modules).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
-            let key = entry
+            let name = entry
                 .file_name()
                 .into_string()
                 .map_err(|_| "EINVALIDLOCATION")?;
-            let Some(version) = children.get(&key) else {
-                return Ok(None);
+            let scoped;
+            let members = if name.starts_with('@') {
+                if !known_scope(children, &name) {
+                    return Ok(None);
+                }
+                scoped = scope_members(&modules, &name)
+                    .ok_or("EINVALIDLOCATION: changed private scope")?;
+                scoped.as_slice()
+            } else {
+                std::slice::from_ref(&name)
             };
-            let expected = dependencies
-                .and_then(|deps| deps.get(&key))
-                .unwrap_or(&Value::Null);
-            let dir = entry.path();
-            if !leaf_manifest(&dir, &key, version)?.is_some_and(|pkg| {
-                ordinary_manifest(&pkg)
-                    && &pkg["dependencies"] == expected
-                    && (!check_scripts
-                        || (no_runtime_entries(&pkg) && script_free_parent(&pkg, &dir)))
-            }) {
-                return Ok(None);
+            for key in members {
+                let Some(version) = children.get(key) else {
+                    return Ok(None);
+                };
+                let expected = dependencies
+                    .and_then(|deps| deps.get(key))
+                    .unwrap_or(&Value::Null);
+                let dir = modules.join(key);
+                if !leaf_manifest(&dir, key, version)?.is_some_and(|pkg| {
+                    ordinary_manifest(&pkg)
+                        && &pkg["dependencies"] == expected
+                        && (!check_scripts
+                            || (no_runtime_entries(&pkg) && script_free_parent(&pkg, &dir)))
+                }) {
+                    return Ok(None);
+                }
+                count += 1;
             }
-            count += 1;
         }
         Ok((count == children.len()).then_some(pkg))
     }
@@ -1720,7 +1733,9 @@ fn missing_conflicts(
             || before.override_key.is_some()
             || before.raw_spec != before.spec
             || before.spec != after.spec
-            || key.contains('/')
+            // Only complete scoped children can be verified in place.
+            // A missing scope needs its own attachment journal.
+            || !direct_slot(key, repairs.is_empty())
             || !seen.insert(key.to_ascii_lowercase())
         {
             return None;
@@ -2288,7 +2303,7 @@ fn all_reachable<'a>(leaves: &'a Leaves, roots: impl Iterator<Item = &'a String>
     seen.len() == leaves.len()
 }
 
-fn known_scope(leaves: &Leaves, scope: &str) -> bool {
+fn known_scope<T>(leaves: &BTreeMap<String, T>, scope: &str) -> bool {
     let prefix = format!("{scope}/");
     leaves
         .range(prefix.clone()..)
@@ -2991,6 +3006,41 @@ mod tests {
         leaves.remove("two");
         fs::create_dir(modules.path().join("wrappy")).unwrap();
         assert!(check_missing(modules.path(), &leaves, &Placement::new()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scoped_private_child_rejects_a_redirected_completely_populated_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("keep");
+        let modules = parent.join("node_modules");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&modules).unwrap();
+        fs::create_dir_all(outside.join("util")).unwrap();
+        let deps = json!({"@scope/util":"1"});
+        fs::write(
+            parent.join("package.json"),
+            json!({"name":"keep", "version":"1.0.0","dependencies":deps}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            outside.join("util/package.json"),
+            json!({"name":"@scope/util","version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&outside, modules.join("@scope")).unwrap();
+        let leaf = Leaf {
+            version: "1.0.0".into(),
+            dependencies: deps,
+            hoisted: true,
+            nested: Some(Nested {
+                installed: BTreeMap::from([("@scope/util".into(), "1.0.0".into())]),
+                ..Nested::default()
+            }),
+            action: Action::Keep,
+        };
+        let error = leaf.matches(&parent, "keep").unwrap_err();
+        assert!(error.contains("changed private scope"), "{error}");
     }
 
     #[test]
