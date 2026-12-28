@@ -184,10 +184,71 @@ fn lockfile(version: u64) {
     }
 }
 
+fn actual_tree() {
+    use std::fs;
+
+    const COUNT: usize = 1_000;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut packages = json!({"":{"name":"root","version":"1.0.0"}});
+    fs::write(root.join("package.json"), packages[""].to_string()).unwrap();
+    let digest = |bytes: &[u8]| {
+        let hash = modpkg_ssri::from_data(bytes, "sha512").unwrap();
+        hash.to_string()
+    };
+    let original = digest(b"original");
+    for i in 0..COUNT {
+        let name = format!("pkg-{i}");
+        let location = format!("node_modules/{name}");
+        let dir = root.join(&location);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({"name":name,"version":"1.0.0"});
+        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        packages[location] = json!({
+            "version":"1.0.0", "integrity":original,
+            "resolved":format!("https://example.invalid/{name}.tgz")
+        });
+    }
+    let mut lock = json!({"lockfileVersion":3,"packages":packages});
+    let bytes = serde_json::to_vec(&lock).unwrap();
+    let path = root.join("package-lock.json");
+    fs::write(&path, &bytes).unwrap();
+    let arb = Arborist::new(root);
+    let (_, reference) = arb.load_install_snapshot(&bytes).unwrap();
+    let check = |case: &str, reuse: bool, expected: &serde_json::Value| {
+        let tree = measure(case, COUNT + 1, COUNT + 1, || {
+            let snapshot = reuse.then_some(&reference);
+            arb.load_actual_with_reference(snapshot).unwrap()
+        });
+        assert_eq!(tree.inventory.iter().len(), COUNT + 1);
+        for i in 0..COUNT {
+            let location = format!("node_modules/pkg-{i}");
+            let node = tree.inventory.get(&location).unwrap();
+            let record = &expected["packages"][&location];
+            for field in ["version", "resolved", "integrity"] {
+                assert_eq!(node.package[field], record[field]);
+            }
+        }
+    };
+
+    // No hidden lock. The reference may save a parse but cannot replace
+    // validation of the public file after an equal-length edit.
+    check("actual_fresh", false, &lock);
+    check("actual_reuse", true, &lock);
+    let edited = &mut lock["packages"]["node_modules/pkg-1"];
+    edited["resolved"] = json!("https://example.invalid/pkg-x.tgz");
+    edited["integrity"] = json!(digest(b"modified"));
+    let changed = serde_json::to_vec(&lock).unwrap();
+    assert_eq!(changed.len(), bytes.len());
+    fs::write(&path, changed).unwrap();
+    check("actual_stale", true, &lock);
+}
+
 fn main() {
     secondary_indexes(10_000);
     secondary_indexes(1_000);
     virtual_tree();
     lockfile(2);
     lockfile(3);
+    actual_tree();
 }

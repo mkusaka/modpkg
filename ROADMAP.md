@@ -854,11 +854,17 @@ runtime command is installed by these fixtures.
 The publication certificate ports use a temporary HTTPS server and a
 user-scoped CA on Linux. They supply the registry explicitly on the command
 line. Selection from implicit registry configuration remains a difference.
-The reviewed literal count is 4,609 of 4,730, leaving 121 unmapped.
+The reviewed literal count is 4,613 of 4,730, leaving 117 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test
 inputs across 7 active sites, including 1 in partial groups.
+[The f8652b6 Arborist job](https://github.com/mkusaka/modpkg/actions/runs/52239440044/job/161545303432)
+passed the five release-window cases and seven scheduler tests. The
+workspace report tests use synthetic inputs. The public-repository
+distribution tag test uses a mock identity and an exact request count.
+These tests do not establish live provider or full CLI parity.
+
 The extraction destination port checks the native ENOTDIR response before
 the callback. The path is included in its message. The JavaScript debug
 logger has no counterpart in this test. The Unix directory-link case

@@ -163,10 +163,14 @@ impl Shrinkwrap {
         }
         // Small edits usually preserve the lock's approximate size. Cap the
         // hint so pruning a large lock cannot reserve another full copy.
-        let mut bytes = Vec::with_capacity(previous_size.clamp(128, 1024 * 1024));
+        // A single added line should not immediately double the buffer.
+        let slack = (previous_size / 8).min(4096);
+        let capacity = previous_size.saturating_add(slack).clamp(128, 1024 * 1024);
+        let mut bytes = Vec::with_capacity(capacity);
         serde_json::to_writer_pretty(&mut bytes, &ordered)
             .map_err(|e| Error::new("EJSON", e.to_string()))?;
-        let mut pretty = String::from_utf8(bytes).map_err(|e| Error::new("EJSON", e.to_string()))?;
+        let mut pretty =
+            String::from_utf8(bytes).map_err(|e| Error::new("EJSON", e.to_string()))?;
         if !bom && indent == "  " && newline == "\n" {
             pretty.push('\n');
             return Ok(pretty);

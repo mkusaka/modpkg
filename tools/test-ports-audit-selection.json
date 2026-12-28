@@ -1,0 +1,6 @@
+[
+  ["arborist", "test/arborist/audit.js", 41, "no package lock finds no bad deps", "tests/audit_selection.rs::unlocked_audit_uses_installed_and_newly_resolved_versions"],
+  ["arborist", "test/arborist/audit.js", 69, "audit in a workspace", "tests/audit_selection.rs::selected_workspace_includes_only_its_copy_and_hoisted_provider"],
+  ["arborist", "test/arborist/audit.js", 122, "audit with workspaces disabled", "tests/audit_selection.rs::disabled_workspaces_exclude_both_private_versions"],
+  ["cli", "test/lib/commands/dist-tag.js", 703, "does not run publish provenance checks", "src/commands/dist_tag/exchange_tests.rs::dist_tags_never_request_publication_visibility"]
+]

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy)]
 enum Mode {
     Github,
+    PublicGithub,
     Gitlab,
     Circle,
     Local,
@@ -14,6 +15,9 @@ enum Mode {
     Failed,
     Empty,
 }
+
+// Synthetic public-repository claim. This is not a signed credential.
+const PUBLIC: &str = "fixture.eyJyZXBvc2l0b3J5X3Zpc2liaWxpdHkiOiJwdWJsaWMifQ.fixture";
 
 struct Mock<'a> {
     mode: Mode,
@@ -43,11 +47,18 @@ impl IdentitySource for Mock<'_> {
             self.mode,
             Mode::NoPermission | Mode::Local | Mode::Gitlab | Mode::Circle
         ));
+        if matches!(self.mode, Mode::PublicGithub) {
+            return Some(PUBLIC.into());
+        }
         (!matches!(self.mode, Mode::NoIdentity)).then(|| "fixture-id".into())
     }
 
     fn exchange(&self, url: &str, identity: &str) -> std::io::Result<Option<String>> {
-        assert_eq!(identity, "fixture-id");
+        if matches!(self.mode, Mode::PublicGithub) {
+            assert_eq!(identity, PUBLIC);
+        } else {
+            assert_eq!(identity, "fixture-id");
+        }
         let path = url::Url::parse(url).unwrap();
         assert_eq!(
             path.path().to_ascii_lowercase(),
@@ -147,6 +158,13 @@ fn single(mode: Mode, token: &str, change: Option<bool>, scoped: bool) {
 #[test]
 fn list_with_exchange() {
     single(Mode::Github, "temporary", None, false);
+}
+
+#[test]
+fn dist_tags_never_request_publication_visibility() {
+    // The recorder rejects any request beyond the single tag lookup.
+    // Even a public repository must not trigger a visibility request.
+    single(Mode::PublicGithub, "temporary", None, false);
 }
 
 #[test]
