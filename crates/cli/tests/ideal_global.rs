@@ -291,3 +291,35 @@ fn global_update_rejects_non_names() {
         );
     }
 }
+
+#[test]
+fn current_global_parent_refreshes_only_changed_nested_leaves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let parent = modules(root).join("once");
+    let nested = parent.join("node_modules");
+    let wrappy = nested.join("wrappy");
+    let keep = nested.join("keep");
+    let current = json!({
+        "name":"once","version":"1.4.0","dependencies":{"wrappy":"1","keep":"1"}
+    });
+    let unchanged = json!({"name":"keep","version":"1.0.0"});
+    write_package(&parent, &current);
+    write_package(&wrappy, &json!({"name":"wrappy","version":"1.0.1"}));
+    write_package(&keep, &unchanged);
+    for path in [&parent, &keep] {
+        fs::write(path.join("local"), "retained").unwrap();
+    }
+    let registry = json!([current, unchanged, {"name":"wrappy","version":"1.0.2"}]);
+    for args in [&["update", "--dry-run"][..], &["update", "once"]] {
+        let out = run(root, &registry, args, true);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(version(&wrappy), "1.0.1");
+    }
+    let out = run(root, &registry, &["update"], true);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(version(&wrappy), "1.0.2");
+    for path in [&parent, &keep] {
+        assert_eq!(fs::read_to_string(path.join("local")).unwrap(), "retained");
+    }
+}

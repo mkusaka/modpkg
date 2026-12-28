@@ -115,6 +115,45 @@ fn virtual_tree() {
     assert!(tree.inventory.get("node_modules/pkg-1999").is_some());
 }
 
+fn project_tables() {
+    const COUNT: usize = 2_000;
+    let integrity = modpkg_ssri::from_data(b"synthetic archive", "sha512")
+        .unwrap()
+        .to_string();
+    let mut data = json!({
+        "name":"projection", "version":"1.0.0", "lockfileVersion":3, "requires":true,
+        "packages":{"":{"name":"projection","version":"1.0.0","dependencies":{}}}
+    });
+    for i in 0..COUNT {
+        let name = format!("pkg-{i:04}");
+        data["packages"][""]["dependencies"][&name] = json!("1.0.0");
+        data["packages"][format!("node_modules/{name}")] = json!({
+            "version":"1.0.0",
+            "resolved":format!("https://registry.example/{name}/-/{name}-1.0.0.tgz"),
+            "integrity":integrity,
+            "engines":{"node":">=18"},
+            "license":"MIT"
+        });
+    }
+    let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let public = measure("project_public", COUNT + 1, COUNT + 1, || {
+        tree.lockfile_v3().unwrap()
+    });
+    assert_eq!(
+        serde_json::to_vec(&public).unwrap(),
+        serde_json::to_vec(&data).unwrap()
+    );
+    data["packages"].as_object_mut().unwrap().shift_remove("");
+    let hidden = measure("project_hidden", COUNT, COUNT, || {
+        tree.hidden_lockfile().unwrap()
+    });
+    assert_eq!(
+        serde_json::to_vec(&hidden).unwrap(),
+        serde_json::to_vec(&data).unwrap()
+    );
+}
+
 // Compare two production render paths with the same prepared document.
 // Snapshot comparison consumes its candidate, so count requests without
 // attributing deallocation of the input to the renderer.
@@ -290,6 +329,7 @@ fn main() {
     secondary_indexes(10_000);
     secondary_indexes(1_000);
     virtual_tree();
+    project_tables();
     lockfile(2);
     lockfile(3);
     actual_tree();

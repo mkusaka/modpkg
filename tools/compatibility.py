@@ -1252,6 +1252,61 @@ def version_boundaries(root):
     print("Matched npm CLI version routing, disabled switches and child forwarding", flush=True)
 
 
+def config_load_options(root):
+    """lib/npm.js normalizes scope and reports force after resolving all layers."""
+    home = root / "home"
+    project = root / "project"
+    home.mkdir(parents=True)
+    project.mkdir()
+    (project / "package.json").write_text("{}")
+    (home / ".npmrc").write_text("scope=user\nforce=true\n")
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        for args, expected, warning in (
+            (["config", "get", "scope"], "@user", True),
+            (["--scope", "cli", "c", "get", "scope", "--no-force"], "@cli", False),
+            (["config", "get", "scope", "--scope=@kept", "-f"], "@kept", True),
+            (["config", "get", "scope", "--force", "false"], "@user", False),
+            (["config", "ls", "--json", "--scope=cli", "--silent"], "@cli", False),
+        ):
+            out = subprocess.run([*command, *args], cwd=project, env=env, timeout=15,
+                                 text=True, capture_output=True)
+            stderr = label + " warn using --force Recommended protections disabled.\n" if warning else ""
+            assert out.returncode == 0 and out.stderr == stderr, (args, out.stderr)
+            if "--json" in args:
+                assert json.loads(out.stdout)["scope"] == expected
+            else:
+                assert out.stdout == expected + "\n", (args, out.stdout)
+    assert (home / ".npmrc").read_text() == "scope=user\nforce=true\n"
+
+
+def config_json_types(root):
+    """Inspect JSON types for the same settings loaded from npmrc and argv."""
+    root.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    expected = {"message": "true", "preid": "null", "tag-version-prefix": "false",
+                "expires": 17, "orgs": ["demo"], "package": ["sample"]}
+    fields = [f"{key}={value[0] if isinstance(value, list) else value}"
+              for key, value in expected.items()]
+    for source in ("cli", "project"):
+        args = ["config", "list", "--json"]
+        if source == "cli":
+            args.extend("--" + field for field in fields)
+        else:
+            (root / "package.json").write_text("{}")
+            (root / ".npmrc").write_text("\n".join(fields) + "\n")
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, *args], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0 and not out.stderr, (command, source, out.stderr)
+            doc = json.loads(out.stdout)
+            actual = {key: doc[key] for key in expected}
+            assert actual == expected, (command, source, actual)
+    print("Matched npm JSON types for six CLI and project settings", flush=True)
+
+
 def config_path_bases(root):
     """Exercise npm path.resolve semantics with distinct cwd and home directories."""
     project = root / "project"
@@ -1363,6 +1418,8 @@ npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
     config_switches(Path(alias_root))
     config_path_bases(Path(alias_root) / "paths")
+    config_json_types(Path(alias_root) / "config-json")
+    config_load_options(Path(alias_root) / "config-load")
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")

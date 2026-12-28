@@ -15,6 +15,7 @@ on:
       - 'crates/arborist/tests/reify_bin_paths.rs'
       - 'crates/arborist/tests/reify_invalid_registry.rs'
       - 'crates/arborist/tests/inventory.rs'
+      - 'crates/arborist/tests/detached_lock.rs'
       - 'crates/arborist/tests/reload_edges.rs'
       - 'crates/arborist/tests/global_actual.rs'
       - 'crates/arborist/tests/fixtures/ideal-nyc.json'
@@ -74,7 +75,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo test --locked -p modpkg-arborist --no-fail-fast \
-            --test inventory --test global_actual --test reload_edges --test ideal_audit --test reify_invalid_registry --test reify_bin_paths
+            --test inventory --test detached_lock --test global_actual --test reload_edges --test ideal_audit --test reify_invalid_registry --test reify_bin_paths
       - name: Verify offline audit requests, formatting and snapshot parity
         if: ${{ !cancelled() }}
         run: |

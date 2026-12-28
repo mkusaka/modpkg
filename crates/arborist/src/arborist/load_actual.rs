@@ -458,6 +458,18 @@ impl Arborist {
                     Err(e) => return Err(io_error(e)),
                 }
             }
+            // Linux realpath probes each ancestor even when a package has
+            // no nested install. Only short-circuit ENOENT on the leaf.
+            // The bin validation branch above already checked this path.
+            #[cfg(target_os = "linux")]
+            if bin_dirs.is_none()
+                && actual != root
+                && modules
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
+                continue;
+            }
             // Inspection can enumerate a shared node_modules only when the
             // caller approved its exact directory. Keep logical paths so each
             // external child still goes through the separate package check.
@@ -586,5 +598,50 @@ impl Tree {
             self.reload_edges()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod leaf_directories {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn missing_children_are_rechecked_and_redirections_stay_root_bound() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let parent = root.join("node_modules/parent");
+        fs::create_dir_all(&parent).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","dependencies":{"parent":"1"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            parent.join("package.json"),
+            r#"{"name":"parent","version":"1.0.0","dependencies":{"child":"1"}}"#,
+        )
+        .unwrap();
+        let arb = Arborist::new(root);
+        let child = "node_modules/parent/node_modules/child";
+        assert!(arb.load_actual().unwrap().inventory.get(child).is_none());
+        fs::create_dir_all(root.join(child)).unwrap();
+        fs::write(
+            root.join(child).join("package.json"),
+            r#"{"name":"child","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        assert!(arb.load_actual().unwrap().inventory.get(child).is_some());
+
+        let modules = parent.join("node_modules");
+        fs::remove_dir_all(&modules).unwrap();
+        fs::write(&modules, "wrong type").unwrap();
+        assert_eq!(arb.load_actual().unwrap_err().code, "ENOTDIR");
+        fs::remove_file(&modules).unwrap();
+        let external = tempfile::tempdir().unwrap();
+        symlink(external.path(), &modules).unwrap();
+        assert_eq!(arb.load_actual().unwrap_err().code, "EINVALIDLOCATION");
+        drop(external);
+        assert!(arb.load_actual().unwrap().inventory.get(child).is_none());
     }
 }

@@ -173,19 +173,17 @@ impl Config {
             for (key, items) in layer {
                 let prototype = defaults.get(key.as_str());
                 let value = match items.as_slice() {
-                    _ if prototype.is_some_and(Value::is_array) => json!(items),
+                    _ if crate::typed_field::npm_array(key)
+                        || prototype.is_some_and(Value::is_array) =>
+                    {
+                        json!(items)
+                    }
+                    [v] if crate::typed_field::npm_string(key) => json!(v),
                     [v] if v == "true" || v == "false" => json!(v == "true"),
                     [v] if v == "null" => Value::Null,
                     [v] if prototype.is_some_and(Value::is_number)
-                        || matches!(
-                            key.as_str(),
-                            "depth"
-                                | "which"
-                                | "cache-max"
-                                | "lockfile-version"
-                                | "min-release-age"
-                                | "expect-result-count"
-                        ) =>
+                        || crate::typed_field::npm_number(key)
+                        || key == "lockfile-version" =>
                     {
                         crate::typed_field::number(v).map_or_else(|| json!(v), Value::Number)
                     }

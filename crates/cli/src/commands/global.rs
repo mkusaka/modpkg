@@ -86,6 +86,17 @@ pub(super) fn install_for(
     dry: bool,
     link_project: Option<&Path>,
 ) -> Result<(String, bool), String> {
+    install_tree(cfg, base, spec, dry, link_project, false)
+}
+
+fn install_tree(
+    cfg: &Config,
+    base: &Path,
+    spec: &str,
+    dry: bool,
+    link_project: Option<&Path>,
+    refresh_nested: bool,
+) -> Result<(String, bool), String> {
     if spec.is_empty() {
         return Err("EUSAGE: Usage: mod install -g <package>".into());
     }
@@ -230,12 +241,46 @@ pub(super) fn install_for(
         super::run_script::engines::check(&pkg.package, cfg, false, name == "npm")?;
     }
     let options = super::ci::options(cfg, false);
+    let mut replacements = Vec::new();
+    if refresh_nested {
+        let actual = Arborist::new_global(base, &[])
+            .and_then(|global| global.load_global_actual(|candidate| candidate == name))
+            .map_err(|e| e.to_string())?;
+        let prefix = format!("node_modules/{name}/node_modules/");
+        for (location, node) in ideal.inventory.iter() {
+            let Some(child) = location.strip_prefix(&prefix) else {
+                continue;
+            };
+            let Some(old) = actual.inventory.get(location) else {
+                return Ok((name, false));
+            };
+            if old.version == node.version {
+                continue;
+            }
+            if child.contains("/node_modules/")
+                || old.target.is_some()
+                || !old.errors.is_empty()
+                || old.package["name"] != child
+                || node.package["name"] != child
+                || !old.package["bin"].is_null()
+                || !node.package["bin"].is_null()
+            {
+                return Ok((name, false));
+            }
+            super::link::check(child)?;
+            replacements.push(child.to_owned());
+        }
+        if replacements.is_empty() {
+            return Ok((name, false));
+        }
+    }
     if dry {
         arb.validate_ideal(&ideal, options)
             .map_err(|e| e.to_string())?;
         return Ok((name, previous.is_some()));
     }
-    if !options.no_bin_links
+    if !refresh_nested
+        && !options.no_bin_links
         && let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}"))
     {
         check_global_bins(&target, &pkg.package, previous.as_ref())?;
@@ -257,6 +302,13 @@ pub(super) fn install_for(
     let source = dir.join("node_modules").join(&name);
     let manifest = PackageJson::load(&source)?.content;
     if let Some(old) = previous {
+        if refresh_nested {
+            if manifest["name"] != name || manifest["version"] != old["version"] {
+                return Err("EMANIFESTMISMATCH".into());
+            }
+            let changed = refresh_children(base, &source, &target, &replacements)?;
+            return Ok((name, changed));
+        }
         if versionless {
             if identical_payload(&source, &target).unwrap_or(false) {
                 return Ok((name, false));
@@ -361,7 +413,52 @@ fn replace(
     retired.close().map_err(io_error)
 }
 
-fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
+// Only swap changed unlinked leaves. Validate both sides before retirement.
+// The existing transaction restores all retired paths if publication fails.
+fn refresh_children(
+    base: &Path,
+    source: &Path,
+    target: &Path,
+    children: &[String],
+) -> Result<bool, String> {
+    let mut retired = Vec::new();
+    let mut staged = Vec::new();
+    for child in children {
+        for (root, paths) in [(target, &mut retired), (source, &mut staged)] {
+            let modules = root.join("node_modules");
+            let leaf = modules.join(child);
+            for path in [modules.as_path(), leaf.parent().unwrap(), leaf.as_path()] {
+                if !path.symlink_metadata().map_err(io_error)?.is_dir() {
+                    return Err("EINVALIDLOCATION: unexpected global subtree".into());
+                }
+            }
+            let pkg = PackageJson::load(&leaf)?.content;
+            if pkg["name"] != child || !pkg["bin"].is_null() {
+                return Err("EMANIFESTMISMATCH".into());
+            }
+            match leaf.join("node_modules").symlink_metadata() {
+                Ok(_) => return Ok(false),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io_error(e)),
+            }
+            paths.push(leaf);
+        }
+    }
+    replace(base, &retired, || {
+        for (i, (from, to)) in staged.iter().zip(&retired).enumerate() {
+            if let Err(err) = fs::rename(from, to) {
+                for j in (0..i).rev() {
+                    fs::rename(&retired[j], &staged[j]).map_err(io_error)?;
+                }
+                return Err(io_error(err));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+fn update_one(cfg: &Config, base: &Path, name: &str, all: bool) -> Result<bool, String> {
     super::link::check(name)?;
     let modules = base.join("node_modules");
     let target = modules.join(name);
@@ -382,7 +479,25 @@ fn update_one(cfg: &Config, base: &Path, name: &str) -> Result<bool, String> {
             .map_err(|e| e.to_string())
     };
     let wanted = version(&next)?;
-    if wanted <= version(&old)? {
+    let installed = version(&old)?;
+    // An unqualified global update also resolves the nested graph when
+    // the top-level version is current. Never rerun its lifecycle here.
+    if all
+        && wanted == installed
+        && cfg.get("ignore-scripts") == Some("true")
+        && next["dependencies"].as_object().is_some_and(|d| !d.is_empty())
+    {
+        return install_tree(
+            cfg,
+            base,
+            &format!("{name}@{wanted}"),
+            cfg.get("dry-run") == Some("true"),
+            None,
+            true,
+        )
+        .map(|(_, changed)| changed);
+    }
+    if wanted <= installed {
         return Ok(false);
     }
     if cfg.get("dry-run") == Some("true") {
@@ -585,14 +700,15 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     if cmd == "update" {
         let mut changed = 0;
-        let names = if specs.is_empty() {
+        let all = specs.is_empty();
+        let names = if all {
             let _preparing = modpkg_arborist::timing::start_user_requests();
             installed_names(&base.join("node_modules"), true)?
         } else {
             specs.into_iter().cloned().collect()
         };
         for name in names {
-            if update_one(&cfg, &base, &name)? {
+            if update_one(&cfg, &base, &name, all)? {
                 changed += 1;
             }
         }

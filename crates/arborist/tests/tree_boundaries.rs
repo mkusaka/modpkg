@@ -178,3 +178,53 @@ fn globally_installed_apps_have_their_own_omission_boundary() {
         }
     }
 }
+
+#[test]
+fn external_link_retains_its_ancestors_but_not_its_descendants() {
+    use modpkg_arborist::{Flags, Node, Shrinkwrap};
+
+    for target in ["..", "../.."] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{"":{"name":"project","dependencies":{"linked":format!("file:{target}")}}}
+        })).unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for (location, name) in [("..", "near"), ("../..", "far")] {
+            tree.inventory.add(Node::new(location, json!({"name":name})).unwrap());
+        }
+        let mut link = Node::new("node_modules/linked", json!({"name":"linked"})).unwrap();
+        link.target = Some(target.to_owned());
+        tree.inventory.add(link);
+        tree.reload_edges().unwrap();
+        let flags = tree.calc_dep_flags(Flags::default());
+        assert!(!flags["node_modules/linked"].extraneous);
+        assert!(!flags["../.."].extraneous, "{target}");
+        assert_eq!(flags[".."].extraneous, target == "../..");
+    }
+}
+
+#[test]
+fn linked_subdirectory_uses_its_filesystem_parent_for_peer_placement() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let host = "node_modules/host";
+    let local = "node_modules/host/vendor";
+    let provider = "node_modules/host/vendor/node_modules/provider";
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","dependencies":{"host":"1"}},
+            (host):{"version":"1.0.0","dependencies":{"local":"file:./vendor"}},
+            "node_modules/host/node_modules/local":{"link":true,"resolved":local},
+            (local):{"name":"local","version":"1.0.0","peerDependencies":{"provider":"1"}},
+            (provider):{"version":"1.0.0"}
+        }
+    })).unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    assert!(tree.parent_of(local).is_none());
+    assert_eq!(tree.fs_parent_of(local).unwrap().location, host);
+    let peer = &tree.inventory.get(local).unwrap().edges_out["provider"];
+    assert_eq!(peer.to.as_deref(), Some(provider));
+    assert_eq!(tree.edge_error(peer), None);
+    assert_eq!(tree.deepest_nesting_target(local, "provider").unwrap().location, host);
+}

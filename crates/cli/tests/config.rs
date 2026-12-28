@@ -661,3 +661,53 @@ fn config_deprecation_notices_respect_log_level() {
         assert!(out.stderr.is_empty(), "{out:?}");
     }
 }
+
+#[test]
+fn json_list_keeps_string_scalars_numbers_and_singleton_arrays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let text = ok(
+        tmp.path(),
+        &[
+            "list",
+            "--json",
+            "--message=true",
+            "--preid=null",
+            "--tag-version-prefix=false",
+            "--expires=17",
+            "--orgs=demo",
+            "--package=sample",
+        ],
+    );
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["message"], "true");
+    assert_eq!(doc["preid"], "null");
+    assert_eq!(doc["tag-version-prefix"], "false");
+    assert_eq!(doc["expires"], 17);
+    assert_eq!(doc["orgs"], serde_json::json!(["demo"]));
+    assert_eq!(doc["package"], serde_json::json!(["sample"]));
+}
+
+#[test]
+fn read_scope_and_force_from_the_active_layer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "scope=user\nforce=true\n").unwrap();
+    let out = invoke(root, &["get", "scope"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"@user\n");
+    assert_eq!(
+        out.stderr,
+        b"mod warn using --force Recommended protections disabled.\n"
+    );
+    let out = invoke(root, &["get", "scope", "--scope=@cli", "--no-force"]);
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"@cli\n");
+    assert!(out.stderr.is_empty());
+    let raw = ok(root, &["ls", "--json", "--scope=project", "--silent"]);
+    let report: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(report["scope"], "@project");
+    assert_eq!(
+        fs::read_to_string(root.join(".npmrc")).unwrap(),
+        "scope=user\nforce=true\n"
+    );
+}

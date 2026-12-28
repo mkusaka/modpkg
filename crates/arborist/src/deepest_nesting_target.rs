@@ -9,10 +9,10 @@ impl Tree {
                 .is_some_and(|parent| self.is_project_root(parent))
     }
 
-    // Node::is_top handles physical roots. The global prefix belongs to
-    // the inventory, so its direct children are also peer-set boundaries.
+    // A directory within a package can be an independent filesystem top.
+    // Only actual child slots have an npm package parent.
     pub(crate) fn is_top_for_peers(&self, node: &Node) -> bool {
-        node.is_top() || self.is_global_top(node)
+        node.in_node_modules().is_none() || self.is_global_top(node)
     }
 
     // Workspaces may have another workspace between them and the project
@@ -20,10 +20,10 @@ impl Tree {
     // Keep ordinary installed packages on the direct parent lookup path.
     pub(crate) fn placement_parent<'a>(&'a self, node: &'a Node) -> &'a str {
         let loc = &node.location;
-        if let Some((parent, _)) = loc.rsplit_once("/node_modules/") {
+        if let Some(parent) = node.in_node_modules() {
             return parent;
         }
-        if loc.is_empty() || loc.starts_with("node_modules/") || loc.starts_with("..") {
+        if loc.is_empty() || loc.starts_with("..") {
             return "";
         }
         self.fs_parent_of(loc)

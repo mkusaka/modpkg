@@ -552,10 +552,26 @@ fn legacy_auth(key: &str) -> bool {
         })
 }
 
+// lib/npm.js normalizes only the active scope, preserving the source and
+// any lower-priority values shown as overridden in the long listing.
+fn display_layers(cfg: &Config) -> BTreeMap<Source, BTreeMap<String, Value>> {
+    let mut layers = cfg.display_layers();
+    if let Some(source) = cfg.source("scope")
+        && let Some(Value::String(scope)) = layers
+            .get_mut(&source)
+            .and_then(|layer| layer.get_mut("scope"))
+        && !scope.is_empty()
+        && !scope.starts_with('@')
+    {
+        scope.insert(0, '@');
+    }
+    layers
+}
+
 fn list(cfg: &Config, json: bool) -> Result<(), String> {
     let mut public = serde_json::Map::new();
     let mut groups = BTreeMap::new();
-    for (source, mut layer) in cfg.display_layers() {
+    for (source, mut layer) in display_layers(cfg) {
         if !json && source == Source::Default && cfg.get("long") != Some("true") {
             continue;
         }
@@ -711,6 +727,11 @@ pub fn config(args: &[String]) -> Result<(), String> {
         .collect::<Vec<_>>();
     let (cfg, fields) = parse(&args, false)?;
     deprecated::report(&cfg);
+    if cfg.get("force") == Some("true")
+        && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+    {
+        eprintln!("mod warn using --force Recommended protections disabled.");
+    }
     if cfg
         .get("location")
         .is_some_and(|v| !matches!(v, "user" | "global" | "project"))
@@ -734,7 +755,7 @@ pub fn config(args: &[String]) -> Result<(), String> {
         _ => return Err(usage.into()),
     }
     let mut lines = Vec::new();
-    let layers = cfg.display_layers();
+    let layers = display_layers(&cfg);
     for key in keys {
         let found = layers.values().rev().find_map(|layer| layer.get(key));
         if key.chars().any(char::is_control)

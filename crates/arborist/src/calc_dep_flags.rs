@@ -85,16 +85,16 @@ impl Tree {
             seen.insert(location);
             let node = &self.inventory.nodes[location];
             let current = flags[location];
-            if !current.extraneous {
-                let mut child = location;
-                while let Some((parent, _)) = child.rsplit_once('/') {
-                    if let Some(f) = flags.get_mut(parent) {
-                        if !f.extraneous {
-                            break;
-                        }
-                        f.extraneous = false;
+            if !current.extraneous && !location.is_empty() && node.in_node_modules() != Some("") {
+                // npm walks resolveParent, not the textual prefixes of a
+                // relative path. The parent of ".." is "../..", and a link
+                // to "../.." must not retain its child "..".
+                for ancestor in self.ancestry(location).skip(1) {
+                    let parent = &mut flags[ancestor.location.as_str()];
+                    if !parent.extraneous {
+                        break;
                     }
-                    child = parent;
+                    parent.extraneous = false;
                 }
             }
             if let Some(target) = node.target.as_deref() {

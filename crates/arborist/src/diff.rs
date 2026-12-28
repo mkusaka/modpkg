@@ -145,7 +145,13 @@ impl Arborist {
         // The hidden table excludes the project root and all inert entries.
         // Reject additions and removals before allocating the proposed table.
         let expected_nodes = ideal.inventory.iter().len().checked_sub(inert.len())?;
-        if cached["packages"].as_object()?.len() != expected_nodes.checked_sub(1)? {
+        let expected_rows = expected_nodes.checked_sub(1)?;
+        let rows = cached["packages"].as_object()?;
+        // A detached extraneous record can survive in both locks without
+        // becoming a physical node. In that case require the full comparison.
+        if rows.len() < expected_rows
+            || (rows.len() > expected_rows && !rows.values().any(|row| row["extraneous"] == true))
+        {
             return None;
         }
         let proposed = ideal.hidden_lockfile_for(flags, inert).ok()?;

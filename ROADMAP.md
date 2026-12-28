@@ -1237,8 +1237,10 @@ staged reification. Tests cover six rollback boundaries and the commit
 boundary for clean and upgrade installs. The Unix CLI defers SIGINT, SIGHUP and SIGTERM through cleanup. Windows registers a scoped console handler for Ctrl+C and Ctrl+Break.
 Live console interruption during a Windows install still needs verification.
 Structured error reports do not yet drive every exit path. Global update
-planning supports nested repairs in the Arborist API, while the CLI still
-updates selected top-level packages. Link preflight covers existing sources
+planning supports nested repairs in the Arborist API. An unqualified
+global CLI update with scripts disabled can replace changed direct leaf
+dependencies of a current package without replacing the parent or siblings.
+Named repairs, missing children, nested links, bins and scripts remain open. Link preflight covers existing sources
 and validates save targets before requesting absent registry names.
 Missing bare names use the global staging path with the project's script
 policy. Registry versions, ranges and tags apply when the named global
