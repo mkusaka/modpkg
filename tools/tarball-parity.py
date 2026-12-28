@@ -16,7 +16,7 @@ CORRUPT_GZIP = b"\x1f\x8b\x08" + bytes(20)
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 
 
-def archive(fmt, compressed):
+def archive(fmt, compressed, *, special=False):
     files = [
         ("package.json", b'{"name":"sample","version":"1.0.0","bin":{"sample":"lib/cli.js"}}', 0o644),
         ("lib/cli.js", b"#!/usr/bin/env node\nconsole.log('sample')\n", 0o644),
@@ -53,6 +53,12 @@ def archive(fmt, compressed):
             entry.type = kind
             entry.linkname = target
             tar.addfile(entry)
+        if special:
+            for name, kind in (("pipe", tarfile.FIFOTYPE), ("lib/public", tarfile.CHRTYPE),
+                               ("devices/disk", tarfile.BLKTYPE)):
+                entry = tarfile.TarInfo("package/" + name)
+                entry.type = kind
+                tar.addfile(entry)
     return buf.getvalue()
 
 
@@ -140,13 +146,27 @@ def replay(mod, npm):
                 raise AssertionError((kind, [name for name in expected.keys() | actual.keys()
                                              if expected.get(name) != actual.get(name)]))
             print(kind, "gzip members match including hidden lock")
+    for filename, compressed in (("sample.tar", True), ("sample.tgz", False)):
+        payload = archive(tarfile.USTAR_FORMAT, compressed, special=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            expected = install(Path(tmp) / "npm", npm, payload, mask, filename)
+            actual = install(Path(tmp) / "mod", mod, payload, mask, filename)
+            assert actual == expected, filename
+            for name in ("npm", "mod"):
+                base = Path(tmp) / name / "node_modules/sample"
+                assert not any(os.path.lexists(base / entry) for entry in ("pipe", "devices"))
+                assert (base / "lib/public").read_bytes() == b"public"
+            print(filename, "compression sniffing and filtered devices match including hidden lock")
     damaged = bytearray(members)
     damaged[-8] ^= 1
     corrupt = bytearray(valid)
     corrupt[-8] ^= 1
+    size = bytearray(valid)
+    size[-4] ^= 1
     for kind, invalid in [("not-tar", b"not a package archive" * 40),
                           ("invalid-gzip", CORRUPT_GZIP),
                           ("bad-gzip-crc", bytes(corrupt)),
+                          ("bad-gzip-size", bytes(size)),
                           ("bad-final-member-crc", bytes(damaged)),
                           ("truncated-gzip", valid[:-4])]:
         with tempfile.TemporaryDirectory() as tmp:

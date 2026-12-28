@@ -46,7 +46,7 @@ def installed_help(binary, oracle, root, env):
         if script:
             man.write_text("#!/bin/sh\n" + script + "\n")
             man.chmod(mode)
-        for flags in ([], ["--json"], ["--silent", "--json"]):
+        for flags in ([], ["--json"], ["--json=true"], ["--json=false"], ["--silent", "--json"]):
             compare(["--viewer=man", *flags, "whoami"], 1)
 
     # Both launchers can only call this recorder. It never evaluates its arguments.
@@ -65,7 +65,7 @@ def installed_help(binary, oracle, root, env):
         literal = "'" + page + "'" if cmd[0] == node else json.dumps(page, ensure_ascii=False)
         assert argv[1] == "(woman-find-file " + literal + ")"
     recorded.unlink()
-    print("Matched 12 viewer failures and checked inert optional-prefix manual arguments")
+    print("Matched 20 viewer failures and checked inert optional-prefix manual arguments")
 
 
 def check(binary, oracle, root):

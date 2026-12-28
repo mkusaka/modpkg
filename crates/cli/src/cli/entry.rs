@@ -41,16 +41,14 @@ pub fn finish<E, N, R>(
     exit(result, notification)
 }
 
+/// npm/cli lib/utils/error-message.js infers only a leading E[A-Z]+.
+/// A subprocess may mention its own error code later in the message.
 pub fn error_code(summary: &str) -> Option<&str> {
-    summary
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .find(|word| {
-            word.starts_with('E')
-                && word.len() > 1
-                && word
-                    .bytes()
-                    .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == b'_')
-        })
+    let message = summary.strip_prefix("Error: ").unwrap_or(summary);
+    let end = message
+        .find(|c: char| !c.is_ascii_uppercase())
+        .unwrap_or(message.len());
+    (end > 1 && message.starts_with('E')).then(|| &message[..end])
 }
 
 /// Deliver a ready notification once before flushing either kind of host.

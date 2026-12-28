@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Optional lifecycle failures on 3cc163ba](https://github.com/mkusaka/modpkg/actions/runs/52320859972/job/161815014461)
+matched npm for ci and install at preinstall, install and postinstall.
+The required sibling completed, the failed package and its executable
+were absent and both locks matched. The nested PATH case is separate.
+[Linux on d519ad07](https://github.com/mkusaka/modpkg/actions/runs/52318414843)
+matched all 2,880,906 entries in 261 installs across 87 projects, with
+261 public locks, 256 hidden locks and five shared absences.
+[Arborist on 62963ba1](https://github.com/mkusaka/modpkg/actions/runs/52320511347/job/161813784279)
+used 456,000 fewer retained bytes on the repeated-name inventory than
+d7797605 and unchanged retained bytes on the all-distinct inventory.
+See [allocation measurements](tools/optimization-bench.md) for the
+separate RSS measurements and the two discarded implementations.
+
 [The dbabf279 Rust matrix](https://github.com/mkusaka/modpkg/actions/runs/52316542664)
 passed on Linux, macOS and Windows, including the combined mapping check.
 [Foreground scripts on 024ad354](https://github.com/mkusaka/modpkg/actions/runs/52318980124/job/161808531940)

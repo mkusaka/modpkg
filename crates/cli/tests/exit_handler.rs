@@ -683,3 +683,23 @@ fn missing_manifest_forwards_the_signed_libuv_errno() {
     let errno = if cfg!(windows) { -4058 } else { -2 };
     assert_eq!(handler.finish(Err(message)), errno);
 }
+
+#[test]
+fn json_code_is_inferred_only_from_a_leading_npm_error() {
+    for (summary, expected) in [
+        ("ENOENT: open", Some("ENOENT")),
+        ("Error: EACCES denied", Some("EACCES")),
+        ("Error: EUNKNOWN_FIELD", Some("EUNKNOWN")),
+        ("Error: E401", None),
+        ("help process exited with code: ENOENT", None),
+        ("failed to open: EACCES", None),
+        ("unknown EUSAGE", None),
+    ] {
+        let report = merge_error([], None, summary, "");
+        let error = &report["error"];
+        assert_eq!(error["summary"], summary);
+        assert_eq!(error.get("code").and_then(Value::as_str), expected);
+    }
+    let explicit = merge_error([], Some("E401"), "authorization required", "");
+    assert_eq!(explicit["error"]["code"], "E401");
+}

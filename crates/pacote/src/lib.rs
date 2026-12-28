@@ -284,10 +284,22 @@ fn visit_archive(
     let mut files = HashSet::new();
     let mut ignores = HashSet::new();
     let mut buffer = PathBuf::new();
+    let mut skipped_special = false;
     for entry in archive.entries()? {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
         if kind.is_pax_global_extensions() || kind.is_hard_link() || kind.is_symlink() {
+            continue;
+        }
+        // Pacote admits only files. Never materialize a device or pipe,
+        // even when it has the same name as an ordinary package member.
+        if matches!(
+            kind,
+            tar::EntryType::Fifo | tar::EntryType::Char | tar::EntryType::Block
+        ) && entry.size() == 0
+            && !matches!(mode, ArchiveMode::Checkout)
+        {
+            skipped_special = true;
             continue;
         }
         if !kind.is_dir() && !kind.is_file() && !kind.is_contiguous() {
@@ -365,6 +377,12 @@ fn visit_archive(
                 "truncated archive entry",
             ));
         }
+    }
+    if skipped_special && files.is_empty() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "archive contains no package files",
+        ));
     }
     // tar stops at its end marker. Read the gzip trailer as well, so a
     // missing trailer or failed CRC cannot pass as a successful extraction.

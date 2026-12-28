@@ -303,11 +303,8 @@ fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
         &["install", "--package-lock-only", "--ignore-scripts"],
     );
     let lock = fs::read(seed.join("package-lock.json")).unwrap();
-    let local = [
-        "node_modules/.bin",
-        "../node_modules/.bin",
-        "../../node_modules/.bin",
-    ];
+    // path.relative shares the node_modules ancestor with the root bin.
+    let local = ["node_modules/.bin", "../node_modules/.bin", "../.bin"];
     let expected = [
         json!(["consumer", "install", "2.0.0", local]),
         json!(["consumer", "postinstall", "2.0.0", local]),

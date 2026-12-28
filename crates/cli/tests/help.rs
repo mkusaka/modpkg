@@ -320,6 +320,7 @@ fn installed_help_reports_spawn_errors_and_viewer_exit_codes() {
         assert!(out.stderr.is_empty(), "{out:?}");
         let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(value["error"]["summary"], message);
+        assert!(value["error"].get("code").is_none());
     };
     check("help process exited with code: ENOENT");
     fs::write(&viewer, "#!/bin/sh\nexit 7\n").unwrap();

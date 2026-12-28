@@ -384,3 +384,17 @@ fn existing_package_rejects_symlinked_modules() {
         r#"{"name":"pkg","version":"1.0.0"}"#
     );
 }
+
+#[test]
+fn package_files_survive_filtered_special_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let bytes = archive(&[
+        ("package/pipe", EntryType::Fifo, 0o644, b""),
+        ("package/index.js", EntryType::Regular, 0o644, b"keep"),
+        ("package/index.js", EntryType::Char, 0o644, b""),
+        ("package/dev/disk", EntryType::Block, 0o644, b""),
+    ]);
+    extract(&bytes, root.path()).unwrap();
+    assert_eq!(fs::read(root.path().join("index.js")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+}

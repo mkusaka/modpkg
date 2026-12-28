@@ -25,15 +25,45 @@ fn io_error(err: io::Error) -> Error {
     Error::new(code, err.to_string())
 }
 
+// Only storage is reused. Every node opens and parses its own manifest.
+#[derive(Default)]
+struct ManifestScratch {
+    path: PathBuf,
+    data: Vec<u8>,
+}
+
 fn load_fs_node(location: &str, dir: &Path, target: Option<&str>) -> Result<Node, Error> {
-    let path = dir.join("package.json");
+    load_with_scratch(location, dir, target, &mut ManifestScratch::default())
+}
+
+fn load_with_scratch(
+    location: &str,
+    dir: &Path,
+    target: Option<&str>,
+    scratch: &mut ManifestScratch,
+) -> Result<Node, Error> {
+    use std::io::Read;
+
+    let ManifestScratch { path, data } = scratch;
+    path.clear();
+    path.push(dir);
+    path.push("package.json");
+    data.clear();
     if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
         return Err(Error::new("EINVALIDLOCATION", path.display().to_string()));
     }
-    let manifest = fs::read(path).map_err(io_error).and_then(|data| {
-        serde_json::from_slice::<Value>(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data))
-            .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
-    });
+    let manifest = fs::File::open(path)
+        .and_then(|mut file| file.read_to_end(data))
+        .map_err(io_error)
+        .and_then(|_| {
+            serde_json::from_slice::<Value>(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data))
+                .map_err(|e| Error::new("EJSONPARSE", e.to_string()))
+        });
+    // One unusually large or malformed manifest must not set the retained
+    // capacity for the rest of the traversal.
+    if data.capacity() > 64 * 1024 {
+        *data = Vec::new();
+    }
     match manifest.and_then(|pkg| {
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
         let mut node = Node::with_target(location, pkg, target.map(str::to_owned))?;
@@ -331,6 +361,7 @@ impl Arborist {
         let mut transformed = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
+        let mut scratch = ManifestScratch::default();
         while let Some(path) = queue.pop() {
             let location = relative(root, &path)?;
             let actual = match path.canonicalize() {
@@ -364,7 +395,8 @@ impl Arborist {
                     if dirs.allows_location(root, &target)
                         && dirs.sibling(&target).is_some_and(|(_, dir)| dir == actual)
                     {
-                        let node = load_fs_node(&location, &actual, Some(&target))?;
+                        let node =
+                            load_with_scratch(&location, &actual, Some(&target), &mut scratch)?;
                         if !node.errors.is_empty() || node.package["name"] != name {
                             return Err(Error::new("EINVALIDLOCATION", location));
                         }
@@ -378,7 +410,7 @@ impl Arborist {
             }
             let target = relative(root, &actual)?;
             if location != target {
-                let mut link = load_fs_node(&location, &actual, Some(&target))?;
+                let mut link = load_with_scratch(&location, &actual, Some(&target), &mut scratch)?;
                 if let Some(pkg) = link.package.as_object_mut() {
                     pkg.shift_remove("packageExtensionsApplied");
                 }
@@ -398,7 +430,7 @@ impl Arborist {
                     continue;
                 }
             }
-            let mut node = load_fs_node(&target, &actual, None)?;
+            let mut node = load_with_scratch(&target, &actual, None, &mut scratch)?;
             if target.is_empty()
                 && matches!(&links, LinkPolicy::Inspect(_))
                 && node.errors.iter().any(|e| e.code == "ENOENT")
@@ -624,6 +656,57 @@ impl Tree {
             self.reload_edges()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod manifest_reads {
+    use super::*;
+
+    #[test]
+    fn scans_reuse_storage_without_reusing_input_or_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let nested = tmp.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        let mut scratch = ManifestScratch {
+            data: Vec::with_capacity(4096),
+            ..Default::default()
+        };
+        let storage = scratch.data.as_ptr();
+        let path = nested.join("package.json");
+        let read = |dir: &Path, scratch: &mut ManifestScratch| {
+            load_with_scratch("node_modules/item", dir, None, scratch).unwrap()
+        };
+        let original = r#"{"name":"item","version":"1.0.0"}"#;
+        fs::write(&path, original).unwrap();
+        let first = read(&nested, &mut scratch);
+        fs::write(&path, original.replace("1.0.0", "2.0.0")).unwrap();
+        let second = read(&nested, &mut scratch);
+        assert_eq!(first.package["version"], "1.0.0");
+        assert_eq!(second.package["version"], "2.0.0");
+        assert_eq!(scratch.data.as_ptr(), storage);
+
+        let shorter = tmp.path().join("package.json");
+        fs::write(&shorter, b"\xef\xbb\xbf{}").unwrap();
+        let bom = read(tmp.path(), &mut scratch);
+        assert!(bom.errors.is_empty());
+        assert!(bom.package["version"].is_null());
+        fs::write(&shorter, b"{").unwrap();
+        assert_eq!(read(tmp.path(), &mut scratch).errors[0].code, "EJSONPARSE");
+        fs::remove_file(&shorter).unwrap();
+        assert_eq!(read(tmp.path(), &mut scratch).errors[0].code, "ENOENT");
+        fs::create_dir(&shorter).unwrap();
+        let error = load_with_scratch("item", tmp.path(), None, &mut scratch).unwrap_err();
+        assert_eq!(error.code, "EINVALIDLOCATION");
+
+        for suffix in ["{}", "{"] {
+            fs::write(&path, format!("{}{suffix}", " ".repeat(70_000))).unwrap();
+            let node = read(&nested, &mut scratch);
+            assert_eq!(node.errors.is_empty(), suffix == "{}");
+            assert_eq!(scratch.data.capacity(), 0);
+        }
+        fs::write(path, original).unwrap();
+        assert_eq!(read(&nested, &mut scratch).package["version"], "1.0.0");
     }
 }
 

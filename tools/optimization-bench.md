@@ -97,7 +97,7 @@ report. A single platform profile does not cover every host or project.
 | PERF-009 | Fewer filesystem probes | [Inventory walks](#listing-installed-trees-perf-009) and [scoped publication](#scoped-metadata-probes-perf-009) count selected syscalls separately from timing. |
 | PERF-010 | Bounded worker selection | [Delayed load tests](../ROADMAP.md#perf-010-worker-limits) show mixed throughput and RSS. [CPU affinity trials](#delayed-fetching-and-offline-extraction-perf-003-and-perf-004) distinguish request concurrency from CPU utilization. |
 | PERF-011 | Workspace, lock and extraction memory | [10,129-node processes](#virtual-workspace-and-lock-memory-perf-011-perf-013-and-perf-015) had lower median peak RSS on a different host. [Strict review](#frozen-planning-and-script-review-perf-011-and-perf-015) measures allocation traffic separately. [Archive buffers](#archive-path-allocations-perf-011) reduced requested bytes for two directory layouts. |
-| PERF-012 | Sharing keys in inventory indexes | [Repeated and distinct names](../ROADMAP.md#perf-011-and-perf-012-inventory-indexes) isolate allocation savings. Repeated names alone did not reduce retained bytes. |
+| PERF-012 | Sharing keys in inventory indexes | [Repeated and distinct names](../ROADMAP.md#perf-011-and-perf-012-inventory-indexes) isolate allocation savings. [Ordered groups](#ordered-inventory-groups-perf-011-and-perf-012) reduced retained bytes for repeated names without increasing the distinct-name control. |
 | PERF-013 | Lockfile parsing and rendering | [v2 and v3 snapshots](../ROADMAP.md#perf-013-lockfile-parsing) check allocation counts, ordering and byte identity. [Release timings](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) isolate JSON parsing. |
 | PERF-014 | Streaming integrity | [Bounded downloads](#in-flight-registry-archives-perf-005) and [known versus unknown lengths](#declared-archive-length-perf-011-and-perf-014) cover memory use. [Corruption checks](#release-rollback-and-retry-accounting-perf-005-and-perf-008) enforce rollback. |
 | PERF-015 | Reuse within an invocation | [Matching and stale inputs](../ROADMAP.md#perf-015-through-perf-021) check invalidation and allocations. [Alternating reference loads](#lock-parsing-and-validated-reuse-perf-013-and-perf-015) compare fresh, matching and same-size stale locks. [Warm installs](#incremental-dependency-edits-perf-008) include startup and validation. |
@@ -1365,6 +1365,42 @@ calls. The mixed tree added 160 metadata calls and avoided 832 readlink
 calls. The jobs ran on separate hosted runners with other changes between
 revisions, so their timing differences cannot isolate this edit. The
 3053d48b run above reproduced every listed candidate syscall count.
+
+### Ordered inventory groups (PERF-011 and PERF-012)
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 cargo run --locked -p modpkg-arborist --example inventory-alloc
+cargo test --locked -p modpkg-arborist --test inventory
+```
+
+Each run inserted 10,000 nodes with 1,000 distinct names, then checked
+indexes for package aliases and funding. The distinct-name control used
+10,000 different names. The first four numeric columns below refer to
+repeated names. The mixed case is a separate 10,129-node workspace.
+Retained and requested bytes are allocator counters. Peak RSS is the
+median of three fresh workspace processes.
+
+| Revision | Allocations | Reallocations | Requested bytes | Retained bytes | Distinct retained bytes | Mixed retained bytes | Mixed peak KiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [d7797605](https://github.com/mkusaka/modpkg/actions/runs/52315206519/job/161795576413) | 30,614 | 5,789 | 18,170,704 | 9,751,964 | 10,167,522 | 29,648,942 | 57,044 |
+| [d519ad07](https://github.com/mkusaka/modpkg/actions/runs/52318414875/job/161806584609) | 23,006 | 3,885 | 17,415,904 | 9,302,572 | 10,511,634 | 29,938,150 | 57,232 |
+| [024ad354](https://github.com/mkusaka/modpkg/actions/runs/52318980249/job/161808532279) | 24,910 | 3,885 | 17,461,600 | 9,348,172 | 10,511,634 | 29,942,758 | 57,116 |
+| [62963ba1](https://github.com/mkusaka/modpkg/actions/runs/52320511347/job/161813784279) | 24,906 | 3,885 | 17,266,032 | 9,295,964 | 10,167,522 | 29,642,030 | 57,284 |
+
+The baseline allocated an ordered hash set for every shared key. The next
+two versions reduced allocation traffic but widened singleton entries.
+The final version keeps the original two-variant layout. Shared groups
+store up to 16 interned locations in insertion order and move to an ordered
+hash set on the seventeenth entry. Removing all but one entry releases the
+shared container. Tests check duplicate inserts, replacements, deletion of
+stale snapshots and order across both transitions.
+
+Compared with the baseline, the final version saved 5,708 allocations,
+1,904 reallocations and 456,000 retained bytes in the repeated-name case.
+The distinct-name control retained exactly the same bytes. The mixed
+workspace retained 6,912 fewer bytes. Peak RSS rose 240 KiB between the
+AMD EPYC 9V74 and Intel Xeon 6975P-C hosts. These data do not establish a
+process-wide RSS improvement.
 
 ### Virtual workspace and lock memory (PERF-011, PERF-013 and PERF-015)
 
