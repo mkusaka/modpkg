@@ -862,7 +862,7 @@ pub(super) fn reify_selected(
         && cfg.source("audit") == Some(modpkg_config::Source::Cli)
         && cfg.get("audit") == Some("true");
     let audit = if !dry && (command == "ci" || requested) {
-        super::audit::installation(cfg, &tree)
+        super::audit::installation(cfg, &arb, &tree)
     } else {
         None
     };

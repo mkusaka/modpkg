@@ -138,3 +138,32 @@ fn prefix_lookup_error_exits_one() {
     assert!(error.contains("bad config"), "{error}");
     assert_eq!(error.lines().count(), 1, "{error}");
 }
+
+#[test]
+fn root_and_prefix_resolve_location_and_global_shorthands() {
+    let (_dir, cwd, env) = isolate("prefix=global/prefix\n");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&cwd)
+            .env_clear()
+            .envs(&env)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        out.stdout
+    };
+    for cmd in ["root", "prefix"] {
+        let global = run(&[cmd, "--global"]);
+        let local = run(&[cmd]);
+        assert_ne!(global, local);
+        assert_eq!(run(&["-L", "global", cmd]), global);
+        assert_eq!(run(&[cmd, "-L=global"]), global);
+        assert_eq!(run(&["-g", "true", cmd, "--silent"]), global);
+        assert_eq!(run(&["--local", "false", cmd]), global);
+        assert_eq!(run(&["-g", "false", cmd]), local);
+        assert_eq!(run(&["-g", cmd, "--local"]), local);
+        assert_eq!(run(&["--ws", "false", cmd]), local);
+        assert_eq!(run(&[cmd, "-g=false"]), local);
+    }
+}

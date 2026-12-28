@@ -266,7 +266,13 @@ def exercise(root, command, url):
     marker.write_bytes(b"retained")
     run("cache", "clean", "--force", "false", "--cache", str(cache), ok=False)
     assert marker.read_bytes() == b"retained"
-    for args in (["config", "get", "json", "--json", "--no-json"],
+    for args in (["-q", "c", "get", "loglevel"],
+                 ["-s", "config", "get", "loglevel"],
+                 ["config", "--verbose", "get", "loglevel"],
+                 ["config", "-d", "get", "loglevel"],
+                 ["config", "--ddd", "get", "loglevel"],
+                 ["config", "get", "loglevel", "--quiet"],
+                 ["config", "get", "json", "--json", "--no-json"],
                  ["--json", "false", "config", "get", "json"],
                  ["--location", "project", "config", "get", "location"],
                  ["--location", "project", "pkg", "get", "name"],
@@ -424,6 +430,51 @@ def offline_argv(root, command, registry):
     return outputs
 
 
+def command_help(root, oracle, binary):
+    """Compare pinned usage and verify the complete native guidance separately."""
+    root.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    notice = "\nnpm reference options are shown above. Native support is partial.\n\n"
+    footers = {
+        "config": ("Read and update configuration.\nUsage: mod config get [key...]\n"
+                   "  mod config list [--json]\n"
+                   "  mod config set <key=value...> [--location project]\n"
+                   "  mod config delete <key...>\n"),
+        "root": "Print the local or global node_modules path.\nUsage: mod root [-g]\n",
+    }
+
+    def output(command, args):
+        return subprocess.run([*command, *args], cwd=root, env=env, text=True, timeout=30,
+                              capture_output=True, check=True).stdout
+
+    for name, alias in (("config", "c"), ("root", "root")):
+        usage = output(oracle, [name, "--usage"])
+        expected = usage.replace("\nnpm ", "\nmod ").replace('"npm ', '"mod ').replace("`npm ", "`mod ")
+        for args in ([alias, "--help"], ["--help", alias], [name, "-h"], [name, "--usage"]):
+            assert output(oracle, args) == usage, args
+            reference, marker, footer = output([binary], args).partition(notice)
+            assert reference == expected, (args, reference, expected)
+            assert marker == notice and footer == footers[name], (args, marker, footer)
+
+
+def prefix_paths(root, command):
+    """Both CLIs share the same local project and isolated global prefix."""
+    root.mkdir(exist_ok=True)
+    (root / "package.json").write_text('{"name":"paths","version":"1.0.0"}')
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_prefix=str(root / "global"), npm_config_update_notifier="false")
+    paths = {}
+    for name in ("root", "prefix"):
+        for args in (("-L", "global", name), (name, "-L=global"), ("-g", "true", name, "--silent"),
+                     ("--local", "false", name), ("-g", "false", name), ("-g", name, "--local"),
+                     ("--ws", "false", name), (name, "-g=false")):
+            result = subprocess.run([*command, *args], cwd=root, env=env, timeout=30,
+                                    capture_output=True, check=True)
+            paths[args] = result.stdout
+    return paths
+
+
 def funding_output(root, command):
     """Ambiguous funding choices stay on stdout even when JSON is requested."""
     root.mkdir()
@@ -435,7 +486,9 @@ def funding_output(root, command):
                npm_config_offline="true", npm_config_update_notifier="false")
     outputs = []
     for flags in ([], ["--json"], ["--which=3", "--json"], ["--which=2", "--json"]):
-        result = subprocess.run(command + ["fund", ".", "--no-browser", *flags], cwd=root,
+        # nopt accepts a browser command string, even a following --which flag.
+        # Bind false explicitly so these cases exercise the selected source.
+        result = subprocess.run(command + ["fund", ".", "--browser=false", *flags], cwd=root,
                                 env=env, timeout=30, capture_output=True, check=True)
         outputs.append(result.stdout)
     return outputs
@@ -1022,6 +1075,12 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     found = offline_argv(Path(d) / "mod-argv", [binary], registry)
     assert found == expected
     print("Matched offline run and exec command operands and forwarded arguments")
+    command_help(Path(d) / "usage", oracle, binary)
+    print("Matched npm command help and verified native support guidance")
+    expected = prefix_paths(Path(d) / "paths", oracle)
+    found = prefix_paths(Path(d) / "paths", [binary])
+    assert found == expected, (found, expected)
+    print("Matched npm root and prefix global and location options")
     expected = funding_output(Path(d) / "npm-fund", oracle)
     found = funding_output(Path(d) / "mod-fund", [binary])
     assert found == expected, (found, expected)

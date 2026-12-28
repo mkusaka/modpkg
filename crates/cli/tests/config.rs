@@ -375,3 +375,22 @@ fn json_operands_are_bound_once_in_original_order() {
     }
     assert_eq!(ok(root, &["get", "json", "--no-json", "--json"]), "true\n");
 }
+
+#[test]
+fn logging_shorthands_are_options_on_either_side_of_get() {
+    let root = tempfile::tempdir().unwrap();
+    for (flag, level) in [
+        ("-d", "info"),
+        ("-q", "warn"),
+        ("--quiet", "warn"),
+        ("-s", "silent"),
+        ("--silent", "silent"),
+        ("--verbose", "verbose"),
+        ("--dd", "verbose"),
+        ("--ddd", "silly"),
+    ] {
+        for args in [[flag, "get", "loglevel"], ["get", "loglevel", flag]] {
+            assert_eq!(ok(root.path(), &args), format!("{level}\n"), "{args:?}");
+        }
+    }
+}

@@ -63,6 +63,8 @@ class Server(ThreadingHTTPServer):
     connections = 0
     pending = 0
     peak_pending = 0
+    gate = None
+    target = 0
 
     def get_request(self):
         sock, address = super().get_request()
@@ -88,7 +90,14 @@ class Registry(BaseHTTPRequestHandler):
             self.server.requests += 1
             server.pending += 1
             server.peak_pending = max(server.peak_pending, server.pending)
+            gate = server.gate
+            if gate is not None and server.pending == server.target:
+                gate.set()
         try:
+            if gate is not None and not gate.wait(timeout=15):
+                gate.set()
+                self.send_error(503, "Worker queue did not reach the requested concurrency")
+                return
             body = payload[self.path]
             if args.delay_ms and int(self.path.rsplit("-", 1)[-1].removesuffix(".tgz")) % args.delay_every == 0:
                 time.sleep(args.delay_ms / 1000)
@@ -121,6 +130,10 @@ def trial(command, base, warm, resources):
     lock = (base / "package-lock.json").read_bytes()
     with server.guard:
         server.peak_pending = 0
+        # A cold probe holds headers only until the first wave fills the
+        # queue. Never depend on machine speed to observe overlapping GETs.
+        server.target = targets_by_label.get(base.name, 0)
+        server.gate = threading.Event() if server.target and not warm else None
     before = [s.requests for s in servers]
     accepted = [s.connections for s in servers]
     if resources:
@@ -165,6 +178,8 @@ parser.add_argument("--origins", type=int, choices=(1, 2), default=1,
                     help="Split downloads across independently scoped loopback registries")
 parser.add_argument("--keep-alive", action="store_true", help="Use persistent HTTP/1.1 registry connections")
 parser.add_argument("--compare-serial", action="store_true")
+parser.add_argument("--compare-workers", action="store_true",
+                    help="Verify saturation and measure cold and offline scaling at 1, 2, 4, 16 and 32 requested workers")
 parser.add_argument("--extra-files", type=int, default=0, help="Additional files per package")
 parser.add_argument("--file-bytes", type=int, default=4096, help="Bytes per additional file")
 parser.add_argument("--count", type=int, default=50)
@@ -180,8 +195,8 @@ if args.keep_alive:
     Registry.protocol_version = "HTTP/1.1"
 if args.resources and sys.platform not in ("linux", "darwin", "win32"):
     parser.error("--resources requires Linux, macOS or Windows")
-if not args.oracle and not args.compare_serial:
-    parser.error("supply an npm oracle or use --compare-serial")
+if not (args.oracle or args.compare_serial or args.compare_workers):
+    parser.error("supply an npm oracle or use --compare-serial or --compare-workers")
 if args.extra_files < 0 or args.file_bytes < 1:
     parser.error("extra files must be nonnegative and file size positive")
 if args.delay_ms < 0:
@@ -191,6 +206,8 @@ if min(args.count, args.runs, args.delay_every) < 1:
 unique = args.count if args.unique is None else args.unique
 if not 1 <= unique <= args.count:
     parser.error("unique must be between 1 and count")
+if args.compare_workers and (args.count < 16 or unique != args.count):
+    parser.error("--compare-workers needs at least 16 distinct, unaliased archives")
 if unique < args.origins:
     parser.error("each origin needs at least one distinct archive")
 if args.bun and (args.tls or args.origins > 1):
@@ -224,6 +241,8 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
     env = dict(os.environ, npm_config_registry=registry + "/", npm_config_audit="false",
                npm_config_fund="false", npm_config_update_notifier="false",
                NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+    if args.compare_workers:
+        env["npm_config_fetch_retries"] = "0"
     if tls:
         env["npm_config_cafile"] = str(Path(tmp) / "ca.pem")
     manifest = {"name": "bench", "version": "1.0.0", "dependencies": deps}
@@ -246,8 +265,15 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         cases.append(("baseline", [str(args.baseline.resolve())]))
     if args.bun:
         cases.append(("bun", [str(args.bun.resolve())]))
-    if args.compare_serial:
+    targets_by_label = {}
+    if args.compare_serial or args.compare_workers:
         cases.insert(1, ("mod-serial", [binary, "--maxsockets=1"]))
+    if args.compare_workers:
+        targets_by_label["mod-serial"] = 1
+        for limit in (2, 4, 16, 32):
+            label = f"mod-workers-{limit}"
+            targets_by_label[label] = min(limit, 16)
+            cases.append((label, [binary, f"--maxsockets={limit}"]))
     samples = {(label, warm): [] for label, _ in cases for warm in (False, True)}
     for label, _ in cases:
         base = Path(tmp) / label
@@ -266,11 +292,14 @@ with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
                 samples[label, warm].append(trial(cmd, Path(tmp) / label, warm, args.resources))
     for (label, warm), observations in samples.items():
         times, requests, connections, resources, peaks, gets, sockets = zip(*observations)
-        if label in ("mod", "mod-serial"):
-            bound = 1 if label == "mod-serial" else 16
+        native = label in ("mod", "mod-serial") or label in targets_by_label
+        if native:
+            bound = targets_by_label.get(label, 1 if label == "mod-serial" else 16)
+            if label in targets_by_label and not warm and any(n != bound for n in peaks):
+                raise RuntimeError(f"{label} expected {bound} concurrent requests: {peaks}")
             if any(n > bound for n in peaks):
                 raise RuntimeError(f"{label} more than {bound} concurrent requests: {peaks}")
-        if label in ("mod", "mod-serial") and any(n != (0 if warm else unique) for n in requests):
+        if native and any(n != (0 if warm else unique) for n in requests):
             raise RuntimeError(f"{label} unexpected archive requests {requests}")
         print(json.dumps(dict(platform=sys.platform, cli=label, packages=args.count, warm=warm, delay_ms=args.delay_ms,
                               tls=args.tls, origins=args.origins, requests_per_origin=gets,

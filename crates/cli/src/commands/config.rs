@@ -163,6 +163,17 @@ fn parse(args: &[String], validate: bool) -> Result<(Config, Vec<String>), Strin
     let mut iter = args.iter().peekable();
     while let Some(a) = iter.next() {
         let action = fields.first().map(String::as_str);
+        // Logging shorthands before the action belong to npm's config
+        // layer. Leave operands of set, edit and delete untouched.
+        if !validate
+            && action.is_none()
+            && let Some(key) = a.strip_prefix('-')
+            && let ["--loglevel", level] =
+                modpkg_cli::npx::npm_shorthand(key.strip_prefix('-').unwrap_or(key))
+        {
+            cli.insert("loglevel".into(), (*level).into());
+            continue;
+        }
         if !validate && matches!(action, Some("get" | "list" | "ls")) {
             if a == "--" {
                 fields.extend(iter.cloned());

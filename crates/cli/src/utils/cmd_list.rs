@@ -232,7 +232,9 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
 }
 
 fn expand_group(args: &mut Vec<String>, index: usize) {
-    if let Some(flags) = modpkg_config::expand_cli_group(&args[index]) {
+    if args[index] == "-L" || args[index].starts_with("-L=") {
+        args[index].replace_range(..2, "--location");
+    } else if let Some(flags) = modpkg_config::expand_cli_group(&args[index]) {
         args.splice(index..=index, flags);
     }
 }
@@ -322,31 +324,38 @@ pub fn stage_action(args: &[String]) -> Option<&str> {
     None
 }
 
-pub enum Usage {
-    Help,
-    Reference,
+fn help_flag(flag: &str) -> bool {
+    matches!(
+        flag.strip_suffix("=true").unwrap_or(flag),
+        "--help" | "--usage" | "-?" | "-H" | "-h"
+    )
 }
 
 // The caller supplies the option portion only, stopping before -- and
 // before an executable in exec. Trust owns its subcommand-specific usage.
-pub fn usage_requested(args: &[String]) -> Option<Usage> {
-    let (cmd, options) = args.split_first()?;
-    let mut requested = None;
-    let mut it = options.iter();
+pub fn usage_requested(args: &[String]) -> bool {
+    let Some((cmd, options)) = args.split_first() else {
+        return false;
+    };
+    if cmd == "trust" || deref(cmd).is_none() {
+        return false;
+    }
+    let mut requested = false;
+    let mut it = options.iter().peekable();
     while let Some(arg) = it.next() {
         match arg.as_str() {
-            "--help" | "--help=true" if cmd != "trust" => requested = Some(Usage::Help),
-            "-?" | "-H" | "-h" | "--usage" | "--usage=true" if cmd != "trust" => {
-                requested = Some(Usage::Reference)
+            flag if help_flag(flag) => {
+                requested =
+                    flag.ends_with("=true") || it.next_if(|s| s.as_str() == "false").is_none();
             }
-            "--no-usage" | "--usage=false" => requested = None,
+            "--no-usage" | "--usage=false" | "--help=false" => requested = false,
             flag if flag == "--prefix" || takes_value(flag) => {
                 it.next();
             }
             _ => {}
         }
     }
-    requested.filter(|_| deref(cmd).is_some())
+    requested
 }
 
 // npm's color definition accepts the literal "always" as well as booleans.
@@ -500,14 +509,16 @@ fn requests_usage(args: &mut [String], index: usize, command: &str) -> bool {
             .position(|arg| arg == "--")
             .unwrap_or(args.len())
     };
-    let requested = usage_requested(&args[..end]).is_some();
+    let requested = usage_requested(&args[..end]);
     args[..=index].rotate_left(1);
     requested
 }
 
 pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
-    if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-?" | "-H" | "--usage" | "--usage=true"))
+    if matches!(args.as_slice(), [flag] if help_flag(flag))
+        || matches!(args.as_slice(), [flag, value] if help_flag(flag) && value == "true")
     {
+        args.truncate(1);
         args[0] = "--help".into();
         return Ok(());
     }
@@ -515,8 +526,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         args.insert(0, "help".into());
         return Ok(());
     }
-    if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-v" | "--version" | "-h" | "--help"))
-    {
+    if matches!(args.as_slice(), [flag] if matches!(flag.as_str(), "-v" | "--version")) {
         return Ok(());
     }
     let mut i = 0;
@@ -525,6 +535,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     let mut usage_only = None;
     let mut leading_install = None;
     let mut leading_location = None;
+    let mut leading_path = None;
     let mut leading_pack = None;
     let mut leading_color = None;
     let mut selectors_only = true;
@@ -556,9 +567,26 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         }
         match a.as_str() {
             "-q" | "--quiet" => i += 1,
-            "-g" | "--global" | "-s" | "--silent" | "--long" | "-l" | "-y" | "--yes"
-            | "--timing" | "--no-timing" | "--dry-run" => i += 1,
-            "-?" | "-H" | "-h" | "--usage" => {
+            "-g" | "--global" | "--no-global" | "--local" => {
+                if matches!(a.as_str(), "--local" | "--no-global") {
+                    leading_path.get_or_insert(i);
+                }
+                i += 1;
+                if args
+                    .get(i)
+                    .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
+                {
+                    leading_path.get_or_insert(i - 1);
+                    i += 1;
+                }
+            }
+            "-g=true" | "-g=false" => {
+                leading_path.get_or_insert(i);
+                i += 1;
+            }
+            "-s" | "--silent" | "--long" | "-l" | "-y" | "--yes" | "--timing" | "--no-timing"
+            | "--dry-run" => i += 1,
+            flag if help_flag(flag) => {
                 i += 1;
                 if args.get(i).is_some_and(|value| value == "true") {
                     usage_only.get_or_insert(i - 1);
@@ -626,7 +654,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
+    let path_command = matches!(family, Some("root" | "prefix"));
+    if let Some(index) = leading_path
+        && !path_command
+    {
+        usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
+    }
     if let Some(index) = leading_location
+        && !path_command
         && !matches!(family, Some("config" | "get" | "set" | "pkg"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -683,6 +718,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
         && !pkg
         && !package
         && !selectors
+        && !path_command
         && let Some(value) = first_value.filter(|&value| value < i)
     {
         family = None;
@@ -930,7 +966,7 @@ mod tests {
             } else {
                 args.iter().position(|s| s == "--").unwrap_or(args.len())
             };
-            usage_requested(&args[..end]).is_some()
+            usage_requested(&args[..end])
         };
         assert!(scan(&["--usage", "installTest"]));
         assert!(scan(&["install-cl", "--offline", "-H"]));

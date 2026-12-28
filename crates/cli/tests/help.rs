@@ -25,7 +25,10 @@ fn single_topic_and_alias() {
     let out = invoke(&["help", "run"], true);
     assert!(out.contains("--workspace"));
     assert_eq!(invoke(&["help", "run-script"], true), out);
-    assert_eq!(invoke(&["run", "--help"], true), out);
+    assert_eq!(
+        invoke(&["run", "--help"], true),
+        invoke(&["run", "--usage"], true)
+    );
     assert!(invoke(&["help", "exec"], true).contains("No automatic package downloads"));
     assert_eq!(
         invoke(&["help", "unknown"], true).trim(),
@@ -148,12 +151,13 @@ fn usage_modes() {
 fn usage_shorthands_select_the_command_reference() {
     let expected = invoke(&["ls", "--usage"], true);
     assert!(expected.contains("List installed packages"));
-    for flag in ["-h", "-H", "-?"] {
+    for flag in ["-h", "-H", "-?", "--help", "--help=true", "-h=true"] {
         assert_eq!(invoke(&["ls", flag], true), expected);
         assert_eq!(invoke(&[flag, "list"], true), expected);
     }
-    let native = invoke(&["help", "ls"], true);
-    assert_eq!(invoke(&["ls", "--help=true"], true), native);
+    assert!(expected.contains("Native support is partial."));
+    assert_eq!(invoke(&["--help", "true", "list"], true), expected);
+    assert_eq!(invoke(&["--help", "true"], true), invoke(&["help"], true));
     for command in ["trust", "stage"] {
         let usage = invoke(&[command, "list", "--usage"], true);
         assert_eq!(invoke(&["-H", command, "list"], true), usage);

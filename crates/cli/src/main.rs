@@ -145,23 +145,15 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             commands::help::unknown_command(cmd, exit.json);
             return Ok(());
         }
-        [cmd, rest @ ..] if cmd == "stage" && usage.is_some() => {
+        [cmd, rest @ ..] if cmd == "stage" && usage => {
             if let Some(action) = utils::cmd_list::stage_action(rest) {
                 return commands::help::subcommand_usage(cmd, action);
             }
             return commands::help::command_usage(cmd);
         }
-        [cmd, ..] if matches!(usage, Some(utils::cmd_list::Usage::Reference)) => {
-            return commands::help::command_usage(cmd);
-        }
-        [cmd, ..] if usage.is_some() => {
-            return commands::help::help(std::slice::from_ref(cmd));
-        }
+        [cmd, ..] if usage => return commands::help::command_usage(cmd),
         [cmd, rest @ ..] if matches!(cmd.as_str(), "help" | "--help" | "-h") => {
             return commands::help::help(rest);
-        }
-        [cmd, flag, ..] if matches!(flag.as_str(), "--help" | "-h") => {
-            return commands::help::help(std::slice::from_ref(cmd));
         }
         _ => {}
     }
@@ -199,9 +191,6 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
         }
         if matches!(cmd.as_str(), "get" | "set") {
             return commands::config::config(&args);
-        }
-        if cmd == "version" {
-            return commands::version::version(tail, exit.json, exit.silent);
         }
         if cmd == "prune" {
             return commands::prune::prune(tail, exit.json);
@@ -314,6 +303,9 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             commands::rebuild::rebuild(rest)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "cache") => commands::cache::cache(rest, json)?,
+        [a, rest @ ..] if matches!(a.as_str(), "version") => {
+            commands::version::version(rest, json, exit.silent)?
+        }
         [a, rest @ ..] if a == "audit" => {
             let code = commands::audit::audit(rest, json)?;
             exit.status = code;

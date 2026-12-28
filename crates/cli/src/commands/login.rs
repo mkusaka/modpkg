@@ -47,7 +47,8 @@ fn login_with(
     let invalid = "ELOGIN: invalid web login response";
     let (registry, scope) = super::logout::registry(cfg)?;
     if cfg.get("auth-type") == Some("legacy") {
-        let authenticate = legacy.ok_or("ENOTSUP: legacy login requires an interactive provider")?;
+        let authenticate =
+            legacy.ok_or("ENOTSUP: legacy login requires an interactive provider")?;
         return save_login(cfg, &registry, scope, authenticate(&registry)?);
     }
     let url = super::ping::endpoint(registry.as_str(), "-/v1/login")?;

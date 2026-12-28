@@ -113,6 +113,7 @@ jobs:
       - name: Compare native CLI with npm 12.2.3
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
+          python3 tools/bench.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" --compare-workers --count 24 --runs 1 --delay-ms 10 --extra-files 4 --file-bytes 8192 --resources
           python3 tools/compatibility.py target/debug/mod "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
       - name: Check alias downloads and offline cache reuse against npm
         if: runner.os == 'Linux'

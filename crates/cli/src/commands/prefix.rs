@@ -17,13 +17,38 @@ pub fn workspace_parent(prefix: &std::path::Path) -> Result<Option<(String, Path
 /// Resolve npm's global package store without creating it.
 pub fn display(args: &[String], modules: bool) -> Result<(), String> {
     let mut cli = std::collections::BTreeMap::new();
-    let mut it = args.iter();
+    let mut it = args.iter().peekable();
     while let Some(arg) = it.next() {
+        let (key, inline) = arg
+            .split_once('=')
+            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let switch = match key {
+            "-g" | "--global" => Some(("global", true)),
+            "--no-global" | "--local" => Some(("global", false)),
+            "--workspaces" => Some(("workspaces", true)),
+            "--no-workspaces" => Some(("workspaces", false)),
+            _ => None,
+        };
+        if let Some((name, positive)) = switch {
+            let operand = inline.or_else(|| {
+                it.next_if(|next| matches!(next.as_str(), "true" | "false"))
+                    .map(String::as_str)
+            });
+            let value = match operand {
+                None | Some("true") => positive,
+                Some("false") => !positive,
+                _ => return Err(format!("EUSAGE: invalid boolean for {key}")),
+            };
+            cli.insert(name.to_owned(), value.to_string());
+            continue;
+        }
         let (key, value) = match arg.as_str() {
-            "-g" | "--global" | "--global=true" => ("global", "true"),
-            "--no-global" | "--global=false" => ("global", "false"),
-            "--workspaces" | "--workspaces=true" => ("workspaces", "true"),
-            "--no-workspaces" | "--workspaces=false" => ("workspaces", "false"),
+            "-s" | "--silent" | "-q" | "--quiet" => continue,
+            "--loglevel" => {
+                it.next().ok_or("Missing loglevel")?;
+                continue;
+            }
+            s if s.starts_with("--loglevel=") => continue,
             "--prefix" => ("prefix", it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => ("prefix", &s[9..]),
             "--location" => ("location", it.next().ok_or("Missing location")?.as_str()),

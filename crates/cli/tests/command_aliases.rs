@@ -30,7 +30,7 @@ fn all_aliases_dispatch_the_canonical_help() {
         aliases += 1;
         let help = expected
             .entry(target)
-            .or_insert_with(|| run(root, &["help", target]));
+            .or_insert_with(|| run(root, &[target, "--usage"]));
         assert!(
             !help.is_empty() && !help.starts_with("No matches"),
             "{target}"
@@ -56,9 +56,8 @@ fn usage_flags_select_topics_before_dispatch() {
         ("distTags", "dist-tag"),
         ("verison", "version"),
     ] {
-        let expected = run(root, &["help", command]);
-        assert_eq!(run(root, &[alias, "--offline", "--help"]), expected);
         let reference = run(root, &[command, "--usage"]);
+        assert_eq!(run(root, &[alias, "--offline", "--help"]), reference);
         assert_eq!(run(root, &[alias, "--offline", "-H"]), reference);
         assert_eq!(run(root, &["--usage", alias]), reference);
         assert_eq!(run(root, &[alias, "--usage=true"]), reference);

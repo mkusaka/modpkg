@@ -233,6 +233,7 @@ fn query(cfg: &modpkg_config::Config, report: &AuditReport<'_>) -> Result<Value,
 // after a registry response was successfully interpreted.
 pub(super) fn installation(
     cfg: &modpkg_config::Config,
+    arb: &Arborist,
     tree: &modpkg_arborist::Tree,
 ) -> Option<Value> {
     let options = AuditOptions {
@@ -247,7 +248,7 @@ pub(super) fn installation(
     if !options.enabled() {
         return None;
     }
-    let report = AuditReport::with_options(Some(tree), options);
+    let report = AuditReport::for_install(arb, tree, options);
     let bulk = query(cfg, &report).ok()?;
     let (data, _) = report.report(&bulk, 0).ok()?;
     Some(data["metadata"].clone())

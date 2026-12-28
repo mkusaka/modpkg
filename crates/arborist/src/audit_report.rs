@@ -84,6 +84,20 @@ impl<'a> AuditReport<'a> {
     }
 
     pub fn with_options(tree: Option<&'a Tree>, options: AuditOptions<'a>) -> Self {
+        Self::with_selection(tree, options, |_| true)
+    }
+
+    /// Audit logical nodes before translating them to linked store paths.
+    /// Keep a restricted empty install distinct from an absent filter.
+    pub fn for_install(arb: &crate::Arborist, tree: &'a Tree, options: AuditOptions<'a>) -> Self {
+        Self::with_selection(Some(tree), options, |loc| !arb.outside_selection(loc))
+    }
+
+    fn with_selection(
+        tree: Option<&'a Tree>,
+        options: AuditOptions<'a>,
+        selected: impl Fn(&str) -> bool,
+    ) -> Self {
         let inventory = || tree.into_iter().flat_map(|t| t.inventory.iter());
         let filter: HashSet<_> = options.filter_set.iter().copied().collect();
         let mut packages: BTreeMap<_, Vec<_>> = BTreeMap::new();
@@ -116,7 +130,8 @@ impl<'a> AuditReport<'a> {
                 optional: node.package["optional"] == true,
                 ..Default::default()
             };
-            if flags.should_omit(omit)
+            if !selected(location)
+                || flags.should_omit(omit)
                 || (!filter.is_empty() && !filter.contains(location))
                 || location.is_empty()
                 || node.target.is_some()
