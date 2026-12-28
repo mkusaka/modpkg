@@ -215,3 +215,23 @@ fn prefix_from_home_without_duplicate_source() {
     assert!(cfg.save(Source::Environment, &Options::new()).is_err());
     assert!(!cfg.diagnostics().valid());
 }
+
+#[test]
+fn globalconfig_override_remains_distinct_from_the_prefix_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("other"), "ignore-scripts=true\n").unwrap();
+    let cfg = load(root, &[("globalconfig", "other")]);
+    assert_eq!(cfg.get("ignore-scripts"), Some("true"));
+    let default = Path::new(cfg.get("prefix").unwrap()).join("etc/npmrc");
+    assert_eq!(
+        cfg.get_all_at(Source::Default, "globalconfig"),
+        [default.display().to_string()]
+    );
+    let mut child = Options::new();
+    cfg.set_script_config(&mut child);
+    assert_eq!(
+        child["npm_config_globalconfig"],
+        root.join("other").display().to_string()
+    );
+}

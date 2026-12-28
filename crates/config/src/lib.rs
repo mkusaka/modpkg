@@ -305,15 +305,15 @@ impl Config {
             PathBuf::from(config.get("globalconfig").unwrap())
         };
         config.paths.insert(Source::Global, global.clone());
-        config
-            .layers
-            .get_mut(&Source::Default)
-            .unwrap()
-            .insert("globalconfig".into(), vec![global.display().to_string()]);
         config.load_file(Source::Global, &global, env, parse, read)?;
-        let ignore_file = Path::new(config.get("prefix").unwrap())
-            .join("etc")
-            .join("npmignore");
+        // npm's default getter follows prefix. Keep an explicit globalconfig
+        // separate so set-envs exports the override to lifecycle processes.
+        let etc = Path::new(config.get("prefix").unwrap()).join("etc");
+        config.layers.get_mut(&Source::Default).unwrap().insert(
+            "globalconfig".into(),
+            vec![etc.join("npmrc").display().to_string()],
+        );
+        let ignore_file = etc.join("npmignore");
         config.layers.get_mut(&Source::Default).unwrap().insert(
             "global-ignore-file".into(),
             vec![ignore_file.display().to_string()],

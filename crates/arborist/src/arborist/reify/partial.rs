@@ -116,8 +116,33 @@ fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>)
     }
     let pkg = read_manifest(path).ok()?;
     check_supported(&pkg).ok()?;
-    (plain(&pkg) && pkg["name"] == node.name && pkg["version"] == node.package["version"])
-        .then_some(())
+    let identity = pkg["name"] == node.package_name() && pkg["version"] == node.package["version"];
+    (plain(&pkg) && identity).then_some(())
+}
+
+// Installation names address the directory. An explicit npm alias also
+// binds a separate registry identity, which must match the incoming edge,
+// locked manifest and subsequently the SRI-verified on-disk manifest.
+fn direct_request(node: &Node, request: &str, version: &str, base: &Path) -> bool {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    let target = node.package_name();
+    if !matches!(node.registry_names.as_slice(), [name] if name == target) {
+        return false;
+    }
+    let accepts = |spec: &str| spec == version || modpkg_node_semver::satisfies(version, spec);
+    if !request.starts_with("npm:") {
+        return target == node.name && accepts(request);
+    }
+    let Ok(alias) = resolve(Some(&node.name), request, base) else {
+        return false;
+    };
+    alias.kind == Kind::Alias
+        && alias.sub_spec.is_some_and(|sub| {
+            sub.name.as_deref() == Some(target)
+                && matches!(sub.kind, Kind::Version | Kind::Range)
+                && sub.fetch_spec.as_deref().is_some_and(accepts)
+        })
 }
 
 fn plain(pkg: &Value) -> bool {
@@ -292,13 +317,11 @@ impl Plan {
             if !top_level(name)
                 || loc != format!("node_modules/{name}")
                 || node.target.is_some()
-                || node.package_name() != name.as_str()
-                || node.registry_names.as_slice() != std::slice::from_ref(name)
                 || !plain(&node.package)
                 || !node.package["integrity"].as_str()?.starts_with("sha512-")
                 || !node.errors.is_empty()
                 || flags[loc].optional
-                || (request != version && !modpkg_node_semver::satisfies(version, request))
+                || !direct_request(node, request, version, &arb.path)
             {
                 return None;
             }
@@ -505,6 +528,40 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_aliases_require_one_matching_registry_identity_and_version() {
+        let mut node = Node::new(
+            "node_modules/@local/alias",
+            serde_json::json!({"name":"@registry/target","version":"1.0.0"}),
+        )
+        .unwrap();
+        let accepts = |node: &Node, request: &str| {
+            direct_request(node, request, "1.0.0", Path::new("."))
+        };
+        let selector = "npm:@registry/target@^1.0.0";
+        assert!(!accepts(&node, selector));
+        node.registry_names = vec!["@registry/target".into()];
+        assert!(accepts(&node, selector));
+        assert!(accepts(&node, "npm:@registry/target@1.0.0"));
+        for wrong in [
+            "^1",
+            "npm:@registry/other@1",
+            "npm:@registry/target@2",
+            "npm:@registry/target@latest",
+            "npm:@registry/target@file:../local",
+            "npm:nested@npm:@registry/target@1",
+        ] {
+            assert!(!accepts(&node, wrong), "{wrong}");
+        }
+        node.registry_names.push("other".into());
+        assert!(!accepts(&node, selector));
+        node.registry_names = vec!["@local/alias".into()];
+        assert!(!accepts(&node, selector));
+        node.package["name"] = Value::String("@local/alias".into());
+        assert!(!accepts(&node, selector));
+        assert!(accepts(&node, "^1.0.0"));
+    }
 
     fn fixture(adding: bool) -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {
         let root = tempfile::tempdir().unwrap();

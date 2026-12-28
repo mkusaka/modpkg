@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The Rust matrix on 38e2459b](https://github.com/mkusaka/modpkg/actions/runs/52306951246)
+passed 4,774 Linux, 4,672 macOS and 4,540 Windows Nextest cases and
+the combined test mapping check. [The command comparison on aba8cbb4](https://github.com/mkusaka/modpkg/actions/runs/52309348689/job/161775712055)
+found that an explicit global configuration file was read but its path
+was missing from the lifecycle environment. The prefix-derived default
+must remain distinct from the CLI override.
+
 [Workspace checks on aba8cbb4](https://github.com/mkusaka/modpkg/actions/runs/52309348644/job/161775711308)
 passed 199 tests and all 88 complete offline installations. The tests
 include transitive dry-run order, declared local workspace dependencies

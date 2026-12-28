@@ -1338,6 +1338,8 @@ def lifecycle_config_paths(root):
             data = marker.read_bytes() if marker.exists() else b""
             rows = [json.loads(line) for line in data.splitlines()]
             assert [row[0] for row in rows] == expected, (args, rows)
+            paths = [str(root / name) for name in ("start", "stop", "cache")]
+            assert all(row[1:4] == paths for row in rows), (command, args, rows)
             assert all(row[-1] == (tail if row[0] == "test" else []) for row in rows), rows
             assert (app / "package.json").read_text() == source and not (app / "package-lock.json").exists()
             results.append((out.stdout, out.stderr, data))

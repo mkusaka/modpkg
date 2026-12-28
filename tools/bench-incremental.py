@@ -93,7 +93,7 @@ def observed(root, retained, asset):
     return [fingerprint(path) for path in paths]
 
 
-def run(args, *, nested=False, scoped=False):
+def run(args, *, nested=False, scoped=False, aliases=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -106,7 +106,19 @@ def run(args, *, nested=False, scoped=False):
                     devDependencies=dict.fromkeys(development, "~1.0.0" if nested else spec))
     binary = str(args.binary.resolve())
     tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [binary], "mod-serial": [binary]}
-    with tempfile.TemporaryDirectory() as tmp, registry([*names, *development], args.bytes, asset) as (server, url):
+    targets = {name: name for name in [*names, *development]}
+    variants = ("mod", "mod-serial")
+    if aliases:
+        # Compare the same npm-generated alias graph with a forced native
+        # restage. A single wrong mode makes the retained payload ineligible.
+        tools["mod-restage"] = tools.pop("mod-serial")
+        variants = ("mod", "mod-restage")
+        for index, name in enumerate(targets):
+            targets[name] = f"source-{index:04}"
+            section = "devDependencies" if name in development else "dependencies"
+            manifest[section][name] = f"npm:{targets[name]}@^1.0.0"
+
+    with tempfile.TemporaryDirectory() as tmp, registry(targets.values(), args.bytes, asset) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -150,7 +162,11 @@ def run(args, *, nested=False, scoped=False):
         npm.mkdir()
         (npm / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         invoke("npm", "install")
-        variants = ("mod", "mod-serial")
+        if aliases:
+            locked = json.loads((npm / "package-lock.json").read_text())["packages"]
+            for name, package in targets.items():
+                if locked[f"node_modules/{name}"].get("name") != package:
+                    raise RuntimeError(f"Missing alias identity for {name}")
         oracle = snapshot(npm)
         for label in variants:
             root = work / label
@@ -167,8 +183,10 @@ def run(args, *, nested=False, scoped=False):
             labels = list(tools)
             offset = trial % len(labels)
             labels = labels[offset:] + labels[:offset]
-            for phase, flag in [("unchanged", "--include=dev"), ("version", "--include=dev"),
-                                ("omit-one", "--omit=dev"), ("restore-one", "--include=dev")]:
+            phases = [("omit-one", "--omit=dev"), ("restore-one", "--include=dev")]
+            if not aliases:
+                phases[:0] = [("unchanged", "--include=dev"), ("version", "--include=dev")]
+            for phase, flag in phases:
                 trees = {}
                 for label in labels:
                     root = work / label
@@ -183,6 +201,8 @@ def run(args, *, nested=False, scoped=False):
                         lock.write_text(json.dumps(data, indent=2) + "\n")
                     parent = root / "node_modules" / "@fixture"
                     scope_id = fingerprint(parent)[:2] if scoped else None
+                    if label == "mod-restage":
+                        (root / "node_modules" / names[0] / asset).chmod(0o600)
                     before = observed(root, names, asset)
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names, asset)
@@ -199,7 +219,10 @@ def run(args, *, nested=False, scoped=False):
                         sample["scope_replaced"] = int(fingerprint(parent)[:2] != scope_id)
                         if sample["scope_replaced"]:
                             raise RuntimeError(f"{label}: replaced the retained scope during {phase}")
-                    if phase in ("omit-one", "restore-one") and any(changed[:-2]):
+                    if label == "mod-restage":
+                        if any(a[:2] == b[:2] for a, b in zip(before[:-2], after[:-2])):
+                            raise RuntimeError(f"Forced restage retained files during {phase}")
+                    elif phase in ("omit-one", "restore-one") and any(changed[:-2]):
                         raise RuntimeError(f"{label}: retained package files changed during {phase}")
                     sample.update(changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
@@ -248,7 +271,7 @@ def run(args, *, nested=False, scoped=False):
                     or server.connections != connections):
                 raise RuntimeError(f"A {change} mutation survived or affected the offline edit")
         def reject_corrupt_edit(label, package):
-            archive = server.payloads[f"/{package}.tgz"]
+            archive = server.payloads[f"/{targets[package]}.tgz"]
             digest = hashlib.sha512(archive).hexdigest()
             root = work / label
             before = snapshot(root)
@@ -355,6 +378,8 @@ def run(args, *, nested=False, scoped=False):
             return
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
+            if aliases:
+                phase = "alias-" + phase
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
                                   connections=server.connections - connections, median=median, samples=samples)))
 
@@ -373,3 +398,4 @@ if __name__ == "__main__":
     # Additional untimed assertions for nested payloads and semver declarations.
     run(args, nested=True)
     run(args, nested=True, scoped=True)
+    run(args, aliases=True)

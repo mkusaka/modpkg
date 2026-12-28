@@ -744,6 +744,7 @@ fn local_workspace_preview_uses_isolated_proxy_keys() {
         for flags in [
             vec!["-w", "a"],
             vec!["-w", "a", "--include-workspace-root"],
+            vec!["--workspaces=false"],
             vec![],
         ] {
             let preview = |cmd: Command| {
@@ -763,7 +764,9 @@ fn local_workspace_preview_uses_isolated_proxy_keys() {
             assert!(native.ends_with("\n\nup to date"), "{native}");
             assert_eq!(
                 native.contains("add a@undefined-"),
-                flags.is_empty() || flags.contains(&"--include-workspace-root"),
+                flags.is_empty()
+                    || flags.contains(&"--include-workspace-root")
+                    || flags.contains(&"--workspaces=false"),
                 "{native}"
             );
             if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
@@ -782,7 +785,7 @@ fn linked_root_selection_follows_declared_workspaces_without_selecting_every_mem
     let install = |cmd: &mut Command, action: &str, flags: &[&str]| {
         let p = Project::new(
             json!({"name":"project","version":"1.0.0","workspaces":["packages/*"],
-                "dependencies":{"a":"1.0.0"}}),
+                "dependencies":{"a":"1.0.0"},"devDependencies":{"e":"5.0.0"}}),
             &[
                 (
                     "a",
@@ -794,6 +797,7 @@ fn linked_root_selection_follows_declared_workspaces_without_selecting_every_mem
                     json!({"name":"c","version":"3.0.0","dependencies":{"a":"1.0.0"}}),
                 ),
                 ("d", json!({"name":"d","version":"4.0.0"})),
+                ("e", json!({"name":"e","version":"5.0.0"})),
             ],
         );
         p.run(&["install", "--package-lock-only"]);
@@ -816,6 +820,7 @@ fn linked_root_selection_follows_declared_workspaces_without_selecting_every_mem
             "node_modules/b",
             "node_modules/c",
             "node_modules/d",
+            "node_modules/e",
         ];
         let base = root.canonicalize().unwrap();
         let links = paths.map(|path| {
@@ -835,7 +840,9 @@ fn linked_root_selection_follows_declared_workspaces_without_selecting_every_mem
     for action in ["ci", "install"] {
         for flags in [
             &["--workspaces=false"][..],
+            &["--workspaces=false", "--omit=dev"],
             &["-w", "d", "--include-workspace-root"],
+            &["-w", "d", "--include-workspace-root", "--omit=dev"],
         ] {
             let expected = [
                 Some(std::path::PathBuf::from("packages/a")),
@@ -844,6 +851,7 @@ fn linked_root_selection_follows_declared_workspaces_without_selecting_every_mem
                 None,
                 None,
                 None,
+                (!flags.contains(&"--omit=dev")).then(|| std::path::PathBuf::from("packages/e")),
             ];
             let oracle = std::env::var_os("MODPKG_NPM_ORACLE").map(|path| {
                 let npm = install(Command::new("node").arg(path), action, flags);
@@ -854,6 +862,54 @@ fn linked_root_selection_follows_declared_workspaces_without_selecting_every_mem
             assert_eq!(actual.0, expected, "mod {action} {flags:?}");
             if let Some(npm) = oracle {
                 assert_eq!(actual, npm, "{action} {flags:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_root_and_workspace_previews_follow_isolated_graph_order() {
+    let p = Project::new(
+        json!({"workspaces":["packages/*"],"dependencies":{"abbrev":"1.1.1"}}),
+        &[(
+            "a",
+            json!({"name":"a","version":"1.0.0","dependencies":{"once":"1.4.0"}}),
+        )],
+    );
+    p.run(&["install", "--package-lock-only"]);
+    let root = p.dir.path();
+    let before = fs::read(root.join("package-lock.json")).unwrap();
+    let flags = ["-w", "a", "--include-workspace-root"];
+    for action in ["ci", "install"] {
+        for json in [true, false] {
+            let preview = |cmd: Command| {
+                let stdout = linked_preview(&p, cmd, action, &flags, json);
+                assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), before);
+                assert!(!root.join("node_modules").exists());
+                assert!(!root.join("packages/a/node_modules").exists());
+                if json {
+                    serde_json::from_slice::<Value>(&stdout).unwrap()
+                } else {
+                    Value::String(plain_preview(stdout))
+                }
+            };
+            let actual = preview(Command::new(env!("CARGO_BIN_EXE_mod")));
+            if json {
+                let names: Vec<_> = actual["add"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|entry| entry["name"].as_str().unwrap())
+                    .collect();
+                assert_eq!(names, ["abbrev", "wrappy", "once"]);
+            } else {
+                let report = actual.as_str().unwrap();
+                assert!(report.contains("add abbrev 1.1.1\nadd wrappy 1.0.2\nadd once 1.4.0\n"));
+            }
+            if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+                let mut npm = Command::new("node");
+                npm.arg(oracle);
+                assert_eq!(actual, preview(npm), "{action} json={json}");
             }
         }
     }

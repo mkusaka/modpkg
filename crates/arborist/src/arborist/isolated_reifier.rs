@@ -187,6 +187,44 @@ fn get_key(graph: &Graph<'_>, start: &str) -> String {
 }
 
 impl IsolatedTree {
+    // makeIdealGraph walks a stack initialized with the root followed by
+    // its fsChildren. Rank only materialized sources so omitted proxies
+    // cannot change order and bundled records remain at the end.
+    fn order_packages(&mut self, graph: &Graph<'_>) {
+        let mut ranks: HashMap<_, _> = self
+            .packages
+            .values()
+            .filter_map(|source| graph.get_key_value(source.as_str()))
+            .map(|(&location, _)| (location, usize::MAX))
+            .collect();
+        fn children(node: &Node) -> impl Iterator<Item = &str> {
+            node.edges_out.values().filter_map(|edge| edge.to.as_deref())
+        }
+        let mut stack = Vec::new();
+        for owner in std::iter::once("").chain(self.workspaces.iter().map(String::as_str)) {
+            if let Some(proxy) = graph.get(owner) {
+                stack.extend(children(proxy.node));
+            }
+        }
+        let mut rank = 0;
+        while let Some(loc) = stack.pop() {
+            let Some(slot) = ranks.get_mut(loc) else {
+                continue;
+            };
+            if *slot != usize::MAX {
+                continue;
+            }
+            if let Some(proxy) = graph.get(loc) {
+                *slot = rank;
+                rank += 1;
+                stack.extend(children(proxy.node));
+            }
+        }
+        let position = |source: &str| ranks.get(source).copied().unwrap_or(usize::MAX);
+        self.packages
+            .sort_by(|_, a, _, b| position(a).cmp(&position(b)));
+    }
+
     /// Return link actions in isolated-reifier.js processEdges order. Each
     /// target's outgoing edges precede its incoming link, and shared targets
     /// (including cycles) are expanded only once. The physical plan keeps
@@ -285,15 +323,16 @@ impl Tree {
         })
     }
 
-    /// Generate the proxy identities used in npm's text diff. Local links
-    /// have no store directory from which the caller can read their key.
+    /// Report packages in npm's isolated graph order. Local links have no
+    /// store directory, so text output also needs their proxy identities.
     pub fn isolated_diff(
         &self,
         base: &Path,
         options: ReifyOptions,
         inert: &IndexSet<String>,
+        include_keys: bool,
     ) -> Result<(IsolatedTree, HashMap<String, String>), Error> {
-        let (plan, graph) = self.project_isolated(
+        let (mut plan, graph) = self.project_isolated(
             base,
             options.omit,
             inert,
@@ -301,7 +340,11 @@ impl Tree {
             None,
             None,
         )?;
+        plan.order_packages(&graph);
         let mut keys = HashMap::new();
+        if !include_keys {
+            return Ok((plan, keys));
+        }
         for target in plan.links.values() {
             if !plan.packages.contains_key(target) && !keys.contains_key(target) {
                 keys.insert(target.clone(), get_key(&graph, target));

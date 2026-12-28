@@ -786,8 +786,8 @@ pub(super) fn reify_selected(
             let base = cwd.canonicalize().map_err(|e| e.to_string())?;
             let empty = Default::default();
             let excluded = inert.as_ref().unwrap_or(&empty);
-            let (plan, local_keys) = if show_diff {
-                tree.isolated_diff(&base, options, excluded)
+            let (plan, local_keys) = if show_diff || json {
+                tree.isolated_diff(&base, options, excluded, show_diff)
             } else {
                 tree.isolated_tree_with_options(&base, options, excluded)
                     .map(|plan| (plan, Default::default()))
