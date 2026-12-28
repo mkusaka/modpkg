@@ -6,6 +6,9 @@ use serde_json::{Map, Value};
 fn parse_keys(mut key: &str) -> Vec<Option<&str>> {
     let mut parts = Vec::new();
     key = key.trim();
+    if key.is_empty() {
+        return vec![Some("")];
+    }
     let mut brackets = true;
     // An initial bracket has no preceding property to index.
     if key.starts_with('[')
@@ -33,6 +36,9 @@ fn parse_keys(mut key: &str) -> Vec<Option<&str>> {
             }
             parts.push(Some(&key[..i]));
             key = &key[i..];
+            if key == "." {
+                parts.push(Some(""));
+            }
         }
         key = key.strip_prefix('.').unwrap_or(key);
     }
@@ -100,6 +106,16 @@ pub fn get<'a>(projection: &'a Value, field: &str) -> Option<&'a Value> {
 }
 
 pub fn query(data: &Value, fields: &[String]) -> Result<Value, String> {
+    // The scalar Queryable.ALL sentinel is distinct from a field list
+    // containing one empty property name, as passed by npm pkg get.
+    if matches!(fields, [field] if field.is_empty()) {
+        validate(data)?;
+        return Ok(serde_json::json!({"": data}));
+    }
+    query_fields(data, fields)
+}
+
+pub fn query_fields(data: &Value, fields: &[String]) -> Result<Value, String> {
     validate(data)?;
     if fields.is_empty() {
         return Ok(data.clone());
@@ -168,11 +184,11 @@ pub fn setter(
     for (position, part) in keys.iter().copied().enumerate() {
         let k = part.unwrap_or_default();
         let last = position + 1 == keys.len();
-        let number = numeric_key(k);
+        let number = part.and_then(numeric_key);
         let index = number
             .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= usize::MAX as f64)
             .map(|n| n as usize);
-        let array_key = index.is_some() || k.is_empty();
+        let array_key = index.is_some() || part.is_none();
         if position > 0 && current.as_object().is_some_and(Map::is_empty) && array_key {
             *current = Value::Array(Vec::new());
         }
@@ -198,7 +214,7 @@ pub fn setter(
                     .filter(|n| *n > 0)
             {
                 items.len().saturating_sub(offset)
-            } else if k.is_empty() {
+            } else if part.is_none() {
                 items.len()
             } else {
                 index.ok_or_else(|| format!("ENOADDPROP: Can't add property {key} to an Array."))?
@@ -217,7 +233,7 @@ pub fn setter(
             }
             current = &mut items[index];
         } else {
-            if k.is_empty() {
+            if part.is_none() {
                 return Err("ENOAPPEND: Can't use append syntax in non-Array element".into());
             }
             let map = current

@@ -17,6 +17,7 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
             selection,
             &["test".into()],
             cfg,
+            None,
         );
     }
     // Both install paths can change cwd to the workspace root. Capture
@@ -32,10 +33,18 @@ pub fn install_test(args: &[String], clean: bool) -> Result<i32, String> {
     } else {
         "install-test"
     };
+    let history = super::run_script::NoticeHistory::default();
     let cfg = if clean {
-        super::ci::ci_with_config(args, command)?
+        super::ci::ci_with_config(args, command, Some(&history))?
     } else {
-        super::install::install_with_config(command, args)?
+        super::install::install_with_config(command, args, Some(&history))?
     };
-    super::run_script::run_selected(args, command, selection, &["test".into()], cfg)
+    super::run_script::run_selected(
+        args,
+        command,
+        selection,
+        &["test".into()],
+        cfg,
+        Some(history),
+    )
 }

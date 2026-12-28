@@ -108,12 +108,22 @@ pub fn script_banner(opts: &RunOptions, pkg: &Value) -> Option<[String; 2]> {
         return None;
     }
     let cmd = script_command(opts, pkg)?;
-    let title = match pkg["_id"].as_str().or_else(|| pkg["name"].as_str()) {
-        Some(id) if !id.is_empty() => format!("{id} {}", opts.event),
-        _ => opts.event.clone(),
+    Some(command_banner(pkg, &opts.event, cmd, &opts.args))
+}
+
+/// Render a lifecycle notice without creating a child process. The CLI also
+/// uses this for built-in actions that never pass a command to a shell.
+pub fn command_banner(pkg: &Value, event: &str, cmd: &str, args: &[String]) -> [String; 2] {
+    // A name alone is not a package ID. npm logs only the event when
+    // normalization could not produce a name@version identifier.
+    let title = match pkg["_id"].as_str() {
+        Some(id) if !id.is_empty() => format!("{id} {event}"),
+        _ => event.to_owned(),
     };
-    let line = format!("{} {}", cmd.trim(), opts.args.join(" "));
-    Some([title, line.trim().to_owned()])
+    // String.trim includes a byte-order mark and excludes NEXT LINE.
+    let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+    let line = format!("{} {}", cmd.trim_matches(space), args.join(" "));
+    [title, line.trim_matches(space).to_owned()]
 }
 
 /// Execute a top-level command whose process should exit like its foreground

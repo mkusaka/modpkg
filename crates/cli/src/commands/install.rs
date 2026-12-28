@@ -374,13 +374,14 @@ fn edit_target(
 }
 
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
-    install_with_config(cmd, args).map(drop)
+    install_with_config(cmd, args, None).map(drop)
 }
 
 // The following test command inherits the resolved lifecycle policy.
 pub(super) fn install_with_config(
     script_command: &str,
     args: &[String],
+    history: Option<&super::run_script::NoticeHistory>,
 ) -> Result<modpkg_config::Config, String> {
     let cmd = match script_command {
         "install-test" => "install",
@@ -536,7 +537,7 @@ pub(super) fn install_with_config(
     // owner can generate local dependencies. The remaining hooks run only
     // after successful reification and publication of any lockfile.
     let owner_hooks = if run_root && !fresh && cfg.get("ignore-scripts") != Some("true") {
-        let scripts = super::ci::script_arborist(&cfg, script_command)?;
+        let scripts = super::ci::script_arborist_with_history(&cfg, script_command, history)?;
         let options = super::ci::options(&cfg, true);
         if project_manifest["scripts"]["preinstall"]
             .as_str()

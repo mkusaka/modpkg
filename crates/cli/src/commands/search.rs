@@ -135,7 +135,7 @@ fn highlight(input: &str, terms: &[&str], blue: bool) -> String {
     out
 }
 
-pub fn search(args: &[String], json: bool) -> Result<(), String> {
+pub fn search(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     // nopt treats every operand after the first separator as query text.
     let mut parts = args.splitn(2, |arg| arg == "--");
     let args = parts
@@ -149,6 +149,8 @@ pub fn search(args: &[String], json: bool) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let (cfg, mut terms) = super::config::parse_options(&args)?;
+    let json = cfg.get("json") == Some("true");
+    *exit_json = json;
     if let Some(literal) = parts.next() {
         terms.extend_from_slice(literal);
     }

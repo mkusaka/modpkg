@@ -121,7 +121,28 @@ pub(super) fn dependency_option(
     Ok(true)
 }
 
-pub(super) fn inspection_output_option(arg: &str, cli: &mut BTreeMap<String, String>) -> bool {
+pub(super) fn inspection_option(
+    arg: &str,
+    iter: &mut std::iter::Peekable<std::slice::Iter<'_, String>>,
+    cli: &mut BTreeMap<String, String>,
+) -> bool {
+    // --package is an npm exec option. On read-only tree commands it
+    // consumes its value without adding a positional dependency filter.
+    if arg == "--package" || arg.starts_with("--package=") {
+        let package = arg
+            .strip_prefix("--package=")
+            .or_else(|| {
+                iter.next_if(|value| value.as_str() != "--")
+                    .map(String::as_str)
+            })
+            .unwrap_or("true");
+        let list = cli.entry("package".into()).or_default();
+        if !list.is_empty() {
+            list.push_str("\n\n");
+        }
+        list.push_str(package);
+        return true;
+    }
     let (field, value) = match arg {
         "--json" | "--json=true" | "--no-json=false" => ("json", "true"),
         "--no-json" | "--json=false" | "--no-json=true" => ("json", "false"),
@@ -185,7 +206,9 @@ pub fn ls(
     let mut filters = Vec::new();
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
-        if inspection_output_option(arg, &mut cli) || dependency_option(arg, &mut iter, &mut cli)? {
+        if inspection_option(arg, &mut iter, &mut cli)
+            || dependency_option(arg, &mut iter, &mut cli)?
+        {
             continue;
         }
         match arg.as_str() {
@@ -536,7 +559,13 @@ pub fn ls(
                         e.spec.clone()
                     };
                     if first_missing {
-                        output["required"] = json!(required);
+                        // mapEdgesToNodes keeps the unmodified pkgid in
+                        // diagnostics, but defaults an empty request to '*'.
+                        output["required"] = json!(if required.is_empty() {
+                            "*"
+                        } else {
+                            required.as_str()
+                        });
                     }
                     output["missing"] = json!(true);
                     issues.push(format!(
@@ -597,11 +626,17 @@ pub fn ls(
             }
         }
     }
+    if broken && json {
+        problems.push(format!(
+            "error in {}: Failed to parse root package.json",
+            cwd.display()
+        ));
+    }
     if !problems.is_empty() {
         items[0].output["problems"] = json!(problems);
     }
     if broken && json {
-        items[0].output = json!({"invalid":true,"problems":[format!("error in {}: Failed to parse root package.json",cwd.display())],"error":{"code":"EJSONPARSE","summary":"Failed to parse root package.json","detail":"Failed to parse JSON data.\nNote: package.json must be actual JSON, not just JavaScript."}});
+        items[0].output["invalid"] = json!(true);
     }
     let matched = items.iter().any(|item| item.include);
     for i in (0..items.len()).rev() {
@@ -628,7 +663,14 @@ pub fn ls(
     }
     let failed = problems.iter().any(|p| !p.starts_with("extraneous:"));
     if json {
-        if failed {
+        if broken {
+            items[0].output = crate::utils::exit_handler::merge_error(
+                [items[0].output.take()],
+                Some("EJSONPARSE"),
+                "Failed to parse root package.json",
+                "Failed to parse JSON data.\nNote: package.json must be actual JSON, not just JavaScript.",
+            );
+        } else if failed {
             items[0].output = crate::utils::exit_handler::merge_error(
                 [items[0].output.take()],
                 Some("ELSPROBLEMS"),

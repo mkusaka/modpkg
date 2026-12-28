@@ -176,3 +176,18 @@ fn stage_actions() {
     );
     assert_eq!(complete("mod stage publish "), "");
 }
+
+#[test]
+fn shell_suppresses_unknown_provider_actions() {
+    for command in [
+        "audit",
+        "access",
+        "team",
+        "org",
+        "profile",
+        "install-scripts",
+    ] {
+        let line = format!("mod {command} unknown ");
+        assert_eq!(complete(&line), "", "{line}");
+    }
+}

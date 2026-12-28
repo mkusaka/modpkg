@@ -226,6 +226,17 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = commands::ls::ls(tail, exit.json, cmd == "ll", &mut exit.written)?;
             return Ok(());
         }
+        // Let project-aware reads resolve json from the same configuration as
+        // their registry and workspace options, preserving operands after --.
+        if matches!(cmd.as_str(), "view" | "info" | "show" | "v") {
+            return commands::view::view(tail, &mut exit.json);
+        }
+        if cmd == "search" {
+            return commands::search::search(tail, &mut exit.json);
+        }
+        if cmd == "outdated" {
+            return commands::outdated::outdated(tail, &mut exit.json);
+        }
         if cmd == "query" {
             exit.status = commands::query::query(tail, exit.json)?;
             return Ok(());
@@ -263,10 +274,7 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             return Ok(());
         }
     }
-    let json = if matches!(
-        args[0].as_str(),
-        "pack" | "view" | "cache" | "rebuild" | "search" | "outdated"
-    ) {
+    let json = if matches!(args[0].as_str(), "pack" | "cache" | "rebuild") {
         let mut literal = false;
         args.retain(|arg| {
             literal |= arg == "--";
@@ -335,18 +343,11 @@ fn run(exit: &mut utils::exit_handler::ExitHandler) -> Result<(), String> {
             exit.status = code;
         }
         [a, rest @ ..] if matches!(a.as_str(), "pack") => commands::pack::pack(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "search") => commands::search::search(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "dist-tag") => {
             commands::dist_tag::dist_tag(rest, json)?
         }
         [a, rest @ ..] if matches!(a.as_str(), "whoami") => commands::whoami::whoami(rest, json)?,
         [a, rest @ ..] if matches!(a.as_str(), "ping") => commands::ping::ping(rest, json)?,
-        [a, rest @ ..] if matches!(a.as_str(), "outdated") => {
-            commands::outdated::outdated(rest, json)?
-        }
-        [a, rest @ ..] if matches!(a.as_str(), "view" | "info" | "show" | "v") => {
-            commands::view::view(rest, json)?
-        }
         [a] if matches!(a.as_str(), "-v" | "--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"))
         }

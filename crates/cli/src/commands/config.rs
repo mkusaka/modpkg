@@ -470,7 +470,9 @@ fn parse_with_loader(
         let (key, value) = flag
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
-        if !validate && matches!(key, "global" | "no-global" | "local" | "json" | "no-json") {
+        if matches!(key, "json" | "no-json")
+            || (!validate && matches!(key, "global" | "no-global" | "local"))
+        {
             let enabled = boolean_operand(value, &mut iter)?;
             let name = match key {
                 "json" | "no-json" => "json",
@@ -499,9 +501,9 @@ fn parse_with_loader(
             continue;
         }
         let value = match key {
-            "strict-npmrc" | "json" | "dry-run" | "package-lock-only" | "ignore-scripts"
-            | "no-browser" | "browser" | "long" | "offline" | "prefer-offline" | "global"
-            | "parseable" | "color" | "unicode" | "prefer-online" => value.unwrap_or("true"),
+            "strict-npmrc" | "dry-run" | "package-lock-only" | "ignore-scripts" | "no-browser"
+            | "browser" | "long" | "offline" | "prefer-offline" | "global" | "parseable"
+            | "color" | "unicode" | "prefer-online" => value.unwrap_or("true"),
             "include-attestations" => value.unwrap_or("true"),
             "no-strict-npmrc" | "no-color" | "no-unicode" | "no-include-attestations" => {
                 cli.insert(key[3..].to_owned(), "false".into());

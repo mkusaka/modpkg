@@ -146,7 +146,7 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
     }
 }
 
-pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
+pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let mut rest = vec![];
     let (mut long, mut parseable, mut all) = (None, None, None);
     let package_args = super::workspaces::package_args(args)?;
@@ -205,6 +205,8 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         |_| true,
         dependencies,
     )?;
+    let json = cfg.get("json") == Some("true");
+    *exit_json = json;
     super::config::log_discovery(&cfg);
     let selection = match super::workspaces::select_for_package(args, &cfg)? {
         Some(selection) => selection,

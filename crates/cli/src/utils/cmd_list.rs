@@ -1405,6 +1405,12 @@ pub fn normalize(args: &mut Vec<String>) -> Result<(), String> {
             if local_config || run {
                 bind_local_option(args, end, run)?;
             }
+            // A package spec named "set" or "delete" must not become
+            // the pkg action. Bind it before normalize_pkg and selection.
+            if pkg && args[end] == "--package" && args.get(end + 1).is_some_and(|arg| arg != "--") {
+                let value = args.remove(end + 1);
+                args[end] = format!("--package={value}");
+            }
             if run
                 && args[end]
                     .strip_prefix("--")

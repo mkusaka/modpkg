@@ -172,3 +172,28 @@ fn lifecycle_editor_uses_the_callers_default() {
         assert!(!child.contains_key("npm_config_editor"));
     }
 }
+
+#[test]
+fn cli_default_resets_compare_the_effective_layer_below_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("home")).unwrap();
+    fs::write(root.join("home/.npmrc"), "ignore-scripts=true\n").unwrap();
+    fs::write(root.join(".npmrc"), "save-exact=true\nfund=false\n").unwrap();
+    let cli = [
+        ("ignore-scripts", "false"),
+        ("save-exact", "false"),
+        ("fund", "true"),
+        ("if-present", "true"),
+    ];
+    let mut child = Env::new();
+    load(root, &[], &cli).set_script_config(&mut child);
+    assert_eq!(child["npm_config_ignore_scripts"], "");
+    assert_eq!(child["npm_config_save_exact"], "");
+    assert_eq!(child["npm_config_fund"], "true");
+    assert!(!child.contains_key("npm_config_if_present"));
+
+    let mut child = Env::new();
+    load(root, &[("npm_config_fund", "true")], &cli).set_script_config(&mut child);
+    assert!(!child.contains_key("npm_config_fund"));
+}

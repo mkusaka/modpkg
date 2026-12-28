@@ -1,0 +1,187 @@
+//! Compare Queryable's scalar sentinel, field arrays and JS property coercion
+//! with npm/cli lib/commands/pkg.js and lib/utils/queryable.js.
+use serde_json::{Value, json};
+use std::{fs, process::Command};
+
+fn compare(original: &str, args: &[&str], fail: bool) -> (String, String) {
+    invoke(original, &["pkg"], args, fail)
+}
+
+fn invoke(original: &str, prefix: &[&str], args: &[&str], fail: bool) -> (String, String) {
+    let run = |mut cmd: Command| {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("app");
+        let manifest = root.join("package.json");
+        fs::create_dir(&root).unwrap();
+        fs::write(&manifest, original).unwrap();
+        cmd.current_dir(root).env_clear();
+        for key in [
+            "PATH",
+            "SystemRoot",
+            "COMSPEC",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.env(key, value);
+            }
+        }
+        let output = cmd
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .env("npm_config_offline", "true")
+            .env("npm_config_update_notifier", "false")
+            .env("npm_config_userconfig", tmp.path().join("user.npmrc"))
+            .env("npm_config_globalconfig", tmp.path().join("global.npmrc"))
+            .args(prefix)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(fail)),
+            "{args:?}: {output:?}"
+        );
+        let stored = fs::read_to_string(&manifest).unwrap();
+        if fail {
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("EUSAGE"),
+                "{output:?}"
+            );
+            assert_eq!(stored, original);
+        } else {
+            assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        }
+        (String::from_utf8(output.stdout).unwrap(), stored)
+    };
+    let actual = run(Command::new(env!("CARGO_BIN_EXE_mod")));
+    if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
+        let mut npm = Command::new("node");
+        npm.arg(fs::canonicalize(oracle).unwrap());
+        assert_eq!(actual, run(npm), "{args:?}");
+    }
+    actual
+}
+
+#[test]
+fn empty_value_is_invalid_but_json_empty_string_and_equal_signs_are_values() {
+    let initial = r#"{"name":"demo"}"#;
+    for invalid in ["a=", "=missing", ""] {
+        compare(initial, &["set", "x=partial", invalid], true);
+    }
+    let (_, stored) = compare(initial, &["set", "--json", r#"x="""#], false);
+    assert_eq!(serde_json::from_str::<Value>(&stored).unwrap()["x"], "");
+    let (_, stored) = compare(initial, &["set", "x===q"], false);
+    assert_eq!(serde_json::from_str::<Value>(&stored).unwrap()["x"], "==q");
+}
+
+#[test]
+fn empty_get_field_is_a_literal_property_and_not_the_all_fields_sentinel() {
+    let initial = r#"{"name":"demo","version":"1.0.0"}"#;
+    let (empty, stored) = compare(initial, &["get", "--json", ""], false);
+    assert_eq!(empty, "{}\n");
+    assert_eq!(stored, initial);
+    let (selected, _) = compare(
+        r#"{"name":"demo","":"present"}"#,
+        &["get", "--json", "", "name"],
+        false,
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&selected).unwrap(),
+        json!({"":"present","name":"demo"})
+    );
+}
+
+#[test]
+fn numeric_set_keys_round_and_format_like_javascript_numbers() {
+    let original = r#"{"name":"demo","config":{"mode":"keep"}}"#;
+    let (_, stored) = compare(
+        original,
+        &[
+            "set",
+            "config[1.50]=fraction",
+            "config[1e21]=large",
+            "config[9007199254740993]=rounded",
+            "config.=empty",
+        ],
+        false,
+    );
+    let object: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(
+        object["config"],
+        json!({"0":"empty","mode":"keep","1.5":"fraction","1e+21":"large","9007199254740992":"rounded"})
+    );
+    let (projection, _) = compare(
+        &stored,
+        &["get", "--json", "config[1.50]", "config[1.5]", "config[0]"],
+        false,
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&projection).unwrap(),
+        json!({"config[1.5]":"fraction","config[0]":"empty"})
+    );
+    let (_, deleted) = compare(
+        &stored,
+        &[
+            "delete",
+            "config[1.50]",
+            "config[1e21]",
+            "config[9007199254740993]",
+            "config.",
+        ],
+        false,
+    );
+    assert_eq!(deleted, original);
+}
+
+#[test]
+fn package_values_never_select_a_pkg_action_or_swallow_literal_fields() {
+    let original = r#"{"name":"demo","--package":"literal"}"#;
+    for (prefix, args) in [
+        (&["--package", "set", "pkg"][..], &["get", "name"][..]),
+        (&["pkg"][..], &["--package", "set", "get", "name"][..]),
+        (
+            &["pkg"][..],
+            &["--package=delete", "get", "--package", "fix", "name"][..],
+        ),
+    ] {
+        let (stdout, stored) = invoke(original, prefix, args, false);
+        assert_eq!(stdout, "demo\n");
+        assert_eq!(stored, original);
+    }
+    let (literal, stored) = compare(original, &["get", "--", "--package"], false);
+    assert_eq!(literal, "literal\n");
+    assert_eq!(stored, original);
+}
+
+#[test]
+fn radix_keys_above_the_array_index_range_remain_named_object_properties() {
+    let initial = r#"{"name":"demo","config":{"mode":"keep"}}"#;
+    let (_, stored) = compare(
+        initial,
+        &[
+            "set",
+            "config[0x100000000]=large",
+            "config[0xFFFFFFFF]=limit",
+            "config[0xFFFFFFFE]=index",
+        ],
+        false,
+    );
+    assert_eq!(
+        stored,
+        r#"{"name":"demo","config":{"4294967294":"index","mode":"keep","4294967296":"large","4294967295":"limit"}}"#
+    );
+    let (_, restored) = compare(
+        &stored,
+        &[
+            "delete",
+            "config[0xFFFFFFFE]",
+            "config[0xFFFFFFFF]",
+            "config[0x100000000]",
+        ],
+        false,
+    );
+    assert_eq!(restored, initial);
+}

@@ -58,6 +58,16 @@ impl std::str::FromStr for InstallStrategy {
 
 type RootScriptDiagnostic = fn(&modpkg_run_script::RunOptions, &serde_json::Value) -> String;
 
+type RootScriptListener = dyn FnMut(&modpkg_run_script::RunOptions, &serde_json::Value) + Send;
+struct RootScriptNotices(std::sync::Mutex<Box<RootScriptListener>>);
+
+impl std::fmt::Debug for RootScriptNotices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // A listener can retain command text for duplicate suppression.
+        f.write_str("RootScriptNotices")
+    }
+}
+
 #[derive(Debug)]
 pub struct Arborist {
     pub(crate) checkpoint: Option<crate::signal_handling::Checkpoint>,
@@ -67,6 +77,7 @@ pub struct Arborist {
     rebuild_sibling: Option<PathBuf>,
     clean_before_scripts: bool,
     root_script_diagnostic: Option<RootScriptDiagnostic>,
+    root_script_notices: Option<RootScriptNotices>,
     rebuild_linked_owner: bool,
     retained_links: Vec<Node>,
     allow_all_scripts: bool,
@@ -181,6 +192,17 @@ impl Arborist {
         self
     }
 
+    /// Observe only foreground owner hooks. Library users have no listener
+    /// by default, and dependency commands never pass through this callback.
+    pub fn with_root_script_notices(
+        mut self,
+        listener: impl FnMut(&modpkg_run_script::RunOptions, &serde_json::Value) + Send + 'static,
+    ) -> Self {
+        self.root_script_notices =
+            Some(RootScriptNotices(std::sync::Mutex::new(Box::new(listener))));
+        self
+    }
+
     /// Install schedules its project hooks outside reify, but npm's linked
     /// strategy can also queue the synthetic root as a dependency. This
     /// does not grant script permission or override ignore-scripts.
@@ -285,6 +307,7 @@ impl Arborist {
             rebuild_sibling: None,
             clean_before_scripts: false,
             root_script_diagnostic: None,
+            root_script_notices: None,
             rebuild_linked_owner: false,
             retained_links: Vec::new(),
             allow_all_scripts: false,

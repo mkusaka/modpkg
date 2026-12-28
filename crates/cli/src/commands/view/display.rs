@@ -26,7 +26,7 @@ fn age(when: i64) -> String {
     "just now".into()
 }
 
-fn paint(color: bool, n: u8, s: &str) -> String {
+pub(super) fn paint(color: bool, n: u8, s: &str) -> String {
     let s = printable(s);
     if !color {
         return s;
@@ -199,41 +199,5 @@ pub(super) fn summary(
             line.push_str(&format!(" by {}", person(&row["_npmUser"])));
         }
         emit(format!("\n{line}"));
-    }
-}
-
-pub(super) fn inspect(value: &Value, color: bool) -> String {
-    match value {
-        Value::String(s) => paint(
-            color,
-            32,
-            &format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")),
-        ),
-        Value::Array(values) => {
-            if values.is_empty() {
-                return "[]".into();
-            }
-            let items = values.iter().map(|v| inspect(v, color)).collect::<Vec<_>>();
-            let line = format!("[ {} ]", items.join(", "));
-            if line.len() > 80 {
-                format!("[\n  {}\n]", items.join(",\n  "))
-            } else {
-                line
-            }
-        }
-        Value::Object(m) => {
-            if m.is_empty() {
-                "{}".into()
-            } else {
-                format!(
-                    "{{ {} }}",
-                    m.iter()
-                        .map(|(k, v)| format!("{}: {}", printable(k), inspect(v, color)))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-        }
-        _ => paint(color, 33, &value.to_string()),
     }
 }

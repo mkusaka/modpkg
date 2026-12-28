@@ -67,6 +67,15 @@ fn static_words(previous: &[String]) -> Option<Vec<String>> {
     Some(words)
 }
 
+// npm's shell dispatcher catches rejected subcommands and offers no words.
+// Preserve diagnostics for direct callers querying a provider by index only.
+fn unknown_action(message: String) -> Result<(), String> {
+    if env::var_os("COMP_LINE").is_some() && env::var_os("COMP_POINT").is_some() {
+        return Ok(());
+    }
+    Err(message)
+}
+
 pub fn completion(args: &[String]) -> Result<(), String> {
     let Some(index) = env::var("COMP_CWORD")
         .ok()
@@ -211,7 +220,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         let modes = ["approve", "deny", "ls", "prune"];
         if let Some(mode) = previous.get(2) {
             if !modes.contains(&mode.as_str()) {
-                return Err(format!("{} not recognized", mode.escape_default()));
+                return unknown_action(format!("{} not recognized", mode.escape_default()));
             }
         } else {
             candidates.extend(modes.map(String::from));
@@ -244,17 +253,17 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             [_, command] if command == "token" => &["list", "revoke", "create"],
             [_, command, sub, ..] if command == "token" => match sub.as_str() {
                 "list" | "revoke" | "create" => &[],
-                _ => return Err(super::token::unknown(sub, "not recognized")),
+                _ => return unknown_action(super::token::unknown(sub, "not recognized")),
             },
             [_, command] if command == "org" => &["set", "rm", "ls"],
             [_, command, sub] if command == "org" => match sub.as_str() {
                 "add" | "set" | "rm" | "ls" => &[],
-                _ => return Err(format!("{} not recognized", sub.escape_default())),
+                _ => return unknown_action(format!("{} not recognized", sub.escape_default())),
             },
             [_, command] if command == "team" => &["create", "destroy", "add", "rm", "ls"],
             [_, command, sub] if command == "team" => match sub.as_str() {
                 "create" | "destroy" | "add" | "rm" | "ls" => &[],
-                _ => return Err(format!("{} not recognized", sub.escape_default())),
+                _ => return unknown_action(format!("{} not recognized", sub.escape_default())),
             },
             [_, _] => &["get", "grant", "list", "revoke", "set"],
             [_, _, sub] => match sub.as_str() {
@@ -272,7 +281,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
                 ],
                 "grant" => &["read-only", "read-write"],
                 "revoke" => &[],
-                _ => return Err(format!("{} not recognized", sub.escape_default())),
+                _ => return unknown_action(format!("{} not recognized", sub.escape_default())),
             },
             _ => &[],
         };
@@ -297,7 +306,9 @@ pub fn completion(args: &[String]) -> Result<(), String> {
             None => &["enable-2fa", "disable-2fa", "get", "set"],
             Some("enable-2fa" | "enable-tfa") => &["auth-and-writes", "auth-only"],
             Some("disable-2fa" | "disable-tfa" | "get" | "set") => &[],
-            Some(other) => return Err(format!("{} not recognized", other.escape_default())),
+            Some(other) => {
+                return unknown_action(format!("{} not recognized", other.escape_default()));
+            }
         };
         for word in options.iter().filter(|s| s.starts_with(prefix)) {
             println!("{word}");
@@ -305,7 +316,7 @@ pub fn completion(args: &[String]) -> Result<(), String> {
         return Ok(());
     } else if index >= 3 && previous.get(1).is_some_and(|s| s == "audit") {
         if !matches!(previous[2].as_str(), "fix" | "signatures") {
-            return Err(format!(
+            return unknown_action(format!(
                 "EUSAGE: {} not recognized",
                 previous[2].escape_default()
             ));

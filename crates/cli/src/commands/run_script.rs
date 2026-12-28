@@ -10,12 +10,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Flags<'a> {
-    local_config: Option<&'a modpkg_config::Config>,
+    config: &'a modpkg_config::Config,
+    local: bool,
     ignore: bool,
     if_present: bool,
-    restart_if_present: bool,
     silent: bool,
     shell: Option<PathBuf>,
     env: std::collections::BTreeMap<String, String>,
@@ -29,10 +29,23 @@ fn log_color(cfg: &modpkg_config::Config) -> bool {
     }
 }
 
+// Only composite commands share a history between separate dispatches.
+// Keep it scoped to a single invocation, never a global or a config value.
+pub(super) type NoticeHistory = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
 // npm/cli display.js sends run notices to stderr. Deduplication spans all
 // workspaces and lifecycle hooks in one command, including a nested restart.
-pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ {
+pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + use<> {
+    notices(cfg, None)
+}
+
+fn notices(
+    cfg: &modpkg_config::Config,
+    history: Option<NoticeHistory>,
+) -> impl FnMut(&str) + use<> {
     let level = cfg.get("loglevel");
+    let quiet = matches!(level, Some("silent" | "error" | "warn"));
+    let verbose = matches!(level, Some("verbose" | "silly"));
     let color = log_color(cfg);
     let prefix = if color {
         "\x1b[1mmod\x1b[22m \x1b[96mnotice\x1b[39m \x1b[94mrun\x1b[39m"
@@ -41,13 +54,43 @@ pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + '_ 
     };
     let mut seen = std::collections::HashSet::new();
     move |message: &str| {
-        if matches!(level, Some("silent" | "error" | "warn")) {
+        if quiet {
             return;
         }
-        if !matches!(level, Some("verbose" | "silly")) && !seen.insert(message.to_owned()) {
-            return;
+        if !verbose {
+            let first = match &history {
+                Some(shared) => shared
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(message.to_owned()),
+                None => seen.insert(message.to_owned()),
+            };
+            if !first {
+                return;
+            }
         }
         write_log(prefix, "", message);
+    }
+}
+
+pub(super) fn owner_notices(
+    cfg: &modpkg_config::Config,
+    history: Option<NoticeHistory>,
+) -> impl FnMut(&RunOptions, &Value) + Send + use<> {
+    let mut notice = notices(cfg, history);
+    move |opts, pkg| {
+        let Some([title, line]) = script_banner(opts, pkg) else {
+            return;
+        };
+        // Arborist reads the raw project manifest for each hook. Build the
+        // same display ID as package-json normalization without mutating it.
+        match (pkg["name"].as_str(), pkg["version"].as_str()) {
+            (Some(name), Some(version)) if !name.is_empty() && !version.is_empty() => {
+                notice(&format!("{name}@{version} {}", opts.event));
+            }
+            _ => notice(&title),
+        }
+        notice(&line);
     }
 }
 
@@ -355,7 +398,7 @@ pub fn run(input: &[String], command: &str) -> Result<i32, String> {
         }
     }
     super::config::report_deprecated(&cfg, &deprecated);
-    run_selected(input, command, selection, &pos, cfg)
+    run_selected(input, command, selection, &pos, cfg, None)
 }
 
 // Composite install commands invoke test on the same npm instance. Keep
@@ -367,6 +410,7 @@ pub(super) fn run_selected(
     selection: super::workspaces::Selection,
     pos: &[String],
     cfg: modpkg_config::Config,
+    history: Option<NoticeHistory>,
 ) -> Result<i32, String> {
     crate::base_cmd::validate_extension_source(&cfg)?;
     let selection = selection.script_targets(input, &cfg)?;
@@ -384,9 +428,9 @@ pub(super) fn run_selected(
     }
     let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
     let flags = Flags {
-        local_config: (selection.workspace_prefix.is_none() && !global).then_some(&cfg),
+        config: &cfg,
+        local: selection.workspace_prefix.is_none() && !global,
         if_present: cfg.get("if-present") == Some("true"),
-        restart_if_present: pos.first().is_some_and(|s| s == "restart") && cfg.restart_if_present(),
         ignore: cfg.get("ignore-scripts") == Some("true"),
         silent: cfg.get("loglevel") == Some("silent"),
         shell: cfg
@@ -395,7 +439,7 @@ pub(super) fn run_selected(
             .map(PathBuf::from),
         env,
     };
-    let mut notice = run_notices(&cfg);
+    let mut notice = notices(&cfg, history);
     let mut aggregate = Vec::new();
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
@@ -627,15 +671,10 @@ struct ScriptFailure {
 // Render promise-spawn's command diagnostic for the hook that failed.
 // This string is never evaluated by a shell.
 fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
-    let shell = opts.script_shell.clone().unwrap_or_else(|| {
-        if cfg!(windows) {
-            std::env::var_os("ComSpec")
-                .unwrap_or_else(|| "cmd.exe".into())
-                .into()
-        } else {
-            "sh".into()
-        }
-    });
+    let shell = opts
+        .script_shell
+        .clone()
+        .unwrap_or_else(modpkg_run_script::default_shell);
     let script = modpkg_run_script::script_command(opts, pkg).unwrap_or_default();
     diagnostic::render(&shell.to_string_lossy(), script, &opts.args)
 }
@@ -686,24 +725,51 @@ fn run_at(
         // The npm implementation shells out to npm stop/start. Keep both
         // lifecycles in this process to avoid an npm dependency.
         if restart && opts.event == "restart" {
-            let mut nested = flags.clone();
-            // The implicit commands start in the package, even when the
-            // caller selected it via --prefix from another directory.
-            nested
+            // Display only. Dispatch the children directly and never evaluate
+            // this description or its arguments as shell text.
+            let [title, line] = modpkg_run_script::command_banner(
+                pkg,
+                event,
+                "mod stop --if-present && mod start",
+                args,
+            );
+            notice(&title);
+            notice(&line);
+            let prefix = flags
                 .env
-                .insert("INIT_CWD".into(), root.to_string_lossy().into_owned());
+                .get("npm_config_local_prefix")
+                .map(Path::new)
+                .unwrap_or(root);
             for command in ["stop", "start"] {
+                let mut nested = flags.clone();
+                let (ignore, optional) = flags
+                    .config
+                    .restart_policy(prefix, &mut nested.env)
+                    .map_err(|e| e.to_string())?;
+                nested.ignore |= ignore;
+                nested.if_present = command == "stop" || optional;
+                nested
+                    .env
+                    .insert("INIT_CWD".into(), root.to_string_lossy().into_owned());
                 // Each nested invocation reads its own package.json. Keep the
                 // original manifest for the outer postrestart hook.
                 let mut manifest = modpkg_package_json::PackageJson::load(root)?;
-                if let Some(cfg) = flags.local_config {
-                    dev_engines::check(&manifest.content, cfg)?;
+                if flags.local {
+                    dev_engines::check(&manifest.content, flags.config)?;
                 }
                 manifest.normalize()?;
-                nested.if_present = command == "stop" || flags.restart_if_present;
                 nested.env.insert("npm_command".into(), command.into());
                 let forwarded = if command == "start" { args } else { &[] };
-                let failure = run_at(root, &manifest.content, command, forwarded, &nested, notice)?;
+                // Each command has its own notice history in npm.
+                let mut child_notice = run_notices(flags.config);
+                let failure = run_at(
+                    root,
+                    &manifest.content,
+                    command,
+                    forwarded,
+                    &nested,
+                    &mut child_notice,
+                )?;
                 if failure.is_some() {
                     return Ok(failure);
                 }

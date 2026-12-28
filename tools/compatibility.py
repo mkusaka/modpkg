@@ -1549,6 +1549,34 @@ def init_workspace_switches(root):
     print("Matched init workspace switch handling without explicit member paths")
 
 
+def lifecycle_default_resets(root):
+    """Reset project defaults in each hook without exporting if-present."""
+    home = root / "home"
+    home.mkdir(parents=True)
+    (root / ".npmrc").write_text("ignore-scripts=true\nsave-exact=true\nfund=false\n")
+    events = ("pretest", "test", "posttest", "premissing", "postmissing")
+    (root / "package.json").write_text(json.dumps({
+        "name": "project", "scripts": dict.fromkeys(events, "node hook.cjs"),
+    }))
+    (root / "hook.cjs").write_text("""
+        const e = process.env
+        console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_ignore_scripts,
+          e.npm_config_save_exact, e.npm_config_fund, e.npm_config_if_present]))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for command in (oracle, [binary]):
+        for event in ("test", "missing"):
+            out = subprocess.run([*command, "run", event, "--if-present", "--silent",
+                                  "--no-ignore-scripts", "--no-save-exact", "--fund"],
+                                 cwd=root, env=env, timeout=20, capture_output=True)
+            assert out.returncode == 0 and not out.stderr, out
+            expected = events[:3] if event == "test" else ()
+            assert out.stdout == b"".join(
+                f'["{name}","","","true",null]\n'.encode() for name in expected
+            ), out
+
+
 def lifecycle_config_paths(root):
     """Resolve CLI config operands from cwd, independently of the target package."""
     app = root / "app"
@@ -1758,7 +1786,47 @@ def lifecycle_implicit_restart(root):
             assert calls.read_text().splitlines() == ["stop", "start"]
         else:
             assert not calls.exists(), "native restart invoked the npm executable"
-    print("Matched implicit restart config, manifest reads, cwd and native stop/start")
+    (root / "policy.cjs").write_text("require('fs').writeFileSync('.npmrc', 'if-present=true\\n')\n")
+    scripts = {event: f"echo {event}" for event in (
+        "prerestart", "prestop", "stop", "poststop", "prestart", "start", "poststart", "postrestart"
+    )}
+    for initial, hooks, expected in (
+        ("ignore-scripts=true\n", scripts, b"prerestart\nstop\nstart\npostrestart\n"),
+        ("", {"stop": "node policy.cjs", "postrestart": "echo done"}, b"done\n"),
+    ):
+        for command in (oracle, [binary]):
+            calls.unlink(missing_ok=True)
+            (root / ".npmrc").write_text(initial)
+            (root / "package.json").write_text(json.dumps({"scripts": hooks}))
+            case_env = env if command is oracle else dict(env, PINNED_NPM="")
+            out = subprocess.run([*command, "restart", "--silent", "--no-ignore-scripts"],
+                                 cwd=root, env=case_env, timeout=20, capture_output=True)
+            assert out.returncode == 0 and not out.stderr and out.stdout == expected, out
+            if command is oracle:
+                assert calls.read_text().splitlines() == ["stop", "start"]
+            else:
+                assert not calls.exists(), "native restart invoked the npm executable"
+    (root / ".npmrc").write_text("")
+    (root / "package.json").write_text(json.dumps({
+        "name": "demo", "version": "1.2.3",
+        "scripts": {"stop": "echo shared", "start": "echo shared"},
+    }))
+    for command, label in ((oracle, "npm"), ([binary], "mod")):
+        calls.unlink(missing_ok=True)
+        case_env = env if command is oracle else dict(env, PINNED_NPM="")
+        out = subprocess.run([*command, "restart", "--no-color"], cwd=root, env=case_env,
+                             timeout=20, capture_output=True)
+        expected = (f"{label} notice run demo@1.2.3 restart\n"
+                    f"{label} notice run {label} stop --if-present && {label} start\n"
+                    f"{label} notice run demo@1.2.3 stop\n{label} notice run echo shared\n"
+                    f"{label} notice run demo@1.2.3 start\n{label} notice run echo shared\n")
+        assert out.returncode == 0 and out.stderr == expected.encode(), out
+        assert out.stdout == b"shared\nshared\n", out
+        if command is oracle:
+            assert calls.read_text().splitlines() == ["stop", "start"]
+        else:
+            assert not calls.exists(), "native restart invoked the npm executable"
+    print("Matched implicit restart config, manifests, notices, cwd and native stop/start")
 
 
 def lifecycle_engine_scope(root):
@@ -2151,6 +2219,27 @@ def lifecycle_script_listing(root):
             elif entries is scripts:
                 assert b"one\ntwo\nthree" in results[0][0]
     print("Matched root and workspace listings including whitespace, color and script key order")
+
+
+def lifecycle_notice_titles(root):
+    """Only a normalized package ID, not a bare name, prefixes the event."""
+    root.mkdir()
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    events = ("pretest", "test", "posttest")
+    for metadata, prefix in (({}, ""), ({"name": "demo"}, ""),
+                             ({"name": "demo", "version": "1.2.3"}, "demo@1.2.3 ")):
+        metadata["scripts"] = {event: f"echo {event}" for event in events}
+        (root / "package.json").write_text(json.dumps(metadata))
+        for command, label in ((oracle, "npm"), ([binary], "mod")):
+            out = subprocess.run([*command, "test", "--no-color"], cwd=root, env=env,
+                                 capture_output=True, timeout=20)
+            expected = "".join(
+                f"{label} notice run {prefix}{event}\n{label} notice run echo {event}\n"
+                for event in events
+            )
+            assert out.returncode == 0 and out.stderr == expected.encode(), out
+            assert out.stdout == b"pretest\ntest\nposttest\n", out
 
 
 def lifecycle_exit_json(root):
@@ -2662,6 +2751,21 @@ def all_alias_depth(root):
     print("Matched npm list depth for six all shorthand variants", flush=True)
 
 
+def completion_unknown_actions(root):
+    """Shell completion catches invalid local provider actions without diagnostics."""
+    root.mkdir()
+    for name in ("audit", "access", "team", "org", "profile", "install-scripts"):
+        words = ["npm", name, "unknown", ""]
+        line = " ".join(words)
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   COMP_LINE=line, COMP_CWORD="3", COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"", b""), (line, proc)
+
+
 def config_completion_order(root):
     root.mkdir()
     expected = (b"allow-same-version\nallow-directory\nallow-file\nallow-git\nallow-remote\n"
@@ -2783,6 +2887,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")
+    completion_unknown_actions(Path(alias_root) / "unknown-actions")
     config_completion_order(Path(alias_root) / "config-completion")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
@@ -2797,8 +2902,10 @@ with tempfile.TemporaryDirectory() as alias_root:
     config_inherited_order(Path(alias_root) / "env-order")
     lifecycle_path_aliases(Path(alias_root) / "path-aliases")
     lifecycle_script_listing(Path(alias_root) / "script-listing")
+    lifecycle_notice_titles(Path(alias_root) / "notice-titles")
     lifecycle_exit_json(Path(alias_root) / "script-failure")
     lifecycle_omit_options(Path(alias_root) / "omit-hooks")
+    lifecycle_default_resets(Path(alias_root) / "reset-hooks")
     lifecycle_config_paths(Path(alias_root) / "config-hooks")
 # Alias completion writes a parent package.json. Keep uninitialized projects
 # separate and exercise inherited project configuration explicitly.

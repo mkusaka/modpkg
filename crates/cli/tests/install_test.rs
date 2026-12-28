@@ -1315,3 +1315,75 @@ fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
         }
     }
 }
+
+#[test]
+fn owner_notices_precede_install_and_ci_hooks_and_respect_loglevel() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.2.3","scripts":{
+            "preinstall":"echo preinstall","install":"echo install","postinstall":"echo postinstall"
+        }}"#,
+    )
+    .unwrap();
+    let expected = concat!(
+        "mod notice run demo@1.2.3 preinstall\nmod notice run echo preinstall\n",
+        "mod notice run demo@1.2.3 install\nmod notice run echo install\n",
+        "mod notice run demo@1.2.3 postinstall\nmod notice run echo postinstall\n"
+    );
+    for command in ["install", "ci"] {
+        for (level, stderr) in [("notice", expected), ("warn", ""), ("silent", "")] {
+            let out = run(
+                root,
+                command,
+                &["--no-audit", "--no-fund", "--loglevel", level],
+            );
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stderr), stderr);
+            assert!(String::from_utf8_lossy(&out.stdout).contains("postinstall"));
+        }
+        let out = run(
+            root,
+            command,
+            &["--no-audit", "--no-fund", "--ignore-scripts"],
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("postinstall"));
+    }
+}
+
+#[test]
+fn composite_notices_share_one_history_without_skipping_repeated_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.2.3","scripts":{"install":"echo shared","test":"echo shared"}}"#,
+    )
+    .unwrap();
+    for command in ["it", "cit"] {
+        let out = run(
+            root,
+            command,
+            &["--no-audit", "--no-fund", "--loglevel", "notice"],
+        );
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            concat!(
+                "mod notice run demo@1.2.3 install\n",
+                "mod notice run echo shared\n",
+                "mod notice run demo@1.2.3 test\n"
+            )
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| *line == "shared")
+                .count(),
+            2
+        );
+    }
+}

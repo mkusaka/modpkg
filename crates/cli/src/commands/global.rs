@@ -311,7 +311,17 @@ fn install_tree(
             && options.ignore_scripts
             && name != "npm"
             && repairs.iter().any(|(from, key)| {
-                from == &top
+                let hoisted = from
+                    .strip_prefix(&prefix)
+                    .is_some_and(|child| !child.contains('/'))
+                    && ideal
+                        .inventory
+                        .get(from)
+                        .and_then(|owner| owner.edges_out.get(key))
+                        .and_then(|edge| edge.to.as_deref())
+                        .and_then(|path| path.strip_prefix(&prefix))
+                        == Some(key.as_str());
+                (from == &top || hoisted)
                     && actual
                         .inventory
                         .get(from)
@@ -380,7 +390,7 @@ fn install_tree(
             if refresh_parent
                 && preserve
                     .as_ref()
-                    .is_some_and(|leaves| leaves.contains_key(child))
+                    .is_some_and(|leaves| retained::contains(leaves, child))
             {
                 continue;
             }
@@ -456,7 +466,13 @@ fn install_tree(
         if fresh_branch && refresh_parent {
             // treeverse.depth visits each parent before its descendants,
             // with siblings popped from the end of the children list.
+            // The resolver places the missing owner before its hoisted
+            // dependency. The diff visitor pops that dependency first.
+            let terminal = preserve.as_ref().and_then(retained::terminal);
             replacements.sort_by(|a, b| {
+                if let Some(name) = terminal {
+                    return (b.path == name).cmp(&(a.path == name));
+                }
                 a.path
                     .split("/node_modules/")
                     .map(std::cmp::Reverse)

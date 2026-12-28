@@ -36,6 +36,35 @@ def exercise(root, command):
         return [json.loads(line) for line in rows.splitlines()]
 
     results = []
+    banners = root / "banners"
+    banners.mkdir()
+    hooks = {event: f"echo {event}" for event in ("preinstall", "install", "postinstall")}
+    (banners / "package.json").write_text(json.dumps(dict(manifest, scripts=hooks)))
+    label = "npm" if command[0] == "node" else "mod"
+    for action in ("install", "ci"):
+        for level in ("notice", "warn", "silent"):
+            out = subprocess.run([*command, action, "--offline", "--no-audit", "--no-fund",
+                                  "--loglevel", level], cwd=banners, env=env,
+                                 timeout=20, capture_output=True)
+            assert out.returncode == 0, out
+            expected = "".join(
+                f"{label} notice run project@1.0.0 {event}\n{label} notice run {script}\n"
+                for event, script in hooks.items()
+            ) if level == "notice" else ""
+            assert out.stderr == expected.encode(), out
+            rows = [line for line in out.stdout.splitlines() if line.decode() in hooks]
+            assert rows == [event.encode() for event in hooks], out
+    same = {"install": "echo shared", "test": "echo shared"}
+    (banners / "package.json").write_text(json.dumps(dict(manifest, scripts=same)))
+    for action in ("it", "cit"):
+        out = subprocess.run([*command, action, "--offline", "--no-audit", "--no-fund",
+                              "--loglevel", "notice"], cwd=banners, env=env,
+                             timeout=20, capture_output=True)
+        expected = (f"{label} notice run project@1.0.0 install\n"
+                    f"{label} notice run echo shared\n"
+                    f"{label} notice run project@1.0.0 test\n")
+        assert out.returncode == 0 and out.stderr == expected.encode(), out
+        assert out.stdout.splitlines().count(b"shared") == 2, out
     plain = root / "plain"
     plain.mkdir()
     (plain / "probe.cjs").write_text(probe)

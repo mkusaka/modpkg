@@ -283,6 +283,12 @@ fn inherited_notices() {
         script_banner(&opts, &json!({"scripts":{}})).unwrap(),
         ["foo", "bar baz buzz"]
     );
+    opts.args = vec!["baz\u{feff}".into()];
+    opts.cmd = Some("\u{feff}bar\u{feff}".into());
+    assert_eq!(
+        script_banner(&opts, &json!({"name":"unversioned"})).unwrap(),
+        ["foo", "bar baz"]
+    );
 }
 
 #[test]

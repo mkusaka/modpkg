@@ -6,9 +6,8 @@ use serde_json::json;
 use std::{collections::HashSet, io::IsTerminal, path::Path};
 
 fn matches_spec(node: &Node, spec: &str) -> bool {
-    if node.package_name() == spec {
-        return true;
-    }
+    // Valid bare names and filesystem locations have already been handled.
+    // The remaining selector must parse as a version or range.
     npa(spec, Path::new(".")).is_ok_and(|s| {
         matches!(s.kind, Kind::Version | Kind::Range)
             && s.name.as_deref() == Some(node.package_name())
@@ -54,7 +53,7 @@ pub fn explain(input: &[String], json: bool) -> Result<(), String> {
     let mut cli = std::collections::BTreeMap::new();
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
-        if super::ls::inspection_output_option(arg, &mut cli)
+        if super::ls::inspection_option(arg, &mut iter, &mut cli)
             || super::ls::dependency_option(arg, &mut iter, &mut cli)?
         {
             continue;

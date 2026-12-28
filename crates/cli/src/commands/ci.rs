@@ -299,7 +299,7 @@ fn strategy_aliases_flatten_in_layer_order_without_exporting_an_explicit_strateg
 }
 
 pub fn ci(args: &[String]) -> Result<(), String> {
-    ci_with_config(clean_options(args), "ci").map(drop)
+    ci_with_config(clean_options(args), "ci", None).map(drop)
 }
 
 // CI.exec() takes no positional arguments. Neither the install nor the
@@ -313,6 +313,7 @@ pub(super) const GLOBAL_ERROR: &str = "ECIGLOBAL: `mod ci` does not work for glo
 pub(super) fn ci_with_config(
     args: &[String],
     script_command: &str,
+    history: Option<&super::run_script::NoticeHistory>,
 ) -> Result<modpkg_config::Config, String> {
     // Composite clean installs enter here without the top-level global dispatch.
     if crate::utils::cmd_list::global_requested(args) {
@@ -352,7 +353,7 @@ pub(super) fn ci_with_config(
     reify_selected(
         &cfg,
         None,
-        RootScripts::Reify,
+        RootScripts::Reify(history),
         false,
         script_command,
         Some(scope),
@@ -573,6 +574,14 @@ pub(super) fn script_arborist(
     cfg: &modpkg_config::Config,
     command: &str,
 ) -> Result<Arborist, String> {
+    script_arborist_with_history(cfg, command, None)
+}
+
+pub(super) fn script_arborist_with_history(
+    cfg: &modpkg_config::Config,
+    command: &str,
+    history: Option<&super::run_script::NoticeHistory>,
+) -> Result<Arborist, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let env = super::script_env::script_env(cfg, &cwd, command);
     let shell = cfg
@@ -587,8 +596,17 @@ pub(super) fn script_arborist(
     } else {
         policy(cfg, &cwd, Mode::Project)?
     };
-    Ok(Arborist::new(".")
-        .with_cli_root_scripts(super::run_script::owner_diagnostic)
+    let mut arb = Arborist::new(".").with_cli_root_scripts(super::run_script::owner_diagnostic);
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error" | "warn"))
+        && cfg.get("ignore-scripts") != Some("true")
+        && matches!(
+            command,
+            "install" | "ci" | "install-test" | "install-ci-test"
+        )
+    {
+        arb = arb.with_root_script_notices(super::run_script::owner_notices(cfg, history.cloned()));
+    }
+    Ok(arb
         .with_script_policy(scripts)
         .with_allow_unused_patches(
             modpkg_cli::cli_only_flag::patch_relax_opts(cfg).allow_unused_patches == Some(true),
@@ -606,7 +624,7 @@ pub fn reify_quiet(
     command: &str,
 ) -> Result<(), String> {
     let hooks = if run_root_scripts {
-        RootScripts::Reify
+        RootScripts::Reify(None)
     } else {
         RootScripts::Disabled
     };
@@ -629,7 +647,7 @@ fn warn_if_deprecated(node: &modpkg_arborist::Node) {
 
 pub(super) enum RootScripts<'a> {
     Disabled,
-    Reify,
+    Reify(Option<&'a super::run_script::NoticeHistory>),
     // The install command schedules hooks around resolution and lock publication.
     Install(&'a mut String),
 }
@@ -665,7 +683,7 @@ pub(super) fn reify_selected(
         other => other,
     };
     let started = std::time::Instant::now();
-    let options = options(cfg, matches!(hooks, RootScripts::Reify));
+    let options = options(cfg, matches!(hooks, RootScripts::Reify(_)));
     let root = if let Some(tree) = &ideal {
         tree.root().ok_or("Missing project root")?.package.clone()
     } else {
@@ -693,7 +711,11 @@ pub(super) fn reify_selected(
         Ok(())
     };
     let install_strategy = strategy(cfg)?;
-    let mut arb = script_arborist(cfg, script_command)?
+    let history = match hooks {
+        RootScripts::Reify(history) => history,
+        _ => None,
+    };
+    let mut arb = script_arborist_with_history(cfg, script_command, history)?
         .with_ideal_directories(ideal.as_ref())
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(install_strategy)

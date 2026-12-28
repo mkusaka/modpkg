@@ -1233,23 +1233,60 @@ fn current_global_parent_refreshes_missing_branch_but_keeps_satisfying_sibling()
 
 #[test]
 fn current_global_parent_refreshes_missing_branch_beside_hoisted_siblings() {
-    hoisted_sibling_update(false);
+    hoisted_sibling_update(HoistedRepair::Direct);
 }
 
 #[test]
 fn current_global_parent_refreshes_a_partially_installed_hoisted_branch() {
-    hoisted_sibling_update(true);
+    hoisted_sibling_update(HoistedRepair::Both);
 }
 
-fn hoisted_sibling_update(missing: bool) {
+#[test]
+fn current_global_parent_refreshes_only_missing_transitive_dependency() {
+    hoisted_sibling_update(HoistedRepair::Transitive);
+}
+
+#[test]
+fn current_global_parent_refreshes_multiple_missing_transitive_dependencies() {
+    hoisted_sibling_update(HoistedRepair::Multiple);
+}
+
+#[test]
+fn current_global_parent_refreshes_missing_transitive_chain() {
+    hoisted_sibling_update(HoistedRepair::Chain);
+}
+
+enum HoistedRepair {
+    Chain,
+    Multiple,
+    Direct,
+    Both,
+    Transitive,
+}
+
+fn hoisted_sibling_update(repair: HoistedRepair) {
+    let missing = !matches!(repair, HoistedRepair::Direct);
+    let direct = matches!(repair, HoistedRepair::Direct | HoistedRepair::Both);
+    let multiple = matches!(repair, HoistedRepair::Multiple);
+    let chain = matches!(repair, HoistedRepair::Chain);
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
-    let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"once":"1","keep":"1"}});
-    let keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"^1.0.0"}});
+    let mut outer = json!({"name":"outer","version":"1.0.0","dependencies":{"keep":"1"}});
+    if direct {
+        outer["dependencies"]["once"] = json!("1");
+    }
+    let mut keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"^1.0.0"}});
+    if multiple {
+        keep["dependencies"]["wrappy"] = json!("1");
+    }
     let util = json!({"name":"util","version":"1.0.0"});
+    let mut latest = json!({"name":"util","version":"1.1.0"});
+    if chain {
+        latest["dependencies"] = json!({"alpha":"1"});
+    }
     let registry = json!([
-        outer, keep, {"name":"util","version":"1.1.0"}, util,
+        outer, keep, latest, util, {"name":"alpha","version":"1.0.0"},
         {"name":"once","version":"1.4.0","dependencies":{"wrappy":"1"}},
         {"name":"wrappy","version":"1.0.2"}
     ]);
@@ -1283,9 +1320,24 @@ fn hoisted_sibling_update(missing: bool) {
             let out = invoke(root, &registry, &args, true, oracle);
             assert!(out.status.success(), "{out:?}");
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(report["added"], if missing { 3 } else { 2 }, "{report}");
+            let count = match repair {
+                HoistedRepair::Direct | HoistedRepair::Multiple | HoistedRepair::Chain => 2,
+                HoistedRepair::Both => 3,
+                HoistedRepair::Transitive => 1,
+            };
+            assert_eq!(report["added"], count, "{report}");
+            if multiple {
+                assert_eq!(report["add"][0]["name"], "wrappy");
+            } else if chain {
+                // npm pops the dependency before the package that requested
+                // it, even when the dependency sorts first alphabetically.
+                assert_eq!(report["add"][0]["name"], "alpha");
+            }
             if missing {
-                assert_eq!(report["add"][1]["name"], "util");
+                assert_eq!(
+                    report["add"][usize::from(direct || multiple || chain)]["name"],
+                    "util"
+                );
             }
             assert_eq!(report["changed"], 1, "{report}");
             assert_eq!(report["removed"], 0, "{report}");
@@ -1307,8 +1359,20 @@ fn hoisted_sibling_update(missing: bool) {
             assert_eq!(fs::read_to_string(path.join("local")).unwrap(), name);
             assert!(!path.join("node_modules").exists());
         }
-        assert_eq!(version(&nested.join("once")), "1.4.0");
-        assert_eq!(version(&nested.join("wrappy")), "1.0.2");
+        if direct {
+            assert_eq!(version(&nested.join("once")), "1.4.0");
+        } else {
+            assert!(!nested.join("once").exists());
+        }
+        if chain {
+            assert_eq!(version(&nested.join("alpha")), "1.0.0");
+            assert!(!nested.join("util/node_modules").exists());
+        }
+        if direct || multiple {
+            assert_eq!(version(&nested.join("wrappy")), "1.0.2");
+        } else {
+            assert!(!nested.join("wrappy").exists());
+        }
         reports
     };
     let actual = exercise(None);
@@ -1322,13 +1386,28 @@ fn hoisted_sibling_update(missing: bool) {
 
 #[test]
 fn current_global_parent_refreshes_missing_conflict_and_keeps_nested_version() {
+    nested_conflict_update(false);
+}
+
+#[test]
+fn current_global_parent_refreshes_missing_conflict_and_keeps_older_nested_version() {
+    nested_conflict_update(true);
+}
+
+fn nested_conflict_update(newer: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let prefix = root.join("prefix");
     let outer = json!({"name":"outer","version":"1.0.0","dependencies":{"util":"2","keep":"1"}});
     let keep = json!({"name":"keep","version":"1.0.0","dependencies":{"util":"1"}});
     let util = json!({"name":"util","version":"1.0.0"});
-    let registry = json!([outer, keep, util, {"name":"util","version":"2.0.0"}]);
+    let mut registry = json!([outer, keep, util, {"name":"util","version":"2.0.0"}]);
+    if newer {
+        registry
+            .as_array_mut()
+            .unwrap()
+            .insert(3, json!({"name":"util","version":"1.1.0"}));
+    }
     let seed = |base: &Path| {
         let parent = modules(base).join("outer");
         let retained = parent.join("node_modules/keep");

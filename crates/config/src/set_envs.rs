@@ -130,6 +130,40 @@ impl Config {
             .is_some_and(|value| value == "true")
     }
 
+    /// Reload only the policy used by implicit stop and start. The caller
+    /// retains its validated shell and environment. Only trusted CLI paths
+    /// are forwarded to the loader, never values from a changed project file.
+    pub fn restart_policy(&self, root: &Path, child: &mut Env) -> std::io::Result<(bool, bool)> {
+        let (mut raw, mut order) = super::loader::process_env();
+        let key = "npm_config_ignore_scripts";
+        if let Some(value) = child.get(key)
+            && raw.insert(key.into(), value.clone()).is_none()
+        {
+            order.push(key.into());
+        }
+        let mut cli = Env::new();
+        for name in ["userconfig", "globalconfig"] {
+            if self.source(name) == Some(Source::Cli)
+                && let Some(path) = self.get(name)
+            {
+                cli.insert(name.into(), path.into());
+            }
+        }
+        let input = super::Environment {
+            raw: &raw,
+            order: &order,
+        };
+        let config = Self::load_inner(root, input, &cli, None, None)?;
+        let ignore = config.get("ignore-scripts") == Some("true");
+        if ignore
+            && config.source("ignore-scripts") != Some(Source::Environment)
+            && !config.interpolated("ignore-scripts")
+        {
+            child.insert(key.into(), "true".into());
+        }
+        Ok((ignore, config.restart_if_present()))
+    }
+
     /// Export only configuration intended for lifecycle children. Keep shell
     /// commands and Node startup options out of the child configuration.
     pub fn set_script_config(&self, env: &mut Env) {
@@ -168,8 +202,16 @@ impl Config {
                 continue;
             }
             let value = &layers[&source][key];
-            let inherited = layers.get(&Source::Environment).and_then(|l| l.get(key));
-            if Some(value) == defaults.get(key) && inherited.is_none_or(|v| v == value) {
+            // npm's envConf inherits project, user and global configuration.
+            // A CLI reset must be exported even when the caller did not set
+            // a matching process variable directly.
+            if Some(value) == defaults.get(key)
+                && layers
+                    .range(..=Source::Environment)
+                    .rev()
+                    .find_map(|(_, layer)| layer.get(key))
+                    .is_none_or(|inherited| inherited == value)
+            {
                 continue;
             }
             if let Some(value) = text(value) {

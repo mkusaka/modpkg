@@ -1184,3 +1184,72 @@ console.log(process.env.npm_lifecycle_event + ':' + cwd)"#,
         ["prerestart:..", "stop:", "start:", "postrestart:.."]
     );
 }
+
+#[test]
+fn implicit_restart_reports_native_commands_with_separate_notice_histories() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"demo","version":"1.2.3","scripts":{"stop":"echo shared","start":"echo shared"}}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(dir.path())
+        .args(["restart", "--offline", "--no-color", "--loglevel=notice"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        concat!(
+            "mod notice run demo@1.2.3 restart\n",
+            "mod notice run mod stop --if-present && mod start\n",
+            "mod notice run demo@1.2.3 stop\nmod notice run echo shared\n",
+            "mod notice run demo@1.2.3 start\nmod notice run echo shared\n"
+        )
+    );
+}
+
+#[test]
+fn implicit_restart_reloads_ignore_scripts_and_if_present_per_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = root.join(".npmrc");
+    let run = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("npm_config_ignore_scripts")
+            .env_remove("npm_config_if_present")
+            .args(["restart", "--offline", "--silent", "--no-ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    fs::write(&config, "ignore-scripts=true\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{
+            "prerestart":"echo before","prestop":"exit 7","stop":"echo stopped",
+            "poststop":"exit 8","prestart":"exit 9","start":"echo started",
+            "poststart":"exit 10","postrestart":"echo after"
+        }}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        run().lines().collect::<Vec<_>>(),
+        ["before", "stopped", "started", "after"]
+    );
+    fs::write(&config, "").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"stop":"node update.cjs","postrestart":"echo after"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("update.cjs"),
+        r#"require('fs').writeFileSync('.npmrc', 'if-present=true\n')"#,
+    )
+    .unwrap();
+    assert_eq!(run().trim(), "after");
+}

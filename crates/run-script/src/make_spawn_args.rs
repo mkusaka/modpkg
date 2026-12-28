@@ -46,6 +46,22 @@ fn shell_command(shell: PathBuf, cmd: &str, args: &[String]) -> io::Result<Comma
     Ok(command)
 }
 
+/// The shell comes from the launching process, not from package data or
+/// a child environment override. Match @npmcli/promise-spawn's default.
+pub fn default_shell() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("ComSpec")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "cmd.exe".into())
+    }
+    #[cfg(not(windows))]
+    {
+        "sh".into()
+    }
+}
+
 pub fn make_spawn_args(opts: &RunOptions, pkg: &Value, cmd: &str) -> io::Result<Command> {
     prepare(opts, pkg, cmd, None)
 }
@@ -56,10 +72,7 @@ pub(super) fn prepare(
     cmd: &str,
     shim: Option<&std::path::Path>,
 ) -> io::Result<Command> {
-    let shell = opts
-        .script_shell
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "sh" }));
+    let shell = opts.script_shell.clone().unwrap_or_else(default_shell);
     #[cfg(windows)]
     let command = shell_command(shell, cmd, &opts.args)?;
     #[cfg(not(windows))]
@@ -181,6 +194,27 @@ fn configure(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comspec_selects_the_process_shell_unless_explicitly_overridden() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut opts = RunOptions::new(dir.path(), "test");
+        opts.env.insert("ComSpec".into(), "ignored.exe".into());
+        let command = make_spawn_args(&opts, &Value::Null, "echo ok").unwrap();
+        let expected = std::env::var_os("ComSpec")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "cmd.exe".into());
+        assert_eq!(command.get_program(), expected.as_os_str());
+
+        opts.script_shell = Some(r"C:\tools\cmd.exe".into());
+        let explicit = make_spawn_args(&opts, &Value::Null, "echo ok").unwrap();
+        assert_eq!(
+            explicit.get_program(),
+            std::ffi::OsStr::new(r"C:\tools\cmd.exe")
+        );
+        opts.args.push("%PATH%".into());
+        assert!(make_spawn_args(&opts, &Value::Null, "echo ok").is_err());
+    }
 
     #[test]
     fn manifest_env_uses_a_node_drive_path_for_canonical_roots() {

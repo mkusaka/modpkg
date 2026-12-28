@@ -118,6 +118,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.oracle.outcome == 'success' }}
         run: |
           export MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
+          cargo test --locked -p modpkg-cli --test pkg_projections --test view_projections --test registry_json_options
           cargo test --locked -p modpkg-cli --test package_urls --test search_operands --test package_operands --test list_operands --test registry_list_workspaces --test piped_color --test fund_project --test outdated_project --test outdated_omit --test outdated_order --test query_display --test ls_project_display --test explain_paths --test inspection_overrides --test inspection_leading --test view_workspace_options --test package_url_workspaces --test docs --test pack_git --test pack_destination --test pack_notices --test pack_hooks --test pack_existing --test pack_workspaces --test pack_remote --test link_batch
           cargo test --locked -p modpkg-pacote --test git hosted_duplicate_modes
           cargo test --locked -p modpkg-libnpmpack --test index git_spec

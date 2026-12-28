@@ -14,12 +14,18 @@ fn cleanup(v: &mut Value) {
         }
     } else if let Some(m) = v.as_object()
         && m.len() <= 3
-        && let Some(name) = v["name"].as_str()
+        && let Some(name) = v["name"].as_str().filter(|s| !s.is_empty())
     {
-        let email = v["email"].as_str();
-        let url = v["url"].as_str();
+        let email = v["email"].as_str().filter(|s| !s.is_empty());
+        let url = v["url"].as_str().filter(|s| !s.is_empty());
         if m.len() == 1 + usize::from(email.is_some()) + usize::from(url.is_some())
-            || v.get("trustedPublisher").is_some()
+            || match &v["trustedPublisher"] {
+                Value::Null => false,
+                Value::Bool(b) => *b,
+                Value::Number(n) => n.as_f64() != Some(0.0),
+                Value::String(s) => !s.is_empty(),
+                _ => true,
+            }
         {
             *v = format!(
                 "{name}{}{}",
@@ -98,6 +104,7 @@ fn select(
                 for item in obj.values_mut() {
                     cleanup(item);
                 }
+                super::pkg::normalize_projection(&mut result);
             }
         }
         rows.push((key.clone(), result));
@@ -153,7 +160,7 @@ fn format_bytes(n: u64) -> String {
     format!("{:.1} {unit}", n as f64 / divisor)
 }
 mod display;
-pub fn view(args: &[String], json: bool) -> Result<(), String> {
+pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let package_args = super::workspaces::package_args(args)?;
     let (cfg, mut fields) = super::config::parse_project_options(
         &package_args,
@@ -161,6 +168,8 @@ pub fn view(args: &[String], json: bool) -> Result<(), String> {
         None,
         None,
     )?;
+    let json = cfg.get("json") == Some("true");
+    *exit_json = json;
     super::config::log_discovery(&cfg);
     let mut pkg = if fields.is_empty() {
         ".".to_owned()
@@ -398,33 +407,42 @@ fn render(
     if json {
         return Ok(Some(json_result(rows)));
     }
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
+    // npm keeps the field labels enabled once any version has multiple fields.
+    let mut include_fields = false;
     for (v, row) in &rows {
         if fields.is_empty() {
             display::summary(cfg, &name, v, row, &metadata, &mut emit);
             continue;
         }
         if let Some(obj) = row.as_object() {
+            include_fields |= obj.len() > 1;
             for k in obj.keys() {
                 let version = if rows.len() > 1 {
                     format!("{name}@{v} ")
                 } else {
                     String::new()
                 };
-                let field = if obj.len() > 1 {
+                let field = if include_fields && !k.is_empty() {
                     format!("{k} = ")
                 } else {
                     String::new()
                 };
-                let Some(val) = queryable::get(row, k) else {
-                    continue;
-                };
-                let value = if let Some(s) = val.as_str()
-                    && version.is_empty()
-                    && field.is_empty()
-                {
-                    printable(s)
-                } else {
-                    display::inspect(val, cfg.color_for_tty(std::io::stdout().is_terminal()))
+                let value = match queryable::get(row, k) {
+                    // Queryable unwraps an empty array to JS undefined only
+                    // for text output. Missing fields have no key in row.
+                    None => display::paint(color, 90, "undefined"),
+                    Some(Value::String(s)) if version.is_empty() && !include_fields => {
+                        let text = printable(s);
+                        let text = text.trim_matches(|c: char| {
+                            (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+                        });
+                        if text.is_empty() {
+                            continue;
+                        }
+                        text.to_owned()
+                    }
+                    Some(val) => super::pkg::inspect_field(val, color),
                 };
                 emit(format!(
                     "{}{value}",

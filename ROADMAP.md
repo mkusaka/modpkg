@@ -25,6 +25,22 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+The [Linux replay on c23b68e9](https://github.com/mkusaka/modpkg/actions/runs/52355831181)
+again matched all 2,880,906 entries in 261 installs of 87 projects.
+[Builds and tests](https://github.com/mkusaka/modpkg/actions/runs/52355831176)
+and [command comparisons](https://github.com/mkusaka/modpkg/actions/runs/52355831160)
+passed independently of the GNU metadata regression fixed in fbc22d88.
+
+The Linux oracle job now compares three more suites against npm 12.2.3.
+[Local projections](crates/cli/tests/pkg_projections.rs) cover empty fields,
+numeric keys and literal arguments. [Registry projections](crates/cli/tests/view_projections.rs)
+cover display depth, property order, missing fields across versions and JSON output.
+[Registry options](crates/cli/tests/registry_json_options.rs) check how project
+configuration and explicit switches interact for view, search and outdated.
+The [composite lifecycle probe](tools/install-test-parity.py) checks that identical
+install and test commands both run even when the CLI prints their command line
+only once. Implicit restart uses independent stop and start notice histories.
+
 [All three OS jobs on 26e82e22](https://github.com/mkusaka/modpkg/actions/runs/52352819179)
 passed with no skipped cases in the primary Nextest runs. Windows passed
 4,731 cases and macOS passed 4,907. The Windows pack checks covered the
@@ -2126,11 +2142,16 @@ parent and already moved directories. For named updates with scripts
 disabled, the retained set can include packages whose production requests
 still resolve to the same hoisted siblings. The [prefix comparison](crates/cli/tests/ideal_global.rs)
 checks dry-run output, a missing two-package branch, local edits and an
-older satisfying hoisted dependency. An absent hoisted production leaf
-can be restored in the same transaction as the missing direct branch.
+older satisfying hoisted dependency. Missing hoisted production leaves
+can be restored together or alongside a missing direct branch. The
+comparison checks the order of multiple additions in JSON output.
+A missing hoisted dependency can also bring its own missing production
+leaf when neither package is shared. The two packages are staged together,
+and the report lists the leaf before its owner regardless of name order.
 If a direct version is missing while a conflicting version is physically
 nested under a retained sibling, that sibling can move with its single
-terminal child. The named update replaces the parent, preserves both
+terminal child, even when the registry offers a newer version in range.
+The named update replaces the parent, preserves both
 edited directories and adds the missing direct version. Publication
 rechecks directory membership, declarations and source markers before
 moving any sibling. Larger nested branches, links and standalone binary

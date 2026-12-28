@@ -1193,6 +1193,10 @@ impl Arborist {
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
         }
+        if let Some(notices) = self.root_script_notices.as_ref().filter(|_| inherit) {
+            let mut notify = notices.0.lock().unwrap_or_else(|e| e.into_inner());
+            notify(&opts, package);
+        }
         // Only CLI owner hooks use foreground signal semantics. The
         // reify guard defers termination until transaction cleanup.
         let result = if inherit && self.root_script_diagnostic.is_some() {

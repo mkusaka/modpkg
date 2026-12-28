@@ -10,6 +10,7 @@ pub(super) struct Leaf {
     dependencies: Value,
     hoisted: bool,
     nested: Option<(String, String)>,
+    terminal: Option<String>,
 }
 
 pub(super) type Leaves = BTreeMap<String, Leaf>;
@@ -85,10 +86,48 @@ fn registry_requests(tree: &Tree, node: &Node) -> bool {
         })
 }
 
+fn staged_package(ideal: &Tree, node: &Node) -> bool {
+    node.target.is_none()
+        && node.errors.is_empty()
+        && node.package["bin"].is_null()
+        && node.package["integrity"].is_string()
+        && node.package["bundleDependencies"].is_null()
+        && node.package["bundledDependencies"].is_null()
+        && registry_requests(ideal, node)
+}
+
+// A missing package can itself require a new hoisted leaf. Both must
+// come from the fresh registry tree without redirecting any other edge.
+fn missing_terminal(prefix: &str, actual: &Tree, ideal: &Tree, owner: &Node) -> Option<String> {
+    if owner.edges_in.len() != 1 || owner.edges_out.len() != 1 {
+        return None;
+    }
+    let (name, edge) = owner.edges_out.iter().next()?;
+    let target = format!("{prefix}{name}");
+    if edge.to.as_deref() != Some(target.as_str())
+        || actual.inventory.get(&target).is_some()
+        || owner.package["dependencies"][name].as_str() != Some(edge.spec.as_str())
+    {
+        return None;
+    }
+    let terminal = ideal.inventory.get(&target)?;
+    (terminal.edges_in.len() == 1
+        && terminal.edges_out.is_empty()
+        && staged_package(ideal, terminal))
+    .then(|| name.clone())
+}
+
 // A physical leaf may rely on a sibling in the same node_modules.
-// Preserve valid resolutions and allow one absent sibling to be filled
+// Preserve valid resolutions and allow absent siblings to be filled
 // from the staged tree. Never redirect a previously resolved edge.
-fn stable_requests(prefix: &str, actual: &Tree, ideal: &Tree, old: &Node, new: &Node) -> bool {
+fn stable_requests(
+    prefix: &str,
+    actual: &Tree,
+    ideal: &Tree,
+    old: &Node,
+    new: &Node,
+    leaf: &mut Leaf,
+) -> bool {
     if old.edges_out.is_empty() && new.edges_out.is_empty() {
         return true;
     }
@@ -124,14 +163,14 @@ fn stable_requests(prefix: &str, actual: &Tree, ideal: &Tree, old: &Node, new: &
         actual.edge_error(before) == Some("MISSING")
             && actual.inventory.get(&target).is_none()
             && ideal.inventory.get(&target).is_some_and(|child| {
-                child.target.is_none()
-                    && child.errors.is_empty()
-                    && child.edges_out.is_empty()
-                    && child.package["bin"].is_null()
-                    && child.package["integrity"].is_string()
-                    && child.package["bundleDependencies"].is_null()
-                    && child.package["bundledDependencies"].is_null()
-                    && registry_requests(ideal, child)
+                if !staged_package(ideal, child) {
+                    return false;
+                }
+                if child.edges_out.is_empty() {
+                    return true;
+                }
+                leaf.terminal = missing_terminal(prefix, actual, ideal, child);
+                deps.len() == 1 && leaf.terminal.is_some()
             })
     })
 }
@@ -162,6 +201,7 @@ fn nested_request(actual: &Tree, ideal: &Tree, old: &Node, new: &Node) -> Option
             || spec.as_str() != Some(edge.spec.as_str())
             || child.target.is_some()
             || !child.errors.is_empty()
+            || child.edges_in.len() != 1
             || !child.edges_out.is_empty()
             || !child.package["bin"].is_null()
             || !child.package["bundleDependencies"].is_null()
@@ -171,9 +211,23 @@ fn nested_request(actual: &Tree, ideal: &Tree, old: &Node, new: &Node) -> Option
             return None;
         }
     }
-    let version = actual.inventory.get(&location)?.version.as_ref()?;
-    (Some(version) == ideal.inventory.get(&location)?.version.as_ref())
-        .then(|| (key.clone(), version.clone()))
+    let installed = actual.inventory.get(&location)?;
+    if !ideal.satisfied_by(new.edges_out.get(key)?, installed) {
+        return None;
+    }
+    Some((key.clone(), installed.version.clone()?))
+}
+
+// The preserved physical child can be older than the staged copy.
+// Its satisfying version is retained, so it must not appear as changed.
+pub(super) fn contains(leaves: &Leaves, path: &str) -> bool {
+    let Some((owner, name)) = path.split_once("/node_modules/") else {
+        return leaves.contains_key(path);
+    };
+    leaves
+        .get(owner)
+        .and_then(|leaf| leaf.nested.as_ref())
+        .is_some_and(|(key, _)| key == name)
 }
 
 /// Retain only validated ordinary directories and their checked children.
@@ -195,16 +249,18 @@ pub(super) fn plan(parent: &Path, prefix: &str, actual: &Tree, ideal: &Tree) -> 
         let old = actual.inventory.get(&location)?;
         let new = ideal.inventory.get(&location)?;
         let version = old.version.as_ref()?;
-        let leaf = Leaf {
+        let mut leaf = Leaf {
             version: version.clone(),
             dependencies: old.package["dependencies"].clone(),
             hoisted,
+            terminal: None,
             nested: nested_request(actual, ideal, old, new),
         };
         if old.target.is_some()
             || !old.errors.is_empty()
             || (hoisted && (!registry_requests(actual, old) || !registry_requests(ideal, new)))
-            || (leaf.nested.is_none() && !stable_requests(prefix, actual, ideal, old, new))
+            || (leaf.nested.is_none()
+                && !stable_requests(prefix, actual, ideal, old, new, &mut leaf))
             || !new.package["bin"].is_null()
             || new.edges_in.is_empty()
             || !new.edges_in.iter().all(|(from, name)| {
@@ -220,17 +276,42 @@ pub(super) fn plan(parent: &Path, prefix: &str, actual: &Tree, ideal: &Tree) -> 
         }
         leaves.insert(key, leaf);
     }
-    let mut missing = None;
+    if leaves.values().any(|leaf| leaf.terminal.is_some())
+        && ideal
+            .inventory
+            .iter()
+            .filter(|(path, _)| path.starts_with(prefix) && actual.inventory.get(path).is_none())
+            .count()
+            != 2
+    {
+        return None;
+    }
+    check_missing(&modules, &leaves)?;
+    Some(leaves)
+}
+
+pub(super) fn terminal(leaves: &Leaves) -> Option<&str> {
+    leaves.values().find_map(|leaf| leaf.terminal.as_deref())
+}
+
+fn check_missing(modules: &Path, leaves: &Leaves) -> Option<()> {
+    let mut missing = BTreeMap::new();
     for leaf in leaves.values().filter(|leaf| leaf.nested.is_none()) {
         let Some(deps) = leaf.dependencies.as_object() else {
             continue;
         };
-        for name in deps.keys().filter(|key| !leaves.contains_key(*key)) {
+        for name in deps
+            .keys()
+            .chain(&leaf.terminal)
+            .filter(|key| !leaves.contains_key(*key))
+        {
             // Publication rechecks directory membership before moving
             // anything. A late arrival will invalidate the entire plan.
             if name.contains('/')
                 || super::super::link::check(name).is_err()
-                || missing.replace(name).is_some_and(|other| other != name)
+                // Two unresolved spellings may refer to one destination
+                // on a case-insensitive filesystem. Never merge them.
+                || missing.insert(name.to_ascii_lowercase(), name).is_some_and(|other| other != name)
                 || !modules
                     .join(name)
                     .symlink_metadata()
@@ -240,7 +321,7 @@ pub(super) fn plan(parent: &Path, prefix: &str, actual: &Tree, ideal: &Tree) -> 
             }
         }
     }
-    Some(leaves)
+    Some(())
 }
 
 /// Remove only disposable staged copies, then move the original sibling
@@ -370,6 +451,28 @@ mod tests {
     }
 
     #[test]
+    fn missing_hoisted_names_must_be_distinct_on_case_insensitive_volumes() {
+        let modules = tempfile::tempdir().unwrap();
+        let parent = |dependencies| Leaf {
+            version: "1.0.0".into(),
+            dependencies,
+            hoisted: true,
+            terminal: None,
+            nested: None,
+        };
+        let mut leaves = Leaves::from([
+            ("one".into(), parent(json!({"util":"1","wrappy":"1"}))),
+            ("two".into(), parent(json!({"util":"^1.0.0"}))),
+        ]);
+        assert!(check_missing(modules.path(), &leaves).is_some());
+        leaves.insert("two".into(), parent(json!({"Util":"1"})));
+        assert!(check_missing(modules.path(), &leaves).is_none());
+        leaves.remove("two");
+        fs::create_dir(modules.path().join("wrappy")).unwrap();
+        assert!(check_missing(modules.path(), &leaves).is_none());
+    }
+
+    #[test]
     fn nested_retention_rechecks_directory_membership_and_child_source() {
         let tmp = tempfile::tempdir().unwrap();
         let installed = tmp.path().join("keep");
@@ -382,6 +485,7 @@ mod tests {
             version: "1.0.0".to_owned(),
             dependencies: keep["dependencies"].clone(),
             hoisted: true,
+            terminal: None,
             nested: Some(("util".into(), "1.0.0".into())),
         };
         let mut util = json!({"name":"util","version":"1.0.0"});
@@ -420,6 +524,7 @@ mod tests {
                 Leaf {
                     version: "1.0.0".to_owned(),
                     dependencies: dependencies.clone(),
+                    terminal: None,
                     nested: None,
                     hoisted: true,
                 },
@@ -464,6 +569,7 @@ mod tests {
                 Leaf {
                     version: "1.0.0".to_owned(),
                     dependencies: Value::Null,
+                    terminal: None,
                     nested: None,
                     hoisted: false,
                 },

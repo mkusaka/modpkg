@@ -45,6 +45,15 @@ fn options(args: &[String], json: bool) -> Result<Options, String> {
                 });
                 return false;
             }
+            // This list configures npm exec. It never selects a pkg field.
+            flag if flag.starts_with("--package=") => {
+                let list = cli.entry("package".to_owned()).or_default();
+                if !list.is_empty() {
+                    list.push_str("\n\n");
+                }
+                list.push_str(&flag[10..]);
+                return false;
+            }
             flag if flag.starts_with("--cache=") => ("cache", &flag[8..]),
             flag if flag.starts_with("--registry=") => ("registry", &flag[11..]),
             flag if flag.starts_with("--userconfig=") => ("userconfig", &flag[13..]),
@@ -203,6 +212,10 @@ fn inspect_string(value: &str) -> String {
     out
 }
 
+pub(super) fn inspect_field(v: &Value, color: bool) -> String {
+    inspect::render(v, Some(5), color)
+}
+
 pub(super) fn inspect_default(v: &Value, color: bool) -> String {
     inspect::render(v, Some(2), color)
 }
@@ -223,7 +236,7 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
     let mut aggregate = serde_json::json!({});
     for (name, path) in selection.targets {
         let pkg = load_manifest(&path, false)?.content;
-        let mut result = queryable::query(&pkg, fields)?;
+        let mut result = queryable::query_fields(&pkg, fields)?;
         if json {
             if let Some(name) = name {
                 aggregate[name] = result
@@ -249,7 +262,7 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
             )
         } else if let Some(m) = result.as_object() {
             for (k, v) in m {
-                println!("{prefix}{k} = {}", inspect::render(v, Some(5), color))
+                println!("{prefix}{k} = {}", inspect_field(v, color))
             }
         }
     }

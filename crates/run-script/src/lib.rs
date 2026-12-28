@@ -9,12 +9,13 @@ mod validate_options;
 
 pub use validate_options::{TypeError, validate_options};
 
-pub use make_spawn_args::make_spawn_args;
 #[cfg(windows)]
 pub use make_spawn_args::node_bin;
+pub use make_spawn_args::{default_shell, make_spawn_args};
 pub use package_envs::{array_index, package_envs};
 pub use run_script_pkg::{
-    package_script, run_foreground_pkg, run_script_pkg, script_banner, script_command,
+    command_banner, package_script, run_foreground_pkg, run_script_pkg, script_banner,
+    script_command,
 };
 
 use std::{
