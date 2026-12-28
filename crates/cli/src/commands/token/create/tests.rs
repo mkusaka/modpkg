@@ -114,7 +114,10 @@ fn response_never_reflects_password_or_private_key() {
 #[test]
 fn stage_only() {
     let output = issue(
-        &["--name=stage-only-token","--packages-and-scopes-permission=read-write-stage-only"],
+        &[
+            "--name=stage-only-token",
+            "--packages-and-scopes-permission=read-write-stage-only",
+        ],
         json!({"name":"stage-only-token","password":"test-password","packages_and_scopes_permission":"read-write-stage-only"}),
         json!({"token":"n3wt0k3n"}),
         false,
@@ -125,7 +128,10 @@ fn stage_only() {
 #[test]
 fn direct_publish() {
     let output = issue(
-        &["--name=rw-token","--packages-and-scopes-permission=read-write"],
+        &[
+            "--name=rw-token",
+            "--packages-and-scopes-permission=read-write",
+        ],
         json!({"name":"rw-token","password":"test-password","packages_and_scopes_permission":"read-write"}),
         json!({"token":"n3wt0k3n"}),
         true,
@@ -136,7 +142,7 @@ fn direct_publish() {
 #[test]
 fn bypass_alone() {
     let output = issue(
-        &["--name=bypass-token","--bypass-2fa"],
+        &["--name=bypass-token", "--bypass-2fa"],
         json!({"name":"bypass-token","password":"test-password","bypass_2fa":true}),
         json!({"token":"n3wt0k3n"}),
         false,
@@ -147,7 +153,11 @@ fn bypass_alone() {
 #[test]
 fn direct_publish_with_bypass() {
     let output = issue(
-        &["--name=rw-bypass-token","--packages-and-scopes-permission=read-write","--bypass-2fa"],
+        &[
+            "--name=rw-bypass-token",
+            "--packages-and-scopes-permission=read-write",
+            "--bypass-2fa",
+        ],
         json!({"name":"rw-bypass-token","password":"test-password","packages_and_scopes_permission":"read-write","bypass_2fa":true}),
         json!({"token":"n3wt0k3n"}),
         true,

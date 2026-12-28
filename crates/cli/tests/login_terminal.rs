@@ -61,3 +61,8 @@ fn redirected_credentials_are_not_accepted() {
 fn profile_password_retry_over_trusted_tls() {
     check("profile-password");
 }
+
+#[test]
+fn token_creation_is_interactive_and_does_not_replace_login() {
+    check("token-create");
+}

@@ -124,13 +124,37 @@ impl RegistryCache<'_> {
         &self,
         packages: &[String],
         fetch: impl FnMut(&Edge) -> Result<Value, Error>,
-        (mut extract, verify): (
+        materialize: (
             impl FnMut(&Node, &Path) -> Result<(), Error>,
             impl Fn(&Node, &Path) -> bool,
         ),
         ask: impl FnOnce(&str, &str) -> Result<String, String>,
         warn: impl FnOnce(&str, &str),
         consume: impl FnOnce(&Path, &[String]) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_verified_command(
+            packages,
+            fetch,
+            materialize,
+            ask,
+            warn,
+            |dir, names, _| consume(dir, names),
+        )
+    }
+
+    /// A verified cache hit can supply the original Arborist alias order
+    /// when several bin names point to the same installed executable.
+    pub fn with_verified_command<T>(
+        &self,
+        packages: &[String],
+        fetch: impl FnMut(&Edge) -> Result<Value, Error>,
+        (mut extract, verify): (
+            impl FnMut(&Node, &Path) -> Result<(), Error>,
+            impl Fn(&Node, &Path) -> bool,
+        ),
+        ask: impl FnOnce(&str, &str) -> Result<String, String>,
+        warn: impl FnOnce(&str, &str),
+        consume: impl FnOnce(&Path, &[String], Option<String>) -> Result<T, String>,
     ) -> Result<T, String> {
         let cache = self
             .path
@@ -244,6 +268,7 @@ impl RegistryCache<'_> {
                 }
                 extract(node, path)
             };
+            let mut cached_alias = None;
             if reuse {
                 // The cache was verified against the requested archives. A
                 // changed packument must not rename their installed commands.
@@ -252,6 +277,14 @@ impl RegistryCache<'_> {
                     let path = install.join(&location);
                     let pkg = PackageJson::load(&path).map_err(io::Error::other)?;
                     let bin = &pkg.content["bin"];
+                    if names.len() == 1
+                        && bin.as_object().is_some_and(|entries| entries.len() > 1)
+                        && let Ok(lock) = modpkg_arborist::Shrinkwrap::load_hidden(&install, &tree)
+                        && let Some(entry) = lock.packages.get(&location)
+                        && &entry["bin"] == bin
+                    {
+                        cached_alias = crate::get_bin_from_manifest(entry).ok();
+                    }
                     if tree
                         .inventory
                         .get(&location)
@@ -270,7 +303,7 @@ impl RegistryCache<'_> {
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));
             }
-            consume(&install, &names).map_err(io::Error::other)
+            consume(&install, &names, cached_alias).map_err(io::Error::other)
         })
         .map_err(|e| e.to_string())
     }

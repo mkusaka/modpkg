@@ -69,8 +69,8 @@ fn options(args: &[String]) -> Result<(Value, Vec<String>), String> {
                 }
             }
             "orgs_permission" | "packages_and_scopes_permission"
-                if !matches!(value, "no-access" | "read-only" | "read-write")
-                    && !(key == "packages_and_scopes_permission"
+                if !(matches!(value, "no-access" | "read-only" | "read-write")
+                    || key == "packages_and_scopes_permission"
                         && value == "read-write-stage-only") =>
             {
                 return Err("EUSAGE: invalid token permission".into());
@@ -146,8 +146,7 @@ fn create(
             continue;
         }
         let safe = |s: &str| {
-            !s.chars().any(char::is_control)
-                && !s.contains(body["password"].as_str().unwrap())
+            !s.chars().any(char::is_control) && !s.contains(body["password"].as_str().unwrap())
         };
         if value.as_str().is_some_and(safe)
             || key == "cidr_whitelist"
@@ -165,7 +164,11 @@ fn create(
         return serde_json::to_string_pretty(&output).map_err(|_| "Invalid token response".into());
     }
     let text = |v: &Value| match v.as_array() {
-        Some(items) => items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(","),
+        Some(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(","),
         None => v.as_str().unwrap_or_default().to_string(),
     };
     if parseable {

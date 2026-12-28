@@ -903,8 +903,17 @@ tree edges and projected registry histories. Cases include aliases, a
 combined advisories. [CLI transitive audit at b1d6263d](https://github.com/mkusaka/modpkg/actions/runs/52248236654)
 checked a pinned child and a published parent with an in-range alternative
 against a loopback registry. This run also passed the deprecated dependency
-audit and the fresh and offline registry exec comparisons. Larger historical
-reports and release-time policy remain separate work.
+audit and the fresh and offline registry exec comparisons. [The 53249a80 audit tests](https://github.com/mkusaka/modpkg/actions/runs/52249518891/job/161577272186)
+matched the complete 518-dependency and 329-dependency snapshots,
+including the release window and bundled dependencies. The same job passed
+eight synthetic token creation tests. An offline executable alias differed
+in the separate CLI comparison. Token creation uses a terminal and explicit
+HTTPS registry. The response excludes echoed passwords and private keys.
+
+[Linux at b1d6263d](https://github.com/mkusaka/modpkg/actions/runs/52248236673/job/161573204527)
+passed 4,362 Nextest tests, doctests, Clippy, 63 pinned reference cases,
+the real CLI comparisons and install tree checks. This was a single OS
+job. The formatting check at that revision failed.
 
 [Linked installation replay](https://github.com/mkusaka/modpkg/actions/runs/52246678057)
 matched 44 fresh trees and seven incremental policy transitions including
@@ -930,7 +939,7 @@ policies. [Archive and lifecycle replay](https://github.com/mkusaka/modpkg/actio
 also passed. Corrupt gzip data returned 253 on Linux, plain non-archives
 returned 1, and neither rejection changed the public lock.
 
-The reviewed literal count is 4,639 of 4,730, leaving 91 unmapped.
+The reviewed literal count is 4,649 of 4,730, leaving 81 unmapped.
 299 dynamic sites have 3,239 reviewed cases tracked separately.
 Of 310 dynamic sites, 11 are unreviewed and 1 is partial with 1 known
 case outstanding. [Pending dynamic inputs](tools/pending-dynamic.json) identifies 16 test

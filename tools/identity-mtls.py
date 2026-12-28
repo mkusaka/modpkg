@@ -75,6 +75,17 @@ class Identity(BaseHTTPRequestHandler):
         self.wfile.write(b'{}')
 
     def do_POST(self):
+        if self.server.create_token:
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            valid = (self.path == "/team/-/npm/v1/tokens" and self.authorized()
+                     and body == {"name": "fixture-token", "password": "fixture-secret",
+                                  "packages_and_scopes_permission": "read-only"})
+            self.server.events.append(("POST", valid))
+            self.send_response(201 if valid else 400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"token":"fixture-new","password":"fixture-secret","key":"private-key"}')
+            return
         if self.server.profile:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             valid = (self.path == "/team/-/npm/v1/user" and self.authorized()
@@ -151,6 +162,9 @@ def login_case(binary, project, env, user, scope, trust, server):
         args.extend(["--registry", registry])
     if server.profile:
         args = [binary, "profile", "set", "password", "--registry", registry]
+    if server.create_token:
+        args = [binary, "token", "create", "--name", "fixture-token",
+                "--packages-and-scopes-permission=read-only", "--registry", registry]
     user.write_text(settings)
     master, slave = pty.openpty()
     transcript = bytearray()
@@ -165,6 +179,18 @@ def login_case(binary, project, env, user, scope, trust, server):
     try:
         with subprocess.Popen(args, cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave) as proc:
             try:
+                if server.create_token:
+                    wait_for(b"Password: ")
+                    assert not termios.tcgetattr(slave)[3] & termios.ECHO
+                    os.write(master, b"fixture-secret\n")
+                    wait_for(b"Created token fixture-new")
+                    assert proc.wait(timeout=5) == 0
+                    assert termios.tcgetattr(slave)[3] & termios.ECHO
+                    assert all(value not in transcript for value in
+                               (b"fixture-secret", b"private-key", b"old-fixture"))
+                    assert user.read_text() == settings
+                    assert server.events == [("POST", True)]
+                    return
                 if server.profile:
                     for label, value in [(b"Current password: ", b"fixture-old"),
                                          (b"New password: ", b"fixture-typo"),
@@ -227,7 +253,7 @@ def compare(root, server, binary):
         assert server.events == ([("/team/-/whoami", True)] if received else []), server.events
         return proc
 
-    if server.login or server.profile:
+    if server.login or server.profile or server.create_token:
         return login_case(binary, project, env, user, scope, root / "ca.pem", server)
     if len(sys.argv) > 2:
         case = sys.argv[2]
@@ -298,10 +324,11 @@ with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Id
     context = credentials(root)
     server.expected = None
     server.login = len(sys.argv) > 2 and sys.argv[2].startswith("login-")
+    server.create_token = sys.argv[2:] == ["token-create"]
     server.profile = sys.argv[2:] == ["profile-password"]
-    if server.profile:
+    if server.profile or server.create_token:
         server.expected = "Bearer old-fixture"
-    if server.login or server.profile:
+    if server.login or server.profile or server.create_token:
         context.verify_mode = ssl.CERT_OPTIONAL
     publishing = sys.argv[1] in ("oidc-fallback", "oidc-missing", "oidc-stage")
     if publishing:

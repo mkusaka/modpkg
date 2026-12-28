@@ -61,7 +61,7 @@ pub fn token(args: &[String], json: bool) -> Result<(), String> {
             }
             true
         }
-        "create" => return Err("ENOTSUP: token creation is unavailable".into()),
+        "create" => return Err("EUSAGE: mod token create --name <name> --registry <url>".into()),
         _ => {
             return Err(format!(
                 "EUSAGE: {}",

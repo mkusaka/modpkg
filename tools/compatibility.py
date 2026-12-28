@@ -575,12 +575,13 @@ def registry_exec(root, registry):
                     files = list((home / "cache/_npx").glob("*/node_modules/exec-alias/package.json"))
                     assert len(files) == 1, files
                     modules = files[0].parents[1]
-                    orders = {"manifest": list(json.loads(files[0].read_text())["bin"])}
-                    for lock in (modules / ".package-lock.json", modules.parent / "package-lock.json"):
-                        if lock.exists():
-                            entry = json.loads(lock.read_text())["packages"]["node_modules/exec-alias"]
-                            orders[lock.name] = list(entry["bin"])
-                    print("Cached exec aliases", label, extra, orders, flush=True)
+                    installed = json.loads(files[0].read_text())["bin"]
+                    hidden = json.loads((modules / ".package-lock.json").read_text())
+                    locked = hidden["packages"]["node_modules/exec-alias"]["bin"]
+                    assert list(installed) == ["zebra", "alpha"], installed
+                    assert list(locked) == ["alpha", "zebra"], locked
+                    selected = next(iter(locked if extra else installed))
+                    assert f"'{selected}' a b --json" in proc.stderr, proc
                 assert (cwd / "package.json").read_text() == manifest
                 assert not (cwd / "node_modules").exists() and not (cwd / "package-lock.json").exists()
                 results[label].append((proc.stdout, proc.stderr.replace("npm notice run ", "mod notice run ")))

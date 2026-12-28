@@ -164,7 +164,7 @@ fn registry_requires_yes_and_uses_persistent_cache() {
     let original = r#"{"name":"app","version":"1.0.0"}"#;
     fs::write(project.join("package.json"), original).unwrap();
     fs::write(project.join(".npmrc"), "yes=true\n").unwrap();
-    let mut pkg = json!({"name":"demo","version":"1.0.0","bin":{"example":"tool.cjs"},"scripts":{"postinstall":"exit 9"}});
+    let mut pkg = json!({"name":"demo","version":"1.0.0","bin":{"example":"tool.cjs","alias":"tool.cjs"},"scripts":{"postinstall":"exit 9"}});
     fs::write(source.join("package.json"), pkg.to_string()).unwrap();
     fs::write(source.join("tool.cjs"),"#!/usr/bin/env node\nconsole.log(JSON.stringify([process.env.npm_package_name,__dirname,process.cwd(),...process.argv.slice(2)]))\n").unwrap();
     let archive = modpkg_libnpmpack::Package::load(&source)
@@ -269,6 +269,7 @@ fn registry_requires_yes_and_uses_persistent_cache() {
     assert!(!root.join("cache/_npx").join(key).exists());
     for args in [
         vec!["--yes", "--", "demo@1", "a b", "--json"],
+        vec!["--yes", "--offline", "--", "demo@1", "a b", "--json"],
         vec![
             "-y",
             "--offline",
@@ -285,7 +286,17 @@ fn registry_requires_yes_and_uses_persistent_cache() {
         let log = String::from_utf8_lossy(&output.stderr);
         assert!(log.contains("mod notice run app@1.0.0 npx"), "{log}");
         #[cfg(unix)]
-        assert!(log.contains("mod notice run 'example' a b --json"), "{log}");
+        {
+            let bin = if args.contains(&"--offline") && args.contains(&"demo@1") {
+                "alias"
+            } else {
+                "example"
+            };
+            assert!(
+                log.contains(&format!("mod notice run '{bin}' a b --json")),
+                "{log}"
+            );
+        }
         assert!(!log.contains("_npx"), "{log}");
         assert_eq!(data[0], "app");
         let hash = if args.contains(&"demo@1") {

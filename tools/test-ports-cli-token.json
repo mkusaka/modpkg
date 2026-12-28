@@ -1,4 +1,11 @@
 [
+  ["cli", "test/lib/commands/token.js", 245, "token create defaults", "src/commands/token/create/tests.rs::defaults"],
+  ["cli", "test/lib/commands/token.js", 271, "token create extra token attributes", "src/commands/token/create/tests.rs::extra_attributes"],
+  ["cli", "test/lib/commands/token.js", 322, "token create access.read-only", "src/commands/token/create/tests.rs::read_only_access"],
+  ["cli", "test/lib/commands/token.js", 479, "token create stage-only produces stage-only policy and no warning", "src/commands/token/create/tests.rs::stage_only"],
+  ["cli", "test/lib/commands/token.js", 506, "token create read-write warns about direct-publish", "src/commands/token/create/tests.rs::direct_publish"],
+  ["cli", "test/lib/commands/token.js", 535, "token create bypass-2fa alone does not warn", "src/commands/token/create/tests.rs::bypass_alone"],
+  ["cli", "test/lib/commands/token.js", 562, "token create read-write with bypass-2fa warns about direct-publish", "src/commands/token/create/tests.rs::direct_publish_with_bypass"],
   ["cli", "test/lib/commands/token.js", 33, "completion", "tests/token_upstream.rs::completion"],
   ["cli", "test/lib/commands/token.js", 50, "token foobar", "tests/token_upstream.rs::usage"],
   ["cli", "test/lib/commands/token.js", 115, "token revoke single", "tests/token_upstream.rs::revoke_by_id"],

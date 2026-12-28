@@ -247,14 +247,19 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                     return Err("ELOCKED: recursive exec of the same registry package set".into());
                 }
                 opts.env.insert(active, "1".into());
-                cached(&cfg, specs, implicit, |dir, names| {
+                cached(&cfg, specs, implicit, |dir, names, alias| {
+                    let args = alias.filter(|_| implicit).map(|name| {
+                        let mut selected = rest.to_vec();
+                        selected[0] = name;
+                        selected
+                    });
                     modpkg_libnpmexec::exec_installed_with_notice(
                         &path,
                         opts,
                         dir,
                         names,
-                        implicit,
-                        (call, rest),
+                        implicit && args.is_none(),
+                        (call, args.as_deref().unwrap_or(rest)),
                         Some(&mut banner),
                     )
                 })?
@@ -302,7 +307,7 @@ fn cached(
     cfg: &modpkg_config::Config,
     specs: &[String],
     implicit: bool,
-    run: impl FnOnce(&std::path::Path, &[String]) -> Result<i32, String>,
+    run: impl FnOnce(&std::path::Path, &[String], Option<String>) -> Result<i32, String>,
 ) -> Result<i32, String> {
     use modpkg_arborist::Error;
     use modpkg_libnpmexec::{
@@ -342,7 +347,7 @@ fn cached(
     } else {
         None
     };
-    cache.with_verified_install(
+    cache.with_verified_command(
         specs,
         |edge| {
             if edge.from.is_empty()
