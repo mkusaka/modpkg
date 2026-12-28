@@ -69,7 +69,9 @@ pub fn legacy(
     if registry.scheme() != "https"
         || username.is_empty()
         || username.len() > 214
-        || username.chars().any(|c| c.is_control() || c.is_whitespace())
+        || username
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
         || username.contains(['/', '\\', ':'])
         || password.is_empty()
     {

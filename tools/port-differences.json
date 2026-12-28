@@ -388,5 +388,29 @@
       "tests/npm_launcher.rs::invalid_global_prefix_cannot_redirect_mod"
     ],
     "difference": "The launcher resolves the native package relative to itself. An invalid npm prefix does not prevent dispatch. An absent native package exits 1 and prints a platform-specific diagnostic instead of npm's prefix lookup errors."
+  },
+  {
+    "crate": "npm-registry-fetch",
+    "file": "test/auth.js",
+    "line": 360,
+    "name": "http vs https auth sending",
+    "revision": "5a6de21182ce45b6add3c02ae1a3c4903ca87c7c",
+    "kind": "test",
+    "rust": [
+      "src/options.rs::registry_auth_requires_https"
+    ],
+    "difference": "The pinned test sends an authorization header over HTTP. Rust only permits registry credentials over HTTPS."
+  },
+  {
+    "crate": "npm-registry-fetch",
+    "file": "test/auth.js",
+    "line": 577,
+    "name": "registry host matches, path does not, send auth",
+    "revision": "5a6de21182ce45b6add3c02ae1a3c4903ca87c7c",
+    "kind": "test",
+    "rust": [
+      "src/options.rs::same_host_does_not_expand_registry_path"
+    ],
+    "difference": "The pinned test reuses credentials elsewhere on the same host. Rust confines registry credentials to their configured path and preserves the separate cross-origin diagnostic."
   }
 ]

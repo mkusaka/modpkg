@@ -70,7 +70,16 @@ fn prepared_workspace_bin_is_callable_during_postinstall_and_repeated_ci() {
             .lines()
             .map(|line| {
                 let entry: Value = serde_json::from_str(line).unwrap();
+                assert_eq!(entry[3], "packages/app/package.json");
                 assert_eq!(entry[4], json!(["", "", "", ""]));
+                assert_eq!(
+                    entry[5],
+                    json!([
+                        "packages/app/node_modules/.bin",
+                        "packages/node_modules/.bin",
+                        "node_modules/.bin"
+                    ])
+                );
                 json!([entry[0], entry[1], entry[2]])
             })
             .collect();

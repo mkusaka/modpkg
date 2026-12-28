@@ -338,6 +338,20 @@ mod arborist_cmd {
     use serde_json::json;
     use std::fs;
 
+    #[test]
+    fn literal_workspace_switches_never_change_tree_selection() {
+        for (before, after, expected) in [
+            ("--workspaces", "--no-workspaces", true),
+            ("--workspaces=false", "--workspaces=true", false),
+        ] {
+            let args = [before, "--", after].map(String::from);
+            let parsed = options(&args, false).unwrap();
+            assert_eq!(parsed.rest, ["--", after]);
+            assert_eq!(parsed.all, Some(expected));
+            assert_eq!(enabled(&args), expected);
+        }
+    }
+
     // npm/cli test/lib/arborist-cmd.js:128. Exercise an actual discovery
     // failure and require the complete diagnostic to reach the caller.
     #[test]
@@ -430,7 +444,9 @@ mod arborist_cmd {
 mod upstream;
 
 pub(super) fn enabled(args: &[String]) -> bool {
-    args.iter()
+    let end = args.iter().position(|arg| arg == "--").unwrap_or(args.len());
+    args[..end]
+        .iter()
         .rev()
         .find_map(|arg| match arg.as_str() {
             "--no-workspaces" | "--workspaces=false" => Some(false),

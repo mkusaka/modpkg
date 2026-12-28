@@ -219,6 +219,54 @@ mod scoped {
     use super::*;
     use std::collections::BTreeMap;
 
+    // npm-registry-fetch test/auth.js:360,577. The expected rejections
+    // are tracked separately from compatible upstream results.
+    #[test]
+    fn registry_auth_requires_https() {
+        let tmp = tempfile::tempdir().unwrap();
+        let registry = "https://registry.example/here/";
+        let key = "//registry.example/here/:_authToken";
+        let opts = BTreeMap::from([
+            ("registry".into(), registry.into()),
+            (key.into(), "fixture".into()),
+        ]);
+        let cfg = Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap();
+        let secure = "https://registry.example/here/hello";
+        let token = crate::get_auth(secure, &cfg).unwrap().unwrap();
+        assert!(token.is_sensitive());
+        let plain = "http://registry.example/here/hello";
+        let error = crate::get_auth(plain, &cfg).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(!error.to_string().contains("fixture"));
+    }
+
+    #[test]
+    fn same_host_does_not_expand_registry_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let registry = "https://registry.example/team/";
+        let other = "https://other.example/path/";
+        let first = "//registry.example/team/:_authToken";
+        let second = "//other.example/path/:_authToken";
+        let opts = BTreeMap::from([
+            ("registry".into(), registry.into()),
+            ("@scope:registry".into(), registry.into()),
+            ("@other:registry".into(), other.into()),
+            (first.into(), "first".into()),
+            (second.into(), "second".into()),
+        ]);
+        let cfg = Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap();
+        let uri = Url::parse("https://registry.example/elsewhere/foo.tgz").unwrap();
+        assert!(crate::get_auth(uri.as_str(), &cfg).unwrap().is_none());
+        assert_eq!(scope_auth_key("@scope/foo", &uri, &cfg), None);
+        assert_eq!(
+            scope_auth_key("@other/foo", &uri, &cfg),
+            Some(("//other.example/path/".into(), "_authToken"))
+        );
+        let inside = "https://registry.example/team/foo.tgz";
+        let header = crate::get_auth(inside, &cfg).unwrap().unwrap();
+        assert_eq!(header, "Bearer first");
+    }
+
     #[test]
     fn scope_auth_key_aliases() {
         let tmp = tempfile::tempdir().unwrap();

@@ -177,11 +177,30 @@ impl Task {
     fn run(
         &self,
         arb: &Arborist,
+        tree: &Tree,
         event: &str,
         options: ReifyOptions,
         mut capture: Option<&mut RebuildReport>,
     ) -> Result<(), Error> {
+        // npm runs workspace hooks at node.target.path. Keep the logical
+        // link path for bin placement and cleanup, but use the member path
+        // for npm_package_json and the order of node_modules/.bin in PATH.
         let mut opts = arb.script_options(&self.path, event);
+        if self.link {
+            if let Some(target) = tree
+                .inventory
+                .get(&self.location)
+                .filter(|node| tree.is_workspace(node))
+                .and_then(|node| node.target.as_deref())
+            {
+                let member = arb.path.join(target);
+                let actual = self.path.canonicalize().map_err(io_error)?;
+                if actual != member.canonicalize().map_err(io_error)? {
+                    return Err(Error::new("EINVALIDLOCATION", &self.location));
+                }
+                opts.path = member;
+            }
+        }
         // A bin invoked by a store package runs at its own real path.
         // Expose the caller's sibling dependencies first (npm/cli #9549).
         if arb.linked && !self.link && self.path.starts_with(arb.path.join("node_modules/.store")) {
@@ -723,7 +742,7 @@ impl Tree {
                             &task.location
                         });
                         let capture = dispatch.direct.then_some(&mut report);
-                        if let Err(err) = task.run(arb, event, options, capture) {
+                        if let Err(err) = task.run(arb, self, event, options, capture) {
                             if (cleanup.is_none() && !dispatch.handle_optional)
                                 || task.link
                                 || !task.flags.optional

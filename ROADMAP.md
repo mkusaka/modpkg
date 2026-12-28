@@ -1239,3 +1239,17 @@ passed the global file link tests, scope-based mutual TLS and the bare
 authentication error case. Its three test failures read a deleted fixture
 directory. The CLI comparison still differed on location overrides.
 The lifetime and option changes in a9914f3 and 7bafccc require rechecking.
+
+### Repeated extraction metadata
+
+[Baseline 15fdafe](https://github.com/mkusaka/modpkg/actions/runs/52243488915/job/161558129660)
+and [candidate a9914f3](https://github.com/mkusaka/modpkg/actions/runs/52243789939/job/161559085757)
+used eight regular files and eight independent aliases on Linux. Private
+source metadata calls fell from 136 to 72. The Unix cache captures the
+original permissions once and uses an owner-only directory. Aliases
+remain independent. No wall-clock improvement was demonstrated.
+
+The two outstanding registry-fetch auth cases are tracked in
+[port differences](tools/port-differences.json). The Rust client
+does not expand a path-scoped identity to a whole host or transmit
+credentials over cleartext HTTP.

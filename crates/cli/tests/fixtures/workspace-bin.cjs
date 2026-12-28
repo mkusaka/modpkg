@@ -22,5 +22,6 @@ if (event === 'postinstall') {
   assert.deepEqual(process.argv.slice(2), ['from workspace'])
 }
 const flags = ['dev', 'optional', 'dev_optional', 'peer'].map(k => e['npm_package_' + k])
-const row = [event, e.npm_command, e.npm_lifecycle_script, relative(e.npm_package_json), flags]
+const bins = e.PATH.split(path.delimiter).slice(0, 3).map(relative)
+const row = [event, e.npm_command, e.npm_lifecycle_script, relative(e.npm_package_json), flags, bins]
 fs.appendFileSync('events', JSON.stringify(row) + '\n')
