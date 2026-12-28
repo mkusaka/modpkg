@@ -584,6 +584,18 @@ impl Arborist {
         Ok(())
     }
 
+    // npm/cli 7acc3775 build-ideal-tree.js #resolveLinks leaves external
+    // dependencies in the manifest, without scheduling their installation.
+    pub(super) fn unfollowed_sibling(&self, location: &str) -> bool {
+        self.linked
+            && !self.install_links
+            && location.starts_with("../")
+            && self
+                .directories
+                .as_ref()
+                .is_some_and(|dirs| !dirs.follow && dirs.sibling(location).is_some())
+    }
+
     // Follow local directory requests only from manifests already validated
     // under this project. Registry and archive nodes never enter this queue.
     fn load_link_dependencies(&self, locals: &mut Inventory, root: &Node) -> Result<(), Error> {
@@ -593,6 +605,9 @@ impl Arborist {
             .map(|(loc, _)| loc.to_owned())
             .collect();
         while let Some(from) = pending.pop() {
+            if self.unfollowed_sibling(&from) {
+                continue;
+            }
             let requests: Vec<_> = locals.nodes[&from]
                 .edges_out
                 .values()

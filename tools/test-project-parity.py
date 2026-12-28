@@ -46,6 +46,30 @@ class LifecycleOutputTests(unittest.TestCase):
         self.assertNotEqual(snapshot(1), snapshot(2, "changed"))
         self.assertNotEqual(snapshot(1), snapshot(2, mode="0o40755"))
 
+    def test_checkout_home_references_a_new_regular_config_in_the_same_fixture(self):
+        def compare(n, initial="", extra="", target=None, payload=b"fixture"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                parent = root / "__test__/_temp/git-auth-helper/configureGlobalAuth/runner-temp"
+                home = parent / f"00000000-0000-4000-8000-{n:012}"
+                home.mkdir(parents=True)
+                config = parent / f"git-credentials-00000000-0000-4000-8000-{n+1:012}.config"
+                config.write_bytes(payload)
+                include = target or config
+                (home / ".gitconfig").write_bytes(f"{initial}include.path {include}{extra}".encode())
+                entries = parity["project_files"](root)
+                return parity["checkout_scratch"](entries, {}, root)
+
+        for first in ("", "value-from-global-config\n"):
+            expected = compare(1, first)
+            self.assertEqual(expected, compare(3, first))
+            self.assertNotEqual(expected, compare(3, first, "\nother 1"))
+            self.assertNotEqual(expected, compare(3, first, payload=b"changed"))
+        with self.assertRaisesRegex(ValueError, "Unexpected checkout include"):
+            compare(1, target="/outside/git-credentials-00000000-0000-4000-8000-000000000002.config")
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            compare(1, extra="\ninclude.path other")
+
     def test_lowdb_requires_distinct_passing_names_and_complete_totals(self):
         parse = parity["lowdb_results"]
         cases = [f"✔ case ({i}) (1.23ms)" for i in range(27)]

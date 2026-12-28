@@ -912,6 +912,9 @@ impl Arborist {
                     format!("Extraneous lock entry: {location}"),
                 ));
             }
+            if self.unfollowed_sibling(location) {
+                continue;
+            }
             for edge in node.edges_out.values() {
                 edge.check_remote(node.is_top() && tree.is_workspace(node))?;
                 if tree.local_bundle_edge(edge)

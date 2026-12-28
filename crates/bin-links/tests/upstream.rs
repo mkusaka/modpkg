@@ -135,3 +135,48 @@ fn protect_unrelated_global_files() {
         vec![dest, cwd.path().join("share/man/man1/foo.1.gz")]
     );
 }
+
+// npm/bin-links v7.0.1 test/link-gently.js:7,93, with a renamed script.
+// A stale link is owned by its lexical package, even if dangling.
+#[cfg(unix)]
+#[test]
+fn global_upgrade_replaces_only_its_own_stale_link() {
+    use std::os::unix::fs::symlink;
+
+    let cwd = tempfile::tempdir().unwrap();
+    let path = cwd.path().join("lib/node_modules/pk");
+    let dest = cwd.path().join("bin/hello");
+    fs::create_dir_all(&path).unwrap();
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(path.join("hello.js"), "#!/usr/bin/env node\n").unwrap();
+    let pkg = json!({"name":"pk","bin":{"hello":"hello.js"}});
+    let install = || BinLinks::default().link(&path, &pkg, true, true, false);
+    let target = Path::new("../lib/node_modules/pk/hello.js");
+    for old in [
+        "../lib/node_modules/pk/old.js",
+        "../lib/node_modules/pk/./hello.js",
+    ] {
+        symlink(old, &dest).unwrap();
+        let linked = install().unwrap();
+        assert_eq!(linked.as_slice(), std::slice::from_ref(&dest));
+        assert_eq!(fs::read_link(&dest).unwrap().as_os_str(), target.as_os_str());
+        assert!(install().unwrap().is_empty());
+        fs::remove_file(&dest).unwrap();
+    }
+    // A sibling may refer back into this package. Following that second
+    // link would make the sibling look like an owned launcher.
+    let sibling = cwd.path().join("lib/node_modules/pkg");
+    fs::create_dir(&sibling).unwrap();
+    symlink(path.join("hello.js"), sibling.join("alias.js")).unwrap();
+    for other in [
+        "../lib/node_modules/pkg/alias.js",
+        "../lib/node_modules/pkg/old.js",
+        "../lib/node_modules/pk/../pkg/old.js",
+    ] {
+        symlink(other, &dest).unwrap();
+        let error = install().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_link(&dest).unwrap(), Path::new(other));
+        fs::remove_file(&dest).unwrap();
+    }
+}

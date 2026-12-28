@@ -63,11 +63,33 @@ CHECKOUT_TEMP = re.compile(
 )
 
 
-def checkout_scratch(files, before):
+def checkout_include(root, child, parent, files, before):
+    """Identify the temporary include written by the checkout test's mock git.config."""
+    data = (root / child).read_bytes()
+    if hashlib.sha256(data).hexdigest() != files[child][1]:
+        raise ValueError("Checkout config changed during comparison")
+    includes = list(re.finditer(rb"^include\.path ([^\n]*)", data, re.MULTILINE))
+    if len(includes) != 1:
+        raise ValueError("Expected exactly one temporary checkout include")
+    target = includes[0][1]
+    start, end = includes[0].span(1)
+    name = Path(os.fsdecode(target)).name
+    key = parent + name
+    match = CHECKOUT_TEMP.fullmatch(key)
+    if (not match or not match[2] or key in before or key not in files
+            or not stat.S_ISREG(int(files[key][0], 8))
+            or target != os.fsencode(root.resolve() / key)):
+        raise ValueError("Unexpected checkout include target")
+    # Compare the referenced file in the same bundle. Only its random
+    # absolute pathname varies. Everything else stays byte-sensitive.
+    return match[2], hashlib.sha256(data[:start] + data[end:]).hexdigest()
+
+
+def checkout_scratch(files, before, root=None):
     """Compare random filenames as multisets, preserving key/known_hosts pairs."""
     bundles = {}
     # configureGlobalAuth creates a private HOME per invocation. Compare the
-    # directory mode and exact .gitconfig bytes together. Keep links,
+    # directory mode and the .gitconfig with its referenced file. Keep links,
     # pre-existing files and all other children in the ordinary path diff.
     for path, (mode, _) in list(files.items()):
         match = CHECKOUT_TEMP.fullmatch(path)
@@ -79,7 +101,11 @@ def checkout_scratch(files, before):
         child_mode, digest = files[child]
         if not stat.S_ISREG(int(child_mode, 8)):
             continue
-        bundles[(match[1], match[3])] = [("home", mode, None), ("gitconfig", child_mode, digest)]
+        identity = match[3]
+        if root is not None:
+            identity, digest = checkout_include(root, child, match[1], files, before)
+        bundles.setdefault((match[1], identity), []).extend([
+            ("home", mode, None), ("gitconfig", child_mode, digest)])
         del files[path], files[child]
     for path, (mode, digest) in list(files.items()):
         match = CHECKOUT_TEMP.fullmatch(path)
@@ -99,8 +125,8 @@ def checkout_scratch(files, before):
 def compare_projects(reference, native, stage, before=None, *, checkout_test=False):
     expected, actual = project_files(reference), project_files(native)
     if checkout_test:
-        left = checkout_scratch(expected, before)
-        right = checkout_scratch(actual, before)
+        left = checkout_scratch(expected, before, reference)
+        right = checkout_scratch(actual, before, native)
         if left != right:
             raise SystemExit("Checkout test temporary file counts, pairs, modes or bytes differ")
         print(json.dumps({"stage": "checkout-scratch", "temporary_entries": sum(

@@ -28,19 +28,40 @@ fn link_stat(result: io::Result<fs::Metadata>) -> io::Result<Option<fs::Metadata
     }
 }
 
+// npm/bin-links v7.0.1 lib/link-gently.js resolves the stored link text
+// relative to its parent. An upgrade can remove the old script before
+// replacing its link, so ownership cannot depend on that script existing.
+#[cfg(unix)]
+fn resolved_link_path(path: &Path) -> io::Result<PathBuf> {
+    let mut resolved = PathBuf::new();
+    for part in std::path::absolute(path)?.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                resolved.pop();
+            }
+            std::path::Component::CurDir => {}
+            _ => resolved.push(part),
+        }
+    }
+    Ok(resolved)
+}
+
 #[cfg(unix)]
 pub fn link_gently(pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::Result<bool> {
     let mut replace = force;
     if let Some(st) = link_stat(fs::symlink_metadata(dest))? {
-        if st.is_symlink() && fs::read_link(dest)? == target {
-            return Ok(false);
+        let mut owned = false;
+        if st.is_symlink() {
+            let previous = fs::read_link(dest)?;
+            if previous.as_os_str() == target.as_os_str() {
+                return Ok(false);
+            }
+            if !force {
+                let path = dest.with_file_name(previous);
+                owned = resolved_link_path(&path)?.starts_with(resolved_link_path(pkg)?);
+            }
         }
-        if !force
-            && !(st.is_symlink()
-                && dest
-                    .canonicalize()
-                    .is_ok_and(|p| pkg.canonicalize().is_ok_and(|root| p.starts_with(root))))
-        {
+        if !force && !owned {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "EEXIST: file already exists",
@@ -77,7 +98,9 @@ pub fn link_gently(pkg: &Path, target: &Path, dest: &Path, force: bool) -> io::R
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid shim target"))?;
     let source = dest.parent().expect("bin target").join(target);
     let launchers = node_shim::for_source(pkg, &source, target);
-    install_scripts(&super::get_paths::shims(dest), target, force, launchers)?;
+    let owner = relative(dest.parent().expect("bin target"), pkg);
+    let files = super::get_paths::shims(dest);
+    install_scripts(&files, target, force, launchers, &owner)?;
     Ok(true)
 }
 
@@ -110,7 +133,54 @@ fn inspect_shim(
 
 #[cfg(test)]
 fn install_shims(files: &[PathBuf], target: &str, force: bool) -> io::Result<()> {
-    install_scripts(files, target, force, scripts(target))
+    install_scripts(files, target, force, scripts(target), Path::new(""))
+}
+
+// npm/bin-links v7.0.1 lib/shim-bin.js accepts an existing launcher
+// pointing inside the package even if the previous script disappeared.
+// Require a byte-exact cmd-shim template before replacing any regular file.
+#[cfg(any(windows, test))]
+fn stale_launcher(file: &Path, index: usize, owner: &Path) -> io::Result<bool> {
+    use std::io::Read;
+    let Some(owner) = owner.to_str().filter(|s| !s.is_empty()) else {
+        return Ok(false);
+    };
+    let meta = std::fs::symlink_metadata(file)?;
+    if !meta.is_file() || meta.len() > 16_384 {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    let mut input = std::fs::File::open(file)?.take(16_385);
+    input.read_to_end(&mut bytes)?;
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(false);
+    };
+    let marker = match index {
+        0 => r#""$basedir_win/"#,
+        1 => r#""%dp0%\"#,
+        _ => r#""$basedir/"#,
+    };
+    let Some((_, rest)) = text.rsplit_once(marker) else {
+        return Ok(false);
+    };
+    let Some((old, _)) = rest.split_once('"') else {
+        return Ok(false);
+    };
+    let old = old.replace('\\', "/");
+    let owner = owner.replace('\\', "/");
+    let Some(script) = old.strip_prefix(&owner).and_then(|s| s.strip_prefix('/')) else {
+        return Ok(false);
+    };
+    if !script
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "@_ .-/".contains(c))
+        || script
+            .split('/')
+            .any(|s| s.is_empty() || s.ends_with(['.', ' ']))
+    {
+        return Ok(false);
+    }
+    Ok(node_shim::scripts(&old)[index] == text)
 }
 
 #[cfg(any(windows, test))]
@@ -119,6 +189,7 @@ fn install_scripts(
     target: &str,
     force: bool,
     launchers: [String; 3],
+    owner: &Path,
 ) -> io::Result<()> {
     use std::io::Write;
     if !target
@@ -135,9 +206,11 @@ fn install_scripts(
     let mut pending = Vec::new();
     let legacy = (!force).then(|| legacy_scripts(target));
     for (i, (file, script)) in files.iter().zip(launchers).enumerate() {
+        let mut replace = force;
         if let Some(old) = &legacy {
             match shim_matches(file, [&script, &old[i]])? {
                 Some(true) => continue,
+                Some(false) if stale_launcher(file, i, owner)? => replace = true,
                 Some(false) => {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
@@ -147,9 +220,9 @@ fn install_scripts(
                 None => (),
             }
         }
-        pending.push((file, script));
+        pending.push((file, script, replace));
     }
-    for (file, script) in pending {
+    for (file, script, replace) in pending {
         let mut temp = tempfile::NamedTempFile::new_in(file.parent().expect("bin target"))?;
         temp.write_all(script.as_bytes())?;
         #[cfg(unix)]
@@ -158,7 +231,7 @@ fn install_scripts(
             temp.as_file()
                 .set_permissions(std::fs::Permissions::from_mode(0o755))?;
         }
-        if force {
+        if replace {
             temp.persist(file)?;
         } else {
             temp.persist_noclobber(file)?;
@@ -275,6 +348,35 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::InvalidInput);
         }
         assert_eq!(root.path().read_dir().unwrap().count(), 0);
+    }
+
+    // npm/bin-links v7.0.1 test/shim-bin.js:7, with a renamed executable.
+    #[test]
+    fn global_windows_shims_follow_a_renamed_script_in_the_same_package() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = ["app", "app.cmd", "app.ps1"].map(|name| tmp.path().join(name));
+        for pkg in ["pkg", "@scope/pkg"] {
+            let owner = format!("node_modules/{pkg}");
+            let target = format!("{owner}/bin/new.js");
+            let install = || {
+                let owner = std::path::Path::new(&owner);
+                super::install_scripts(&paths, &target, false, scripts(&target), owner)
+            };
+            let old = scripts(&format!("{owner}/old.js"));
+            for (file, bytes) in paths.iter().zip(&old) {
+                fs::write(file, bytes).unwrap();
+            }
+            for foreign in [format!("{owner}x/old.js"), format!("{owner}/../other/a.js")] {
+                fs::write(&paths[2], &scripts(&foreign)[2]).unwrap();
+                assert_eq!(install().unwrap_err().kind(), ErrorKind::AlreadyExists);
+                assert_eq!(fs::read_to_string(&paths[0]).unwrap(), old[0]);
+            }
+            fs::write(&paths[2], &old[2]).unwrap();
+            install().unwrap();
+            for (file, bytes) in paths.iter().zip(scripts(&target)) {
+                assert_eq!(fs::read_to_string(file).unwrap(), bytes);
+            }
+        }
     }
 
     #[test]

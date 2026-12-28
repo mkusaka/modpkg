@@ -680,3 +680,110 @@ fn unknown_init_flag_fails_before_manifest_creation_without_exposing_its_value()
     assert!(!String::from_utf8_lossy(&output.stderr).contains("opaque"));
     assert!(!tmp.path().join("package.json").exists());
 }
+
+// npm/cli@7acc37758c66bd6c7fb04d80e21b61c2e886a71a lib/commands/init.js
+// execWorkspaces resolves -w against localPrefix, while template uses cwd.
+#[test]
+fn nested_workspace_init_keeps_template_and_project_paths_distinct() {
+    for include in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let child = root.join("nested");
+        fs::create_dir(&child).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".npmrc"), "init-version=2.3.4\n").unwrap();
+        fs::write(child.join("start"), "init-license=MIT\n").unwrap();
+        let mut args = vec![
+            "-y",
+            "-w",
+            "packages/a",
+            "--offline",
+            "--ignore-scripts",
+            "--userconfig=start",
+        ];
+        if include {
+            args.push("--include-workspace-root");
+        }
+        init(&child, &args, true);
+        assert_eq!(child.join("package.json").exists(), include);
+        assert!(!child.join("packages").exists());
+        assert!(!child.join("package-lock.json").exists());
+        assert!(!child.join("node_modules").exists());
+        if include {
+            assert_eq!(read(&child)["version"], "2.3.4");
+        }
+        let member = read(&root.join("packages/a"));
+        assert_eq!(member["version"], "2.3.4");
+        assert_eq!(member["license"], "MIT");
+        assert_eq!(
+            read(root),
+            serde_json::json!({"name":"root","version":"1.0.0","workspaces":["packages/a"]})
+        );
+        let lock: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("package-lock.json")).unwrap()).unwrap();
+        assert_eq!(lock["packages"]["node_modules/a"]["resolved"], "packages/a");
+        assert_eq!(lock["packages"]["node_modules/a"]["link"], true);
+        assert!(root.join("node_modules/a").is_symlink());
+    }
+}
+
+#[test]
+fn init_from_member_adds_workspace_to_owning_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("packages/old");
+    fs::create_dir_all(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    let original = r#"{"name":"old","version":"1.0.0"}"#;
+    fs::write(member.join("package.json"), original).unwrap();
+    init(
+        &member,
+        &["-y", "-w", "modules/next", "--no-workspaces-update"],
+        true,
+    );
+    assert_eq!(read(&root.join("modules/next"))["name"], "next");
+    assert_eq!(
+        read(root)["workspaces"],
+        serde_json::json!(["packages/*", "modules/next"])
+    );
+    assert!(!member.join("modules").exists());
+    assert_eq!(
+        fs::read_to_string(member.join("package.json")).unwrap(),
+        original
+    );
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli test/lib/commands/init.js: missing top-level package.json.
+#[test]
+fn missing_workspace_root_reports_the_uncreated_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["init", "-y", "-w", "packages/a"])
+        .args(["--json", "--loglevel=error"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(!root.join("packages").exists());
+    assert!(!root.join("package.json").exists());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "ENOENT");
+    let summary = report["error"]["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Could not read package.json: Error: ENOENT:"));
+    assert!(summary.ends_with("package.json'"));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(!err.contains("mod warn init"), "{err}");
+    assert!(err.contains("mod error syscall open"), "{err}");
+}

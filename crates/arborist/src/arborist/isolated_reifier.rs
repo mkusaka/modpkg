@@ -436,7 +436,7 @@ impl Tree {
                     .get(package_name)
                     .and_then(|edge| self.inventory.get(edge.to.as_deref()?))
                     .is_some_and(|link| link.target.as_deref() == Some(loc));
-                if !node.edges_out.is_empty()
+                if node.edges_out.values().any(|edge| edge.to.is_some())
                     || (!options.no_bin_links
                         && (!node.package["bin"].is_null()
                             || !node.package["directories"]["bin"].is_null()))
@@ -451,6 +451,19 @@ impl Tree {
                 {
                     return Err(Error::new("ENOTSUP", format!("External build at {loc}")));
                 }
+                // External manifests remain visible in both locks. Never
+                // synthesize a consumer link under the sibling, even for
+                // metadata-only peers or legacy peer resolution.
+                graph.insert(
+                    loc,
+                    Proxy {
+                        node,
+                        package_name,
+                        dependencies: Vec::new(),
+                        resolved: resolved(node, base),
+                    },
+                );
+                continue;
             } else if node.is_top() {
                 check_local(loc)?;
                 if !loc.is_empty() {

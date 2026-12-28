@@ -371,6 +371,9 @@ impl Arborist {
             let Some(source) = tree.inventory.get(&from) else {
                 continue;
             };
+            if self.unfollowed_sibling(&from) {
+                continue;
+            }
             if !visited.insert((from.clone(), source.version.clone(), peer_only)) {
                 continue;
             }
@@ -794,7 +797,7 @@ impl Arborist {
         tree.mark_optional_failures(failures)?;
         drop(fix_flags);
         for (loc, node) in tree.inventory.iter() {
-            if node.inert() {
+            if node.inert() || self.unfollowed_sibling(loc) {
                 continue;
             }
             if !loc.starts_with("node_modules/")

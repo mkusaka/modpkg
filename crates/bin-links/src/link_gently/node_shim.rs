@@ -54,7 +54,6 @@ fn node_args(package: &Path, source: &Path) -> Option<String> {
     }
 }
 
-#[cfg(test)]
 pub(super) fn scripts(target: &str) -> [String; 3] {
     render(target, "")
 }

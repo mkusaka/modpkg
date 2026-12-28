@@ -1,6 +1,5 @@
 //! npm/cli lib/commands/init.js. Registry downloads require an explicit --yes.
 use modpkg_config::Config;
-use modpkg_package_json::PackageJson;
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -225,7 +224,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
                     .or_else(|| iter.next().map(String::as_str))
                     .ok_or("EUSAGE: missing init option value")?;
                 if matches!(flag, "-w" | "--workspace") {
-                    workspaces.push(workspace_path(&cwd, value)?)
+                    workspaces.push(value)
                 } else {
                     values.insert(flag[2..].into(), value.into());
                 }
@@ -240,8 +239,7 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     }
     // A new subdirectory inherits the nearest project's npmrc. The template
     // still writes to cwd, and explicit config paths are relative to cwd.
-    let cfg = if initializer.is_empty()
-        && workspaces.is_empty()
+    let cfg = if (initializer.is_empty() || !workspaces.is_empty())
         && crate::utils::cmd_list::invocation_directory().is_none()
     {
         Config::discover_with_cli(&cwd, &values)
@@ -254,8 +252,22 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());
     }
     let workspace_mode = !workspaces.is_empty() || cfg.get("workspaces") == Some("true");
+    // npm resolves explicit workspace selectors against localPrefix even
+    // when called from an uninitialized subdirectory or an existing member.
+    // The ordinary template (including --include-workspace-root) uses cwd.
+    let project = if workspace_mode {
+        cfg.path(modpkg_config::Source::Project)
+            .and_then(Path::parent)
+            .unwrap_or(&cwd)
+    } else {
+        &cwd
+    };
+    let workspaces = workspaces
+        .into_iter()
+        .map(|raw| workspace_path(project, raw))
+        .collect::<Result<Vec<_>, _>>()?;
     let include_root = cfg.get("include-workspace-root") == Some("true");
-    let silent = cfg.get("loglevel") == Some("silent");
+    let quiet = matches!(cfg.get("loglevel"), Some("silent" | "error"));
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()
         && initializer.is_empty()
@@ -271,14 +283,14 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     {
         return Err("EALLOWSCRIPTS: --allow-scripts is not allowed in project-scoped installs. Use package.json or .npmrc instead.".into());
     }
-    let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(&cwd, &cfg));
+    let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(project, &cfg));
     let initialize = |dir: &Path| {
         if let Some(notice) = banner.as_mut() {
-            create(&cwd, dir, &cfg, &initializer, notice)
+            create(project, dir, &cfg, &initializer, notice)
         } else {
             match template(dir, &cfg, yes) {
                 Err(e) if e == "Canceled" => {
-                    if !silent {
+                    if !quiet {
                         eprintln!("mod warn init canceled");
                     }
                     Ok(false)
@@ -289,10 +301,11 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
     };
     let initialized = initialize_packages(
         &cwd,
+        project,
         workspaces,
         workspace_mode,
         include_root,
-        silent,
+        quiet,
         initialize,
     )?;
     if initialized && update {
@@ -316,8 +329,16 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
             "script-shell",
         ] {
             if let Some(value) = values.get(key) {
+                // Config paths were resolved from the invocation directory.
+                let value = match key {
+                    "userconfig" | "globalconfig" | "cache" => cfg.get(key).unwrap_or(value),
+                    _ => value,
+                };
                 flags.push(format!("--{key}={value}"));
             }
+        }
+        if project != cwd.as_path() {
+            crate::utils::cmd_list::change_directory(project).map_err(|e| e.to_string())?;
         }
         super::install::install("init", &flags)?;
     }
@@ -325,24 +346,25 @@ pub fn init(args: &[String], _json: bool) -> Result<(), String> {
 }
 
 fn initialize_packages(
-    cwd: &Path,
+    invocation: &Path,
+    project: &Path,
     workspaces: Vec<PathBuf>,
     workspace_mode: bool,
     include_root: bool,
-    silent: bool,
+    quiet: bool,
     mut initialize: impl FnMut(&Path) -> Result<bool, String>,
 ) -> Result<bool, String> {
-    if (!workspace_mode || include_root) && !initialize(cwd)? {
+    if (!workspace_mode || include_root) && !initialize(invocation)? {
         return Ok(false);
     }
     if !workspace_mode {
         return Ok(false);
     }
-    if cwd.join("package.json").is_symlink() {
+    if project.join("package.json").is_symlink() {
         return Err("Refusing symlinked root manifest".into());
     }
-    let mut root = PackageJson::load(cwd).inspect_err(|e| {
-        if e.starts_with("ENOENT") && !silent {
+    let mut root = super::pkg::load_manifest(project, false).inspect_err(|e| {
+        if e.starts_with("ENOENT") && !quiet {
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
     })?;
@@ -365,13 +387,13 @@ fn initialize_packages(
             continue;
         }
         initialized = true;
-        let existing = modpkg_map_workspaces::map_workspaces(&root.content, cwd, &[])
+        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
             .map_err(|e| e.to_string())?;
         if existing.values().any(|p| p == &path) {
             continue;
         }
         let rel = path
-            .strip_prefix(cwd)
+            .strip_prefix(project)
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
@@ -382,7 +404,7 @@ fn initialize_packages(
             .as_array_mut()
             .ok_or("Expected workspace array")?
             .push(rel.into());
-        modpkg_map_workspaces::map_workspaces(&root.content, cwd, &[])
+        modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
             .map_err(|e| e.to_string())?;
         root.save().map_err(|e| e.to_string())?;
     }
@@ -392,6 +414,7 @@ fn initialize_packages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use modpkg_package_json::PackageJson;
 
     #[test]
     fn root_initialization_policy() {
@@ -415,7 +438,7 @@ mod tests {
             fs::write(path.join("package.json"), pkg.to_string()).unwrap();
             Ok(true)
         };
-        let result = initialize_packages(root, vec![member], true, true, false, initialize);
+        let result = initialize_packages(root, root, vec![member], true, true, false, initialize);
         assert!(result.unwrap());
         assert_eq!(cfg.get("strict-allow-scripts"), Some("true"));
         // Use the same policy resolution as ci::script_arborist at reify time.

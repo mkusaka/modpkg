@@ -241,21 +241,30 @@ def approved_hooks(base, commands):
     print("Matched initial and repeated source-approved sibling lifecycles")
 
 
-def external_no_bins(base, commands):
+def external_no_bins(base, commands, *, dependencies=False, populated=False):
     # Extend npm/cli isolated-mode.js with an external bin and disabled links.
     samples = []
     for index, command in enumerate(commands):
-        home = base / "no-bins" / str(index)
+        home = base / ("external-deps" if dependencies else "no-bins") / str(index)
         root, sibling = home / "app", home / "member"
         root.mkdir(parents=True)
         sibling.mkdir()
         manifest = {"name": "member", "version": VERSION, "bin": {"probe": "cli.js"}}
+        if dependencies:
+            manifest.update(dependencies={"shared": VERSION, "other": "file:../other"},
+                            devDependencies={"tool": VERSION}, optionalDependencies={"weak": VERSION},
+                            peerDependencies={"peer-only": VERSION})
+        if populated:
+            saved = sibling / "node_modules/shared"
+            saved.mkdir(parents=True)
+            (saved / "package.json").write_text(json.dumps({"name": "shared", "version": "2.0.0"}))
         (root / "package.json").write_text(json.dumps({"name": "app", "version": VERSION}) + "\n")
         (sibling / "package.json").write_text(json.dumps(manifest) + "\n")
         (sibling / "cli.js").write_bytes(b"#!/usr/bin/env node\r\n")
 
         def source():
-            return {p.name: (p.lstat().st_mode, p.read_bytes()) for p in sibling.iterdir()}
+            return {p.relative_to(sibling): (p.lstat().st_mode, None if p.is_dir() else p.read_bytes())
+                    for p in sibling.rglob("*")}
 
         before = source()
         env = dict(PATH=os.environ["PATH"], HOME=str(home), npm_config_cache=str(home / "cache"),
@@ -268,13 +277,33 @@ def external_no_bins(base, commands):
             link = root / "node_modules/member"
             if not link.is_symlink() or link.resolve(strict=True) != sibling:
                 raise AssertionError("Missing external member link")
-            if (root / "node_modules/.bin").exists() or before != source():
-                raise AssertionError("Unexpected bin directory or modified external source")
+            if populated and index == 0:
+                # Record whether this npm pin prunes an external installation.
+                # mod must leave it intact, even when npm removes it.
+                after = source()
+                pruned = {k: v for k, v in before.items() if not k.is_relative_to("node_modules/shared")}
+                if after not in (before, pruned):
+                    raise AssertionError("Unexpected change outside the preinstalled package")
+                print(json.dumps({"external_source_changed_by_npm": before != after,
+                                  "shared_retained": saved.exists()}), flush=True)
+            elif before != source():
+                raise AssertionError("Modified external source")
+            if (root / "node_modules/.bin").exists():
+                raise AssertionError("Unexpected bin directory")
+            if dependencies:
+                for path in (root / "package-lock.json", root / tree["HIDDEN"]):
+                    packages = json.loads(path.read_bytes())["packages"]
+                    if set(packages) - {"", "../member", "node_modules/member"}:
+                        raise AssertionError(("external dependency followed", sorted(packages)))
+                    for field in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+                        if packages["../member"].get(field) != manifest[field]:
+                            raise AssertionError((field, "missing external declaration"))
             history.append(tree["snapshot"](root))
         samples.append(history)
     if samples[0] != samples[1]:
         raise AssertionError(("external --no-bin-links", samples))
-    print("Matched initial and repeated external installs with bin links disabled")
+    print(json.dumps({"external_consumer_trees_matched": 2, "dependencies": dependencies,
+                      "preinstalled_sibling": populated}))
 
 
 def main():
@@ -291,6 +320,8 @@ def main():
             blocked_hooks(Path(tmp), commands)
             approved_hooks(Path(tmp), commands)
             external_no_bins(Path(tmp), commands)
+            external_no_bins(Path(tmp), commands, dependencies=True)
+            external_no_bins(Path(tmp), commands, dependencies=True, populated=True)
         finally:
             server.shutdown()
 

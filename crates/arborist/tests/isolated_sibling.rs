@@ -408,3 +408,78 @@ fn strict_sibling_review_requires_a_source_key_even_when_the_name_matches() {
         assert!(!source.join("ran").exists());
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #resolveLinks and isolated-mode.js.
+// A file link outside the project owns its dependencies independently.
+#[test]
+fn external_declarations_are_recorded_without_installing_their_dependencies() {
+    for member in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mono");
+        let ext = tmp.path().join("ext-pkg");
+        let request = "file:../ext-pkg";
+        let mut add = Vec::new();
+        let consumer = if member {
+            workspace(&root, "file:../../../ext-pkg");
+            root.join("packages/ws-a")
+        } else {
+            package(&root, &json!({"name":"mono","version":"1.0.0"}));
+            add.push(request.to_owned());
+            root.clone()
+        };
+        let manifest = json!({
+            "name":"ext-pkg","version":"1.0.0",
+            "dependencies":{"shared":"1.0.0","other":"file:../other"},
+            "devDependencies":{"tool":"1.0.0"},
+            "optionalDependencies":{"weak":"1.0.0"},
+            "peerDependencies":{"peer-only":"1.0.0"},
+            "peerDependenciesMeta":{"unlisted":{"optional":true}}
+        });
+        package(&ext, &manifest);
+        // A preexisting installation belongs to the other project.
+        let saved = ext.join("node_modules/shared");
+        package(&saved, &json!({"name":"shared","version":"2.0.0"}));
+        let before = fs::read(saved.join("package.json")).unwrap();
+        let mut arb = Arborist::new(&root).with_install_strategy(InstallStrategy::Linked);
+        arb.authorize_directory(request).unwrap();
+        let tree = arb
+            .build_ideal_tree_from_disk(&add, |edge| panic!("unexpected fetch: {edge:?}"))
+            .unwrap();
+        let target = tree.inventory.get("../ext-pkg").unwrap();
+        assert_eq!(target.edges_out.len(), 5);
+        assert!(target.edges_out.values().all(|edge| edge.to.is_none()));
+        let public = tree.lockfile_v3().unwrap();
+        let options = ReifyOptions::default();
+        let plan = tree
+            .isolated_tree_with_options(&root, options, &Default::default())
+            .unwrap();
+        assert!(!plan.workspaces.contains("../ext-pkg"));
+        assert!(plan.links.keys().all(|path| !path.starts_with("../")));
+        assert!(plan.packages.is_empty());
+        arb.reify_tree(tree, options, |_, _| panic!("unexpected extraction"))
+            .unwrap();
+        let link = consumer.join("node_modules/ext-pkg");
+        assert!(link.is_symlink());
+        assert_eq!(link.canonicalize().unwrap(), ext.canonicalize().unwrap());
+        assert_eq!(fs::read(saved.join("package.json")).unwrap(), before);
+        assert_eq!(fs::read_dir(ext.join("node_modules")).unwrap().count(), 1);
+        assert!(!tmp.path().join("other").exists());
+        let bytes = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+        let hidden: Value = serde_json::from_slice(&bytes).unwrap();
+        for lock in [public, hidden] {
+            let packages = &lock["packages"];
+            let entry = &packages["../ext-pkg"];
+            for key in [
+                "dependencies",
+                "devDependencies",
+                "optionalDependencies",
+                "peerDependencies",
+                "peerDependenciesMeta",
+            ] {
+                assert_eq!(entry[key], manifest[key], "{key}");
+            }
+            assert!(packages.get("../other").is_none());
+            assert!(packages.get("node_modules/shared").is_none());
+        }
+    }
+}

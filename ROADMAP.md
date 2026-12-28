@@ -25,6 +25,30 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Archive and workspace checks on 35214d94](https://github.com/mkusaka/modpkg/actions/runs/52382869570/job/162027611811)
+passed the 19 malformed input comparisons against npm 12.2.3. The
+three added cases distinguish excess dynamic symbol counts (exit 253)
+from a truncated header (251) with the same public lock bytes as before
+the failure. The two new decoder tests also passed with small buffers.
+[macOS on that revision](https://github.com/mkusaka/modpkg/actions/runs/52382869749/job/162027613288)
+matched nine pinned installs across 82,572 entries. The Windows job was
+cancelled. This is separate from the full Rust test matrix.
+
+The external linked comparison now distinguishes the consumer from its
+sibling project. Local npm 11.21.3 preserved dependency declarations
+without fetching them but removed an existing package in the sibling's
+node_modules. The native regression requires that package to remain
+intact. The pinned comparison reports changes in the disposable npm
+sibling separately. Full equivalence for populated external sources is
+open. The new bin upgrade cases cover regular Node launchers. A stale
+Windows shim with custom Node arguments is outside the tested cases.
+
+The checkout test fixture embeds an absolute include.path in its temporary
+.gitconfig. The comparison requires a single reference to a newly created
+regular configuration file in the same test directory. It compares that
+file's contents and permissions together with the rest of .gitconfig.
+This change still needs a live replay.
+
 Local Linux checks covered numeric dependency ordering, linked nodes,
 scoped global updates and listing diagnostics. The development builds
 passed 15 Node and reify-link tests and 14 focused CLI checks. Stable
@@ -42,7 +66,8 @@ passed both strict local review regressions. These runs predate the
 change to the ordering of optional failures and omission. The expanded
 offline comparison now exercises 96 shared-cycle cases on top of the
 110 workspace checks. It also checks that ci preserves the public lock
-with either traversal order. The full pinned replay is pending.
+with either traversal order. The [Linux replay on 682fce77](https://github.com/mkusaka/modpkg/actions/runs/52385380278/job/162036455889)
+matched npm 12.2.3 on all 206 complete offline trees and both locks.
 
 The [second checkout comparison](https://github.com/mkusaka/modpkg/actions/runs/52381165927/job/162026961847)
 matched all 128 assertions and 48 temporary files. It still failed on
