@@ -2,7 +2,7 @@
 //! An absent packument represents a registry 404, not a transport failure.
 use super::{AuditReport, AuditSummary, Error, PackageDetail, Repair, LEVELS};
 use crate::vuln::Vuln;
-use modpkg_node_semver::{simplify_with, Options};
+use modpkg_node_semver::{simplify_with, Options, Range, SemVer};
 use modpkg_npm_pick_manifest::{pick_manifest, Options as PickOptions};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -148,11 +148,32 @@ impl AuditReport<'_> {
                 }
                 if !packs.contains_key(dep) {
                     packs.insert(dep.to_owned(), packument(dep)?.unwrap_or_default());
+                }
+                let range = meta_range(&packs[dep], key, &vuln);
+                // Old lockfiles may record the resolved version instead of
+                // the actual dependency range. Prefer published metadata.
+                if packs[dep]["versions"].is_object() {
+                    let opts = Options {
+                        loose: true,
+                        include_prerelease: true,
+                    };
+                    let Some(version) = parent.version.as_deref() else {
+                        continue;
+                    };
+                    if range.is_empty()
+                        || !Range::parse_with(&range, opts).is_ok_and(|r| {
+                            SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v))
+                        })
+                    {
+                        continue;
+                    }
+                }
+                if !records.contains_key(dep) {
                     order.push(dep.to_owned());
                 }
                 let record = records.entry(dep.to_owned()).or_default();
                 record.via.insert(name.clone());
-                record.ranges.insert(meta_range(&packs[dep], key, &vuln));
+                record.ranges.insert(range);
                 if record.locations.insert(from.clone()) || record.rank < rank {
                     record.rank = record.rank.max(rank);
                     pending.push_back((dep.to_owned(), from.clone()));
@@ -162,7 +183,7 @@ impl AuditReport<'_> {
 
         // Simplify the union only after all contributing paths are known.
         for (name, record) in &mut records {
-            if !record.via.is_empty() && packs[name]["versions"].is_object() {
+            if packs[name]["versions"].as_object().is_some_and(|v| !v.is_empty()) {
                 let mut vuln = record.vulnerability(name, &packs[name]);
                 record.ranges = BTreeSet::from([vuln.simple_range().to_owned()]);
             }
@@ -210,6 +231,12 @@ impl AuditReport<'_> {
                 repair,
             });
         }
-        self.report_with_details(bulk, level, &details)
+        let mut summary = self.report_with_details(bulk, level, &details)?;
+        for (name, record) in records {
+            if let Some(entry) = summary.json["vulnerabilities"].get_mut(&name) {
+                entry["range"] = json!(record.range());
+            }
+        }
+        Ok(summary)
     }
 }

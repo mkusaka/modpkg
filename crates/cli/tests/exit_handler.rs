@@ -162,7 +162,10 @@ fn shellout_codes() {
         args.extend(["--call", "exit 5"]);
         let out = cli(d.path(), &args);
         assert_eq!(out.status.code(), Some(5), "{out:?}");
-        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n"),
+            "mod notice run npx\nmod notice run exit 5\n"
+        );
         if json {
             assert_eq!(
                 serde_json::from_slice::<Value>(&out.stdout).unwrap(),

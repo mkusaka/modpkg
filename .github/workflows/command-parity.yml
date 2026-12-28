@@ -8,6 +8,10 @@ on:
       - 'tools/compatibility.py'
       - 'tools/identity-mtls.py'
       - 'crates/cli/src/main.rs'
+      - 'crates/cli/src/commands/exec.rs'
+      - 'crates/cli/src/commands/audit.rs'
+      - 'crates/arborist/tests/reify_audit.rs'
+      - 'crates/arborist/tests/audit_v5.rs'
       - 'crates/cli/src/utils/cmd_list.rs'
       - 'crates/cli/src/commands/profile/**'
       - 'crates/cli/src/commands/login/**'
@@ -35,7 +39,7 @@ jobs:
       - name: Install the pinned npm reference
         run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
       - name: Run Arborist vulnerability snapshots
-        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots
+        run: cargo test --locked -p modpkg-arborist --no-fail-fast --test vuln --test audit_nonregistry --test audit_snapshots --test reify_audit --test audit_v5
       - name: Test terminal prompts against the loopback registry
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --test login_terminal

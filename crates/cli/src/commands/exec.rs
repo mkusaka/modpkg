@@ -1,4 +1,35 @@
 //! Local and opt-in registry and Git npm exec, from npm/cli lib/commands/exec.js.
+// Child argv is opaque. If it looks like it carries credentials, suppress
+// the entire line so quoting, whitespace and separate values stay private.
+fn notice_script(script: &str) -> &str {
+    let lower = script.to_ascii_lowercase();
+    if [
+        "token",
+        "password",
+        "passwd",
+        "secret",
+        "credential",
+        "authorization",
+        "bearer ",
+        "--auth",
+        "_auth",
+        "--otp",
+        "otp=",
+        "api-key",
+        "api_key",
+        "apikey",
+        "private-key",
+        "private_key",
+    ]
+    .into_iter()
+    .any(|key| lower.contains(key))
+    {
+        "***"
+    } else {
+        script.trim()
+    }
+}
+
 pub fn exec(args: &[String]) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let index = crate::utils::cmd_list::exec_options_end(args);
@@ -127,16 +158,18 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
     let mut notice = super::run_script::run_notices(&cfg);
     // libnpmexec reads the package at localPrefix even when runPath is a
     // workspace. Display deduplicates identical notices unless verbose.
-    let title = call.map(|_| {
-        modpkg_package_json::PackageJson::load(prefix)
-            .and_then(|mut pkg| {
-                pkg.normalize()?;
-                Ok(pkg.content)
-            })
-            .ok()
-            .and_then(|pkg| pkg["_id"].as_str().map(|id| format!("{id} npx")))
-            .unwrap_or_else(|| "npx".into())
-    });
+    let title = modpkg_package_json::PackageJson::load(prefix)
+        .and_then(|mut pkg| {
+            pkg.normalize_steps(&["_id"], None)?;
+            Ok(pkg.content)
+        })
+        .ok()
+        .and_then(|pkg| pkg["_id"].as_str().map(|id| format!("{id} npx")))
+        .unwrap_or_else(|| "npx".into());
+    let mut banner = |script: &str| {
+        notice(&title);
+        notice(notice_script(script));
+    };
     let mut fetched = None;
     for (workspace, path) in selection.targets {
         let location = if workspace.is_some() { &path } else { &cwd };
@@ -195,9 +228,8 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 wanted.join(", ")
             ));
         }
-        if let (Some(title), Some(script)) = (&title, call) {
-            notice(title);
-            notice(script.trim());
+        if let Some(script) = call {
+            banner(script);
         }
         let code = if missing {
             let implicit = packages.is_empty();
@@ -216,32 +248,41 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
                 }
                 opts.env.insert(active, "1".into());
                 cached(&cfg, specs, |dir, names| {
-                    modpkg_libnpmexec::exec_installed(&path, opts, dir, names, implicit, call, rest)
+                    modpkg_libnpmexec::exec_installed_with_notice(
+                        &path,
+                        opts,
+                        dir,
+                        names,
+                        implicit,
+                        (call, rest),
+                        Some(&mut banner),
+                    )
                 })?
             } else {
                 if fetched.is_none() {
                     fetched = Some(install(&cfg, specs)?);
                 }
                 let (dir, names) = fetched.as_ref().unwrap();
-                modpkg_libnpmexec::exec_installed(
+                modpkg_libnpmexec::exec_installed_with_notice(
                     &path,
                     opts,
                     dir.path(),
                     names,
                     implicit,
-                    call,
-                    rest,
+                    (call, rest),
+                    Some(&mut banner),
                 )?
             }
         } else {
             let cache = cfg.cache().with_file_name("_npx");
-            modpkg_libnpmexec::exec_with_directory_cache(
+            modpkg_libnpmexec::exec_local_with_notice(
                 &path,
                 opts,
                 local_packages,
                 call,
                 local_args,
                 Some(&cache),
+                Some(&mut banner),
             )?
         };
         if code != 0 {

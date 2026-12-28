@@ -83,6 +83,23 @@ fn invocation(
     }
 }
 
+fn script_shell(shell: Option<&Path>) -> &str {
+    shell
+        .and_then(Path::to_str)
+        .unwrap_or(if cfg!(windows) { "cmd" } else { "sh" })
+}
+
+pub(super) fn notice_line(
+    opts: &RunOptions,
+    name: &str,
+    args: &[String],
+) -> Result<String, String> {
+    let mut args = args.to_vec();
+    let shell = script_shell(opts.script_shell.as_deref());
+    let script = invocation(shell, name, false, &mut args)?;
+    Ok(format!("{script} {}", args.join(" ")).trim().to_owned())
+}
+
 pub(super) fn command(
     path: &Path,
     from_manifest: bool,
@@ -93,12 +110,8 @@ pub(super) fn command(
             path.extension().and_then(|s| s.to_str()),
             Some("js" | "cjs" | "mjs")
         );
-    let shell = opts
-        .script_shell
-        .as_deref()
-        .and_then(Path::to_str)
-        .unwrap_or(if cfg!(windows) { "cmd" } else { "sh" });
     let name = path.to_str().ok_or("EINVALIDCOMMAND: invalid UTF-8 path")?;
+    let shell = script_shell(opts.script_shell.as_deref());
     invocation(shell, name, node, &mut opts.args)
 }
 

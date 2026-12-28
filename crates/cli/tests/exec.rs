@@ -258,6 +258,11 @@ fn registry_requires_yes_and_uses_persistent_cache() {
         let output = call(&args);
         assert!(output.status.success(), "{output:?}");
         let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert!(log.contains("mod notice run app@1.0.0 npx"), "{log}");
+        #[cfg(unix)]
+        assert!(log.contains("mod notice run 'example' a b --json"), "{log}");
+        assert!(!log.contains("_npx"), "{log}");
         assert_eq!(data[0], "app");
         let hash = if args.contains(&"demo@1") {
             "9381359718393ae9"
@@ -577,4 +582,44 @@ fn calls_use_the_selected_workspace_directories_in_order() {
         &["exec", "--no-workspaces", "false", "--iwr", "true"],
         &["root", "a", "b"],
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn local_exec_notices_use_the_logical_bin_and_respect_loglevel() {
+    let tmp = fixture();
+    for args in [
+        vec!["--", "tool", "--json", "one two"],
+        vec!["--package=@npmcli/foo", "--", "tool", "--json", "one two"],
+        vec!["@npmcli/foo@^1", "--json", "one two"],
+    ] {
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{args:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            "mod notice run npx\nmod notice run 'tool' --json one two\n"
+        );
+    }
+    for level in ["--silent", "--quiet"] {
+        let out = run(tmp.path(), &[level, "--", "tool", "--json", "one two"]);
+        assert_eq!(out.status.code(), Some(7));
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_credentials_are_passed_to_the_child_but_not_logged() {
+    let tmp = fixture();
+    for args in [
+        vec!["--", "tool", "--token", "private value"],
+        vec!["--", "tool", "--password=private", "value"],
+        vec!["--call", "tool --otp 'private value'"],
+    ] {
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("private"));
+        let log = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(log, "mod notice run npx\nmod notice run ***\n");
+    }
 }

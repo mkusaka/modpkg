@@ -34,7 +34,7 @@ fn render(case: &str, packages: Value, extra: Option<PackageDetail<'_>>) -> Audi
                         "fixture-child":"git+https://example.invalid/child.git"
                     }}}}),
                 ),
-                "fixture-child" => Some(json!({"versions":{"0.0.8":{},"0.2.1":{}}})),
+                "fixture-child" => Some(json!({"versions":{"0.0.8":{},"0.2.0":{},"0.2.1":{},"1.0.0":{},"1.2.2":{},"1.2.3":{}}})),
                 _ => None,
             })
         })

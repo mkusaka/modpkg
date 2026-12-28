@@ -77,16 +77,16 @@ fn local_bin(modules: &Path, name: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-fn resolve_bin(root: &Path, cmd: &str, implicit: bool) -> Result<PathBuf, String> {
+fn resolve_bin(root: &Path, cmd: &str, implicit: bool) -> Result<(PathBuf, String), String> {
     if let Some(bin) = local::local_file_exists(root, cmd, root.ancestors().last().unwrap_or(root))
     {
-        return Ok(bin);
+        return Ok((bin, cmd.to_owned()));
     }
     if implicit {
         let (modules, pkg) = installed(root, cmd)?;
         let name = get_bin_from_manifest(&pkg)?;
         if let Some(bin) = local_bin(&modules, &name) {
-            return Ok(bin);
+            return Ok((bin, name));
         }
     }
     Err(format!("ENOENT: local executable not found for {cmd}"))
@@ -127,11 +127,25 @@ pub fn exec_with_options(
 /// directory. Project bins and registry packages have separate lookup rules.
 pub fn exec_with_directory_cache(
     root: &Path,
+    opts: RunOptions,
+    packages: &[String],
+    call: Option<&str>,
+    args: &[String],
+    cache: Option<&Path>,
+) -> Result<i32, String> {
+    exec_local_with_notice(root, opts, packages, call, args, cache, None)
+}
+
+/// Report the logical executable only after package and bin resolution.
+/// Local shims and absolute filesystem paths stay out of the notice.
+pub fn exec_local_with_notice(
+    root: &Path,
     mut opts: RunOptions,
     packages: &[String],
     call: Option<&str>,
     args: &[String],
     cache: Option<&Path>,
+    notice: Option<&mut dyn FnMut(&str)>,
 ) -> Result<i32, String> {
     let pkg = local::manifest(root).unwrap_or_default();
     run_script::defaults(&mut opts);
@@ -171,7 +185,8 @@ pub fn exec_with_directory_cache(
         }
         (None, [command, tail @ ..]) => {
             opts.args = tail.to_vec();
-            if packages.is_empty()
+            let mut name = command.to_owned();
+            let script = if packages.is_empty()
                 && let Some(local) = self_bin(root, &pkg, command)?
             {
                 run_script::command(&local, true, &mut opts)?
@@ -190,6 +205,7 @@ pub fn exec_with_directory_cache(
                         return Err("ECOMPROMISED".into());
                     }
                 }
+                name = bin;
                 run_script::command(&path, true, &mut opts)?
             } else if let Some(cmd) = directories
                 .iter()
@@ -197,12 +213,14 @@ pub fn exec_with_directory_cache(
             {
                 run_script::command(&cmd?, true, &mut opts)?
             } else {
-                run_script::command(
-                    &resolve_bin(root, command, packages.is_empty())?,
-                    false,
-                    &mut opts,
-                )?
+                let (path, bin) = resolve_bin(root, command, packages.is_empty())?;
+                name = bin;
+                run_script::command(&path, false, &mut opts)?
+            };
+            if let Some(notice) = notice {
+                notice(&run_script::notice_line(&opts, &name, tail)?);
             }
+            script
         }
         _ => {
             return Err(
@@ -237,12 +255,26 @@ pub fn needs_install(root: &Path, packages: &[String], args: &[String]) -> bool 
 /// Only a bin declared by a requested package can supply the implicit command.
 pub fn exec_installed(
     root: &Path,
-    mut opts: RunOptions,
+    opts: RunOptions,
     prefix: &Path,
     names: &[String],
     implicit: bool,
     call: Option<&str>,
     args: &[String],
+) -> Result<i32, String> {
+    exec_installed_with_notice(root, opts, prefix, names, implicit, (call, args), None)
+}
+
+/// Announce the selected package bin after validating the installed shim.
+/// The CLI controls log filtering and redaction for the entire invocation.
+pub fn exec_installed_with_notice(
+    root: &Path,
+    mut opts: RunOptions,
+    prefix: &Path,
+    names: &[String],
+    implicit: bool,
+    (call, args): (Option<&str>, &[String]),
+    notice: Option<&mut dyn FnMut(&str)>,
 ) -> Result<i32, String> {
     run_script::defaults(&mut opts);
     let modules = prefix.join("node_modules");
@@ -293,20 +325,24 @@ pub fn exec_installed(
                         let project = PackageJson::load(root)
                             .map(|p| p.content)
                             .unwrap_or_default();
+                        if let Some(notice) = notice {
+                            notice(&run_script::notice_line(&opts, &bin, tail)?);
+                        }
                         opts.args = tail.to_vec();
                         return modpkg_run_script::node_bin(&opts, &project, &script)
                             .map_err(|e| e.to_string());
                     }
-                    target = Some(shim);
+                    target = Some((shim, bin));
                     break;
                 }
             }
+            let (shim, bin) = target.ok_or("No requested package provides this executable")?;
             opts.args = tail.to_vec();
-            run_script::command(
-                &target.ok_or("No requested package provides this executable")?,
-                false,
-                &mut opts,
-            )?
+            let script = run_script::command(&shim, false, &mut opts)?;
+            if let Some(notice) = notice {
+                notice(&run_script::notice_line(&opts, &bin, tail)?);
+            }
+            script
         }
         _ => return Err("EUSAGE: expected command or --call".into()),
     });

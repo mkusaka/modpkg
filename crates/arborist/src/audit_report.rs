@@ -315,6 +315,7 @@ impl<'a> AuditReport<'a> {
         Ok(AuditSummary {
             json: json!({"auditReportVersion":2,"vulnerabilities":vulnerabilities,"metadata":{"vulnerabilities":counts,"dependencies":self.dependencies}}),
             failed: fail,
+            level,
             top_vulns,
         })
     }

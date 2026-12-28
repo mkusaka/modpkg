@@ -42,7 +42,38 @@ impl<'a> PackageDetail<'a> {
 pub struct AuditSummary {
     pub json: Value,
     pub failed: bool,
+    pub(super) level: usize,
     pub top_vulns: BTreeSet<String>,
+}
+
+impl AuditSummary {
+    /// Delete a package after a stale lockfile match has been excluded.
+    pub fn delete(&mut self, name: &str) -> bool {
+        let Some(entries) = self.json["vulnerabilities"].as_object_mut() else {
+            return false;
+        };
+        let Some(removed) = entries.remove(name) else {
+            return false;
+        };
+        self.top_vulns.remove(name);
+        self.failed = false;
+        for record in entries.values_mut() {
+            for field in ["via", "effects"] {
+                if let Some(values) = record[field].as_array_mut() {
+                    values.retain(|value| value != name);
+                }
+            }
+            self.failed |= super::LEVELS
+                .iter()
+                .skip(self.level)
+                .any(|s| record["severity"] == *s);
+        }
+        let counts = &mut self.json["metadata"]["vulnerabilities"];
+        for key in ["total", removed["severity"].as_str().unwrap()] {
+            counts[key] = json!(counts[key].as_u64().unwrap().saturating_sub(1));
+        }
+        true
+    }
 }
 
 impl AuditReport<'_> {

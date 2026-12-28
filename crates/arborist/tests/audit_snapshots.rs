@@ -25,7 +25,7 @@ fn history(name: &str) -> Option<Value> {
         "fixture-target" | "mkdirp" => &[
             "0.4.0", "0.4.1", "0.5.0", "0.5.1", "0.5.2", "0.5.4", "0.5.5", "1.0.0",
         ][..],
-        "fixture-child" | "minimist" => &["0.0.8", "0.2.1", "1.0.0", "1.2.3"][..],
+        "fixture-child" | "minimist" => &["0.0.8", "0.2.0", "0.2.1", "1.0.0", "1.2.2", "1.2.3"][..],
         _ => return None,
     };
     let mut pack = json!({"name":name,"versions":{},"dist-tags":{"latest":versions.last()}});

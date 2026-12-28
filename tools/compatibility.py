@@ -558,6 +558,16 @@ def unknown_cli_options(root, oracle, binary):
 if sys.argv[3:] == ["--options-only"]:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        (root / "package.json").write_text("{}")
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), npm_config_offline="true",
+                   npm_config_update_notifier="false", npm_config_cache=str(root / ".cache"))
+        for options in ([], ["--json"]):
+            outputs = []
+            for command in (oracle, [binary]):
+                proc = subprocess.run([*command, "exec", "--offline", *options, "--call", "exit 5"],
+                                      env=env, cwd=root, capture_output=True, text=True, timeout=15)
+                outputs.append((proc.returncode, proc.stderr.replace("mod notice run ", "npm notice run ")))
+            assert outputs[0] == outputs[1] and outputs[0][0] == 5, outputs
         expected = workspace_commands(root / "npm-workspaces", oracle)
         found = workspace_commands(root / "mod-workspaces", [binary])
         assert found == expected, (found, expected)
