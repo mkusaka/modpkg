@@ -19,6 +19,7 @@ fn selected<'a>(
     actual: &'a Tree,
     ideal: &'a Tree,
     filters: &[&'a Node],
+    boundary: impl Fn(&Node) -> bool,
 ) -> Result<HashSet<&'a str>, Error> {
     let mut locations = HashSet::new();
     let mut pending = Vec::new();
@@ -63,7 +64,7 @@ fn selected<'a>(
         locations.insert(node.location.as_str());
         let location = node.target.as_deref().unwrap_or(&node.location);
         locations.insert(location);
-        if !visited.insert(location) {
+        if boundary(node) || !visited.insert(location) {
             continue;
         }
         for tree in [ideal, actual] {
@@ -170,8 +171,9 @@ impl FilteredDiff {
     pub(crate) fn installed_scope<'a>(
         tree: &'a Tree,
         filters: &[&'a Node],
+        boundary: impl Fn(&Node) -> bool,
     ) -> Result<HashSet<&'a str>, Error> {
-        selected(tree, tree, filters)
+        selected(tree, tree, filters, boundary)
     }
 
     /// Evaluate npm's CHANGE predicate for a package present in both trees.
@@ -224,7 +226,7 @@ impl FilteredDiff {
         let scope = if filters.is_empty() {
             None
         } else {
-            Some(selected(actual, ideal, filters)?)
+            Some(selected(actual, ideal, filters, |_| false)?)
         };
         let paths: BTreeSet<_> = actual
             .inventory

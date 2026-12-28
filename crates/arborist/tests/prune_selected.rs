@@ -417,3 +417,34 @@ fn full_prune_omits_workspace_dev_dependencies_and_retires_root_extras() {
     assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), public);
     assert!(arb.prune(options, true).unwrap().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn unselected_consumer_does_not_protect_a_selected_members_own_dev_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let arb = project(root);
+    let path = root.join("packages/b/package.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["dependencies"]["a"] = "1".into();
+    fs::write(&path, manifest.to_string()).unwrap();
+    for name in ["a", "b"] {
+        std::os::unix::fs::symlink(
+            format!("../packages/{name}"),
+            root.join("node_modules").join(name),
+        ).unwrap();
+    }
+    let mut options = ReifyOptions::default();
+    options.omit.dev = true;
+    let select = |dry| arb.prune_selected(options, dry, &["a".into()], false).unwrap().0;
+    let preview = select(true);
+    assert_eq!(preview, ["node_modules/only-a", A]);
+    assert_eq!(select(false), preview);
+    for loc in [B, ROOT, "node_modules/shared-dev", "node_modules/shared"] {
+        assert!(root.join(loc).is_dir(), "{loc}");
+    }
+    for loc in preview {
+        assert!(!root.join(loc).exists(), "{loc}");
+    }
+    assert!(select(true).is_empty());
+}

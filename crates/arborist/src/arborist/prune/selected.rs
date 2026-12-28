@@ -138,8 +138,13 @@ fn plan(
                 excluded.push(node);
             }
         }
-        let scope = FilteredDiff::installed_scope(tree, &filters)?;
-        let protected = FilteredDiff::installed_scope(tree, &excluded)?;
+        let scope = FilteredDiff::installed_scope(tree, &filters, |_| false)?;
+        // A dependent workspace outside the selection must not protect a
+        // selected member's entire subtree. Preserve independently reachable
+        // hoists without crossing the selected member's link.
+        let protected = FilteredDiff::installed_scope(tree, &excluded, |node| {
+            requested.contains(node.package_name()) && tree.is_workspace(node)
+        })?;
         (scope, protected)
     } else {
         // With no workspace filter, npm also visits extraneous top-level
