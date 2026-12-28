@@ -115,6 +115,9 @@ fn help_completion_takes_one_topic() {
         if index == "2" {
             assert_eq!(text.lines().next(), Some("help"));
             assert!(text.lines().any(|line| line == "whoami"));
+            for name in ["npmrc", "package-json", "package-lock-json"] {
+                assert_eq!(text.lines().filter(|line| *line == name).count(), 1);
+            }
             assert_eq!(text.lines().filter(|line| *line == "install").count(), 1);
         } else {
             assert!(text.is_empty())
@@ -225,5 +228,26 @@ fn installed_woman_receives_one_quoted_manual_filename() {
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
         format!("-e\n(woman-find-file {literal})\n")
+    );
+}
+
+#[test]
+fn section_five_file_topics_work_without_installed_manuals() {
+    for (filename, title, example) in [
+        ("package.json", "package.json(5)", "mod pkg get"),
+        ("package-lock.json", "package-lock.json(5)", "mod ci"),
+        ("npmrc", "npmrc(5)", "mod config get"),
+    ] {
+        let text = invoke(&["help", filename], true);
+        assert!(text.starts_with(title), "{text}");
+        assert!(text.contains(example), "{text}");
+        let key = filename.replace(".json", "-json");
+        assert_eq!(invoke(&["help", "5", &key], true), text);
+        assert_eq!(invoke(&["help", "5", filename], true), text);
+        assert!(!invoke(&["help", "1", filename], true).starts_with(title));
+    }
+    assert_eq!(
+        invoke(&["help", "5", "package-lock*"], true),
+        invoke(&["help", "package-lock.json"], true)
     );
 }

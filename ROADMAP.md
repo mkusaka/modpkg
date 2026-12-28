@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Real projects
 
+### Results on b4a87ef
+
+[Linux and Windows](https://github.com/mkusaka/modpkg/actions/runs/52204521630)
+passed 3,980 and 3,858 Nextest tests respectively, with no skips. Formatting,
+Clippy and doctests passed. The [inventory](https://github.com/mkusaka/modpkg/actions/runs/52204521723)
+passed. All 261 [Linux comparisons](https://github.com/mkusaka/modpkg/actions/runs/52204521703)
+matched npm. All tree and lock digests also matched the previous baseline.
+
 ### Results on 227e918
 
 [Linux](https://github.com/mkusaka/modpkg/actions/runs/52202846599/job/161428415820)
@@ -509,6 +517,32 @@ also measured registry installs from empty caches on e47ac99. Both projects
 reproduced the offline trees including hidden locks. Tests on reflink-capable
 filesystems remain open.
 
+[Linux release measurements on 227e918](https://github.com/mkusaka/modpkg/actions/runs/52202846541/job/161428416014)
+used three alternating pairs per condition. Each trial ran ci with scripts
+disabled in a new directory. The seeded runs were offline. The empty-cache
+runs included registry requests. Each tree and both locks had to match the
+offline reference. Values are median milliseconds on that runner.
+
+| Project | Cache | mod | npm 12.2.3 |
+| --- | --- | ---: | ---: |
+| typicode/lowdb | Seeded | 241.0 | 869.6 |
+| typicode/lowdb | Empty | 531.2 | 1,321.8 |
+| actions/checkout | Seeded | 595.7 | 4,038.7 |
+| actions/checkout | Empty | 3,087.4 | 5,760.5 |
+
+[Windows on the same revision](https://github.com/mkusaka/modpkg/actions/runs/52202846541/job/161428416175)
+matched 826 entries for lowdb and 16,818 for checkout in both modes.
+The checkout npm samples spent much longer in elapsed time than in user
+and system CPU time. These runner-specific results do not establish a
+general speed ratio.
+
+| Project | Cache | mod (ms) | npm 12.2.3 (ms) |
+| --- | --- | ---: | ---: |
+| typicode/lowdb | Seeded | 1,128.9 | 11,683.4 |
+| typicode/lowdb | Empty | 741.8 | 10,948.8 |
+| actions/checkout | Seeded | 10,893.6 | 106,281.2 |
+| actions/checkout | Empty | 12,135.7 | 119,809.2 |
+
 ## Upstream inventory
 
 The reviewed
@@ -523,7 +557,9 @@ These are static call sites, including unknown methods on recognized TAP
 receivers. Aliases, computed properties and indirect helpers can escape
 detection. Neither a call nor its absence proves suite equivalence.
 Excluding fixture creation leaves 214 candidate calls in 38 parent suites.
-[Suite mappings](tools/suite-ports.json) link 186 calls to Rust tests.
+[Suite mappings](tools/suite-ports.json) link 187 calls to Rust tests.
+The profile setter checks the submitted full name for ordinary, JSON and
+parseable output using an isolated registry. This leaves 27 candidate calls.
 For the 185 calls mapped at 58fd5fe, Linux Nextest logs contained passing
 results for all 109 distinct Rust targets. On Windows, 106 targets passed.
 The other three use Unix-only fixtures in flags_actual, reify_workspace_fixtures

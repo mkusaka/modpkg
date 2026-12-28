@@ -105,17 +105,66 @@ fn topics(pages: &[Page]) -> Vec<String> {
     topics
 }
 
-pub(crate) fn completion() -> Vec<String> {
-    if let Some(path) = root() {
-        return topics(&pages(&path));
+// Concise fallbacks for npm/cli docs/lib/content/configuring-npm/*.md.
+// The npm package can run without an installed share/mod/man directory.
+const CONFIG_TOPICS: &[(&str, &str)] = &[
+    (
+        "npmrc",
+        "npmrc(5) — npm configuration files\n\n\
+         Write one key = value setting per line. A project .npmrc overrides\n\
+         ~/.npmrc, which overrides the global npmrc. Environment variables\n\
+         and command-line options can override file settings.\n\n\
+         Use mod config get registry to inspect the active registry.\n\
+         See mod help 7 config for the list of settings.",
+    ),
+    (
+        "package-json",
+        "package.json(5) — Package manifest\n\n\
+         The dependencies and devDependencies fields in this JSON object\n\
+         map package names to version ranges or sources. The scripts field\n\
+         maps task names to commands. The workspaces field lists local packages.\n\n\
+         Use mod pkg get name version to read fields and mod run to list scripts.\n\
+         See mod help pkg for editing commands.",
+    ),
+    (
+        "package-lock-json",
+        "package-lock.json(5) — Dependency lockfile\n\n\
+         The root lockfile records the resolved package tree. Commit it with\n\
+         package.json. Use mod install to update the tree and mod ci to install\n\
+         from a compatible lockfile without rewriting it.\n\n\
+         The hidden node_modules/.package-lock.json describes the local install.\n\
+         See mod help ci for installation options.",
+    ),
+];
+
+pub(super) fn config_topic(term: &str, section: Option<u8>) -> Option<&'static str> {
+    if section.is_some_and(|n| n != 5) {
+        return None;
     }
-    let mut names = super::COMMANDS
+    let pattern = matcher(&term.replacen(".json", "-json", 1))?;
+    CONFIG_TOPICS
         .iter()
-        .map(|r| r.0.to_owned())
-        .filter(|name| name != "help")
-        .collect::<Vec<_>>();
-    names.sort();
-    names.insert(0, "help".into());
+        .find_map(|&(name, text)| pattern.is_match(name).then_some(text))
+}
+
+pub(crate) fn completion() -> Vec<String> {
+    let mut names = if let Some(path) = root() {
+        topics(&pages(&path))
+    } else {
+        let mut commands = super::COMMANDS
+            .iter()
+            .map(|r| r.0.to_owned())
+            .filter(|name| name != "help")
+            .collect::<Vec<_>>();
+        commands.sort();
+        commands.insert(0, "help".into());
+        commands
+    };
+    for &(name, _) in CONFIG_TOPICS {
+        if !names.iter().any(|topic| topic == name) {
+            names.push(name.into());
+        }
+    }
     names
 }
 

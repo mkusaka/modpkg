@@ -78,6 +78,16 @@ fn argument_and_manifest_errors() {
         assert!(err.contains(msg), "{args:?} {err}");
     }
     fs::write(d.path().join("package.json"), "{ not valid json ]").unwrap();
+    for (spec, message) in [
+        ("a@latest", "single version"),
+        ("a@^1", "single version"),
+        (PKG, "Refusing to delete entire project"),
+    ] {
+        let (err, requests) = invoke(d.path(), &[spec, "--dry-run"], vec![], false);
+        assert!(err.contains(message), "{err}");
+        assert!(!err.contains("Invalid package.json"), "{err}");
+        assert!(requests.is_empty());
+    }
     for args in [vec!["--force"], vec![PKG, "--force"]] {
         let (err, _) = invoke(d.path(), &args, vec![], false);
         assert!(err.contains("Invalid package.json"), "{err}");

@@ -479,6 +479,10 @@ fn topic(terms: &[String], section: Option<u8>, viewer: &str, long: bool) -> Res
                 })
                 .min_by_key(|row| row.0)
             else {
+                if let Some(text) = manual::config_topic(key, section) {
+                    println!("{text}");
+                    return Ok(());
+                }
                 return search_topics(terms, long);
             };
             let key = *cmd;

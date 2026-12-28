@@ -36,6 +36,18 @@ fn selected_registry<'a>(
     Ok(setting("registry")?.unwrap_or_else(|| cfg.registry_for(name)))
 }
 
+fn validate_spec(spec: &modpkg_npm_package_arg::PackageSpec, force: bool) -> Result<(), String> {
+    if spec.kind != Kind::Version && spec.raw_spec != "*" {
+        return Err("EUSAGE: Can only unpublish a single version, or the entire project. Tags and ranges are not supported.".into());
+    }
+    if spec.raw_spec == "*" && !force {
+        return Err(
+            "EUSAGE: Refusing to delete entire project. Run with --force to do this.".into(),
+        );
+    }
+    Ok(())
+}
+
 pub fn unpublish(args: &[String]) -> Result<(), String> {
     let selection = super::workspaces::select(args)?;
     let mut force = false;
@@ -89,6 +101,14 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         {
             return Err("Refusing workspace outside project".into());
         }
+        // npm validates explicit requests before loading local publishConfig.
+        let explicit = if let Some(raw) = args.first() {
+            let spec = npa(raw, &path).map_err(|e| e.to_string())?;
+            validate_spec(&spec, force)?;
+            Some(spec)
+        } else {
+            None
+        };
         let manifest = if path
             .join("package.json")
             .try_exists()
@@ -106,28 +126,22 @@ pub fn unpublish(args: &[String]) -> Result<(), String> {
         } else {
             Value::Null
         };
-        let spec = if let Some(raw) = args.first() {
-            npa(raw, &path)
+        let spec = if let Some(spec) = explicit {
+            spec
         } else {
             let name = manifest["name"]
                 .as_str()
                 .ok_or("EUSAGE: missing package name")?;
-            resolve(
+            let spec = resolve(
                 Some(name),
                 manifest["version"].as_str().unwrap_or("*"),
                 &path,
             )
-        }
-        .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?;
+            validate_spec(&spec, force)?;
+            spec
+        };
         let name = spec.name.as_deref().ok_or("EUSAGE: missing package name")?;
-        if spec.kind != Kind::Version && spec.raw_spec != "*" {
-            return Err("EUSAGE: Can only unpublish a single version, or the entire project. Tags and ranges are not supported.".into());
-        }
-        if spec.raw_spec == "*" && !force {
-            return Err(
-                "EUSAGE: Refusing to delete entire project. Run with --force to do this.".into(),
-            );
-        }
         if !dry {
             if cfg.source("registry") != Some(modpkg_config::Source::Cli)
                 || cfg.interpolated("registry")

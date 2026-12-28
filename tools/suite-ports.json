@@ -538,6 +538,23 @@
     "crate": "cli",
     "file": "test/lib/commands/profile.js",
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
+    "line": 244,
+    "name": "profile set <key> <value>",
+    "targets": [
+      {
+        "calls": [
+          [287, 7, "match"]
+        ],
+        "rust": [
+          "tests/profile_upstream.rs::write_profile"
+        ]
+      }
+    ]
+  },
+  {
+    "crate": "cli",
+    "file": "test/lib/commands/profile.js",
+    "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "line": 1116,
     "name": "completion",
     "targets": [

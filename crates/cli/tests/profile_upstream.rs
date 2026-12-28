@@ -154,6 +154,12 @@ fn write_profile() {
             "",
         ),
         (
+            vec!["set", "fullname", "Lorem Ipsum", "--parseable"],
+            "fullname",
+            "Lorem Ipsum",
+            "fullname\tLorem Ipsum\n",
+        ),
+        (
             vec!["set", "fullname", "Lorem", "Ipsum", "--parseable"],
             "fullname",
             "Lorem Ipsum",
@@ -183,6 +189,10 @@ fn write_profile() {
         };
         let (out, req) = invoke(&args, vec![user, response.clone()], true);
         assert_eq!(req[1].0, "POST /-/npm/v1/user");
+        // profile.js:287 checks the submitted field in all three output modes.
+        if prop == "fullname" {
+            assert_eq!(req[1].1["fullname"], "Lorem Ipsum");
+        }
         response
             .as_object_mut()
             .unwrap()
