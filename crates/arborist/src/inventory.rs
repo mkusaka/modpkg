@@ -61,7 +61,9 @@ impl Members {
     fn remove(&mut self, location: &str) -> Option<Arc<str>> {
         match self {
             Self::Small(entries) => {
-                let index = entries.iter().position(|entry| entry.as_ref() == location)?;
+                let index = entries
+                    .iter()
+                    .position(|entry| entry.as_ref() == location)?;
                 entries.remove(index);
                 if entries.len() == 1 {
                     return entries.pop();

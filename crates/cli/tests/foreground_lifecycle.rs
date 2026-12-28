@@ -45,6 +45,10 @@ fs.appendFileSync(path.join(process.env.INIT_CWD, 'events'), JSON.stringify(row)
 "#,
     )
     .unwrap();
+    pack(root)
+}
+
+fn pack(root: &Path) -> Vec<u8> {
     Package::load(root)
         .unwrap()
         .archive(
@@ -246,6 +250,100 @@ fn failed_optional_hooks_retire_their_own_bin_and_preserve_required_siblings() {
             if let Some(npm) = &oracle {
                 assert_eq!(actual, replay(npm()), "{action} {phase}");
             }
+        }
+    }
+}
+
+#[test]
+fn lifecycle_path_prefers_a_private_bin_over_the_root_version() {
+    let fixture = tempfile::tempdir().unwrap();
+    let seed = fixture.path();
+    let app = json!({
+        "name":"app","version":"1.0.0",
+        "dependencies":{"consumer":"file:consumer.tgz","tool":"file:tool-1.tgz"},
+        "allowScripts":{"file:consumer.tgz":true},
+        "scripts":{"postinstall":"modpkg-path-probe"}
+    });
+    fs::write(seed.join("package.json"), app.to_string()).unwrap();
+    for version in [1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = json!({
+            "name":"tool","version":format!("{version}.0.0"),
+            "bin":{"modpkg-path-probe":"bin.cjs"}
+        });
+        fs::write(dir.path().join("package.json"), tool.to_string()).unwrap();
+        fs::write(
+            dir.path().join("bin.cjs"),
+            r#"#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const env = process.env
+const count = env.npm_package_name === 'consumer' ? 3 : 1
+const paths = env.PATH.split(path.delimiter).slice(0, count)
+  .map(dir => path.relative(process.cwd(), dir).split(path.sep).join('/'))
+const row = [env.npm_package_name, env.npm_lifecycle_event, require('./package.json').version, paths]
+fs.appendFileSync(path.join(env.INIT_CWD, 'events'), JSON.stringify(row) + '\n')
+"#,
+        )
+        .unwrap();
+        fs::write(seed.join(format!("tool-{version}.tgz")), pack(dir.path())).unwrap();
+    }
+    let consumer = tempfile::tempdir().unwrap();
+    let manifest = json!({
+        "name":"consumer","version":"1.0.0","dependencies":{"tool":"file:tool-2.tgz"},
+        "scripts":{"install":"modpkg-path-probe","postinstall":"modpkg-path-probe"}
+    });
+    let path = consumer.path().join("package.json");
+    fs::write(path, manifest.to_string()).unwrap();
+    fs::write(seed.join("consumer.tgz"), pack(consumer.path())).unwrap();
+    let oracle = oracle();
+    run(
+        seed,
+        oracle.as_ref().map_or_else(native, |npm| npm()),
+        &["install", "--package-lock-only", "--ignore-scripts"],
+    );
+    let lock = fs::read(seed.join("package-lock.json")).unwrap();
+    let local = [
+        "node_modules/.bin",
+        "../node_modules/.bin",
+        "../../node_modules/.bin",
+    ];
+    let expected = [
+        json!(["consumer", "install", "2.0.0", local]),
+        json!(["consumer", "postinstall", "2.0.0", local]),
+        json!(["app", "postinstall", "1.0.0", ["node_modules/.bin"]]),
+    ];
+    for action in ["ci", "install"] {
+        let replay = |command: Command| {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            for name in [
+                "package.json",
+                "package-lock.json",
+                "consumer.tgz",
+                "tool-1.tgz",
+                "tool-2.tgz",
+            ] {
+                fs::copy(seed.join(name), root.join(name)).unwrap();
+            }
+            run(
+                root,
+                command,
+                &[action, "--foreground-scripts", "--strict-allow-scripts"],
+            );
+            assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+            let hidden = fs::read(root.join("node_modules/.package-lock.json")).unwrap();
+            let events: Vec<Value> = fs::read_to_string(root.join("events"))
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(events, expected, "{action}");
+            hidden
+        };
+        let actual = replay(native());
+        if let Some(npm) = &oracle {
+            assert_eq!(actual, replay(npm()), "{action}");
         }
     }
 }

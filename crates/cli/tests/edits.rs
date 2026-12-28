@@ -626,3 +626,31 @@ fn repeated_global_directory_install_has_no_additions() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn repeated_global_install_repairs_a_missing_bin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({"name":"project","version":"1.0.0","bin":{"probe":"cli.js"}});
+    manifest(root, pkg);
+    fs::write(root.join("cli.js"), "#!/usr/bin/env node\n").unwrap();
+    let prefix = root.join("global");
+    let bin = prefix.join("bin/probe");
+    let path = prefix.to_str().unwrap();
+    let install = |extra: &[&str]| {
+        let mut args = vec!["install", "-g", "--json", "--prefix", path];
+        args.extend_from_slice(extra);
+        let output = run(root, &args, true);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert_eq!(install(&[])["added"], 1);
+    let link = fs::read_link(&bin).unwrap();
+    fs::remove_file(&bin).unwrap();
+    assert_eq!(install(&["--no-bin-links"])["changed"], 0);
+    assert_eq!(install(&["--dry-run"])["changed"], 1);
+    assert!(!bin.is_symlink());
+    assert_eq!(install(&[])["changed"], 1);
+    assert_eq!(fs::read_link(&bin).unwrap(), link);
+    assert_eq!(install(&[])["changed"], 0);
+}

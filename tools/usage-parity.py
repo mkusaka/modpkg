@@ -328,7 +328,10 @@ def check(binary, oracle, root):
     with tempfile.TemporaryDirectory() as scratch:
         project = Path(scratch) / "project"
         project.mkdir()
-        (project / "package.json").write_text('{"name":"local-example","version":"1.0.0"}')
+        (project / "package.json").write_text(json.dumps({
+            "name": "local-example", "version": "1.0.0", "bin": {"probe": "cli.js"},
+        }))
+        (project / "cli.js").write_text("#!/usr/bin/env node\n")
         prefix = Path(scratch) / "global"
         modules = prefix / "lib/node_modules"
         target = modules / "local-example"
@@ -336,14 +339,19 @@ def check(binary, oracle, root):
         for client in (["node", oracle], [binary]):
             modules.mkdir(parents=True)
             reports = []
-            for dry in (True, False, True, False):
+            executable = prefix / "bin/probe"
+            for index, dry in enumerate((True, False, True, False, True, False, False)):
+                if index == 4:
+                    executable.unlink()
                 args = ["install", "-g", "--prefix", str(prefix), "--offline", "--ignore-scripts",
                         "--no-audit", "--no-fund", "--json"]
                 if dry:
                     args.append("--dry-run")
                 code, out, err = missing(client, args, cwd=project)
                 assert code == 0, (client, args, out, err)
-                reports.append((json.loads(out), err, os.readlink(target) if target.is_symlink() else None))
+                reports.append((json.loads(out), err, os.readlink(target) if target.is_symlink() else None,
+                                os.readlink(executable) if executable.is_symlink() else None))
+            assert executable.resolve() == (project / "cli.js").resolve()
             assert target.resolve() == project.resolve()
             results.append(reports)
             shutil.rmtree(prefix)

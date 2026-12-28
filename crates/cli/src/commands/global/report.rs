@@ -49,6 +49,16 @@ impl Report {
         }
     }
 
+    pub fn repair(&mut self, path: &Path, name: &str, version: Option<&str>) {
+        let package = Package {
+            path,
+            name,
+            version,
+        };
+        self.details.change(package, package);
+        self.changed += 1;
+    }
+
     pub fn removal(&mut self, count: usize) {
         self.removed += count;
     }

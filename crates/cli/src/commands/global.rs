@@ -123,20 +123,36 @@ fn install_tree(
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
             let package = modpkg_package_json::PackageJson::load(source)?;
             super::run_script::engines::check(&package.content, cfg, false, false)?;
-            return super::link::place_with_status(
-                source,
-                &base.join("node_modules"),
-                true,
-                cfg.get("bin-links") != Some("false"),
-                dry,
-            )
-            .map(|(name, added)| {
-                if let Some(report) = report.filter(|_| added) {
-                    let path = base.join("node_modules").join(&name);
-                    report.record(&path, &name, None, package.content["version"].as_str());
+            let bins = cfg.get("bin-links") != Some("false");
+            let modules = base.join("node_modules");
+            let (name, added) = super::link::place_with_status(source, &modules, true, bins, dry)?;
+            let path = modules.join(&name);
+            let manifest = &package.content;
+            let version = manifest["version"].as_str();
+            // Arborist's diff treats a missing executable as a change even
+            // when the link target and package version still match.
+            let repair = !added
+                && bins
+                && get_paths(&path, manifest, true, true)
+                    .map_err(io_error)?
+                    .iter()
+                    .any(|bin| !bin.exists());
+            if repair {
+                check_global_bins(&path, manifest, Some(manifest))?;
+                if !dry {
+                    BinLinks::default()
+                        .link(&path, manifest, true, true, false)
+                        .map_err(io_error)?;
                 }
-                (name, false)
-            });
+            }
+            if let Some(report) = report {
+                if added {
+                    report.record(&path, &name, None, version);
+                } else if repair {
+                    report.repair(&path, &name, version);
+                }
+            }
+            return Ok((name, false));
         }
         Kind::File => {
             if cfg.get("allow-file") == Some("none") {
