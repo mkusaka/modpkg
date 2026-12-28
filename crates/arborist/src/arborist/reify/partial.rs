@@ -1,19 +1,56 @@
 //! Single dev-dependency transitions in a flat registry tree. Every retained
 //! payload must match a private SRI-verified snapshot before skipping extraction.
-use super::{Arborist, Error, Flags, IndexSet, Node, Tree, check_supported, io_error, read_manifest, valid_part};
+use super::{
+    check_supported, io_error, read_manifest, valid_part, Arborist, Error, Flags, IndexSet, Node,
+    Tree,
+};
 use indexmap::IndexMap;
-use rustix::fs::{Mode, OFlags, RenameFlags, open, renameat_with};
+use rustix::fs::{open, renameat_with, Mode, OFlags, RenameFlags};
 use serde_json::Value;
-use std::{collections::{BTreeMap, BTreeSet}, fs, os::unix::fs::MetadataExt, path::{Path, PathBuf}};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 const LOCK: &str = ".package-lock.json";
 
 #[derive(PartialEq, Eq)]
 struct Stamp(u64, u64, i64, i64);
 
+fn metadata_stamp(meta: &fs::Metadata) -> Stamp {
+    Stamp(meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+}
+
 fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = path.symlink_metadata().ok()?;
-    Some(Stamp(meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()))
+    path.symlink_metadata().ok().as_ref().map(metadata_stamp)
+}
+
+// Record each path once, including directory modes and replacement identity.
+// Contents are still checked against the independently verified archive.
+fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<()> {
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        if !dir.symlink_metadata().ok()?.is_dir() {
+            return None;
+        }
+        for item in dir.read_dir().ok()? {
+            let item = item.ok()?;
+            let file = item.path();
+            let meta = item.metadata().ok()?;
+            if item.file_name() == "node_modules" {
+                return None;
+            }
+            if meta.is_dir() {
+                pending.push(file.clone());
+            } else if !meta.is_file() || meta.nlink() != 1 {
+                return None;
+            }
+            stamps.insert(file, metadata_stamp(&meta));
+        }
+    }
+    Some(())
 }
 
 fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>) -> Option<()> {
@@ -30,22 +67,38 @@ fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>)
 }
 
 fn plain(pkg: &Value) -> bool {
-    ["bin", "scripts", "dependencies", "optionalDependencies", "peerDependencies",
-     "peerDependenciesMeta", "bundledDependencies", "bundleDependencies", "patched",
-     "hasInstallScript", "inBundle", "packageExtensionsApplied", "link"]
-        .iter().all(|key| pkg[*key].is_null())
+    [
+        "bin",
+        "scripts",
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "peerDependenciesMeta",
+        "bundledDependencies",
+        "bundleDependencies",
+        "patched",
+        "hasInstallScript",
+        "inBundle",
+        "packageExtensionsApplied",
+        "link",
+    ]
+    .iter()
+    .all(|key| pkg[*key].is_null())
 }
 
 fn names(path: &Path) -> Option<BTreeSet<String>> {
-    path.read_dir().ok()?.map(|entry| entry.ok()?.file_name().into_string().ok()).collect()
+    path.read_dir()
+        .ok()?
+        .map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect()
 }
 
 // Keep the original descriptors live so a replacement cannot reuse the
 // same inode. Never send an unrelated directory to stage cleanup on rollback.
 fn pin(parent: &std::os::fd::OwnedFd, name: &str, directory: bool) -> Result<fs::File, Error> {
-    let descriptor = rustix::fs::openat(
-        parent, name, OFlags::PATH | OFlags::NOFOLLOW, Mode::empty(),
-    ).map_err(|e| io_error(e.into()))?;
+    let descriptor =
+        rustix::fs::openat(parent, name, OFlags::PATH | OFlags::NOFOLLOW, Mode::empty())
+            .map_err(|e| io_error(e.into()))?;
     let file = fs::File::from(descriptor);
     let meta = file.metadata().map_err(io_error)?;
     if (directory && !meta.is_dir()) || (!directory && !meta.is_file()) {
@@ -77,10 +130,15 @@ impl Plan {
         batch_size: usize,
     ) -> Option<Self> {
         let root = &tree.root()?.package;
-        if arb.frozen_locations.is_some() || arb.patch_policy.is_some() || arb.global_install
-            || arb.extension_run.is_some() || !arb.retained_links.is_empty()
-            || !root["patchedDependencies"].is_null() || !root["packageExtensions"].is_null()
-            || tree.inventory.iter().len() < 3 {
+        if arb.frozen_locations.is_some()
+            || arb.patch_policy.is_some()
+            || arb.global_install
+            || arb.extension_run.is_some()
+            || !arb.retained_links.is_empty()
+            || !root["patchedDependencies"].is_null()
+            || !root["packageExtensions"].is_null()
+            || tree.inventory.iter().len() < 3
+        {
             return None;
         }
         let current = arb.path.join("node_modules");
@@ -102,13 +160,22 @@ impl Plan {
             let dev = &root["devDependencies"][name];
             let prod = &root["dependencies"][name];
             let version = node.package["version"].as_str()?;
-            if !valid_part(name) || name.starts_with('@') || loc != format!("node_modules/{name}")
-                || node.target.is_some() || node.package_name() != name.as_str()
+            let request = match (dev, prod) {
+                (Value::String(spec), Value::Null) | (Value::Null, Value::String(spec)) => spec,
+                _ => return None,
+            };
+            if !valid_part(name)
+                || name.starts_with('@')
+                || loc != format!("node_modules/{name}")
+                || node.target.is_some()
+                || node.package_name() != name.as_str()
                 || node.registry_names.as_slice() != std::slice::from_ref(name)
-                || !plain(&node.package) || !node.package["integrity"].as_str()?.starts_with("sha512-")
-                || !node.errors.is_empty() || flags[loc].optional
-                || !(dev.as_str() == Some(version) && prod.is_null()
-                    || prod.as_str() == Some(version) && dev.is_null()) {
+                || !plain(&node.package)
+                || !node.package["integrity"].as_str()?.starts_with("sha512-")
+                || !node.errors.is_empty()
+                || flags[loc].optional
+                || (request != version && !modpkg_node_semver::satisfies(version, request))
+            {
                 return None;
             }
             let present = entries.remove(name);
@@ -123,7 +190,9 @@ impl Plan {
                 stamps.insert(path.clone(), stamp(&path)?);
                 retained.push((node, path));
             }
-            if present == omitted && (dev.is_null() || change.replace((name.clone(), !present)).is_some()) {
+            if present == omitted
+                && (dev.is_null() || change.replace((name.clone(), !present)).is_some())
+            {
                 return None;
             }
         }
@@ -136,14 +205,7 @@ impl Plan {
             return None;
         }
         for (_, path) in &retained {
-            // Decline nested packages, unmanaged directories and linked files.
-            for item in path.read_dir().ok()? {
-                let file = item.ok()?.path();
-                if !file.symlink_metadata().ok()?.is_file() {
-                    return None;
-                }
-                stamps.insert(file.clone(), stamp(&file)?);
-            }
+            record_payload(path, &mut stamps)?;
         }
         // Keep matching read-only and drain every worker before publication
         // or the ordinary staging path. An unverifiable file requires a
@@ -158,7 +220,11 @@ impl Plan {
                 return None;
             }
         }
-        Some(Self { name, adding, stamps })
+        Some(Self {
+            name,
+            adding,
+            stamps,
+        })
     }
 
     pub(super) fn retains(&self, location: &str) -> bool {
@@ -177,8 +243,12 @@ impl Plan {
         }
         let stale = || Error::new("ESTALE", "Incremental installation changed during staging");
         let directory = |path: &Path| {
-            open(path, OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY, Mode::empty())
-                .map_err(|e| io_error(e.into()))
+            open(
+                path,
+                OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY,
+                Mode::empty(),
+            )
+            .map_err(|e| io_error(e.into()))
         };
         let live = directory(current)?;
         let source = directory(staged)?;
@@ -187,32 +257,49 @@ impl Plan {
         let name = self.name.as_str();
         let package = pin(if self.adding { &source } else { &live }, name, true)?;
         if names(staged).as_ref() != Some(&expected)
-            || self.stamps.iter().any(|(path, old)| stamp(path).as_ref() != Some(old)) {
+            || self
+                .stamps
+                .iter()
+                .any(|(path, old)| stamp(path).as_ref() != Some(old))
+        {
             return Err(stale());
         }
         // Keep retired data outside the ordinary stage. A failed rollback
         // must never allow the stage destructor to delete the previous tree.
-        let saved = tempfile::Builder::new().prefix(".modpkg-restore-")
-            .tempdir_in(current.parent().ok_or_else(stale)?).map_err(io_error)?;
+        let saved = tempfile::Builder::new()
+            .prefix(".modpkg-restore-")
+            .tempdir_in(current.parent().ok_or_else(stale)?)
+            .map_err(io_error)?;
         let backup = directory(saved.path())?;
         let exclusive = RenameFlags::NOREPLACE;
         renameat_with(&source, LOCK, &backup, LOCK, exclusive).map_err(|e| io_error(e.into()))?;
-        let (from, to) = if self.adding { (&source, &live) } else { (&live, &backup) };
+        let (from, to) = if self.adding {
+            (&source, &live)
+        } else {
+            (&live, &backup)
+        };
         renameat_with(from, name, to, name, exclusive).map_err(|e| io_error(e.into()))?;
         let exchange = || renameat_with(&backup, LOCK, &live, LOCK, RenameFlags::EXCHANGE);
         let swapped = exchange();
         let committed = swapped.is_ok();
-        let result = swapped.map_err(|e| io_error(e.into())).and_then(|()| finish());
+        let result = swapped
+            .map_err(|e| io_error(e.into()))
+            .and_then(|()| finish());
         if let Err(cause) = result {
-            let lock_error = committed && (!same_entry(&live, LOCK, &next)
-                || !same_entry(&backup, LOCK, &prior) || exchange().is_err());
+            let lock_error = committed
+                && (!same_entry(&live, LOCK, &next)
+                    || !same_entry(&backup, LOCK, &prior)
+                    || exchange().is_err());
             let package_error = !same_entry(to, name, &package)
                 || renameat_with(to, name, from, name, exclusive).is_err();
             if lock_error || package_error {
-                return Err(Error::new("EREIFYROLLBACK", format!(
+                return Err(Error::new(
+                    "EREIFYROLLBACK",
+                    format!(
                     "Failed to restore incremental installation. Recovery directory: {}. Cause: {}",
                     saved.keep().display(), cause
-                )));
+                ),
+                ));
             }
             return Err(cause);
         }
@@ -245,6 +332,34 @@ mod tests {
     }
 
     #[test]
+    fn payload_inventory_includes_subdirectories_but_never_follows_links() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("lib/data");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("asset"), "original").unwrap();
+        let mut seen = BTreeMap::new();
+        assert!(record_payload(root.path(), &mut seen).is_some());
+        assert_eq!(seen.len(), 3);
+        assert!(seen.contains_key(&nested));
+        assert!(seen.contains_key(&nested.join("asset")));
+        for name in ["file-link", "directory-link", "hard-link", "node_modules"] {
+            let child = nested.join(name);
+            match name {
+                "file-link" => std::os::unix::fs::symlink("asset", &child).unwrap(),
+                "directory-link" => std::os::unix::fs::symlink(root.path(), &child).unwrap(),
+                "hard-link" => fs::hard_link(nested.join("asset"), &child).unwrap(),
+                _ => fs::create_dir(&child).unwrap(),
+            }
+            assert!(record_payload(root.path(), &mut BTreeMap::new()).is_none());
+            if name == "node_modules" {
+                fs::remove_dir(&child).unwrap();
+            } else {
+                fs::remove_file(&child).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn interrupted_build_restores_the_same_package_and_hidden_lock() {
         for adding in [true, false] {
             let (root, current, staged, plan) = fixture(adding);
@@ -252,11 +367,13 @@ mod tests {
             let inode = original.metadata().unwrap().ino();
             let lock = current.join(LOCK);
             let lock_inode = lock.metadata().unwrap().ino();
-            let failure = plan.publish(&current, &staged, || {
-                assert_eq!(current.join("development").exists(), adding);
-                assert_eq!(fs::read_to_string(&lock).unwrap(), "next");
-                Err(Error::new("EINTR", "interrupted"))
-            }).unwrap_err();
+            let failure = plan
+                .publish(&current, &staged, || {
+                    assert_eq!(current.join("development").exists(), adding);
+                    assert_eq!(fs::read_to_string(&lock).unwrap(), "next");
+                    Err(Error::new("EINTR", "interrupted"))
+                })
+                .unwrap_err();
             assert_eq!(failure.code, "EINTR");
             assert_eq!(lock.metadata().unwrap().ino(), lock_inode);
             assert_eq!(fs::read_to_string(lock).unwrap(), "previous");
@@ -270,35 +387,68 @@ mod tests {
     #[test]
     fn a_rollback_collision_preserves_the_retired_directory_for_recovery() {
         let (root, current, staged, plan) = fixture(false);
-        let failure = plan.publish(&current, &staged, || {
-            fs::create_dir(current.join("development")).unwrap();
-            Err(Error::new("EINTR", "interrupted"))
-        }).unwrap_err();
+        let failure = plan
+            .publish(&current, &staged, || {
+                fs::create_dir(current.join("development")).unwrap();
+                Err(Error::new("EINTR", "interrupted"))
+            })
+            .unwrap_err();
         assert_eq!(failure.code, "EREIFYROLLBACK");
-        let saved = root.path().read_dir().unwrap().flatten().find(|entry| {
-            entry.file_name().to_string_lossy().starts_with(".modpkg-restore-")
-        }).unwrap().path();
-        assert_eq!(fs::read_to_string(saved.join("development/asset")).unwrap(), "payload");
+        let saved = root
+            .path()
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".modpkg-restore-")
+            })
+            .unwrap()
+            .path();
+        assert_eq!(
+            fs::read_to_string(saved.join("development/asset")).unwrap(),
+            "payload"
+        );
         assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
     }
 
     #[test]
     fn an_unrelated_replacement_cannot_be_discarded_during_rollback() {
         let (root, current, staged, plan) = fixture(true);
-        let failure = plan.publish(&current, &staged, || {
-            fs::rename(current.join(LOCK), root.path().join("exchanged")).unwrap();
-            fs::write(current.join(LOCK), "concurrent").unwrap();
-            fs::rename(current.join("development"), root.path().join("moved")).unwrap();
-            fs::create_dir(current.join("development")).unwrap();
-            fs::write(current.join("development/foreign"), "foreign").unwrap();
-            Err(Error::new("EINTR", "interrupted"))
-        }).unwrap_err();
+        let failure = plan
+            .publish(&current, &staged, || {
+                fs::rename(current.join(LOCK), root.path().join("exchanged")).unwrap();
+                fs::write(current.join(LOCK), "concurrent").unwrap();
+                fs::rename(current.join("development"), root.path().join("moved")).unwrap();
+                fs::create_dir(current.join("development")).unwrap();
+                fs::write(current.join("development/foreign"), "foreign").unwrap();
+                Err(Error::new("EINTR", "interrupted"))
+            })
+            .unwrap_err();
         assert_eq!(failure.code, "EREIFYROLLBACK");
-        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "concurrent");
-        assert_eq!(fs::read_to_string(current.join("development/foreign")).unwrap(), "foreign");
-        let saved = root.path().read_dir().unwrap().flatten().find(|entry| {
-            entry.file_name().to_string_lossy().starts_with(".modpkg-restore-")
-        }).unwrap().path();
+        assert_eq!(
+            fs::read_to_string(current.join(LOCK)).unwrap(),
+            "concurrent"
+        );
+        assert_eq!(
+            fs::read_to_string(current.join("development/foreign")).unwrap(),
+            "foreign"
+        );
+        let saved = root
+            .path()
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".modpkg-restore-")
+            })
+            .unwrap()
+            .path();
         assert_eq!(fs::read_to_string(saved.join(LOCK)).unwrap(), "previous");
     }
 

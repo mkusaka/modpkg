@@ -164,3 +164,53 @@ fn direct_publish_with_bypass() {
     );
     assert_eq!(output, "Created token n3wt0k3n");
 }
+
+// npm/cli token.js:376,413. Check the entire response after filtering
+// the echoed password and unrecognized fields at the CLI boundary.
+fn recorded_creation(json: bool, access: &str) -> String {
+    create(
+        json!({"name":"test-token"}),
+        json,
+        !json,
+        || Ok("test-password".into()),
+        |_| panic!(),
+        |bytes| {
+            assert_eq!(
+                serde_json::from_slice::<Value>(bytes).unwrap(),
+                json!({"name":"test-token","password":"test-password"})
+            );
+            let mut result = json!({
+                "id":"0xdeadbeef", "token":"n3wt0k3n",
+                "created":"2025-01-02T03:04:05.000Z", "access":access,
+                "name":"test-token", "password":"test-password"
+            });
+            if json {
+                result["other"] = json!("attr");
+            }
+            Ok(result)
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn json_creation_filters_echoed_fields() {
+    let output = recorded_creation(true, "read-only");
+    assert_eq!(
+        serde_json::from_str::<Value>(&output).unwrap(),
+        json!({
+            "id":"0xdeadbeef", "token":"n3wt0k3n",
+            "created":"2025-01-02T03:04:05.000Z", "access":"read-only",
+            "name":"test-token"
+        })
+    );
+}
+
+#[test]
+fn parseable_creation_preserves_public_field_order() {
+    assert_eq!(
+        recorded_creation(false, "publish"),
+        "id\t0xdeadbeef\ntoken\tn3wt0k3n\ncreated\t2025-01-02T03:04:05.000Z\n\
+         access\tpublish\nname\ttest-token"
+    );
+}

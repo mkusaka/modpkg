@@ -204,7 +204,9 @@ impl crate::Tree {
     /// by owner, name, kind and raw spec, but resolve its target and overrides
     /// from the live inventory. Replaced requests lose both endpoints.
     pub fn edge_state(&self, request: &Edge, peer_conflicted: bool) -> serde_json::Value {
-        let current = self.inventory.get(&request.from)
+        let current = self
+            .inventory
+            .get(&request.from)
             .and_then(|owner| owner.edges_out.get(&request.name))
             .filter(|edge| edge.kind == request.kind && edge.raw_spec == request.raw_spec);
         let edge = current.unwrap_or(request);

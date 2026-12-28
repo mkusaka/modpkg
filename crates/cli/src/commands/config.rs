@@ -654,9 +654,10 @@ mod option_tests {
         let aliases: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/config-switches.json"))
                 .unwrap();
-        let expected: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/config-abbreviations.json"))
-                .unwrap();
+        let expected: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/config-abbreviations.json"
+        ))
+        .unwrap();
         let names = aliases["shorthands"].as_object().unwrap();
         let mut prefixes = BTreeSet::new();
         let options = Config::definition_names().map(str::to_owned);

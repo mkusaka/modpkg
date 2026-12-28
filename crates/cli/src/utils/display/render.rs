@@ -19,7 +19,8 @@ pub fn inspect_named(name: &str, value: &Value) -> String {
     if fields.is_empty() || compact.encode_utf16().count() <= 80 {
         return compact;
     }
-    let lines = fields.iter()
+    let lines = fields
+        .iter()
         .map(|(key, v)| format!("  {key}: {}", nested(v, 1)))
         .collect::<Vec<_>>();
     format!("{name} {{\n{}\n}}", lines.join(",\n"))

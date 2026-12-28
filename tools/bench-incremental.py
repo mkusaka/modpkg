@@ -49,7 +49,7 @@ class Listener(ThreadingHTTPServer):
 
 
 @contextmanager
-def registry(names, size):
+def registry(names, size, asset="asset.bin"):
     with Listener(("127.0.0.1", 0), Registry) as server:
         origin = f"http://127.0.0.1:{server.server_port}/"
         server.payloads = {}
@@ -58,7 +58,7 @@ def registry(names, size):
             buf = io.BytesIO()
             with tarfile.open(mode="w:gz", fileobj=buf) as tgz:
                 for file, data in [("package.json", json.dumps(manifest).encode()),
-                                   ("asset.bin", hashlib.shake_256(name.encode()).digest(size))]:
+                                   (asset, hashlib.shake_256(name.encode()).digest(size))]:
                     member = tarfile.TarInfo("package/" + file)
                     member.size = len(data)
                     tgz.addfile(member, io.BytesIO(data))
@@ -83,21 +83,23 @@ def fingerprint(path):
     return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
 
 
-def observed(root, retained):
+def observed(root, retained, asset):
     paths = [root / "node_modules" / name / file for name in retained
-             for file in ("asset.bin", "package.json")]
+             for file in (asset, "package.json")]
     paths.extend([root / "package-lock.json", root / "node_modules" / ".package-lock.json"])
     return [fingerprint(path) for path in paths]
 
 
-def run(args):
-    names = [f"stable-{i:04}" for i in range(args.count)]
+def run(args, *, nested=False):
+    asset = "lib/data/asset.bin" if nested else "asset.bin"
+    spec = "^1.0.0" if nested else "1.0.0"
+    names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
     optional = "only-development"
-    manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, "1.0.0"),
-                    devDependencies={optional: "1.0.0"})
+    manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
+                    devDependencies={optional: "~1.0.0" if nested else spec})
     binary = str(args.binary.resolve())
     tools = {"npm": ["node", str(args.oracle.resolve())], "mod": [binary], "mod-serial": [binary]}
-    with tempfile.TemporaryDirectory() as tmp, registry([*names, optional], args.bytes) as (server, url):
+    with tempfile.TemporaryDirectory() as tmp, registry([*names, optional], args.bytes, asset) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -133,7 +135,7 @@ def run(args):
                 raise RuntimeError(f"{label}: seeded trees or locks differ")
         connections = server.connections
         records = {}
-        for trial in range(args.runs):
+        for trial in range(1 if nested else args.runs):
             # Rotate the first client. Each occupies each position once per three trials.
             labels = list(tools)
             offset = trial % len(labels)
@@ -152,11 +154,11 @@ def run(args):
                         data = json.loads(lock.read_text())
                         data["version"] = data["packages"][""]["version"] = version
                         lock.write_text(json.dumps(data, indent=2) + "\n")
-                    before = observed(root, names)
+                    before = observed(root, names, asset)
                     sample = invoke(label, "install", "--offline", flag)
-                    after = observed(root, names)
+                    after = observed(root, names, asset)
                     trees[label] = snapshot(root)
-                    present = (root / "node_modules" / optional / "asset.bin").is_file()
+                    present = (root / "node_modules" / optional / asset).is_file()
                     if present != (phase != "omit-one") or server.connections != connections:
                         raise RuntimeError(f"{label} {phase}: unexpected dependency or network activity")
                     changed = [a != b for a, b in zip(before, after)]
@@ -177,15 +179,24 @@ def run(args):
                         raise RuntimeError(f"{label} {phase}: output differs at {diff[:8]}")
         # Keep these mutation checks out of the timed samples. A matching
         # package.json is not proof that its archive payload remains safe.
-        target = native / "node_modules" / names[0] / "asset.bin"
+        target = native / "node_modules" / names[0] / asset
         payload = target.read_bytes()
         external = work / "outside"
         external.write_bytes(payload)
-        for i, change in enumerate(("same-length", "executable", "hardlink", "symlink")):
+        mutations = ["same-length", "executable", "hardlink", "symlink"]
+        outside = work / "outside-dir"
+        if nested:
+            mutations += ["directory-mode", "directory-link"]
+        for i, change in enumerate(mutations):
             if change == "same-length":
                 target.write_bytes(bytes([payload[0] ^ 1]) + payload[1:])
             elif change == "executable":
                 target.chmod(0o755)
+            elif change == "directory-mode":
+                target.parent.chmod(0o700)
+            elif change == "directory-link":
+                target.parent.rename(outside)
+                target.parent.symlink_to(outside, target_is_directory=True)
             else:
                 target.unlink()
                 if change == "hardlink":
@@ -199,6 +210,10 @@ def run(args):
                     or any(snapshot(work / label) != snapshot(npm) for label in variants)
                     or server.connections != connections):
                 raise RuntimeError(f"A {change} mutation survived or affected the offline edit")
+        if nested:
+            if (outside / "asset.bin").read_bytes() != payload or target.parent.is_symlink():
+                raise RuntimeError("The edit altered an external directory or retained its symlink")
+            return
         for (label, phase), samples in records.items():
             median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
             print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
@@ -216,3 +231,5 @@ if __name__ == "__main__":
     if min(args.runs, args.count, args.bytes) < 1:
         parser.error("runs, count and bytes must be positive")
     run(args)
+    # Additional untimed assertions for nested payloads and semver declarations.
+    run(args, nested=True)

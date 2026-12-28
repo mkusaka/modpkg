@@ -140,8 +140,15 @@ def ledgers():
         for row in json.loads(path.read_text(encoding="utf-8"))
         for group in row["targets"]
     ]
+    # A passing regression for a documented divergence is not a passing npm case.
+    differences = [
+        (row["crate"], row["rust"], 1)
+        for row in json.loads((HERE / "port-differences.json").read_text(encoding="utf-8"))
+        if row["kind"] == "test"
+    ]
     return {"Literal": literal, "Dynamic": list(dynamic_targets(dynamic)),
-            "Parent call": parents, "Outside call": outside}
+            "Parent call": parents, "Outside call": outside,
+            "Known difference regression": differences}
 
 
 def test_groups(ledgers):

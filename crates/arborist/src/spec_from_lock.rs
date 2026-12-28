@@ -36,6 +36,39 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    // Pinned npm/cli tap-snapshots/test/spec-from-lock.js.test.cjs in
+    // declaration order. JS undefined projects to null and hosted Git
+    // objects project to the provider supported by PackageSpec.hosted.
+    fn snapshot(spec: Option<&PackageSpec>, cwd: &Path) -> Value {
+        let Some(spec) = spec else {
+            return json!({});
+        };
+        let mut out = serde_json::to_value(spec).unwrap();
+        assert_eq!(out.as_object_mut().unwrap().shift_remove("subSpec"), Some(Value::Null));
+        out["hosted"] = json!(spec.hosted);
+        let normalize = |value: &str| {
+            let mut text = value.replace('\\', "/");
+            let start = if text.starts_with("file:") { 5 } else { 0 };
+            if text.as_bytes().get(start + 1) == Some(&b':')
+                && text.as_bytes()[start].is_ascii_alphabetic()
+            {
+                text.replace_range(start..start + 2, "");
+            }
+            text
+        };
+        let here = normalize(&cwd.to_string_lossy());
+        let parent = normalize(&cwd.parent().unwrap().to_string_lossy());
+        for field in ["where", "fetchSpec", "saveSpec"] {
+            if let Some(text) = out[field].as_str() {
+                out[field] = normalize(text)
+                    .replace(&here, "{CWD}")
+                    .replace(&parent, "{..}")
+                    .into();
+            }
+        }
+        out
+    }
+
     #[test]
     fn legacy_sources() {
         let cwd = std::env::current_dir().unwrap();
@@ -46,10 +79,14 @@ mod tests {
         let file = "file:x-1.2.3.tgz";
         let path = "/path/to/x-1.2.3.tgz";
         let directory = "file:../some/path";
-        let check = |name: &str, lock: Value, expected: &str, kind: Kind| {
+        let mut expected_cases = serde_json::from_str::<Vec<Value>>(
+            include_str!("../tests/fixtures/spec-from-lock.json")
+        ).unwrap().into_iter();
+        let mut check = |name: &str, lock: Value, expected: &str, kind: Kind| {
             let actual = spec_from_lock(name, &lock, &cwd).unwrap();
             assert_eq!(actual.kind, kind);
             assert_eq!(actual.raw_spec, expected);
+            assert_eq!(snapshot(Some(&actual), &cwd), expected_cases.next().unwrap());
             assert_eq!(actual, resolve(Some(name), expected, &cwd).unwrap());
         };
         let pin = json!({"version":"1.2.3","integrity":"integral"});
@@ -76,6 +113,9 @@ mod tests {
             "version":"url:// not even close to a ! valid @ npm @ specifier",
             "resolved":"this: is: also: not: valid!"
         });
-        assert!(spec_from_lock("really bad and invalid", &bad, &cwd).is_none());
+        let invalid = spec_from_lock("really bad and invalid", &bad, &cwd);
+        assert!(invalid.is_none());
+        assert_eq!(snapshot(invalid.as_ref(), &cwd), expected_cases.next().unwrap());
+        assert_eq!(expected_cases.next(), None);
     }
 }

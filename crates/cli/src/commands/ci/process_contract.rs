@@ -9,7 +9,10 @@ fn check_registration() {
         // SAFETY: passing a null action only reads the current disposition.
         unsafe {
             let mut saved: libc::sigaction = std::mem::zeroed();
-            assert_eq!(libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut saved), 0);
+            assert_eq!(
+                libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut saved),
+                0
+            );
             saved.sa_sigaction
         }
     }
@@ -45,7 +48,11 @@ fn uses_real_process_by_default() {
         return;
     }
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "commands::ci::process_contract::uses_real_process_by_default", "--nocapture"])
+        .args([
+            "--exact",
+            "commands::ci::process_contract::uses_real_process_by_default",
+            "--nocapture",
+        ])
         .env(CHILD, "1")
         .output()
         .unwrap();

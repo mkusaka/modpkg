@@ -338,8 +338,19 @@ fn bind_workspace_switch(args: &mut Vec<String>, index: usize) {
 }
 
 fn expand_group(args: &mut Vec<String>, index: usize) {
+    // nopt removes the leading dashes before resolving an exact shorthand.
+    // Keep the existing one-dash handling for each command and its operands.
+    if let Some(name) = args[index].strip_prefix("--")
+        && let Some(key) = name.split('=').next()
+        && key.len() == 1
+        && !modpkg_cli::npx::npm_shorthand(key).is_empty()
+    {
+        args[index].remove(0);
+    }
     if args[index] == "-L" || args[index].starts_with("-L=") {
         args[index].replace_range(..2, "--location");
+    } else if args[index] == "-a" || args[index].starts_with("-a=") {
+        args[index].replace_range(..2, "--all");
     } else if let Some(flags) = modpkg_config::expand_cli_group(&args[index]) {
         args.splice(index..=index, flags);
     }
@@ -1562,6 +1573,26 @@ fn leading_boolean_operands_stay_with_their_command_family() {
         normalize(&mut args).unwrap();
         args
     };
+    for key in [
+        "B", "D", "E", "O", "P", "S", "L", "a", "c", "g", "l", "m", "p", "y",
+    ] {
+        let short = format!("-{key}");
+        let long = format!("--{key}");
+        let value = match key {
+            "L" => "user",
+            "c" | "m" => "run",
+            _ => "true",
+        };
+        assert_eq!(
+            parse(&[&long, value, "c", "get", "name"]),
+            parse(&[&short, value, "c", "get", "name"])
+        );
+    }
+    for flag in ["-a", "--a"] {
+        assert_eq!(parse(&[flag, "list"]), ["ls", "--all"]);
+        assert_eq!(parse(&["ls", flag, "false"]), ["ls", "--all=false"]);
+        assert_eq!(parse(&["run", "test", "--", flag]), ["run", "test", "--", flag]);
+    }
     for (alias, cmd) in [("i", "install"), ("ci", "ci"), ("rum", "run")] {
         assert_eq!(
             parse(&["--ws", "true", alias, "--iwr", "false"]),

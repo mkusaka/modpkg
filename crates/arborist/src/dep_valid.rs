@@ -145,8 +145,12 @@ impl Node {
                 fetch.is_some_and(|s| s == "*" || satisfies(self.version.as_deref(), s))
             }
             Kind::Remote => resolved.is_some() && resolved == fetch,
-            Kind::Tag => resolved
-                .is_some_and(|url| url.starts_with("https://") || url.starts_with("http://")),
+            // npm validates the classified resolution, since hosted git
+            // repositories can use the same URL scheme as a tarball.
+            Kind::Tag => resolved.is_some_and(|url| {
+                modpkg_npm_package_arg::npa(url, Path::new("."))
+                    .is_ok_and(|request| request.kind == Kind::Remote)
+            }),
             Kind::Alias => spec
                 .sub_spec
                 .as_deref()

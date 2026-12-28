@@ -296,20 +296,26 @@ mod scoped {
     #[test]
     fn registry_auth_requires_https() {
         let tmp = tempfile::tempdir().unwrap();
-        let registry = "https://registry.example/here/";
-        let key = "//registry.example/here/:_authToken";
+        let registry = "https://my.custom.registry/here/";
+        let key = "//my.custom.registry/here/:_authToken";
         let opts = BTreeMap::from([
             ("registry".into(), registry.into()),
-            (key.into(), "fixture".into()),
+            ("always-auth".into(), "false".into()),
+            ("token".into(), "deadbeef".into()),
+            ("//my.custom.registry/here/:token".into(), "nope".into()),
+            (key.into(), "c0ffee".into()),
         ]);
         let cfg = Config::load_from(tmp.path(), &BTreeMap::new(), &opts, None).unwrap();
-        let secure = "https://registry.example/here/hello";
+        let secure = "https://my.custom.registry/here/hello";
         let token = crate::get_auth(secure, &cfg).unwrap().unwrap();
         assert!(token.is_sensitive());
-        let plain = "http://registry.example/here/hello";
+        assert!(token == "Bearer c0ffee");
+        let plain = "http://my.custom.registry/here/hello";
         let error = crate::get_auth(plain, &cfg).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(!error.to_string().contains("fixture"));
+        for value in ["c0ffee", "deadbeef", "nope"] {
+            assert!(!error.to_string().contains(value));
+        }
     }
 
     #[test]

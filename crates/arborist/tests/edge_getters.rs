@@ -14,8 +14,12 @@ fn graph(packages: Value) -> Tree {
 }
 
 fn endpoint(tree: &Tree, entry: &Node) -> Value {
-    let node = tree.link(&entry.location).map_or(entry, |link| link.target());
-    let parent = node.in_node_modules().map(|p| &tree.inventory.get(p).unwrap().name);
+    let node = tree
+        .link(&entry.location)
+        .map_or(entry, |link| link.target());
+    let parent = node
+        .in_node_modules()
+        .map(|p| &tree.inventory.get(p).unwrap().name);
     json!({
         "name":node.name,
         "packageName":node.package_name(),
@@ -34,7 +38,9 @@ fn snapshot(tree: &Tree, from: &str, name: &str, label: &str) {
     let printed = edge.printable(source, Some(from), error, false);
     let target = edge.to.as_deref().map(|to| {
         let node = tree.inventory.get(to).unwrap();
-        assert!(node.edges_in.contains(&(edge.from.clone(), edge.name.clone())));
+        assert!(node
+            .edges_in
+            .contains(&(edge.from.clone(), edge.name.clone())));
         endpoint(tree, node)
     });
     let mut actual = tree.edge_state(edge, printed["peerConflicted"] == true);
@@ -110,7 +116,11 @@ fn moving_refreshes_resolution_and_explanation() {
     let explanation = |tree: &Tree, loc: &str| {
         let node = tree.inventory.get(loc).unwrap();
         let edge = &node.edges_out["aa"];
-        edge.explain(Some(json!({"location":node.location})), false, tree.edge_error(edge))
+        edge.explain(
+            Some(json!({"location":node.location})),
+            false,
+            tree.edge_error(edge),
+        )
     };
     snapshot(&tree, bb, "aa", "old location, missing dep");
     let before = explanation(&tree, bb);
@@ -143,10 +153,23 @@ fn unrelated_override_does_not_change_range() {
 // reference. Retaining a snapshot of the old request cannot revive it.
 #[test]
 fn superseded_requests_are_detached() {
-    let snapshots: Value = serde_json::from_str(include_str!("fixtures/edge-getters.json")).unwrap();
+    let snapshots: Value =
+        serde_json::from_str(include_str!("fixtures/edge-getters.json")).unwrap();
     for (owner, name, old, replacement, label) in [
-        (A, "b", json!({"peerDependencies":{"b":"1.2.3"}}), json!({"dependencies":{"b":"*"}}), "clobbered edge"),
-        ("", "aa", json!({"dependencies":{"aa":""}}), json!({"devDependencies":{"aa":"*"}}), "clobbered and detached"),
+        (
+            A,
+            "b",
+            json!({"peerDependencies":{"b":"1.2.3"}}),
+            json!({"dependencies":{"b":"*"}}),
+            "clobbered edge",
+        ),
+        (
+            "",
+            "aa",
+            json!({"dependencies":{"aa":""}}),
+            json!({"devDependencies":{"aa":"*"}}),
+            "clobbered and detached",
+        ),
     ] {
         let mut packages = json!({"":{"name":"top"},(B):{"version":"1.2.3"}});
         packages[owner] = old;

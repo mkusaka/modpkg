@@ -1011,6 +1011,11 @@ benchmark. Omit / restore block outputs fell from 3,280 / 3,416 to
 16 / 152. npm recorded 40 / 176. The reuse path is limited to verified
 flat Linux installs without lifecycle scripts.
 
+The Nextest matrix separately checks the Rust regressions for ten
+[known behavior differences](tools/port-differences.json). They cover
+seven token cases, HTTP credentials, the Emacs viewer argument and OIDC
+preview. No passing divergence test contributes to the literal count.
+
 The reviewed literal count is 4,720 of 4,730, leaving 10 unmapped.
 305 dynamic sites have 3,255 reviewed cases tracked separately.
 Of 310 dynamic sites, 5 are unreviewed and 0 are partial with 0 known

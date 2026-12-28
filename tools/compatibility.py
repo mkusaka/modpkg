@@ -961,6 +961,15 @@ def config_switches(root):
             assert proc.returncode == 0, proc
             results.append((proc.stdout, proc.stderr))
         assert results[0] == results[1], (args, results)
+    for key, target in (("B", "save-bundle"), ("D", "save-dev"), ("E", "save-exact"),
+                        ("O", "save-optional"), ("P", "save-prod"), ("S", "save"),
+                        ("p", "parseable"), ("l", "long"), ("a", "all"), ("y", "yes")):
+        for dash in ("-", "--"):
+            args = [dash + key, "c", "get", target]
+            for command in (oracle, [binary]):
+                proc = subprocess.run([*command, *args], cwd=root, env=env, timeout=15,
+                                      text=True, capture_output=True)
+                assert (proc.returncode, proc.stdout, proc.stderr) == (0, "true\n", ""), proc
     for key, flag, value, expected_value in (
         ("browser", "--browser", "firefox", "true"),
         ("browser", "--no-browser", "run", "true"),
@@ -1073,6 +1082,36 @@ def lifecycle_alias_options(root):
     print("Matched npm lifecycle alias environments and argument forwarding", flush=True)
 
 
+def all_alias_depth(root):
+    """Compare exact tree output and make depth observable on a nested dependency."""
+    packages = (
+        ("", "root", {"child": "1.0.0"}),
+        ("node_modules/child", "child", {"leaf": "1.0.0"}),
+        ("node_modules/child/node_modules/leaf", "leaf", {}),
+    )
+    for path, name, deps in packages:
+        directory = root / path
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "package.json").write_text(json.dumps({
+            "name": name, "version": "1.0.0", "dependencies": deps,
+        }))
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    for args, deep in ((["-a", "list"], True), (["--a", "ls"], True),
+                       (["-a", "false", "list"], False), (["ls", "--a=false"], False),
+                       (["ls", "-a", "true"], True), (["list", "-a=false"], False)):
+        outputs = []
+        for command in (oracle, [binary]):
+            out = subprocess.run([*command, *args, "--json"], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            assert out.returncode == 0, out
+            child = json.loads(out.stdout)["dependencies"]["child"]
+            assert ("leaf" in child.get("dependencies", {})) == deep, out
+            outputs.append((out.stdout, out.stderr))
+        assert outputs[0] == outputs[1], (args, outputs)
+    print("Matched npm list depth for six all shorthand variants", flush=True)
+
+
 def script_alias_completion(root):
     """Compare shell candidates using npm's completion protocol without running scripts."""
     (root / "package.json").write_text(json.dumps({
@@ -1130,6 +1169,7 @@ npx_boundaries()
 with tempfile.TemporaryDirectory() as alias_root:
     config_switches(Path(alias_root))
     command_aliases(Path(alias_root))
+    all_alias_depth(Path(alias_root) / "depth")
     script_alias_completion(Path(alias_root))
     lifecycle_alias_options(Path(alias_root) / "hooks")
 if sys.argv[3:] == ["--options-only"]:

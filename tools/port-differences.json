@@ -119,9 +119,10 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
+      "src/commands/token/create/tests.rs::json_creation_filters_echoed_fields",
       "src/commands/token/create/tests.rs::response_never_reflects_password_or_private_key"
     ],
-    "difference": "The response omits passwords even when the registry echoes them."
+    "difference": "The response omits passwords even when the registry echoes them. Unrecognized fields such as other are also excluded."
   },
   {
     "crate": "cli",
@@ -131,6 +132,7 @@
     "revision": "7acc37758c66bd6c7fb04d80e21b61c2e886a71a",
     "kind": "test",
     "rust": [
+      "src/commands/token/create/tests.rs::parseable_creation_preserves_public_field_order",
       "src/commands/token/create/tests.rs::response_never_reflects_password_or_private_key"
     ],
     "difference": "The response omits passwords even when the registry echoes them."
