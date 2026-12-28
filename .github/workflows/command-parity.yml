@@ -204,7 +204,7 @@ jobs:
         run: cargo test --locked -p modpkg-npm-registry-fetch --lib 'oidc::'
       - name: Check tokens, profile prompts and signed fixtures
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::run_script::did_you_mean::' 'utils::cmd_list::' 'commands::pkg::inspect::' commands::ci::process_contract 'commands::ci::archive_warnings::' 'commands::link::batch::' commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
+        run: cargo test --locked -p modpkg-cli --bin mod -- 'commands::help::manual::' 'commands::run_script::did_you_mean::' 'utils::cmd_list::' 'commands::pkg::inspect::' commands::ci::process_contract 'commands::ci::archive_warnings::' 'commands::link::batch::' commands::config::option_tests 'commands::token::' commands::profile commands::audit::signatures 'commands::publish::' 'commands::unpublish::registry_tests'
       - name: Check exec argument preparation
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli --bin mod commands::exec::tests -- --nocapture

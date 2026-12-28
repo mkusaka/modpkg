@@ -117,6 +117,44 @@ fn default_env_and_override() {
     assert_eq!(output(root, &["run", "env", "--silent"]).trim(), "hello");
 }
 
+// npm/cli test/lib/commands/run.js "default windows env" and is-windows.js.
+// Observe the chosen command before spawn without requiring a Git Bash
+// installation or dumping the test runner's environment.
+#[test]
+fn default_env_uses_shell_detection_and_respects_an_explicit_script() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let native = if cfg!(windows) { "SET" } else { "env" };
+    for (system, term, scripts, expected) in [
+        ("MSYS", "", json!({}), native),
+        ("MINGW64", "", json!({}), "env"),
+        ("UCRT64", "", json!({"env":""}), "env"),
+        ("", "cygwin", json!({}), "env"),
+        ("", "cygwin", json!({"env":"echo custom"}), "echo custom"),
+    ] {
+        manifest(root, json!({"name":"x","scripts":scripts}));
+        let out = command(root)
+            .env("MSYSTEM", system)
+            .env("TERM", term)
+            .args([
+                "run",
+                "env",
+                "--no-color",
+                "--loglevel=notice",
+                "--script-shell",
+            ])
+            .arg(root.join("missing-shell"))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n");
+        assert!(
+            stderr.contains(&format!("mod notice run {expected}\n")),
+            "{system} {term}: {stderr}"
+        );
+    }
+}
+
 fn complete(root: &Path, fish: bool, named: bool) -> String {
     let mut cmd = command(root);
     cmd.args(["completion", "--", "mod", "run"]);

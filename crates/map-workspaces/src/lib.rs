@@ -252,19 +252,25 @@ impl PathPattern {
 /// minimatch, a wildcard cannot consume a hidden workspace or ancestor.
 pub struct WorkspaceParent(Pattern);
 
+// minimatch coalesces slash runs but retains explicit dot segments and
+// trailing directory markers. Normalize before comparing negated patterns.
+fn workspace_pattern(source: &str) -> String {
+    let mut pattern = String::with_capacity(source.len() + 2);
+    for ch in source.chars() {
+        if matches!(ch, '/' | '\\') {
+            if !pattern.ends_with('/') {
+                pattern.push('/');
+            }
+        } else {
+            pattern.push(ch);
+        }
+    }
+    pattern
+}
+
 impl WorkspaceParent {
     pub fn new(filter: &str) -> Result<Self, Error> {
-        // minimatch coalesces slash runs but retains explicit dot segments.
-        let mut pattern = String::with_capacity(filter.len() + 2);
-        for ch in filter.chars() {
-            if matches!(ch, '/' | '\\') {
-                if !pattern.ends_with('/') {
-                    pattern.push('/');
-                }
-            } else {
-                pattern.push(ch);
-            }
-        }
+        let mut pattern = workspace_pattern(filter);
         if !pattern.ends_with('/') {
             pattern.push('/');
         }
@@ -298,8 +304,8 @@ fn append_negated_patterns(items: &[Value]) -> Result<Patterns, Error> {
         let pattern = pattern
             .strip_prefix("./")
             .unwrap_or(pattern)
-            .trim_start_matches('/')
-            .replace('\\', "/");
+            .trim_start_matches('/');
+        let pattern = workspace_pattern(pattern);
         if negate {
             negated.push(Pattern::new(&pattern)?);
         } else {
@@ -717,6 +723,41 @@ mod tests {
         let literal = super::PathPattern::new("packages/{lib").unwrap();
         assert!(literal.is_match("packages/{lib"));
         assert!(!literal.is_match("packages/lib"));
+    }
+
+    // npm/map-workspaces 5efc5e30 lib/index.js uses minimatch for
+    // negation overrides and virtual entries, and glob on disk.
+    #[test]
+    fn repeated_separators_preserve_workspace_selection_and_overrides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = json!({"packages":{"":{}}});
+        for (key, name) in [("packages/a", "alpha"), ("packages/b", "beta")] {
+            let dir = root.join(key);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":name});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            lock["packages"][key] = pkg;
+        }
+        for (patterns, expected) in [
+            (json!(["packages///a"]), vec!["alpha"]),
+            (json!(["packages//*", "!packages///b"]), vec!["alpha"]),
+            (
+                json!(["packages/*", "!packages/b", "packages///b"]),
+                vec!["alpha", "beta"],
+            ),
+            (json!(["packages/./a"]), vec![]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected);
+            assert_eq!(cached.into_keys().collect::<Vec<_>>(), expected);
+        }
+        lock["packages"][""]["workspaces"] = json!(["packages//*/"]);
+        let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+        assert_eq!(disk.len(), 2);
+        assert!(map_virtual(&lock, root).unwrap().is_empty());
     }
 
     #[test]

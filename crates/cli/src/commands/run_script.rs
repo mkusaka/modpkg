@@ -752,7 +752,14 @@ fn run_at(
     {
         match event {
             "restart" => restart = true,
-            "env" => main.cmd = Some(if cfg!(windows) { "SET" } else { "env" }.into()),
+            "env" => {
+                let windows = crate::utils::is_windows::is_windows_shell(
+                    cfg!(windows),
+                    std::env::var("MSYSTEM").ok().as_deref(),
+                    std::env::var("TERM").ok().as_deref(),
+                );
+                main.cmd = Some(if windows { "SET" } else { "env" }.into());
+            }
             _ if flags.if_present => return Ok(None),
             _ => {
                 let suggestions = did_you_mean::suggest(pkg, event);

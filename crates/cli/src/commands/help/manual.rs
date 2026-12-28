@@ -117,6 +117,9 @@ fn topics(pages: &[Page]) -> Vec<String> {
             topics.push(page.topic().to_owned());
         }
     }
+    // npm/cli 7acc3775 help.js returns Object.keys of a deduplicated
+    // object. Integer keys come first, with other topics in insertion order.
+    topics.sort_by_key(|name| modpkg_cli::display::array_index(name).unwrap_or(u32::MAX));
     topics
 }
 
@@ -199,7 +202,7 @@ pub(super) fn matcher(term: &str) -> Option<globset::GlobMatcher> {
 }
 
 fn find<'a>(list: &'a [Page], section: Option<u8>, topic: &str) -> Option<&'a Page> {
-    let arg = topic.replace(".json", "-json");
+    let arg = topic.replacen(".json", "-json", 1);
     let pat = matcher(&arg)?;
     list.iter().find(|page| {
         section.is_none_or(|n| n == page.section)
@@ -329,6 +332,30 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn completion_orders_integer_topics_before_named_pages() {
+        let dir = fixture(&[
+            (1, "npm-10.1"),
+            (1, "npm-01.1"),
+            (5, "2.5"),
+            (7, "10.7"),
+            (7, "4294967295.7"),
+            (7, "4294967294.7"),
+        ]);
+        assert_eq!(
+            topics(&pages(dir.path())),
+            ["2", "10", "4294967294", "help", "01", "4294967295"]
+        );
+    }
+
+    #[test]
+    fn only_the_first_json_suffix_is_replaced() {
+        let dir = fixture(&[(5, "data-json-json.5")]);
+        let list = pages(dir.path());
+        assert!(find(&list, Some(5), "data-json.json").is_some());
+        assert!(find(&list, Some(5), "data.json.json").is_none());
+    }
+
     #[test]
     fn man_command() {
         let d = manuals();

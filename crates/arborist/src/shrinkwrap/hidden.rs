@@ -91,6 +91,7 @@ impl Shrinkwrap {
         // each dependency and keeps all absolute child paths alive.
         let mut dirs = HashSet::from([Path::new("node_modules")]);
         let mut store_slots = HashSet::new();
+        let mut matched = 0;
         for (loc, node) in actual.inventory.iter() {
             if loc.is_empty() {
                 continue;
@@ -102,20 +103,20 @@ impl Shrinkwrap {
             }
             // npm assertNoNewer ignores dangling links without a lock entry.
             // A missing target named by the lock must still invalidate it.
-            if !lock.packages.contains_key(loc)
-                && node.errors.iter().any(|error| error.code == "ENOENT")
-                && root.join(loc).is_symlink()
-                && root
-                    .join(loc)
-                    .metadata()
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            {
-                continue;
-            }
-            let entry = lock
-                .packages
-                .get(loc)
-                .ok_or_else(|| stale(format!("missing from lockfile: {loc}")))?;
+            let Some(entry) = lock.packages.get(loc) else {
+                if node.errors.iter().any(|error| error.code == "ENOENT") {
+                    let path = root.join(loc);
+                    if path.is_symlink()
+                        && path
+                            .metadata()
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        continue;
+                    }
+                }
+                return Err(stale(format!("missing from lockfile: {loc}")));
+            };
+            matched += 1;
             // Replacing a manifest in place need not change the directory
             // mtime. A fresh cache cannot override a conflicting identity
             // or provenance already established by the installed package.
@@ -192,6 +193,12 @@ impl Shrinkwrap {
                     dir.strip_prefix(root).unwrap_or(&dir).display()
                 )));
             }
+        }
+        // Each distinct inventory location above matched one lock key.
+        // Only unmatched records need the reverse scan (including store
+        // slots). Ignored dangling links never contribute to this count.
+        if matched == lock.packages.len() {
+            return Ok(lock);
         }
         for (loc, meta) in &lock.packages {
             if store_slots.contains(loc.as_str())

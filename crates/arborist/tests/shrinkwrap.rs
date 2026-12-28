@@ -230,13 +230,27 @@ fn hidden_lockfile_understands_symlinks() {
     )
     .unwrap();
     let future = SystemTime::now() + Duration::from_secs(10);
-    fs::File::open(&hidden)
-        .unwrap()
-        .set_modified(future)
-        .unwrap();
+    let stamp = || {
+        fs::File::open(&hidden)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+    };
+    stamp();
     let arb = Arborist::new(path);
     let load = || Shrinkwrap::load_hidden(path, &arb.load_actual().unwrap());
     load().unwrap();
+    // One dangling link is absent from the lock. An unrelated extra key
+    // must still invalidate the cache even when the two counts coincide.
+    let bytes = fs::read(&hidden).unwrap();
+    let mut extra: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    extra["packages"]["node_modules/extra"] = json!({"version":"1.0.0"});
+    fs::write(&hidden, extra.to_string()).unwrap();
+    stamp();
+    let err = load().unwrap_err();
+    assert_eq!(err.message, "missing from node_modules: node_modules/extra");
+    fs::write(&hidden, bytes).unwrap();
+    stamp();
     fs::File::open(&target)
         .unwrap()
         .set_modified(future + Duration::from_secs(10))

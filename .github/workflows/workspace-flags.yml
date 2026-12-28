@@ -54,6 +54,8 @@ on:
       - 'crates/arborist/src/arborist/reify/linked/**'
       - 'crates/arborist/tests/isolated_omit.rs'
       - 'crates/arborist/src/shrinkwrap/hidden.rs'
+      - 'crates/arborist/tests/shrinkwrap.rs'
+      - 'crates/arborist/tests/actual_lock_cache.rs'
 permissions:
   contents: read
 concurrency:
@@ -88,7 +90,7 @@ jobs:
         run: |
           MODPKG_NPM_ORACLE="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             cargo test --locked -p modpkg-cli -p modpkg-arborist --test node_graph --test workspace_deps --test dep_flags
-          cargo test --locked -p modpkg-cli -p modpkg-arborist --no-fail-fast --test isolated_omit --test isolated_keys --test filtered_diff --test prune_selected --test pruner
+          cargo test --locked -p modpkg-cli -p modpkg-arborist --no-fail-fast --test isolated_omit --test isolated_keys --test shrinkwrap --test actual_lock_cache --test filtered_diff --test prune_selected --test pruner
           cargo test --locked -p modpkg-cli -p modpkg-arborist --lib omitted_tests
           cargo test --locked -p modpkg-cli -p modpkg-arborist --lib node::tree_check::tests
       - name: Compare local directory links and both locks before the full workspace matrix

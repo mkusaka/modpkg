@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Legacy link and archive replay on 9421f17c](https://github.com/mkusaka/modpkg/actions/runs/52407657299)
+passed the alias migration that failed on 37a7d993. The pinned npm CLI
+omitted a redundant alias target name and kept a name that differed from
+the folder. Plain and compressed old PAX records also matched, including
+ignored type and mode fields. [All four project builds and test suites](https://github.com/mkusaka/modpkg/actions/runs/52407657239)
+and the [workspace comparison](https://github.com/mkusaka/modpkg/actions/runs/52407657398)
+passed on that revision.
+
 [The standalone semver job on 37a7d993](https://github.com/mkusaka/modpkg/actions/runs/52405832678/job/162105419356)
 matched all 28,800 subset and 44,544 validRange cases at node-semver
 10745038. [Archive replay](https://github.com/mkusaka/modpkg/actions/runs/52405832631)

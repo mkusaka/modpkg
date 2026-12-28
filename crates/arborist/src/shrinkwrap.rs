@@ -508,7 +508,26 @@ impl crate::Tree {
                     .and_then(|lock| lock.packages.get(loc))
                     .is_some_and(|entry| entry["link"] == true && entry["resolved"] == target);
                 if !replayed {
-                    aliased_targets.push((target, node.package_name()));
+                    // Fresh root directory requests resolve in English name
+                    // order. An alias cannot rename an already created target.
+                    let from_root = root
+                        .edges_out
+                        .get(&node.name)
+                        .is_some_and(|edge| edge.to.as_deref() == Some(loc));
+                    let canonical = root.edges_out.get(node.package_name());
+                    let canonical_first = from_root
+                        && canonical.is_some_and(|edge| {
+                            crate::printable::compare_english(&edge.name, &node.name).is_lt()
+                                && edge
+                                    .to
+                                    .as_deref()
+                                    .and_then(|to| self.inventory.get(to))
+                                    .and_then(|link| link.target.as_deref())
+                                    == Some(target)
+                        });
+                    if !canonical_first {
+                        aliased_targets.push((target, node.package_name()));
+                    }
                 }
             }
             // A hidden lock keeps the project header but never packages[""].
@@ -668,6 +687,42 @@ mod projection {
             assert_eq!(packages["ws/core"], json!({"version":"1.0.0"}));
             assert_eq!(packages["ws/tools"]["name"], "more");
             assert_eq!(packages["kit"]["name"], "kit");
+        }
+    }
+
+    // npm/cli 7acc3775 calc-dep-flags.js and shrinkwrap.js metaFromNode.
+    // Both aliases are peer-only links. Both targets are also requested
+    // directly, so neither target is peer-only, regardless of creation order.
+    #[test]
+    fn shared_peer_alias_uses_the_first_root_request_for_target_naming() {
+        use serde_json::json;
+
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"proj","version":"1.0.0",
+                    "dependencies":{"host":"file:host","peer":"file:peer"},
+                    "peerDependencies":{"bb":"file:peer","ww":"file:host"}},
+                "host":{"name":"host","version":"1.0.0"},
+                "peer":{"name":"peer","version":"1.0.0"},
+                "node_modules/ww":{"link":true,"resolved":"host"},
+                "node_modules/host":{"link":true,"resolved":"host"},
+                "node_modules/peer":{"link":true,"resolved":"peer"},
+                "node_modules/bb":{"link":true,"resolved":"peer"}
+            }
+        }))
+        .unwrap();
+        let mut tree = crate::Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.original = None;
+        let flags = tree.calc_dep_flags(Default::default());
+        for (alias, target) in [("node_modules/ww", "host"), ("node_modules/bb", "peer")] {
+            assert!(flags[alias].peer);
+            assert!(!flags[target].peer);
+        }
+        for data in [tree.lockfile_v3().unwrap(), tree.hidden_lockfile().unwrap()] {
+            let packages = &data["packages"];
+            assert_eq!(packages["host"], json!({"version":"1.0.0"}));
+            assert_eq!(packages["peer"], json!({"name":"peer","version":"1.0.0"}));
         }
     }
 
