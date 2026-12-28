@@ -223,10 +223,11 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
             cwd.push("lib");
         }
     }
+    let global_tree = global || config.flat_global();
     let arb = Arborist::new(&cwd);
     let (mut tree, legacy) = if lock_only {
         metadata::virtual_tree(&arb)?
-    } else if global {
+    } else if global_tree {
         let actual = arb
             .load_global_actual(|_| true)
             .map_err(|e| e.to_string())?;
@@ -236,15 +237,15 @@ pub fn ls(args: &[String], json: bool, mut long: bool, written: &mut bool) -> Re
     };
     let install_links = config.get("install-links") == Some("true");
     let linked = strategy.or_else(|| config.get("install-strategy")) == Some("linked");
-    if !lock_only && !global && linked {
+    if !lock_only && !global_tree && linked {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }
-    let hidden = (!lock_only && !global)
+    let hidden = (!lock_only && !global_tree)
         .then(|| metadata::hidden(&cwd, &tree))
         .flatten();
     let missing = if !lock_only
-        && !global
+        && !global_tree
         && tree
             .inventory
             .iter()

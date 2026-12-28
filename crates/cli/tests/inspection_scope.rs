@@ -43,6 +43,18 @@ fn inherited_scope_and_explicit_local_inspection_choose_the_right_project() {
                     .unwrap();
                 assert!(out.status.success(), "{key} {name} {explicit} {out:?}");
                 let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+                // Changing location alone updates npm.prefix, while the
+                // flattened global flag still creates a synthetic root.
+                if explicit && name == "ls" {
+                    if key == "npm_config_location" {
+                        let basename = root.file_name().unwrap().to_str().unwrap();
+                        assert_eq!(report["name"], basename);
+                        assert!(report.get("version").is_none());
+                    } else {
+                        assert_eq!(report["name"], "local");
+                        assert_eq!(report["version"], "1.0.0");
+                    }
+                }
                 let demo = if name == "ls" {
                     &report["dependencies"]["demo"]
                 } else {

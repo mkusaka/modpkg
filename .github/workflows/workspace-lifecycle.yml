@@ -1,0 +1,41 @@
+name: Workspace lifecycle parity
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/workspace-lifecycle.yml'
+      - 'tools/lifecycle-parity.py'
+      - 'crates/cli/tests/workspace_bin_lifecycle.rs'
+      - 'crates/cli/tests/fixtures/workspace-bin.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  prepared-bin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+      - run: npm install --prefix "$RUNNER_TEMP/oracle" --ignore-scripts --no-audit --no-fund npm@12.2.3
+      - run: cargo test --locked -p modpkg-cli --test workspace_bin_lifecycle
+      - name: Compare repeated workspace builds against npm
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import runpy
+          import tempfile
+
+          compare = runpy.run_path("tools/lifecycle-parity.py")["check_member"]
+          npm = Path(os.environ["RUNNER_TEMP"]) / "oracle/node_modules/npm/bin/npm-cli.js"
+          with tempfile.TemporaryDirectory() as tmp:
+              compare(Path(tmp), ["node", npm], Path("target/debug/mod").resolve())
+          PY

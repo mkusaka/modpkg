@@ -198,7 +198,7 @@ pub fn outdated(args: &[String], json: bool) -> Result<(), String> {
         super::prefix::local_prefix()?
     };
     let arborist = Arborist::new(&cwd);
-    let tree = if global {
+    let tree = if global || cfg.flat_global() {
         arborist.load_global_actual(|_| true)
     } else {
         arborist.load_actual()

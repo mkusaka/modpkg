@@ -166,7 +166,7 @@ def check_member(base, npm, mod):
     (oracle / "package.json").write_text(json.dumps({
         "name": "workspace-root", "version": "1.0.0", "workspaces": ["packages/*"],
     }))
-    manifest = {"name": "app", "version": "1.0.0"}
+    manifest = {"name": "app", "version": "1.0.0", "bin": {"workspace-probe": "generated.cjs"}}
     path = oracle / member / "package.json"
     path.write_text(json.dumps(manifest))
     flags = ["--offline", "--no-audit", "--no-fund", "--strict-allow-scripts"]
@@ -174,10 +174,10 @@ def check_member(base, npm, mod):
                    cwd=oracle, check=True, timeout=60, stdout=subprocess.PIPE)
     events = ["preinstall", "prepare", "install", "postinstall"]
     manifest["scripts"] = {key: "node record.cjs" for key in events}
+    manifest["scripts"]["postinstall"] = 'workspace-probe "from workspace"'
     path.write_text(json.dumps(manifest))
-    (oracle / member / "record.cjs").write_text(
-        "require('fs').appendFileSync('events', process.env.npm_lifecycle_event + '\\n')"
-    )
+    probe = Path(__file__).resolve().parents[1] / "crates/cli/tests/fixtures/workspace-bin.cjs"
+    shutil.copyfile(probe, oracle / member / "record.cjs")
     modules = oracle / member / "node_modules"
     modules.mkdir()
     modules.chmod(0o700)
@@ -187,9 +187,17 @@ def check_member(base, npm, mod):
         for cwd, command in [(oracle, npm), (native, [mod])]:
             subprocess.run([*command, action, *flags, "--cache", str(cwd / "cache")],
                            cwd=cwd, check=True, timeout=60, stdout=subprocess.PIPE)
-            recorded = (cwd / member / "events").read_text().splitlines()
-            if recorded != events * step:
+            recorded = [json.loads(line) for line in (cwd / member / "events").read_text().splitlines()]
+            if [row[0] for row in recorded] != events * step:
                 raise ValueError(f"{cwd.name} {action} member hooks: {recorded}")
+            link = cwd / "node_modules/.bin/workspace-probe"
+            if os.name != "nt" and os.readlink(link) != "../app/generated.cjs":
+                raise ValueError(f"{cwd.name} {action} unexpected workspace bin target")
+        for name in ("events", "generated.cjs"):
+            first, second = (root / member / name for root in (oracle, native))
+            if first.read_bytes() != second.read_bytes() or first.stat().st_mode != second.stat().st_mode:
+                raise ValueError(f"Workspace step {step} {action} {name}: "
+                                 f"npm {first.read_text()!r} mod {second.read_text()!r}")
         left, right = snapshot(oracle), snapshot(native)
         changes = [k for k in sorted(left.keys() | right.keys()) if left.get(k) != right.get(k)]
         if changes or "packages/app/node_modules" not in left:

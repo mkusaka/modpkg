@@ -91,13 +91,14 @@ pub fn explain(args: &[String], json: bool) -> Result<(), String> {
         local
     };
     let arborist = Arborist::new(&root);
-    let mut tree = if global {
+    let global_tree = global || config.flat_global();
+    let mut tree = if global_tree {
         arborist.load_global_actual(|_| true)
     } else {
         arborist.load_actual()
     }
     .map_err(|e| e.to_string())?;
-    if !global && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
+    if !global_tree && strategy.or_else(|| config.get("install-strategy")) == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }

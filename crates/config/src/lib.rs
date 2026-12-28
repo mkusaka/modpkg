@@ -389,6 +389,27 @@ impl Config {
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+    /// npm passes flattened options to Arborist separately from selecting
+    /// the prefix. A location of global sets the flag while flattening each
+    /// layer. A later local location changes the prefix but does not undo
+    /// the flag unless that layer also supplies an explicit global=false.
+    pub fn flat_global(&self) -> bool {
+        let mut global = false;
+        for layer in self.layers.values() {
+            if let Some(value) = layer.get("global").and_then(|values| values.last()) {
+                global = value == "true";
+            }
+            if layer
+                .get("location")
+                .and_then(|values| values.last())
+                .is_some_and(|value| value == "global")
+            {
+                global = true;
+            }
+        }
+        global
+    }
+
     pub fn get_all(&self, key: &str) -> &[String] {
         self.layers
             .values()

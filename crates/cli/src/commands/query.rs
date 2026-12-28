@@ -134,9 +134,10 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
     } else {
         super::prefix::local_prefix()?
     };
+    let global_tree = global || config.flat_global();
     let mut tree = if frozen {
         virtual_tree(&root)?
-    } else if global {
+    } else if global_tree {
         Arborist::new(&root)
             .load_global_actual(|_| true)
             .map_err(|e| e.to_string())?
@@ -146,7 +147,7 @@ pub fn query(args: &[String], _json: bool) -> Result<i32, String> {
             .map_err(|e| e.to_string())?
     };
     let strategy = strategy.or_else(|| config.get("install-strategy"));
-    if !global && !frozen && strategy == Some("linked") {
+    if !global_tree && !frozen && strategy == Some("linked") {
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }

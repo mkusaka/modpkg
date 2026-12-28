@@ -326,7 +326,7 @@ fn local_scope_replaces_inherited_global_settings_in_outdated() {
     case_with_env("374", &["--local"], Some(("npm_config_global", "true")));
     case_with_env(
         "374",
-        &["--location=project"],
+        &["--location=project", "--no-global"],
         Some(("npm_config_location", "global")),
     );
 }
