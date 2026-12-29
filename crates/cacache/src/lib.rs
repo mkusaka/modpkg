@@ -23,7 +23,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
-pub use verified::{VerifiedContent, read_verified};
+pub use verified::{VerifiedContent, read_verified, read_verified_archive};
 pub use verify::{VerifyStats, verify};
 fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
     let hex = hash.hex_digest();

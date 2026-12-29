@@ -1,7 +1,7 @@
 name: Release I/O profiles
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/windows-io-*']
     paths:
       - '.github/workflows/release-bench.yml'
       - 'tools/bench-release.py'
@@ -48,6 +48,7 @@ jobs:
       matrix:
         os: >-
           ${{ fromJSON(
+            github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/windows-io-') && '["windows-latest"]' ||
             (github.event_name == 'push' || inputs.platform == 'all') && '["ubuntu-latest","macos-latest","windows-latest"]' ||
             inputs.platform == 'windows-latest' && '["windows-latest"]' ||
             inputs.platform == 'macos-latest' && '["macos-latest"]' ||
@@ -58,8 +59,8 @@ jobs:
     # cache conditions and warmups, including the seven-pair manual run.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && (inputs.repeats == '7' && 110 || 65) || 45 }}
     concurrency:
-      group: release-profile-${{ github.ref }}-${{ matrix.os }}
-      cancel-in-progress: false
+      group: release-profile-${{ github.event_name }}-${{ github.ref }}-${{ matrix.os }}
+      cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/windows-io-') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

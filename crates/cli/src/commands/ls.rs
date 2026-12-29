@@ -512,7 +512,9 @@ pub fn ls(
             }
             "--prefix" => global_prefix = Some(iter.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => global_prefix = Some(&s[9..]),
-            s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported ls option {s}")),
+            s if s != "-" && s.starts_with('-') => {
+                return Err(format!("EUSAGE: unsupported ls option {s}"));
+            }
             s => filters.push(s),
         }
     }

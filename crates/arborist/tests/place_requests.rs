@@ -167,22 +167,27 @@ fn place_link_from_inventory() {
 
 #[test]
 fn skip_peer_consumer_during_walkup() {
-    let mut tree = graph(json!({
-    "":{"dependencies":{"a":""}},
-    "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1.0.0","c":"1.0.0"}},
-    "node_modules/c":{"version":"1.0.0"},
-    "node_modules/b":{"version":"1.0.0","dependencies":{"c":"2"},"peerDependencies":{"v":""}},
-    "node_modules/b/node_modules/c":{"version":"2.0.0","dependencies":{"v":"1"}}
-    }));
-    let loc = place(
-        &mut tree,
-        "node_modules/b/node_modules/c",
-        "v",
-        CanPlaceDep::default(),
-        InstallStrategy::Hoisted,
-    );
-    assert_eq!(loc, "node_modules/v");
-    assert_eq!(tree.inventory.get(&loc).unwrap().edges_in.len(), 2);
+    // npm/cli 7acc3775: target.edgesOut is a CaseInsensitiveMap.
+    for peer in ["v", "V", "Ｖ"] {
+        let mut tree = graph(json!({
+            "":{"dependencies":{"a":""}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"b":"1.0.0","c":"1.0.0"}},
+            "node_modules/c":{"version":"1.0.0"},
+            "node_modules/b":{
+                "version":"1.0.0","dependencies":{"c":"2"},"peerDependencies":{(peer):""}
+            },
+            "node_modules/b/node_modules/c":{"version":"2.0.0","dependencies":{"v":"1"}}
+        }));
+        let loc = place(
+            &mut tree,
+            "node_modules/b/node_modules/c",
+            "v",
+            CanPlaceDep::default(),
+            InstallStrategy::Hoisted,
+        );
+        assert_eq!(loc, "node_modules/v", "{peer}");
+        assert_eq!(tree.inventory.get(&loc).unwrap().edges_in.len(), 2);
+    }
 }
 
 #[test]

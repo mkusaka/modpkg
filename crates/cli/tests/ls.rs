@@ -37,6 +37,32 @@ fn seed(root: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/ls.js "with missing filter arg".
+// nopt leaves a lone dash among positional arguments.
+#[test]
+fn lone_dash_is_a_list_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    seed(
+        tmp.path(),
+        &serde_json::json!({"package.json": {"name": "root", "version": "1.0.0"}}),
+    );
+    let list = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["ls", "--json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let explicit = list(&["--", "-"]);
+    let actual = list(&["-"]);
+    assert_eq!(actual.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&actual.stdout).unwrap();
+    assert_eq!(report["name"], "root");
+    assert_eq!(actual.stdout, explicit.stdout);
+    assert_eq!(actual.stderr, explicit.stderr);
+}
+
 fn matches_subset(actual: &Value, expected: &Value) {
     if let Some(obj) = expected.as_object() {
         for (key, val) in obj {

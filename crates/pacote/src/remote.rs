@@ -514,7 +514,7 @@ fn verified_download(
 ) -> io::Result<VerifiedContent> {
     let key = Integrity::parse(sri)?;
     let cache = config.cache();
-    let cached = || match modpkg_cacache::read_verified(&cache, &key) {
+    let cached = || match modpkg_cacache::read_verified_archive(&cache, &key) {
         Ok(data) => Ok(Some(data)),
         Err(e) if e.kind() == ErrorKind::NotFound && config.offline() => {
             Err(Error::new(ErrorKind::NotFound, "ENOTCACHED"))

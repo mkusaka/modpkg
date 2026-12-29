@@ -6,14 +6,43 @@ use std::{
     fs::File,
     io::{self, Cursor, Error, ErrorKind, Read, Seek},
     path::Path,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use tempfile::SpooledData;
 
 /// Keep the same cutoff used by pacote's repeated-extraction cache.
 const MEMORY_LIMIT: usize = 4 * 1024 * 1024;
 
+// Windows cannot use the Linux clone path. Bound extra private cache
+// snapshots across all workers, falling back to disk without waiting.
+const ARCHIVE_BUDGET: usize = 16 * 1024 * 1024;
+static AVAILABLE: AtomicUsize = AtomicUsize::new(ARCHIVE_BUDGET);
+
+struct Reservation(usize);
+
+impl Reservation {
+    fn acquire(size: u64) -> Option<Self> {
+        let bytes = usize::try_from(size).ok()?;
+        let mut free = AVAILABLE.load(Relaxed);
+        loop {
+            let remaining = free.checked_sub(bytes)?;
+            match AVAILABLE.compare_exchange_weak(free, remaining, Relaxed, Relaxed) {
+                Ok(_) => return Some(Self(bytes)),
+                Err(current) => free = current,
+            }
+        }
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        AVAILABLE.fetch_add(self.0, Relaxed);
+    }
+}
+
 pub struct VerifiedContent {
     storage: SpooledData,
+    reservation: Option<Reservation>,
     #[cfg(test)]
     cache_reflink: Option<bool>,
     hash: Hash,
@@ -43,6 +72,7 @@ impl VerifiedContent {
         let verified = stream.finish(Some(pin), size)?;
         let mut content = Self {
             storage,
+            reservation: None,
             #[cfg(test)]
             cache_reflink: None,
             hash: verified.verified.expect("checked integrity"),
@@ -68,6 +98,11 @@ impl VerifiedContent {
     }
 
     pub fn as_slice(&self) -> Option<&[u8]> {
+        // Large snapshots still take the streaming extraction path. Do not
+        // let callers seed an additional extracted cache from these bytes.
+        if self.reservation.is_some() {
+            return None;
+        }
         match &self.storage {
             SpooledData::InMemory(cursor) => Some(cursor.get_ref()),
             SpooledData::OnDisk(_) => None,
@@ -108,8 +143,8 @@ impl VerifiedContent {
     /// Publish only a complete verified snapshot. Keep the staging handle
     /// private for extraction even after publishing the cache entry.
     pub fn publish(&mut self, cache: &Path) -> io::Result<()> {
-        if let Some(bytes) = self.as_slice() {
-            return crate::publish(cache, &self.hash, bytes);
+        if let SpooledData::InMemory(cursor) = &self.storage {
+            return crate::publish(cache, &self.hash, cursor.get_ref());
         }
         self.publish_disk(cache, |dir| tempfile::NamedTempFile::new_in(dir))
     }
@@ -203,10 +238,24 @@ fn copy_snapshot(
 }
 
 pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedContent> {
+    read_snapshot(cache, pin, false)
+}
+
+/// Use bounded extra memory for Windows archive cache hits only.
+pub fn read_verified_archive(cache: &Path, pin: &Integrity) -> io::Result<VerifiedContent> {
+    read_snapshot(cache, pin, cfg!(windows))
+}
+
+fn read_snapshot(cache: &Path, pin: &Integrity, reserve: bool) -> io::Result<VerifiedContent> {
     with_content_sri(pin, |hash| {
         let mut file = File::open(content_path(cache, hash))?;
         let size = file.metadata()?.len();
-        if size <= MEMORY_LIMIT as u64 {
+        let reservation = if reserve && size > MEMORY_LIMIT as u64 {
+            Reservation::acquire(size)
+        } else {
+            None
+        };
+        if size <= MEMORY_LIMIT as u64 || reservation.is_some() {
             // Keep a single exact-size allocation for ordinary packages.
             let mut bytes = vec![0; size as usize];
             if let Err(e) = file.read_exact(&mut bytes) {
@@ -227,6 +276,7 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
             hash.check_data(&bytes)?;
             Ok(VerifiedContent {
                 storage: SpooledData::InMemory(Cursor::new(bytes)),
+                reservation,
                 #[cfg(test)]
                 cache_reflink: None,
                 size,
@@ -254,6 +304,7 @@ pub fn read_verified(cache: &Path, pin: &Integrity) -> io::Result<VerifiedConten
             snapshot.rewind()?;
             Ok(VerifiedContent {
                 storage: SpooledData::OnDisk(snapshot),
+                reservation: None,
                 #[cfg(test)]
                 cache_reflink: Some(cloned),
                 hash: hash.clone(),
@@ -391,6 +442,37 @@ mod tests {
         assert_eq!(private, bytes);
         snapshot.publish(cache).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn archive_budget_falls_back_to_disk_and_releases_after_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let bytes = vec![0x41; ARCHIVE_BUDGET / 2 + 1];
+        let hash = modpkg_ssri::from_data(&bytes, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        crate::write(cache, &pin, &bytes).unwrap();
+        assert!(Reservation::acquire(ARCHIVE_BUDGET as u64 + 1).is_none());
+        let mut first = read_snapshot(cache, &pin, true).unwrap();
+        assert!(first.reservation.is_some());
+        assert!(first.as_slice().is_none());
+        let other = read_snapshot(cache, &pin, true).unwrap();
+        assert!(matches!(other.storage, SpooledData::OnDisk(_)));
+        let path = content_path(cache, &hash);
+        std::fs::write(&path, vec![0x42; bytes.len()]).unwrap();
+        assert_eq!(other.into_bytes().unwrap(), bytes);
+        let mut prefix = [0; 2];
+        first.read_exact(&mut prefix).unwrap();
+        assert_eq!(prefix, [0x41; 2]);
+        first.rewind().unwrap();
+        assert_eq!(first.into_bytes().unwrap(), bytes);
+        assert!(read_snapshot(cache, &pin, true).is_err());
+        assert_eq!(AVAILABLE.load(Relaxed), ARCHIVE_BUDGET);
+        std::fs::write(path, &bytes).unwrap();
+        let mut restored = read_verified_archive(cache, &pin).unwrap();
+        assert_eq!(restored.reservation.is_some(), cfg!(windows));
+        restored.publish(cache).unwrap();
+        assert_eq!(restored.into_bytes().unwrap(), bytes);
     }
 
     #[test]

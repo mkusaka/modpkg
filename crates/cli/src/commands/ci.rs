@@ -482,7 +482,7 @@ fn extract_with_cache(
                 modpkg_ssri::Integrity::parse(pin).map_err(|_| Error::new("EINTEGRITY", name))?;
             // npm's content cache can contain a verified tarball without
             // any corresponding packument. This also supports offline ci.
-            match modpkg_cacache::read_verified(&cfg.cache(), &key) {
+            match modpkg_cacache::read_verified_archive(&cfg.cache(), &key) {
                 Ok(content) => return unpack(content, pin),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData && !cfg.offline() => {}

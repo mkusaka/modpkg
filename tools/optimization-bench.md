@@ -1114,6 +1114,24 @@ needed to attribute it to extraction, cache or other operations.
 
 #### Windows archive and cache writes (PERF-021)
 
+On [e2d1a01f](https://github.com/mkusaka/modpkg/actions/runs/52560662939/job/162626724339),
+seeded Windows lowdb wrote 16,012,032 process bytes above the installed
+output. Its two archives over 4 MiB totaled 16,012,004 bytes. Checkout
+wrote 4,615,472 bytes above the installed output, with one such archive
+of 4,377,468 bytes. These sizes suggest a source of writes without
+attributing the difference from npm to physical disk traffic.
+
+For Windows archive cache hits, cacache can reserve up to 16 MiB across
+workers for additional private snapshots above the normal 4 MiB cutoff.
+There is no wait for capacity. Excess snapshots keep the disk path.
+The reservation ends when the snapshot is dropped or converted to a
+caller-owned byte vector. These larger snapshots still use streaming
+extraction, with size and SRI checked before the first read. Network
+input and generic cache reads retain the original thresholds.
+Push a branch matching `codex/windows-io-*` with a change to the measured
+paths to run the Windows release profile before integration. The main
+branch still runs all three platforms.
+
 The Windows extraction path buffers members over 8 KiB with a capacity
 of at most 64 KiB. The final flush is fallible. The caller still compares
 the actual byte count with the header and checks tar padding and the gzip

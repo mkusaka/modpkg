@@ -47,6 +47,11 @@ impl BinLinks {
                 continue;
             }
             self.seen.extend(shims.iter().cloned());
+            #[cfg(unix)]
+            if !link_gently::source_exists(&src, std::fs::symlink_metadata(&src))? {
+                continue;
+            }
+            #[cfg(not(unix))]
             if !src.try_exists()? {
                 continue;
             }

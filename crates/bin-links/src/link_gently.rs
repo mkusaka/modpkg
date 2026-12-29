@@ -28,6 +28,17 @@ fn link_stat(result: io::Result<fs::Metadata>) -> io::Result<Option<fs::Metadata
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn source_exists(src: &Path, stat: io::Result<fs::Metadata>) -> io::Result<bool> {
+    let Some(meta) = link_stat(stat)? else {
+        return Ok(false);
+    };
+    if meta.is_symlink() {
+        return src.try_exists();
+    }
+    Ok(true)
+}
+
 // npm/bin-links v7.0.1 lib/link-gently.js resolves the stored link text
 // relative to its parent. An upgrade can remove the old script before
 // replacing its link, so ownership cannot depend on that script existing.
@@ -465,6 +476,21 @@ mod tests {
             );
             assert!(!files[0].exists());
         }
+    }
+
+    // npm/bin-links v7.0.1 test/link-gently.js, "handles link errors",
+    // applying the same lstat failures to the source executable.
+    #[cfg(unix)]
+    #[test]
+    fn source_link_errors() {
+        use std::io::Error;
+        use std::path::Path;
+
+        let src = Path::new("pkg/hello.js");
+        let check = |code| super::source_exists(src, Err(Error::from_raw_os_error(code)));
+        assert!(!check(2).unwrap());
+        assert!(!check(13).unwrap());
+        assert_eq!(check(1).unwrap_err().raw_os_error(), Some(1));
     }
 
     #[cfg(unix)]
