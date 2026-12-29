@@ -106,7 +106,25 @@ fn policy_restrictions() {
     for w in ["2", "", "1 || 2"] {
         assert_eq!(version(&p, w, &d), "2.0.5");
     }
-    assert_eq!(pick_manifest(&p, "2.1.0", &d).unwrap_err().code, "E403");
+    // npm/npm-pick-manifest 32e5062c test/index.js:124-146.
+    for (message, expected) in [
+        (None, "undefined"),
+        (Some(Value::Null), "null"),
+        (Some(json!("")), ""),
+        (Some(json!("blocked")), "blocked"),
+        (Some(json!(false)), "false"),
+        (Some(json!(["a", null, {}])), "a,,[object Object]"),
+    ] {
+        if let Some(value) = message {
+            p["policyRestrictions"]["message"] = value;
+        }
+        let err = pick_manifest(&p, "2.1.0", &d).unwrap_err();
+        assert_eq!(err.code, "E403");
+        assert_eq!(
+            err.message,
+            format!("Could not download undefined@2.1.0 due to policy violations:\n{expected}")
+        );
+    }
     p["policyRestrictions"] = versions(&["2.1.0", "2.1.5"]);
     assert_eq!(pick_manifest(&p, "2.1", &d).unwrap_err().code, "E403");
     p["versions"].as_object_mut().unwrap().shift_remove("1.0.0");

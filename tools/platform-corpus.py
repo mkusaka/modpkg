@@ -39,15 +39,22 @@ def replay(mod, npm, projects, base):
     for project in projects:
         for mode in ("ci", "install", "production"):
             args = SimpleNamespace(mod=mod, npm=npm, cache=base / "cache", archives=archives,
-                                   diffs=None, install=mode == "install", production=mode == "production")
+                                   diffs=None, timings={}, install=mode == "install",
+                                   production=mode == "production")
             row = dict(commit=os.getenv("GITHUB_SHA"), run_id=os.getenv("GITHUB_RUN_ID"),
                        platform=sys.platform, arch=platform.machine(), project=project,
                        command="install" if args.install else "ci",
                        omit=["dev"] if args.production else [], ignore_scripts=True, npm="12.2.3")
+            started = time.monotonic()
             try:
                 row.update(compare(args, project))
             except Exception as error:
                 row["error"] = str(error)
+            # Keep runner timings out of the reproducible comparison records.
+            args.timings["total"] = time.monotonic() - started
+            elapsed = " ".join(f"{key}={value:.3f}s" for key, value in args.timings.items())
+            sys.stderr.write(f"Platform timing {project.split()[0]} {mode}: {elapsed}\n")
+            sys.stderr.flush()
             yield row
 
 

@@ -507,3 +507,45 @@ fn disabled_members_are_unlinked_with_their_private_dependencies() {
     assert!(root.join("node_modules/shared/package.json").is_file());
     assert!(root.join("packages/member/package.json").is_file());
 }
+
+// npm/cli 7acc3775: workspaceDependencySet includes the link and
+// its target. diff.js leaves an unchanged directory link in place.
+#[cfg(unix)]
+#[test]
+fn selected_member_retains_declared_directory_link_while_pruning_extra() {
+    use std::os::unix::fs::symlink;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    package(root, "", json!({"name":"app","workspaces":["packages/*"]}));
+    package(
+        root,
+        "packages/a",
+        json!({
+            "name":"a","version":"1.0.0",
+            "dependencies":{"kit":"file:../../kit"}
+        }),
+    );
+    package(root, "kit", json!({"name":"kit","version":"1.0.0"}));
+    package(root, A, json!({"name":"extra","version":"1.0.0"}));
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    symlink("../packages/a", root.join("node_modules/a")).unwrap();
+    let link = root.join("node_modules/kit");
+    symlink("../kit", &link).unwrap();
+    let manifest = root.join("kit/package.json");
+    let before = fs::read(&manifest).unwrap();
+    let arb = Arborist::new(root);
+    for dry in [true, false] {
+        let (removed, _) = arb
+            .prune_selected(Default::default(), dry, &["a".into()], false)
+            .unwrap();
+        assert_eq!(removed, [A]);
+        assert_eq!(root.join(A).is_dir(), dry);
+        assert!(link.is_symlink());
+        assert_eq!(
+            link.canonicalize().unwrap(),
+            root.join("kit").canonicalize().unwrap()
+        );
+        assert_eq!(fs::read(&manifest).unwrap(), before);
+    }
+}

@@ -185,7 +185,13 @@ pub fn record(cache: &Path, url: &str, integrity: &Integrity, size: usize) -> Re
 /// for I/O: read_entry independently validates the SRI and derives its path.
 fn format_entry(cache: &Path, mut entry: Value) -> Value {
     use modpkg_ssri::metadata::Entry;
-    entry.as_object_mut().unwrap().remove("path");
+    // formatEntry exposes only public fields and derives path from integrity.
+    entry.as_object_mut().unwrap().retain(|key, _| {
+        matches!(
+            key.as_str(),
+            "key" | "integrity" | "size" | "time" | "metadata"
+        )
+    });
     if let Some(sri) = entry["integrity"]
         .as_str()
         .and_then(|s| Integrity::parse(s).ok())

@@ -27,7 +27,8 @@ fn node_args(package: &Path, source: &Path) -> Option<String> {
     let mut line = String::new();
     let line = loop {
         line.clear();
-        if input.read_line(&mut line).ok()? == 0 || input.limit() == 0 {
+        let read = input.read_line(&mut line).ok()?;
+        if read == 0 || (input.limit() == 0 && !line.ends_with('\n')) {
             return None;
         }
         let first = line.trim_matches(js_space);
@@ -261,6 +262,11 @@ mod tests {
         }
         assert_eq!(render("word\n"), scripts(target));
         assert_eq!(render(&"\n".repeat(2048)), scripts(target));
+        // cmd-shim v9.0.2 test/basic.js: shebang with env -S at the read boundary.
+        let len = format!("#!/usr/bin/env -S node {flags}\r\n").len();
+        let padding = " ".repeat(2048 - len);
+        assert_eq!(render(&padding), super::render(target, flags));
+        assert_eq!(render(&format!("{padding} ")), scripts(target));
     }
 
     fn only_entry_name_changes(index: usize) {

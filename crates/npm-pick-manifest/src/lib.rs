@@ -341,7 +341,28 @@ pub fn pick_manifest_with_key(
         && !policy["versions"][version].is_null()
     {
         let name = packument["name"].as_str().unwrap_or("undefined");
-        let message = policy["message"].as_str().unwrap_or("");
+        fn policy_text(value: &Value) -> String {
+            match value {
+                Value::String(text) => text.clone(),
+                Value::Object(_) => "[object Object]".into(),
+                Value::Array(items) => items
+                    .iter()
+                    .map(|item| {
+                        if item.is_null() {
+                            String::new()
+                        } else {
+                            policy_text(item)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+                other => other.to_string(),
+            }
+        }
+        let message = policy
+            .get("message")
+            .map(policy_text)
+            .unwrap_or_else(|| "undefined".into());
         return Err(Error {
             code: "E403",
             message: format!(

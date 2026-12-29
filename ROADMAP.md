@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 67df3400](https://github.com/mkusaka/modpkg/actions/runs/52438117978/job/162214140453)
+passed 5,965 workspace tests and 255 CLI comparisons. The pack notice
+comparison passed in 3.127 seconds with the same test code as a8aed9f0,
+before the diagnostic changes. The earlier timeout remains unexplained.
+The init manifest, preview, workspace links and both locks matched again.
+[macOS](https://github.com/mkusaka/modpkg/actions/runs/52438117978/job/162214140075)
+passed 5,879 workspace tests and 146 npm comparisons.
+[Windows](https://github.com/mkusaka/modpkg/actions/runs/52438117978/job/162214140516)
+passed 5,660 workspace tests, 20 lease stress iterations and 140 npm
+comparisons. [Release profiling](https://github.com/mkusaka/modpkg/actions/runs/52438117841)
+completed on all three hosts.
+
 [The a8aed9f0 matrix](https://github.com/mkusaka/modpkg/actions/runs/52435917689)
 passed 5,965 workspace tests on Linux, 5,879 on macOS and 5,660 on
 Windows. The [Linux npm comparison](https://github.com/mkusaka/modpkg/actions/runs/52435917689/job/162206841629)
@@ -1729,6 +1741,12 @@ digests and five mutual absences. Comparison intervals by shard were
 258, 179, 210 and 198 seconds, versus 436, 418, 151 and 313 seconds
 on a8aed9f0. One shard took longer and the runner start times differed.
 The shorter maximum interval does not establish an end-to-end CI speedup.
+[Windows and macOS on 67df3400](https://github.com/mkusaka/modpkg/actions/runs/52438117815)
+retained all nine rows per host from [a8aed9f0](https://github.com/mkusaka/modpkg/actions/runs/52435917745)
+after excluding only commit and run IDs. Replay time changed from 111.6
+to 70.1 seconds on macOS and from 837.0 to 950.6 seconds on Windows.
+The platform replay now logs each client's elapsed time, the combined
+snapshot time and total per mode on stderr, separate from the JSON records.
 
 [Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630272)
 matched all 261 rows from b1fdda27, including both locks, across

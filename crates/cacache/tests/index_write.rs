@@ -39,6 +39,25 @@ fn empty_integrity_shadows_an_older_record_without_rewriting_the_bucket() {
     assert_eq!(info(cache, key).unwrap(), Some(latest));
 }
 
+// Extend npm/cacache v21.0.1 test/entry-index.js and test/ls.js.
+#[test]
+fn formatted_entries_hide_extra_bucket_fields_and_recompute_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let expected = add(cache, "x", json!({"unknown": 1}));
+    let mut raw = expected.clone();
+    raw["unknown"] = json!(true);
+    raw["path"] = json!("ignored");
+    let path = bucket_path(cache, "x").unwrap();
+    let body = raw.to_string();
+    let hash = from_data(body.as_bytes(), "sha1").unwrap().hex_digest();
+    fs::write(&path, format!("\n{hash}\t{body}")).unwrap();
+
+    assert_eq!(info(cache, "x").unwrap().unwrap(), expected);
+    assert_eq!(listing(cache).unwrap().collect::<Vec<_>>(), [expected]);
+    assert_eq!(bucket_entries(&path).unwrap(), [raw]);
+}
+
 #[test]
 fn insertion_header_and_metadata() {
     let tmp = tempfile::tempdir().unwrap();

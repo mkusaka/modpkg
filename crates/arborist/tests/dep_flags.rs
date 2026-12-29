@@ -398,3 +398,36 @@ fn converging_edges_and_cycles_under_all_omit_sets() {
         assert!(child.wait().unwrap().success());
     }
 }
+
+// npm/cli 7acc3775 test/calc-dep-flags.js "flag stuff": preserve both
+// nested parents, using in-project targets for this lockfile fixture.
+#[test]
+fn dev_flags_follow_nested_links_from_the_first_target() {
+    let tree = graph(json!({
+        "":{"devDependencies":{"dev":"*"}},
+        "node_modules/dev":{"version":"1.2.3","dependencies":{"devdep":"*"}},
+        "node_modules/devdep":{"version":"1.2.3","dependencies":{"linky":"*"}},
+        "node_modules/devdep/node_modules/linky":{"link":true,"resolved":"y/z"},
+        "y/z":{"name":"linky","version":"1.2.3","dependencies":{"linklink":"*"}},
+        "y/z/node_modules/linklink":{"link":true,"resolved":"other"},
+        "other":{"name":"linklink","version":"1.2.3"}
+    }));
+    let flags = tree.calc_dep_flags(Flags::default());
+    for location in [
+        "node_modules/dev",
+        "node_modules/devdep",
+        "node_modules/devdep/node_modules/linky",
+        "y/z",
+        "y/z/node_modules/linklink",
+        "other",
+    ] {
+        assert_eq!(
+            flags[location],
+            Flags {
+                dev: true,
+                ..Default::default()
+            },
+            "{location}"
+        );
+    }
+}

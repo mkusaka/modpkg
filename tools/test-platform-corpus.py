@@ -52,8 +52,15 @@ class PlatformCorpus(unittest.TestCase):
                 (modules / ".package-lock.json").write_bytes(lock)
             return subprocess.CompletedProcess(args, 0)
 
-        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", side_effect=run):
+        timing = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", side_effect=run), \
+                redirect_stderr(timing):
             rows = list(corpus["replay"](Path("mod"), Path("npm-cli.js"), projects, Path(tmp)))
+        lines = timing.getvalue().splitlines()
+        self.assertEqual(len(lines), 9)
+        for line, row in zip(lines, rows, strict=True):
+            self.assertRegex(line, r"^Platform timing \S+ (ci|install|production): npm=\S+ mod=\S+ snapshots=\S+ total=\S+$")
+            self.assertTrue({"timings", "snapshots", "total"}.isdisjoint(row))
         self.assertEqual(archives, [line.split()[1] for line in projects])
         self.assertEqual(len(installs), 18)
         for _, args in installs:
@@ -85,8 +92,15 @@ class PlatformCorpus(unittest.TestCase):
             return {"cache": args.cache, "archive_dir": args.archives}
 
         run = corpus["parallel_replay"]
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(run.__globals__, compare=compare):
+        timing = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(run.__globals__, compare=compare), \
+                redirect_stderr(timing):
             rows = list(run(Path("mod"), Path("npm-cli.js"), projects, Path(tmp)))
+        self.assertCountEqual(
+            [line.split(":")[0] for line in timing.getvalue().splitlines()],
+            [f"Platform timing {project.split()[0]} {mode}" for project in projects
+             for mode in ("ci", "install", "production")],
+        )
         self.assertCountEqual(started[:2], [projects[2], projects[0]])
         self.assertEqual([row["project"] for row in rows], [p for p in projects for _ in range(3)])
         self.assertEqual([i for i, row in enumerate(rows) if "error" in row], [4])

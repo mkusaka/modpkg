@@ -533,7 +533,7 @@ fn dry_run_reports_replacement_without_removing_modules() {
         String::from_utf8_lossy(&out.stdout).contains("added 1 package, and removed 1 package in"),
         "{out:?}"
     );
-    let report = invoke(root, &["ci", "--dry-run"]);
+    let report = invoke(root, &["--verbose", "ci", "-d", "--dry-run"]);
     assert_eq!(report["added"], 1);
     assert_eq!(report["removed"], 1);
     assert_eq!(report["remove"][0]["name"], "test");

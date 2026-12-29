@@ -1,7 +1,7 @@
 //! Installed-graph filtering for workspace prune. Only filesystem locations
 //! observed by load_actual are ever passed to the retirement transaction.
 use super::io_error;
-use crate::arborist::{reify, workspace_modules};
+use crate::arborist::{local, reify, workspace_modules};
 use crate::{EdgeType, Error, FilteredDiff, Flags, Tree};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
@@ -276,6 +276,25 @@ fn plan(
         }
         if let Some(target) = &node.target {
             if workspaces.contains(target) && tree.is_workspace(node) {
+                continue;
+            }
+            // A selected member can keep a declared directory dependency.
+            // This never authorizes retiring the link or pruning its target.
+            if !flags[loc].extraneous
+                && !tree.should_omit_at(loc, flags[loc], omit)
+                && node.edges_in.iter().any(|(from, name)| {
+                    let Some(owner) = tree.inventory.get(from) else {
+                        return false;
+                    };
+                    workspaces.contains(from)
+                        && requested.is_some_and(|names| names.contains(owner.package_name()))
+                        && owner.edges_out.get(name).is_some_and(|edge| {
+                            edge.to.as_deref() == Some(loc)
+                                && local::edge_directory(edge).as_ref() == Some(target)
+                                && tree.edge_valid(edge)
+                        })
+                })
+            {
                 continue;
             }
             return Err(Error::new("EINVALIDLOCATION", loc));

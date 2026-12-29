@@ -1833,7 +1833,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if run && let Some(level) = log_shorthand(&args[end]) {
+            if (run || install) && let Some(level) = log_shorthand(&args[end]) {
                 args[end] = format!("--loglevel={level}");
             }
             if run || install || command == "exec" {
@@ -2779,6 +2779,29 @@ fn leading_log_levels_do_not_become_command_names() {
     let mut invalid = Vec::from(["-dd", "c", "get", "loglevel"].map(String::from));
     let error = normalize(&mut invalid).unwrap_err();
     assert!(error.contains("EUNKNOWNCONFIG"));
+}
+
+#[cfg(test)]
+#[test]
+fn install_commands_expand_log_levels_before_the_separator() {
+    // npm/cli 7acc3775 workspaces/config/lib/{definitions/index,index}.js.
+    for command in ["install", "ci", "update"] {
+        for (arg, level) in [
+            ("-d", "info"),
+            ("--d", "info"),
+            ("--dd", "verbose"),
+            ("--ddd", "silly"),
+            ("--verbose", "verbose"),
+        ] {
+            let mut args = Vec::from([command, arg, "--", arg].map(String::from));
+            normalize(&mut args).unwrap();
+            let option = format!("--loglevel={level}");
+            assert_eq!(args, [command, &option, "--", arg]);
+        }
+        let mut invalid = Vec::from([command, "-dd"].map(String::from));
+        let error = normalize(&mut invalid).unwrap_err();
+        assert!(error.contains("EUNKNOWNCONFIG"));
+    }
 }
 
 #[cfg(test)]

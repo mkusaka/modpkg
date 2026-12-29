@@ -279,7 +279,10 @@ def compare(args, project):
             # Cold npm ci on the Windows jQuery fixture can exceed six minutes.
             # Apply the same bounded timeout to both clients.
             timeout = 600 if sys.platform == "win32" else 360
+            started = time.monotonic()
             result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=timeout)
+            if getattr(args, "timings", None) is not None:
+                args.timings[cwd.parent.name] = time.monotonic() - started
             if result.returncode:
                 msg = (result.stdout + result.stderr).decode(errors="replace")
                 raise ValueError(f"{cwd.parent.name} {command_name} exited {result.returncode}: {msg[-1100:]}")
@@ -287,7 +290,10 @@ def compare(args, project):
                 for name, data in originals.items():
                     if (cwd / name).read_bytes() != data:
                         raise ValueError(f"{cwd.parent.name} ci modified {name}")
+        started = time.monotonic()
         expected, actual = snapshot(oracle), snapshot(native)
+        if getattr(args, "timings", None) is not None:
+            args.timings["snapshots"] = time.monotonic() - started
         changes = [k for k in sorted(expected.keys() | actual.keys())
                    if expected.get(k) != actual.get(k)]
         if changes:

@@ -415,21 +415,36 @@ fn fix_name(
     next["name"] = name.into();
     Ok(())
 }
-// The version error in @npmcli/package-json interpolates the invalid value
-// into a string, so objects are described without dumping their fields.
-fn version_label(value: &Value) -> String {
-    match value {
+// JavaScript template interpolation for pkgId and the invalid version error.
+// Nullish fields and null elements of arrays contribute empty strings.
+fn field_label(value: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
+    Ok(match value {
+        Value::Object(obj) if obj.contains_key("toString") => {
+            return Err("Cannot convert object to primitive value".into());
+        }
         Value::Object(_) => "[object Object]".into(),
         Value::Array(items) => items
             .iter()
-            .map(version_label)
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        Value::Number(n) => n.as_f64().map(|v| v.to_string()).unwrap_or_default(),
-        Value::Bool(b) => b.to_string(),
-    }
+            .map(field_label)
+            .collect::<Result<Vec<_>, _>>()?
+            .join(",")
+            .into(),
+        Value::Null => "".into(),
+        Value::String(text) => text.as_str().into(),
+        Value::Number(n) => {
+            let v = n.as_f64().unwrap();
+            if v == 0.0 {
+                "0".into()
+            } else if v.abs() >= 1e21 {
+                format!("{v:e}").replace('e', "e+").into()
+            } else if v.abs() < 1e-6 {
+                format!("{v:e}").into()
+            } else {
+                v.to_string().into()
+            }
+        }
+        Value::Bool(b) => b.to_string().into(),
+    })
 }
 
 fn fix_version(
@@ -450,7 +465,7 @@ fn fix_version(
         )
         .map_err(|_| format!("Invalid version: {s:?}"))?
         .to_string(),
-        v => return Err(format!("Invalid version: \"{}\"", version_label(v))),
+        v => return Err(format!("Invalid version: \"{}\"", field_label(v)?)),
     };
     if !version.is_empty() && next["version"] != version {
         change!(changes, r#""version" was cleaned and set to "{version}""#);
@@ -485,10 +500,9 @@ impl PackageJson {
         // syncSteps captures pkgId before fixing the fields, then checks
         // whether the resulting name and version are still present.
         let id = if has("_id") {
-            self.content["name"]
-                .as_str()
-                .zip(self.content["version"].as_str())
-                .map(|(name, version)| format!("{name}@{version}"))
+            let name = field_label(&self.content["name"])?;
+            let version = field_label(&self.content["version"])?;
+            Some(format!("{name}@{version}"))
         } else {
             None
         };
@@ -641,4 +655,37 @@ impl PackageJson {
         self.content = next;
         Ok(())
     }
+}
+
+// Extend npm/package-json v8.0.0 test/normalize.js: set _id if name and version set.
+#[test]
+fn id_step_stringifies_truthy_fields_without_fixing_versions() {
+    for (version, expected) in [
+        (json!("1.2.3"), "a@1.2.3"),
+        (json!(2), "a@2"),
+        (json!(true), "a@true"),
+        (json!(["1", null, "2"]), "a@1,,2"),
+        (json!({}), "a@[object Object]"),
+        (json!([1e21, 1e-7, -0.0]), "a@1e+21,1e-7,0"),
+    ] {
+        let mut pkg = PackageJson::from_content(json!({"name":"a","version":version})).unwrap();
+        let mut changes = Vec::new();
+        pkg.normalize_steps(&["_id"], Some(&mut changes)).unwrap();
+        assert_eq!(pkg.content["_id"], expected);
+        assert_eq!(pkg.content["version"], version);
+        assert_eq!(changes, [format!(r#""_id" was set to {expected}"#)]);
+    }
+    for version in [json!(0), json!(false), json!(""), Value::Null] {
+        let mut pkg = PackageJson::from_content(json!({"name":"a","version":version})).unwrap();
+        let mut changes = Vec::new();
+        pkg.normalize_steps(&["_id"], Some(&mut changes)).unwrap();
+        assert!(pkg.content.get("_id").is_none());
+        assert!(changes.is_empty());
+    }
+    let data = json!({"name":"a","version":{"toString":"x"}});
+    let mut pkg = PackageJson::from_content(data).unwrap();
+    assert_eq!(
+        pkg.normalize_steps(&["_id"], None).unwrap_err(),
+        "Cannot convert object to primitive value"
+    );
 }
