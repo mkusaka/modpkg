@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 9491af3d](https://github.com/mkusaka/modpkg/actions/runs/52446824450)
+retained all 261 tree and lock comparison rows from 1d648366.
+[Linux Nextest](https://github.com/mkusaka/modpkg/actions/runs/52446824407/job/162242979487)
+passed 5,975 tests and 255 CLI comparisons. The format job was separate.
+
+The next omission patch on a82ed697 missed the new argument in the staged
+archive comparison. The fix in 1e7488a7 passes no nested child for that
+path. [The lifecycle job on a8010b60](https://github.com/mkusaka/modpkg/actions/runs/52451779554/job/162261396780)
+passed the offline restore and omission test, parent and child archive
+verification, and the original single-package drift checks. Partial
+or cancelled CI runs are not counted as complete test matrices.
+
 [Real project builds on 9491af3d](https://github.com/mkusaka/modpkg/actions/runs/52446824505)
 passed lowdb, actions/checkout, actions/labeler and the Homebridge plugin
 template. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52446824409)
@@ -2406,7 +2418,7 @@ to locate the controls and platform limits.
 | PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
 | PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) checked both authenticated paths after a 401. |
 | PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
-| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. A single missing dev subtree has a restore probe. Other nested edits require full staging. |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. One conflicting dev subtree supports omission and restoration on ext4 and XFS. Other nested edits require full staging. |
 | PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
 | PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) confirmed the final single request at each limit. |
 | PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |
@@ -2528,7 +2540,21 @@ The ext4 and XFS medians were 3.935 and 3.933 ms, respectively, versus
 4.234 and 4.159 ms with forced restaging on the same runners. Omission
 still replaced 16,556 bytes in each trial on that revision.
 
-The next gate requires retention in both directions. Omission is limited
+[The two-way check on 1e7488a7](https://github.com/mkusaka/modpkg/actions/runs/52451466487/job/162260765779)
+matched the complete npm tree and both locks on ext4 and XFS. Each
+operation ran three times per volume with zero warm registry connections.
+All 12 native trials preserved the eight stable payload files. All 12
+forced-restage trials rewrote those eight files (16,556 bytes per edit).
+The byte count excludes the edited subtree and metadata writes.
+
+| Filesystem | Operation | npm median (ms) | mod median (ms) | Forced restage (ms) |
+| --- | --- | ---: | ---: | ---: |
+| ext4 | Omit dev | 224.709 | 4.188 | 4.308 |
+| ext4 | Restore dev | 233.230 | 4.105 | 4.202 |
+| XFS | Omit dev | 231.614 | 4.247 | 4.639 |
+| XFS | Restore dev | 235.282 | 4.280 | 4.533 |
+
+The gate requires retention in both directions. Omission is limited
 to the same dev parent and its one conflicting leaf. The parent and
 child must independently match their pinned archives. A changed file,
 an unexpected sibling or a link disqualifies the plan. Other nested edits

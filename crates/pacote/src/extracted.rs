@@ -978,9 +978,8 @@ mod tests {
         let child = modules.join("leaf");
         fs::create_dir(&root).unwrap();
         super::super::extract(data, &root).unwrap();
-        let matches = || {
-            matches_install_with_child(source(), &root, "leaf", source()).unwrap_or(false)
-        };
+        let matches =
+            || matches_install_with_child(source(), &root, "leaf", source()).unwrap_or(false);
         assert!(!matches());
         fs::create_dir_all(&child).unwrap();
         super::super::extract(data, &child).unwrap();

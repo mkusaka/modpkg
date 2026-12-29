@@ -1073,9 +1073,8 @@ impl Plan {
                 pin(from, leaf, true).map(|file| (leaf, from, to, anchor, file))
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        let nested_intact = || {
-            nested.is_none() || packages.iter().all(|&(n, _, to, _, _)| complete(to, n))
-        };
+        let nested_intact =
+            || nested.is_none() || packages.iter().all(|&(n, _, to, _, _)| complete(to, n));
         if installed_packages(staged, None).as_ref() != Some(&expected)
             || !intact()
             || self
@@ -1653,7 +1652,11 @@ mod tests {
             let child = parent.join("node_modules/leaf");
             fs::create_dir_all(&child).unwrap();
             fs::write(child.join("asset"), "v2").unwrap();
-            let paths = [parent.join("asset"), child.join("asset"), current.join(LOCK)];
+            let paths = [
+                parent.join("asset"),
+                child.join("asset"),
+                current.join(LOCK),
+            ];
             let snapshot = || {
                 paths
                     .each_ref()
