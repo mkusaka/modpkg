@@ -12,6 +12,16 @@ use std::{
 // lib/version-from-tgz.js. Registry-style URLs identify the package
 // independently of the installation slot. Other URLs need a matching base.
 fn archive_version<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)> {
+    let (name, version) = archive_version_parts(slot, source)?;
+    // version-from-tgz.js returns parsed.version. Both paths validate
+    // the entire version before removing the prefix and build metadata.
+    let version = version.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let version = version.strip_prefix('v').unwrap_or(version);
+    let version = version.split_once('+').map_or(version, |(core, _)| core);
+    Some((name, version))
+}
+
+fn archive_version_parts<'a>(slot: &str, source: &'a str) -> Option<(String, &'a str)> {
     if !source.starts_with("file:")
         && source
             .rsplit_once("/-/")
@@ -1048,6 +1058,23 @@ mod tests {
         }
     }
 
+    // Extend npm/cli 7acc3775 workspaces/arborist/test/version-from-tgz.js.
+    #[test]
+    fn inferred_tarball_versions_use_semver_version() {
+        for (slot, source) in [
+            ("foo", "file:foo-v1.2.3-rc.1+build.7.tgz"),
+            ("foo", "https://x.y/path/foo-v1.2.3-rc.1+build.7.tgz"),
+            ("alias", "https://x.y/foo/-/foo-v1.2.3-rc.1+build.7.tgz"),
+        ] {
+            assert_eq!(
+                archive_version(slot, source),
+                Some(("foo".to_owned(), "1.2.3-rc.1")),
+                "{source}"
+            );
+        }
+        assert_eq!(archive_version("foo", "file:foo-1.2.3+bad..build.tgz"), None);
+    }
+
     #[test]
     fn scoped_tarball_with_matching_slot() {
         for url in [
@@ -1070,6 +1097,7 @@ mod tests {
             "alias":{"version":"npm:target@1.0.0","resolved":"https://example.invalid/target/-/target-1.1.0.tgz"},
             "pinned":{"from":"^1","version":"1.0.0","resolved":"https://example.invalid/pinned/-/pinned-1.1.0.tgz"},
             "opaque":{"version":"1.0.0","resolved":"https://example.invalid/archive.tgz"},
+            "built":{"version":"1.0.0","resolved":"https://example.invalid/built/-/built-v1.2.3+ci.7.tgz"},
             "@scope/abc":{"version":"1.0.0","resolved":"https://example.invalid/@scope/abc/-/abc-1.2.3.tgz"}
         }});
         let path = root.join("package-lock.json");
@@ -1080,10 +1108,11 @@ mod tests {
         assert_eq!(displayed["node_modules/alias"]["version"], "1.1.0");
         assert_eq!(displayed["node_modules/alias"]["name"], "target");
         assert_eq!(displayed["node_modules/pinned"]["version"], "1.0.0");
+        assert_eq!(displayed["node_modules/built"]["version"], "1.2.3");
         assert_eq!(displayed["node_modules/@scope/abc"]["version"], "1.2.3");
         assert!(displayed["node_modules/opaque"].get("version").is_none());
         let actual = crate::Shrinkwrap::load(root).unwrap();
-        for name in ["alias", "pinned", "opaque", "@scope/abc"] {
+        for name in ["alias", "pinned", "opaque", "built", "@scope/abc"] {
             assert_eq!(
                 actual.packages[&format!("node_modules/{name}")]["version"],
                 "1.0.0"

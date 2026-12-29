@@ -1639,6 +1639,7 @@ console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, 
             .env("USERPROFILE", root)
             .env_remove("npm_config_ignore_scripts")
             .env_remove("npm_config_if_present")
+            .env_remove("npm_config_foreground_scripts")
             .args(["restart", "--offline", "--loglevel=notice"])
             .args(["--no-color", "--"])
             .args(args)
@@ -1714,6 +1715,26 @@ console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, 
     assert!(stdout.contains(r#"["true","silent"]"#), "{stdout}");
     assert!(!stdout.contains("before") && !stdout.contains("after"));
     fs::remove_file(root.join(".npmrc")).unwrap();
+
+    // npm/cli run.js default restart: only the nested start sees this setting.
+    fs::write(
+        root.join("probe.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_foreground_scripts, ...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for flags in [
+        &["--foreground-scripts"][..],
+        &["--foreground-scripts", "true"],
+        &["--no-foreground-scripts", "--foreground-scripts=true"],
+    ] {
+        let mut args = flags.to_vec();
+        args.extend(["--", "--foreground-scripts"]);
+        let out = run(&args);
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let expected = r#"["true","--foreground-scripts"]"#;
+        assert!(stdout.contains(expected), "{stdout}");
+    }
 
     fs::write(
         root.join("package.json"),

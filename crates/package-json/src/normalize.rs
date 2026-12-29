@@ -564,8 +564,11 @@ impl PackageJson {
         if has("optionalDedupe")
             && let Some(optional) = data.get("optionalDependencies").and_then(Value::as_object)
         {
-            let names = optional.keys().cloned().collect::<Vec<_>>();
+            let mut names = optional.keys().cloned().collect::<Vec<_>>();
             if let Some(deps) = data.get_mut("dependencies").and_then(Value::as_object_mut) {
+                if changes.is_some() {
+                    names.sort_by_key(|name| object_key_index(name));
+                }
                 for name in names {
                     change!(changes, r#"optionalDependencies."{name}" was removed"#);
                     deps.shift_remove(&name);
@@ -655,6 +658,28 @@ impl PackageJson {
         self.content = next;
         Ok(())
     }
+}
+
+// Extend npm/package-json v8.0.0 test/normalize.js:254-284.
+#[test]
+fn optional_dedupe_reports_integer_keys_in_javascript_order() {
+    let optional = json!({
+        "z": "2", "10": "2", "01": "2", "2": "2",
+        "4294967295": "2", "4294967294": "2"
+    });
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": {"keep":"1","10":"1","2":"1","01":"1","z":"1"},
+        "optionalDependencies": optional
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["optionalDedupe"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["dependencies"], json!({"keep":"1"}));
+    assert_eq!(pkg.content["optionalDependencies"], optional);
+    let expected = ["2", "10", "4294967294", "z", "01", "4294967295"]
+        .map(|name| format!(r#"optionalDependencies."{name}" was removed"#));
+    assert_eq!(changes, expected);
 }
 
 // Extend npm/package-json v8.0.0 test/normalize.js: set _id if name and version set.

@@ -121,6 +121,34 @@ fn append_to_existing_and_corrupted_buckets() {
     assert_eq!(after[2]["metadata"], 3);
 }
 
+// npm/cacache v21.0.1 lib/entry-index.js _bucketEntries and
+// test/entry-index.js: a deletion must still shadow the previous value.
+#[test]
+fn only_the_first_tab_delimited_body_is_verified_and_parsed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let key = "foo";
+    let path = bucket_path(cache, key).unwrap();
+    add(cache, key, json!("one\ttwo"));
+    let append = |bytes: &[u8]| {
+        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(bytes).unwrap();
+    };
+    append(b"\tignored");
+    let first = find(cache, key).unwrap().unwrap();
+    assert_eq!(first["metadata"], "one\ttwo");
+
+    // A valid hash for another field must not admit this record.
+    let hash = from_data(b"{}", "sha1").unwrap().hex_digest();
+    append(format!("\n{hash}\t{{\"key\":\"foo\",\"integrity\":null}}\t{{}}").as_bytes());
+    assert_eq!(find(cache, key).unwrap().unwrap(), first);
+
+    delete(cache, key, false).unwrap();
+    append(b"\tignored");
+    assert!(find(cache, key).unwrap().is_none());
+    assert_eq!(bucket_entries(&path).unwrap().len(), 2);
+}
+
 #[test]
 fn unusual_insert_keys() {
     let tmp = tempfile::tempdir().unwrap();

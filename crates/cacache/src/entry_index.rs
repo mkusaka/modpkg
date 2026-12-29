@@ -36,11 +36,16 @@ pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
     let data = fs::read(path)?;
     let mut entries = vec![];
     for line in data.split(|b| *b == b'\n') {
-        let Some(index) = line.iter().position(|b| *b == b'\t') else {
+        // npm/cacache _bucketEntries hashes and parses only pieces[1].
+        // A tab escaped by JSON stays inside the hashed field.
+        let mut fields = line.split(|b| *b == b'\t');
+        let (Some(hash), Some(body)) = (fields.next(), fields.next()) else {
             continue;
         };
-        let body = &line[index + 1..];
-        if index != 40 || from_data(body, "sha1")?.hex_digest().as_bytes() != &line[..index] {
+        if hash.len() != 40
+            || body.is_empty()
+            || from_data(body, "sha1")?.hex_digest().as_bytes() != hash
+        {
             continue;
         }
         if let Ok(entry) = serde_json::from_slice::<Value>(body)

@@ -693,6 +693,7 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
 fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
+    let mut foreground = None;
     while let Some(arg) = it.next() {
         if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
             args.extend(it);
@@ -720,14 +721,14 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             flags.env.insert("npm_config_loglevel".into(), level);
             continue;
         }
-        let target = match flag {
-            "--ignore-scripts" | "--no-ignore-scripts" => &mut ignore,
-            "--if-present" | "--no-if-present" => &mut flags.if_present,
-            _ => {
-                args.push(arg);
-                continue;
-            }
-        };
+        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        if !matches!(
+            key,
+            Some("ignore-scripts" | "if-present" | "foreground-scripts")
+        ) {
+            args.push(arg);
+            continue;
+        }
         let value = match inline {
             Some("true") => true,
             Some("false") => false,
@@ -739,7 +740,19 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
                 continue;
             }
         };
-        *target = value != flag.starts_with("--no-");
+        let enabled = value != flag.starts_with("--no-");
+        match key {
+            Some("ignore-scripts") => ignore = enabled,
+            Some("if-present") => flags.if_present = enabled,
+            _ => foreground = Some(enabled),
+        }
+    }
+    if let Some(enabled) = foreground {
+        let key = "npm_config_foreground_scripts";
+        if enabled || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
+            let value = if enabled { "true" } else { "" };
+            flags.env.insert(key.into(), value.into());
+        }
     }
     // Nested arguments cannot re-enable hooks suppressed by the caller.
     if ignore {
