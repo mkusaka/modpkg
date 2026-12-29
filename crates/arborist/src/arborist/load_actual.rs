@@ -780,6 +780,12 @@ impl Arborist {
 }
 
 impl Tree {
+    /// Borrow the lock snapshot used to build this tree. For a freshly
+    /// scanned actual tree this is the validated hidden lock, if any.
+    pub fn loaded_lock_snapshot(&self) -> Option<&crate::Shrinkwrap> {
+        self.original.as_deref()
+    }
+
     /// Inspection commands treat workspace directories as root links before
     /// installation. Keep these synthetic nodes out of filesystem diffs.
     pub fn synthesize_workspace_links(&mut self) -> Result<(), Error> {

@@ -83,6 +83,8 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
             log = root.parent / "opens.log"
             listing([tracer, "-qq", "-f", "-e", "trace=open,openat,openat2", "-o", log, "--", binary], state)
             opens = sum(f'"{cache}"' in line and " = -1" not in line for line in log.read_text().splitlines())
+            if opens != int(state == "valid"):
+                raise RuntimeError(f"{state}: unexpected hidden lock open count {opens}")
             record["hidden_opens"] = opens
         print(json.dumps(record))
 

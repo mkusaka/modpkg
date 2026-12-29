@@ -590,10 +590,15 @@ pub fn ls(
         tree.synthesize_workspace_links()
             .map_err(|e| e.to_string())?;
     }
-    // loadActual already copied provenance from a validated cache.
-    let hidden = headerless
+    // Patch metadata belongs to the validated lock, not the manifest.
+    let fallback = headerless
         .then(|| metadata::legacy_hidden(&cwd, &tree))
         .flatten();
+    let hidden = if lock_only || global_tree {
+        None
+    } else {
+        tree.loaded_lock_snapshot().or(fallback.as_ref())
+    };
     let missing = if !lock_only
         && !global_tree
         && tree
@@ -796,7 +801,6 @@ pub fn ls(
             if let Some(n) = node {
                 deduped = !seen.insert(n.location.as_str());
                 let meta = hidden
-                    .as_ref()
                     .and_then(|lock| lock.packages.get(&n.location))
                     .unwrap_or(&Value::Null);
                 let resolved = n.package["resolved"]
