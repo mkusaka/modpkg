@@ -39,6 +39,23 @@ function subsetCases (semver, rows) {
   }
 }
 
+// Extend test/functions/coerce.js with padded tokens in both suffixes.
+function coerceCases (semver, rows) {
+  for (const mode of [0, 1, 2, 3]) {
+    const options = { loose: Boolean(mode & 1), includePrerelease: Boolean(mode & 2) }
+    for (const core of ['1', '1.2', '1.2.3', 'version 1.2.3']) {
+      for (const pre of ['', '-0', '-01', '-01alpha', '-rc.0', '-rc.01', '-rc.01alpha', '-rc.5']) {
+        for (const build of ['', '+0', '+01', '+linux.001']) {
+          const input = core + pre + build
+          const value = semver.coerce(input, options)
+          const result = value ? value.version + '+' + value.build.join('.') : 'invalid'
+          rows.push(['coerce', mode, input, '', result].join('\t'))
+        }
+      }
+    }
+  }
+}
+
 function rangeCases (semver, rows) {
   const digits = ['0', '1', 'x', '*']
   const patches = ['0', '1', 'x', 'X', '*', '01', 'v1', '']
@@ -106,6 +123,8 @@ function run (checkout, tmp) {
   assert.equal(rows.length, 28800)
   rangeCases(semver, rows)
   assert.equal(rows.length, 73344)
+  coerceCases(semver, rows)
+  assert.equal(rows.length, 73856)
 
   // This crate has no dependencies. Keep every build artifact outside the workspace.
   const lib = join(tmp, 'libmodpkg_node_semver.rlib')

@@ -28,7 +28,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 [Linux on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149579117)
 passed 5,951 workspace tests and
 [Windows](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149579497)
-passed 5,646. Both included the replacement file URL tests. Windows
+passed 5,646. [macOS](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149578578)
+passed 5,865 workspace tests and a separate 146 CLI checks. All three
+included the replacement file URL tests. [Cross-platform reconciliation](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162178319393)
+confirmed 4,741 literal and 3,255 dynamic entries against Nextest.
+The nine difference regressions and five upstream skips remain separate.
+Windows
 also passed the failed final write, cache repair, independent aliases
 and nested restart cases. [Linux release instrumentation](https://github.com/mkusaka/modpkg/actions/runs/52418924206/job/162149579327)
 counted 33 direct writer calls and 3 buffered calls for 131,073 bytes
@@ -1675,11 +1680,15 @@ source setup, both installs and snapshot comparison. Thread queue time
 is excluded. The JSON result rows are unchanged.
 
 [Windows on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924139/job/162149578314)
-matched eight of nine rows. The pinned npm process timed out after
-360 seconds on jQuery's first ci. This row remains unverified. Windows
+matched eight of nine rows. [macOS](https://github.com/mkusaka/modpkg/actions/runs/52418924139/job/162149578803)
+matched all nine in 88.7 seconds. The pinned Windows npm process timed out after
+360 seconds on jQuery's first ci. Windows
 now allows 600 seconds per client, within the 45-minute job limit.
 The two-worker replay starts jQuery first and retains pin order in its
-output. [All four project builds](https://github.com/mkusaka/modpkg/actions/runs/52418924095)
+output. [Windows on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630262/job/162168922619)
+matched all nine rows in 808.7 seconds, including 20,772 files in jQuery ci.
+The other eight retained their tree and public and hidden lock digests.
+[All four project builds](https://github.com/mkusaka/modpkg/actions/runs/52418924095)
 passed separately on b1fdda27.
 
 [Two workers on 2d097bbf](https://github.com/mkusaka/modpkg/actions/runs/52412794767)
@@ -2273,7 +2282,7 @@ to locate the controls and platform limits.
 | PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets | [Decision measured](tools/optimization-bench.md#perf-018-profile-guided-optimization). Keep PGO opt-in. The two release evaluations held out the same checkout project. |
 | PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size | [Decision measured](tools/optimization-bench.md#perf-019-bolt). Keep BOLT opt-in given binary growth and higher checkout RSS. |
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency | [Decision measured](tools/optimization-bench.md#native-loopback-transport-comparison). Keep HTTP/3 experimental given the release results and UDP failure cost. |
-| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). [Paired process counters](tools/optimization-bench.md#paired-process-io-on-ce944c19-perf-021) show higher Windows write volume in all four cases despite lower elapsed time and peak memory. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. [Release profiles](https://github.com/mkusaka/modpkg/actions/runs/52355831210) confirmed 1,027 to 131 file calls in all eight pairs on each host. |
+| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). [Paired process counters](tools/optimization-bench.md#paired-process-io-on-ce944c19-perf-021) show higher Windows write volume in all four cases despite lower elapsed time and peak memory. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. [Release profiles](https://github.com/mkusaka/modpkg/actions/runs/52355831210) confirmed 1,027 to 131 file calls in all eight pairs on each host. [Windows archive buffering](tools/optimization-bench.md#windows-archive-buffering-on-b1fdda27-perf-021) reduced process write counts by 38–81% across four cases with similar byte counts. |
 
 ### Linux release checks for PERF-006 and PERF-010
 

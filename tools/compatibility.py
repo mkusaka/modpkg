@@ -1858,6 +1858,25 @@ def lifecycle_implicit_restart(root):
             results.append((out.returncode, out.stdout, out.stderr))
         assert results[0] == results[1], (flag, results)
     (root / ".npmrc").write_text("")
+    (root / "package.json").write_text(json.dumps({"scripts": {"start": "node level.cjs"}}))
+    (root / "level.cjs").write_text("""
+        const result = [process.env.npm_config_loglevel, ...process.argv.slice(2)]
+        require('fs').writeFileSync('level.json', JSON.stringify(result))
+    """)
+    probe = root / "level.json"
+    for flag, level in (("-d", "info"), ("--verbose", "verbose"), ("--ddd", "silly")):
+        for command in (oracle, [binary]):
+            calls.unlink(missing_ok=True)
+            probe.unlink(missing_ok=True)
+            case_env = env if command is oracle else dict(env, PINNED_NPM="")
+            out = subprocess.run([*command, "restart", "--silent", "--", flag, "--", flag],
+                                 cwd=root, env=case_env, timeout=20, capture_output=True)
+            assert out.returncode == 0, out
+            assert json.loads(probe.read_bytes()) == [level, flag], (flag, out)
+            if command is oracle:
+                assert calls.read_text().splitlines() == ["stop", "start"]
+            else:
+                assert not calls.exists(), "native restart invoked the npm executable"
     (root / "update.cjs").write_text("""
         const fs = require('fs')
         const pkg = JSON.parse(fs.readFileSync('package.json'))
@@ -3932,6 +3951,8 @@ def init_packages(base, command, registry):
         ("tabbed", b'{\r\n\t"name": "tabbed",\r\n\t"readme": "Inline summary",\r\n'
                    b'\t"readmeFilename": "old.md"\r\n}\r\n'),
         ("compact", b'{"name":"compact","description":"Existing","typings":"index.d.ts"}'),
+        ("legacy", b'{"name":"legacy","repositories":["https://example.org/first.git",'
+                   b'"https://example.org/second.git"]}'),
     ):
         root = base / name
         root.mkdir(parents=True)

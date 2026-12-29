@@ -21,13 +21,17 @@ prereleases and 44,544 validRange checks across all four combinations of
 loose and includePrerelease. These cover wildcard order, prerelease suffixes,
 comparator prefixes, whitespace, conjunctions, disjunctions and hyphens.
 The comparison treats invalid ranges as a distinct outcome and checks the
-exact normalized strings for valid ranges.
+exact normalized strings for valid ranges. Another 512 coerce cases check
+partial versions, numeric and alphanumeric prerelease identifiers and
+build metadata. They compare the version and build identifiers separately
+because the version string omits build metadata.
 
 A successful run ends with the following output.
 
+    512 coerce cases
     28800 subset cases, 44544 validRange cases, 0 mismatches
 
 A wrong revision, incomplete matrix, compilation error or comparison failure
 exits nonzero. On mismatch, the first ten differences include the input,
-options and both results. The Linux CI test job runs this comparison after the npm
-monorepo checks. Local builds do not run it automatically.
+options and both results. The Linux semver job runs this comparison independently of
+the workspace build. Local builds do not run it automatically.

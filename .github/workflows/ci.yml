@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.24.0'
-      - name: Compare 73,344 range and subset cases against node-semver
+      - name: Compare 73,856 range, subset and coerce cases against node-semver
         run: |
           reference="$RUNNER_TEMP/node-semver-reference"
           git init -q "$reference"

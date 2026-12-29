@@ -1,11 +1,12 @@
 //! Compare the tab-separated synthetic vectors emitted by semver-diff.cjs.
-use modpkg_node_semver::{Options, subset_with, valid_range_with};
+use modpkg_node_semver::{Options, coerce_with, subset_with, valid_range_with};
 use std::{
     io::{self, BufRead},
     process::ExitCode,
 };
 
 fn main() -> io::Result<ExitCode> {
+    let mut coercions = 0;
     let (mut subsets, mut ranges, mut mismatches) = (0, 0, 0);
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -29,6 +30,10 @@ fn main() -> io::Result<ExitCode> {
                     .ok()
                     .map(|value| value.to_string())
             }
+            "coerce" => {
+                coercions += 1;
+                coerce_with(a, options, false).map(|v| format!("{v}+{}", v.build.join(".")))
+            }
             "validRange" => {
                 ranges += 1;
                 valid_range_with(a, options)
@@ -45,8 +50,9 @@ fn main() -> io::Result<ExitCode> {
             }
         }
     }
+    println!("{coercions} coerce cases");
     println!("{subsets} subset cases, {ranges} validRange cases, {mismatches} mismatches");
-    if (subsets, ranges) != (28_800, 44_544) {
+    if (subsets, ranges, coercions) != (28_800, 44_544, 512) {
         return Err(io::Error::other("Incomplete comparison matrix"));
     }
     Ok(if mismatches == 0 {

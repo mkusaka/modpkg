@@ -1017,7 +1017,30 @@ layout and host filesystem. Empty-cache trials include network latency.
 The long Windows checkout times are observations on that runner. These
 trials do not isolate the cause.
 
-#### Paired process I/O on ce944c19 (PERF-021)
+#### Windows archive buffering on b1fdda27 (PERF-021)
+
+Compare [1e1418cd](https://github.com/mkusaka/modpkg/actions/runs/52417682309/job/162145355572)
+with [b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924206/job/162149579729).
+Both runs used npm 12.2.3 and the same pinned project revisions. All four
+tree digests and both lock digests per condition matched across builds.
+Each column is an independent median of three mod processes after one
+warmup pair. Process write operations include non-file handles.
+
+| Project | Cache | Writes before | Writes after | Bytes before | Bytes after | ms before | ms after |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| lowdb | seeded | 10554 | 2046 | 84325658 | 84325661 | 1213.6 | 728.1 |
+| lowdb | empty | 14288 | 5784 | 107768990 | 107768990 | 752.6 | 810.4 |
+| checkout | seeded | 28398 | 16900 | 128461191 | 128424040 | 10120.6 | 10079.0 |
+| checkout | empty | 29961 | 18468 | 153336784 | 153299633 | 12545.9 | 12451.9 |
+
+The 64 KiB tar member buffer and cache staging changes coincided with
+38–81% fewer process write operations. Byte counts changed by less than
+0.04% and median peak memory by less than 1% in each condition. Empty-cache
+lowdb took 7.7% longer. The hosts were separate and empty-cache installs
+include network time. These results establish neither a uniform latency
+improvement nor a reduction in physical disk traffic.
+
+### Paired process I/O on ce944c19 (PERF-021)
 
 [Release replay 52410682304](https://github.com/mkusaka/modpkg/actions/runs/52410682304)
 recorded three measured pairs per condition after a warmup. All six
