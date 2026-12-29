@@ -28,6 +28,29 @@ fn check_platform_cases() {
     check_platform(&json!({"cpu":"enten-cpu","os":"any"}), true, host).unwrap();
 }
 
+// npm-install-checks v9.0.0 test/check-platform.js: "no opinions".
+#[test]
+fn no_opinions_skips_only_falsy_platform_fields() {
+    let env = Environment {
+        os: "linux",
+        cpu: "x64",
+        libc: None,
+    };
+    for pkg in [json!({}), json!({"os":"","cpu":false,"libc":0})] {
+        check_platform(&pkg, false, env).unwrap();
+    }
+    for pkg in [
+        json!({"os":[""]}),
+        json!({"libc":[]}),
+        json!({"os":"","cpu":"arm64"}),
+    ] {
+        assert_eq!(
+            check_platform(&pkg, false, env).unwrap_err().code,
+            "EBADPLATFORM"
+        );
+    }
+}
+
 #[test]
 fn overridden_environment() {
     let env = Environment {

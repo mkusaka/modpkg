@@ -904,7 +904,7 @@ fn environment() {
         println!();
     }
 }
-fn publish_config() {
+fn publish_config(cfg: &Config) {
     let Ok(prefix) = super::prefix::local_prefix() else {
         return;
     };
@@ -919,13 +919,21 @@ fn publish_config() {
         "\n; \"publishConfig\" from {}\n; This set of config values will be used at publish-time.",
         prefix.join("package.json").display()
     );
-    let mut first = true;
-    for (key, value) in config.iter().collect::<BTreeMap<_, _>>() {
+    // npm checks keys in manifest order before sorting the listing.
+    let warn = !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    let mut entries = BTreeMap::new();
+    for (key, value) in config {
         if key.chars().any(char::is_control) || key.contains(['@', '?', '#']) && !valid_option(key)
         {
             continue;
         }
-        diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
+        if warn {
+            diagnostics.check_unknown(modpkg_config::Origin::PublishConfig, key);
+        }
+        entries.insert(key, value);
+    }
+    let mut first = true;
+    for (key, value) in entries {
         let display = if private_value(key, value)
             || value.is_object()
             || value.is_array()
@@ -1257,7 +1265,7 @@ fn list(cfg: &Config, json: bool, order: &[String]) -> Result<(), String> {
         footer(cfg);
     }
     if cfg.get("global") != Some("true") && cfg.get("location") != Some("global") {
-        publish_config();
+        publish_config(cfg);
     }
     Ok(())
 }

@@ -103,7 +103,13 @@ pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<
         ("cpu", Some(env.cpu)),
         ("libc", env.libc),
     ] {
-        if !pkg[name].is_null() && !current.is_some_and(|v| check_list(v, &pkg[name])) {
+        let required = match &pkg[name] {
+            Value::Null | Value::Bool(false) => false,
+            Value::Number(n) => n.as_f64() != Some(0.0),
+            Value::String(s) => !s.is_empty(),
+            _ => true,
+        };
+        if required && !current.is_some_and(|v| check_list(v, &pkg[name])) {
             return Err(Error {
                 required: Box::new(
                     serde_json::json!({"os":pkg["os"],"cpu":pkg["cpu"],"libc":pkg["libc"]}),

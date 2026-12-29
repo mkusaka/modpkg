@@ -94,6 +94,31 @@ fn ideal_tree_hoists_nests_and_closes_cycles() {
     );
 }
 
+// npm/cli 7acc3775 test/can-place-dep.js: return REPLACE or OK on errors.
+#[test]
+fn failed_candidate_uses_the_normalized_direct_child() {
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","dependencies":{"a":"1","b":"1"}},
+            "node_modules/A":{"name":"a","version":"1.2.3"},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"a":"1"}}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let mut dep = Node::new("node_modules/a", json!({"name":"a","version":"1.2.3"})).unwrap();
+    let error = modpkg_arborist::Error::new("EFETCH", "uh oh");
+    dep.errors.push(error);
+    let check = CanPlaceDep::default();
+    for (location, expected) in [("", Placement::Replace), ("node_modules/b", Placement::Ok)] {
+        let target = tree.inventory.get(location).unwrap();
+        let edge = &target.edges_out["a"];
+        assert_eq!(edge.to.as_deref(), Some("node_modules/A"));
+        assert_eq!(check.check(&tree, target, edge, &dep), expected);
+    }
+}
+
 #[test]
 fn reject_unsuitable_candidate() {
     let result = Arborist::build_ideal_tree(json!({"dependencies":{"a":"1"}}), |_| {

@@ -88,9 +88,15 @@ impl CanPlaceDep {
     /// ```
     pub fn check(&self, tree: &Tree, target: &Node, edge: &Edge, dep: &Node) -> Placement {
         use Placement::*;
-        let current = tree
-            .inventory
-            .get(&child_location(&target.location, &edge.name));
+        // target.children is a CaseInsensitiveMap. Only direct children
+        // occupy this slot, even when the request resolves to an ancestor.
+        let child = |name: &str| {
+            let name = crate::case_insensitive_map::normalize(name);
+            let mut location = child_location(&target.location, &name);
+            let index = tree.inventory.child_position(&mut location)?;
+            tree.inventory.nodes.get_index(index).map(|(_, node)| node)
+        };
+        let current = child(&edge.name);
         if !dep.errors.is_empty() {
             return if current.is_some() { Replace } else { Ok };
         }
@@ -106,10 +112,7 @@ impl CanPlaceDep {
         // A peer must resolve alongside its consumer. When an incompatible
         // provider is fixed at this level, the consumer has to stay deeper.
         for peer in dep.edges_out.values().filter(|e| e.peer()) {
-            if let Some(provider) = tree
-                .inventory
-                .get(&child_location(&target.location, &peer.name))
-            {
+            if let Some(provider) = child(&peer.name) {
                 if !dep.accepts_peer(peer, provider) {
                     // A direct project dependency can constrain a broad
                     // provider request. Keep the peer pending so the ideal

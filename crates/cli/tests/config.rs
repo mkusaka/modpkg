@@ -1200,6 +1200,33 @@ fn deprecated_notices_use_first_declaration_order_per_layer() {
     );
 }
 
+// npm/cli test/lib/commands/config.js: config list with publishConfig > local.
+#[test]
+fn publish_config_warnings_follow_declaration_order_and_log_level() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("project")).unwrap();
+    fs::write(
+        root.join("project/package.json"),
+        r#"{"publishConfig":{"z-extra":true,"a-extra":false,"access":"public"}}"#,
+    )
+    .unwrap();
+    for level in ["warn", "error", "silent"] {
+        let out = invoke(root, &["list", "--loglevel", level]);
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.contains("access = \"public\""), "{text}");
+        let log = String::from_utf8(out.stderr).unwrap();
+        if level == "warn" {
+            let z = log.find("Unknown publishConfig config \"z-extra\"").unwrap();
+            let a = log.find("Unknown publishConfig config \"a-extra\"").unwrap();
+            assert!(z < a, "{log}");
+        } else {
+            assert!(log.is_empty(), "{log}");
+        }
+    }
+}
+
 #[test]
 fn long_listing_uses_one_blank_line_between_sections_only() {
     let tmp = tempfile::tempdir().unwrap();
