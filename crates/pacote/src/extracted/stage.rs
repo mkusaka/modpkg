@@ -63,7 +63,7 @@ pub fn stage_verified(
     if let Some(root) = candidate {
         let mut stage = VerifiedStage::new()?;
         if snapshot(root, &stage.path).is_ok()
-            && compare(&mut archive, &stage.path, true).unwrap_or(false)
+            && compare(&mut archive, &stage.path, true, None).unwrap_or(false)
         {
             stage.reused = true;
             return Ok(stage);
