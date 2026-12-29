@@ -31,8 +31,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ideal-tree-${{ github.ref }}
-  cancel-in-progress: false
+  # Only supersede a staging push with another push to that same branch.
+  # Keep manual replays separate, even when they target a staging branch.
+  group: ideal-tree-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/') }}
 jobs:
   replay:
     runs-on: ubuntu-latest
