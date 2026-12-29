@@ -1088,6 +1088,7 @@ trailer. To compare the direct writer with the buffered writer on the same
 ```sh
 cargo test --locked --release -p modpkg-pacote --lib buffered_member_combines_short_reads -- --nocapture
 cargo test --locked -p modpkg-cacache --lib identical_put_skips_staging
+cargo test --locked -p modpkg-cacache --lib duplicate_disk_publish_skips_staging
 cargo test --locked -p modpkg-arborist --test reify_mixed_pins
 ```
 
@@ -1095,7 +1096,10 @@ The first test counts calls to the writer, including the final partial
 chunk. It also checks short input and a failing final write. The second
 runs on Windows and rejects any staging attempt for a verified, identical
 bulk put. A same-length corrupt object must still be repaired. The third
-checks independent files for two aliases sharing a pin. Windows and Linux
+uses a 4 MiB plus one byte private snapshot and fails if a duplicate
+publication requests another staging file. It checks that a same-size
+mutation cannot alter the private snapshot and that a later put repairs
+the cache. The fourth checks independent files for two aliases sharing a pin. Windows and Linux
 reserve private extraction cache seeding for three or more candidates.
 Two direct extractions may cost extra decompression.
 
@@ -1314,6 +1318,20 @@ version after restoration and rejects registry connections after seeding.
 The optimized path requires every direct dev package to move in the same
 direction. Additional parents, scoped dev edits and partial batches use
 ordinary staging for this nested shape.
+
+[Release run on c51b4b6e](https://github.com/mkusaka/modpkg/actions/runs/52505203962/job/162436940229)
+used four production packages with 4,096-byte assets. In all 12 mod
+trials, the eight retained files were unchanged, compared with 16,556
+bytes replaced per forced restage. Both paths matched npm with zero
+connections after seeding. The median times below are for three trials
+per row. Keeping files reduced writes but took 0.18–0.36 ms longer.
+
+| Volume | Edit | npm ms | mod ms | Forced restage ms | mod / restage block outputs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ext4 | Omit | 175.405 | 4.297 | 4.096 | 8 / 72 |
+| ext4 | Restore | 183.652 | 4.312 | 3.955 | 56 / 120 |
+| XFS | Omit | 178.828 | 4.226 | 3.967 | 8 / 72 |
+| XFS | Restore | 188.706 | 4.206 | 4.024 | 56 / 120 |
 
 Run `python3 tools/bench-incremental.py target/release/mod /path/to/npm-cli.js`
 with npm 12.2.3. A loopback registry seeds separate caches and a common

@@ -111,14 +111,34 @@ impl VerifiedContent {
         if let Some(bytes) = self.as_slice() {
             return crate::publish(cache, &self.hash, bytes);
         }
+        self.publish_disk(cache, |dir| tempfile::NamedTempFile::new_in(dir))
+    }
+
+    fn publish_disk(
+        &mut self,
+        cache: &Path,
+        stage: impl FnOnce(&Path) -> io::Result<tempfile::NamedTempFile>,
+    ) -> io::Result<()> {
         let SpooledData::OnDisk(file) = &mut self.storage else {
             unreachable!()
         };
         let path = content_path(cache, &self.hash);
         crate::util::mkdir(cache)?;
         crate::util::check_parent(cache, &path, true)?;
-        let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         file.rewind()?;
+        // Avoid copying a second large archive into staging on a repeated
+        // put. Verify this exact address, then keep reading our private copy.
+        if path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == self.size)
+            && let Ok(existing) = File::open(&path)
+        {
+            let pin = Integrity::parse(&self.hash.to_string())?;
+            if pin.check_stream(existing, Some(self.size)).is_ok() {
+                return Ok(());
+            }
+        }
+        let mut staged = stage(path.parent().unwrap())?;
         let count = io::copy(file, staged.as_file_mut())?;
         file.rewind()?;
         if count != self.size {
@@ -346,6 +366,31 @@ mod tests {
         };
         assert_eq!(writes.0.pop(), Some(1));
         assert_eq!(writes.0, vec![block; MEMORY_LIMIT / block]);
+    }
+
+    #[test]
+    fn duplicate_disk_publish_skips_staging_and_repairs_changed_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let bytes = vec![0x41; MEMORY_LIMIT + 1];
+        let hash = modpkg_ssri::from_data(&bytes, "sha512").unwrap();
+        let pin = Integrity::parse(&hash.to_string()).unwrap();
+        let size = Some(bytes.len() as u64);
+        let mut snapshot = VerifiedContent::from_reader(&bytes[..], &pin, size).unwrap();
+        assert!(snapshot.as_slice().is_none());
+        snapshot.publish(cache).unwrap();
+        let mut first = [0];
+        snapshot.read_exact(&mut first).unwrap();
+        snapshot
+            .publish_disk(cache, |_| panic!("redundant disk staging"))
+            .unwrap();
+        let path = content_path(cache, &hash);
+        std::fs::write(&path, vec![0x42; bytes.len()]).unwrap();
+        let mut private = Vec::new();
+        snapshot.read_to_end(&mut private).unwrap();
+        assert_eq!(private, bytes);
+        snapshot.publish(cache).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 
     #[test]

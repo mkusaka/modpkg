@@ -1371,10 +1371,12 @@ pub(super) fn install_with_config(
 // npm/cli lib/commands/update.js (RFC 19).
 pub(super) fn warn_update_depth(cmd: &str, cfg: &modpkg_config::Config) {
     if cmd == "update"
-        && cfg
-            .get("depth")
-            .and_then(|v| v.parse::<i64>().ok())
-            .is_some_and(|n| n != 0)
+        && cfg.get("depth").is_some_and(|raw| {
+            super::config::infinite_number(raw).is_some()
+                || modpkg_config::typed_field::number(raw)
+                    .and_then(|n| n.as_f64())
+                    .is_some_and(|n| n != 0.0)
+        })
         && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
     {
         eprintln!(

@@ -84,6 +84,18 @@ pub fn insert(
             .as_millis() as u64
     });
     let mut entry = json!({"key":key,"integrity":integrity,"time":time});
+    // npm serializes multi-hash input through ssri.stringify. Retain the
+    // original if the metadata parser would discard any token.
+    if let Some(sri) = integrity
+        && sri.is_ascii()
+        && sri.bytes().any(|b| b.is_ascii_whitespace())
+        && let Some(meta) = modpkg_ssri::metadata::Metadata::parse(sri, false)
+    {
+        let text = meta.stringify(false, " ");
+        if text.split_ascii_whitespace().count() == sri.split_ascii_whitespace().count() {
+            entry["integrity"] = text.into();
+        }
+    }
     if let Some(size) = options.size {
         entry["size"] = size.into();
     }
@@ -229,6 +241,27 @@ mod tests {
             fs::read_to_string(path).unwrap(),
             line(&records[0]).unwrap()
         );
+    }
+
+    // ssri v14.0.0 test/stringify.js, "serialized plain strings into a
+    // valid parsed version", via cacache v21.0.1 entry-index.insert.
+    #[test]
+    fn insert_normalizes_integrity_before_appending() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let spaced = " \tsha512-foo?bar    \n\n\nsha1-nope\r";
+        for (raw, expected) in [
+            (spaced, "sha512-foo?bar sha1-nope"),
+            ("sha1-a sha512-b sha1-c", "sha1-a sha1-c sha512-b"),
+            ("invalid sha512-b", "invalid sha512-b"),
+        ] {
+            let entry = insert(cache, "key", Some(raw), EntryOptions::default())
+                .unwrap()
+                .unwrap();
+            assert_eq!(entry["integrity"], expected);
+            let records = bucket_entries(&bucket_path(cache, "key").unwrap()).unwrap();
+            assert_eq!(records.last().unwrap()["integrity"], expected);
+        }
     }
 
     #[test]

@@ -119,6 +119,35 @@ fn failed_candidate_uses_the_normalized_direct_child() {
     }
 }
 
+// npm/cli 7acc3775: cannot place peer inside of dependent.
+#[test]
+fn nested_request_cannot_shadow_a_case_variant_peer() {
+    for peer in ["a", "A", "Ａ"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"project","dependencies":{"b":"1.x"}},
+                "node_modules/b":{
+                    "version":"1.0.0","peerDependencies":{(peer):"2.x"},
+                    "dependencies":{"x":"1"}
+                },
+                "node_modules/b/node_modules/x":{
+                    "version":"1.0.0","dependencies":{"a":"2.x"}
+                }
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let target = tree.inventory.get("node_modules/b").unwrap();
+        let child = tree.inventory.get("node_modules/b/node_modules/x").unwrap();
+        let edge = &child.edges_out["a"];
+        let dep = Node::new("node_modules/a", json!({"name":"a","version":"2.3.4"})).unwrap();
+        let check = CanPlaceDep::default();
+        assert_eq!(check.check(&tree, target, edge, &dep), Placement::Conflict);
+        assert_eq!(check.check(&tree, child, edge, &dep), Placement::Ok);
+    }
+}
+
 #[test]
 fn reject_unsuitable_candidate() {
     let result = Arborist::build_ideal_tree(json!({"dependencies":{"a":"1"}}), |_| {

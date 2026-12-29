@@ -590,7 +590,14 @@ fn edit_argument_json_and_update_depth_warning() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
         json!({"error":{"summary":"Must provide a package name to remove","detail":""}})
     );
-    for (depth, expected) in [("1", true), ("0", false)] {
+    // npm/cli 7acc3775 update.js checks the truthiness of a Number.
+    for (depth, expected) in [
+        ("1", true),
+        ("0.5", true),
+        ("1e30", true),
+        ("0", false),
+        ("0.0", false),
+    ] {
         let out = run(root, &["--depth", depth, "up", "a@1"], false);
         let stderr = String::from_utf8(out.stderr).unwrap();
         assert_eq!(stderr.contains("See RFC0019."), expected, "{stderr}");

@@ -1,15 +1,5 @@
 //! lib/deepest-nesting-target.js. A non-root peer consumer cannot host its peer.
-use crate::{case_insensitive_map::normalize, Node, Tree};
-
-fn has_peer(node: &Node, name: &str) -> bool {
-    if let Some(edge) = node.edges_out.get(name) {
-        return edge.peer();
-    }
-    let key = normalize(name);
-    node.edges_out
-        .values()
-        .any(|edge| edge.peer() && normalize(&edge.name) == key)
-}
+use crate::{Edge, Node, Tree};
 
 impl Tree {
     pub(crate) fn is_global_top(&self, node: &Node) -> bool {
@@ -48,7 +38,7 @@ impl Tree {
             if self.is_project_root(target)
                 || self.is_global_top(target)
                 || (location.starts_with("../") && target.is_top())
-                || !has_peer(target, name)
+                || !target.placement_edge(name).is_some_and(Edge::peer)
             {
                 return Some(target);
             }

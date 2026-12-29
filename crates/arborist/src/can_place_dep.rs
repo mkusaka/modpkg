@@ -55,6 +55,16 @@ impl PeerConstraint {
 }
 
 impl Node {
+    // Arborist uses a CaseInsensitiveMap for both children and edgesOut.
+    pub(crate) fn placement_edge(&self, name: &str) -> Option<&Edge> {
+        self.edges_out.get(name).or_else(|| {
+            let key = crate::case_insensitive_map::normalize(name);
+            self.edges_out
+                .values()
+                .find(|edge| crate::case_insensitive_map::normalize(&edge.name) == key)
+        })
+    }
+
     pub(crate) fn accepts_peer(&self, edge: &Edge, provider: &Node) -> bool {
         let accept = self.package["acceptDependencies"][&edge.name].as_str();
         provider
@@ -100,7 +110,7 @@ impl CanPlaceDep {
         if !dep.errors.is_empty() {
             return if current.is_some() { Replace } else { Ok };
         }
-        if let Some(declared) = target.edges_out.get(&edge.name) {
+        if let Some(declared) = target.placement_edge(&edge.name) {
             if declared.peer() && !tree.is_top_for_peers(target) {
                 return Conflict;
             }
@@ -120,7 +130,7 @@ impl CanPlaceDep {
                     let can_refine = edge.from.is_empty()
                         && target.location.is_empty()
                         && provider.target.is_none()
-                        && target.edges_out.contains_key(&peer.name)
+                        && target.placement_edge(&peer.name).is_some()
                         && provider.edges_in.iter().all(|(from, name)| {
                             // A root replacement removes the old consumer's
                             // peer edge. Only surviving constraints need to
