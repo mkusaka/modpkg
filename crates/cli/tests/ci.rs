@@ -159,7 +159,10 @@ fn install_resets_an_explicit_lockfile_version_before_writing_a_new_lock() {
         let root = tmp.path();
         fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
         fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
-        invoke(root, &["install", "--package-lock-only", "--no-audit", flag]);
+        invoke(
+            root,
+            &["install", "--package-lock-only", "--no-audit", flag],
+        );
         let lock = read(root, "package-lock.json");
         assert_eq!(lock["lockfileVersion"], expected, "{flag}");
         assert!(!root.join("node_modules").exists());
