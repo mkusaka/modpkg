@@ -74,6 +74,8 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
         vec!["tool", "arg", "--json", "false", "--", "--offline"],
         vec!["tool", "-p", "arg", "--offline=true", "--", "--offline"],
         vec!["tool", "arg", "--loglevel", "silent", "--", "--offline"],
+        vec!["-d", "tool", "arg", "--", "--offline"],
+        vec!["tool", "arg", "--verbose", "--", "--offline"],
     ] {
         let out = run(tmp.path(), &args);
         assert_eq!(out.status.code(), Some(7), "{out:?}");
@@ -82,6 +84,17 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
             "app npx\narg\n--offline\n"
         );
     }
+}
+
+#[test]
+fn exec_preserves_log_shorthands_after_the_separator() {
+    let tmp = fixture();
+    let out = run(tmp.path(), &["tool", "--", "-d", "--verbose"]);
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+        "app npx\n-d\n--verbose\n"
+    );
 }
 
 #[test]

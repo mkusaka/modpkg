@@ -8,6 +8,52 @@ fn graph(packages: Value) -> Tree {
     Arborist::load_from_shrinkwrap(lock, None).unwrap()
 }
 
+// npm/cli 7acc3775 test/node.js: "if in all three, use dev" and
+// "shouldOmit method". Only a project top loads devDependencies.
+#[test]
+fn duplicate_requests_obey_the_workspace_dev_boundary() {
+    let owner = json!({
+        "name":"app","version":"1.0.0",
+        "dependencies":{"foo":"2"},
+        "peerDependencies":{"foo":">=1"},
+        "devDependencies":{"foo":"1.x"}
+    });
+    let tree = graph(json!({
+        "":{"workspaces":["app"],"dependencies":{"consumer":"1"}},
+        "app":owner,
+        "node_modules/app":{"link":true,"resolved":"app"},
+        "app/node_modules/foo":{"version":"1.2.3"},
+        "node_modules/consumer":{
+            "version":"1.0.0",
+            "dependencies":{"foo":"2"},
+            "peerDependencies":{"foo":">=1"},
+            "devDependencies":{"foo":"1.x"}
+        },
+        "node_modules/consumer/node_modules/foo":{"version":"2.0.0"}
+    }));
+    let flags = tree.calc_dep_flags(Flags::default());
+    let dev = Flags {
+        dev: true,
+        ..Default::default()
+    };
+    let peer = Flags {
+        peer: true,
+        ..Default::default()
+    };
+    for (parent, spec, expected) in [
+        ("app", "1.x", dev),
+        ("node_modules/consumer", "2", Flags::default()),
+    ] {
+        let edge = &tree.inventory.get(parent).unwrap().edges_out["foo"];
+        assert_eq!(edge.spec, spec);
+        assert!(tree.edge_valid(edge));
+        let loc = edge.to.as_deref().unwrap();
+        assert_eq!(flags[loc], expected, "{parent}");
+        assert_eq!(tree.should_omit_at(loc, flags[loc], dev), expected.dev);
+        assert!(!tree.should_omit_at(loc, flags[loc], peer));
+    }
+}
+
 #[test]
 fn no_reset() {
     let tree =

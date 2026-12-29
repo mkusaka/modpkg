@@ -394,6 +394,11 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             child.extend(tail.skip(1));
             break;
         }
+        if let Some(level) = log_shorthand(arg) {
+            args.push(format!("--loglevel={level}"));
+            let _ = tail.next();
+            continue;
+        }
         if help_flag(arg) && tail.as_slice().get(1).is_none_or(|next| next != "false") {
             args.extend(tail.by_ref().take(1));
             continue;
@@ -1833,7 +1838,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if (run || install || matches!(family, Some("ls" | "ll")))
+            if (run || install || matches!(family, Some("ls" | "ll" | "exec")))
                 && let Some(level) = log_shorthand(&args[end])
             {
                 args[end] = format!("--loglevel={level}");

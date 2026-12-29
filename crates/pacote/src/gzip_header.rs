@@ -30,6 +30,17 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
             }
             prefix.set_position(0);
         }
+        // RFC 1951 §3.2.6: reserved fixed symbols 286 and 287 start
+        // with 1100011. The first five bits follow BFINAL/BTYPE, then
+        // the two low bits of the next byte. Either last bit is invalid.
+        1 if first >> 3 == 0b00011 => {
+            let bytes = &mut prefix.get_mut()[3..];
+            source.read_exact(bytes)?;
+            if bytes[1] & 3 == 3 {
+                return Err(invalid("invalid literal/length code"));
+            }
+            prefix.set_position(3);
+        }
         2 => {
             // zlib waits for the entire 17-bit dynamic block header before
             // checking HLIT and HDIST. Keep contiguous input on the fast path.
@@ -192,6 +203,30 @@ mod tests {
         data[10] = 7;
         let err = ArchiveDecoder::new(&data[..]).err().unwrap();
         assert_eq!(err.to_string(), "invalid block type");
+    }
+
+    // Node 24.24.0 deps/zlib/inflate.c, LEN state.
+    #[test]
+    fn reserved_fixed_symbols_require_the_complete_first_code() {
+        for capacity in [1, 2, 64] {
+            for block in [[26, 3], [26, 7], [27, 3], [27, 7], [27, 255]] {
+                let mut data = PLAIN.to_vec();
+                data.extend(block);
+                let reader = BufReader::with_capacity(capacity, data.as_slice());
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                assert_eq!(err.to_string(), "invalid literal/length code");
+
+                let reader = BufReader::with_capacity(capacity, &data[..11]);
+                let err = ArchiveDecoder::new(reader).err().unwrap();
+                assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
+            }
+            // The adjacent length symbol 285 is not a reserved code.
+            let mut data = PLAIN.to_vec();
+            data.extend([27, 5]);
+            let reader = BufReader::with_capacity(capacity, data.as_slice());
+            assert!(ArchiveDecoder::new(reader).is_ok());
+        }
     }
 
     #[test]

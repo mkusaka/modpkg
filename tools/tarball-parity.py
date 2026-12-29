@@ -194,8 +194,9 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
     dep["bin"] = {"sample": "lib/cli.js"}
     lock = {"name": "app", "version": "1.0.0", "lockfileVersion": 3, "requires": True,
             "packages": {"": manifest, "node_modules/sample": dep}}
-    (root / "package.json").write_text(json.dumps(manifest))
-    (root / "package-lock.json").write_text(json.dumps(lock))
+    originals = {"package.json": json.dumps(manifest).encode(), "package-lock.json": json.dumps(lock).encode()}
+    for name, data in originals.items():
+        (root / name).write_bytes(data)
     env = isolated_env(root)
     options = [] if bin_links else ["--no-bin-links"]
     if conflict_log not in (None, "default"):
@@ -209,12 +210,13 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
         stderr=subprocess.PIPE if invalid or conflict_log else None, timeout=40)
     if conflict_log:
         check_conflict_log(root, result.stderr, conflict_log)
+    for name, data in originals.items():
+        if (root / name).read_bytes() != data:
+            raise AssertionError(f"{command}: ci modified {name} (invalid={invalid})")
     base = root / "node_modules/sample"
     if invalid:
         if result.returncode <= 0 or (base / "package.json").exists():
             raise AssertionError(("expected a rejected archive", command, result.returncode))
-        if (root / "package-lock.json").read_bytes() != json.dumps(lock).encode():
-            raise AssertionError("ci modified the lock after a rejected archive")
         if check_report:
             error = json.loads(result.stdout)["error"]
             code, detail, *summary = check_report
@@ -358,6 +360,8 @@ def replay_launchers(mod, npm, mask):
         for header, flags in (
             (b"env -S node ", ["--enable-source-maps", "--trace-warnings"]),
             (b"env\t-S\t node\t", ["--trace-deprecation"]),
+            # cmd-shim v9.0.2 accepts JS whitespace after env and -S.
+            ("env\u00a0-S\u2003node ".encode(), ["--trace-warnings"]),
         ):
             source = LAUNCHER.replace(b"env node", header + " ".join(flags).encode(), 1)
             flagged = archive(tarfile.USTAR_FORMAT, True, cli=source)
@@ -493,6 +497,8 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                    "invalid-gzip": "invalid stored block lengths",
                    "bad-stored-member": "invalid stored block lengths",
                    "reserved-block": "invalid block type",
+                   "fixed-286": "invalid literal/length code",
+                   "fixed-287": "invalid literal/length code",
                    "excess-lengths": "too many length or distance symbols",
                    "excess-distances": "too many length or distance symbols",
                    "bad-gzip-size": "incorrect length check"}
@@ -513,6 +519,9 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("invalid-gzip", CORRUPT_GZIP),
                           ("bad-stored-member", gzip.compress(b"", mtime=0) + CORRUPT_GZIP),
                           ("reserved-block", CORRUPT_GZIP[:10] + bytes([7]) + bytes(12)),
+                          ("fixed-286", CORRUPT_GZIP[:10] + bytes([27, 3])),
+                          ("fixed-287", CORRUPT_GZIP[:10] + bytes([27, 7])),
+                          ("truncated-fixed", CORRUPT_GZIP[:10] + bytes([27])),
                           ("truncated-stored", CORRUPT_GZIP[:14]),
                           ("excess-lengths", CORRUPT_GZIP[:10] + bytes([245, 0, 0])),
                           ("excess-distances", CORRUPT_GZIP[:10] + bytes([5, 30, 0])),
@@ -530,7 +539,8 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                     "short-ustar-gzip", "nameless", "nameless-gzip", "not-tar-gzip",
                     "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
-        elif kind in ("truncated-name", "truncated-gzip", "truncated-stored", "truncated-counts"):
+        elif kind in ("truncated-name", "truncated-gzip", "truncated-stored",
+                      "truncated-fixed", "truncated-counts"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
         else:
             report = ("Z_DATA_ERROR", data_errors[kind])
