@@ -1087,6 +1087,23 @@ the completed output. It does not measure bytes saved. Process counters
 also cover non-file handles, while logical sizes count each pathname and
 exclude temporary and cache files. Neither measures physical disk traffic.
 
+[Windows release replay on 5e210c03](https://github.com/mkusaka/modpkg/actions/runs/52524807938/job/162503069294)
+used npm 12.2.3 and three alternating pairs per row. Both tools produced
+the same tree and both lockfiles. Columns show bytes, with the median
+process count for each tool.
+
+| Project | Cache | Installed regular files | npm writes | mod writes |
+| --- | --- | ---: | ---: | ---: |
+| lowdb | Seeded | 68,313,629 | 58,457,044 | 84,325,661 |
+| lowdb | Empty | 68,313,629 | 83,373,755 | 107,768,990 |
+| checkout | Seeded | 123,808,567 | 51,365,806 | 128,424,039 |
+| checkout | Empty | 123,808,567 | 78,582,485 | 153,299,632 |
+
+npm reported fewer bytes than the installed files in three cases. The
+largest shortfall was 72,442,761 bytes on seeded checkout. The higher
+mod process count remains unexplained. File-level tracing would be
+needed to attribute it to extraction, cache or other operations.
+
 #### Windows archive and cache writes (PERF-021)
 
 The Windows extraction path buffers members over 8 KiB with a capacity
@@ -2565,6 +2582,14 @@ observed inventory, package identities, provenance, links, store slots
 and directory modification times. The freshness pass borrows relative
 paths from that inventory and reuses one absolute path buffer. No path
 from an unverified lock entry is used to select a directory to inspect.
+
+In the Linux development probe, compare
+[5e210c03](https://github.com/mkusaka/modpkg/actions/runs/52524808052/job/162503068504)
+with [33f5f455](https://github.com/mkusaka/modpkg/actions/runs/52525855214/job/162506684257).
+Early rejection reduced requested heap bytes for the stale actual tree
+from 4,622,874 to 3,398,791 and allocations from 32,126 to 23,100.
+Retained bytes stayed at 2,188,635. The valid cache requested 4,622,844
+bytes in both runs. This comparison does not measure startup time.
 
 The probe installs 1,000 manifests. One hidden integrity differs from
 the public record. A fresh cache must supply that value. After the
