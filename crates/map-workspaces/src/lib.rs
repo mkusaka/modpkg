@@ -132,8 +132,8 @@ struct Pattern {
 }
 
 // globset understands brace alternatives. Translate minimatch's one-of
-// extglob at the start of a segment, optionally followed by a literal
-// suffix. Keep nested expressions and classes intact.
+// extglob with an optional literal prefix and suffix in one segment.
+// Keep nested expressions and classes intact.
 fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
     if !source.contains("@(") {
         return source.into();
@@ -143,21 +143,26 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
         if index > 0 {
             result.push('/');
         }
-        let parts = segment.strip_prefix("@(").and_then(|s| s.split_once(')'));
-        let Some((body, suffix)) = parts else {
+        let Some((prefix, rest)) = segment.split_once("@(") else {
+            result.push_str(segment);
+            continue;
+        };
+        let Some((body, suffix)) = rest.split_once(')') else {
             result.push_str(segment);
             continue;
         };
         if body.contains(['(', ')', '[', ']', '{', '}', ','])
             || body.contains("**")
             || body.split('|').any(str::is_empty)
-            || !suffix
+            || !prefix
                 .bytes()
+                .chain(suffix.bytes())
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
         {
             result.push_str(segment);
             continue;
         }
+        result.push_str(prefix);
         if body.contains('|') {
             result.push('{');
             result.push_str(&body.replace('|', ","));
@@ -724,11 +729,12 @@ mod tests {
 
     // npm/cli 7acc3775 mapWorkspaces.virtual selects lock keys via minimatch.
     #[test]
-    fn one_of_workspaces_keep_literal_suffixes() {
+    fn one_of_workspaces_keep_literal_prefixes_and_suffixes() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let mut lock = json!({"packages":{"":{"workspaces":["packages/@(app|lib)-web"]}}});
+        let mut lock = json!({"packages":{"":{}}});
         for name in [
+            "app-api",
             "app-web",
             "lib-web",
             ".app-web",
@@ -743,11 +749,17 @@ mod tests {
             fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
             lock["packages"][key] = pkg;
         }
-        let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
-        let cached = map_virtual(&lock, root).unwrap();
-        for result in [disk, cached] {
-            let names = result.into_keys().collect::<Vec<_>>();
-            assert_eq!(names, ["app-web", "lib-web"]);
+        for (pattern, expected) in [
+            ("packages/@(app|lib)-web", ["app-web", "lib-web"]),
+            ("packages/app-@(web|api)", ["app-api", "app-web"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                let names = result.into_keys().collect::<Vec<_>>();
+                assert_eq!(names, expected, "{pattern}");
+            }
         }
     }
 

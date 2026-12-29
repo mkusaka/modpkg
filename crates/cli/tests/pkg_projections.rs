@@ -8,12 +8,27 @@ fn compare(original: &str, args: &[&str], fail: bool) -> (String, String) {
 }
 
 fn invoke(original: &str, prefix: &[&str], args: &[&str], fail: bool) -> (String, String) {
+    invoke_with_members(original, prefix, args, fail, &[])
+}
+
+fn invoke_with_members(
+    original: &str,
+    prefix: &[&str],
+    args: &[&str],
+    fail: bool,
+    members: &[(&str, &str)],
+) -> (String, String) {
     let run = |mut cmd: Command| {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("app");
         let manifest = root.join("package.json");
         fs::create_dir(&root).unwrap();
         fs::write(&manifest, original).unwrap();
+        for &(directory, name) in members {
+            let path = root.join("packages").join(directory);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("package.json"), json!({"name":name}).to_string()).unwrap();
+        }
         cmd.current_dir(root).env_clear();
         for key in [
             "PATH",
@@ -63,6 +78,27 @@ fn invoke(original: &str, prefix: &[&str], args: &[&str], fail: bool) -> (String
         assert_eq!(actual, run(npm), "{args:?}");
     }
     actual
+}
+
+// npm/cli 7acc3775 test/lib/commands/pkg.js: workspaces > get json.
+#[test]
+fn workspace_json_requires_consecutive_names_in_selection_order() {
+    let original = r#"{"name":"root","workspaces":["packages/app-@(api|web)"]}"#;
+    for (second, expected) in [
+        ("1", json!([{"name":"0"},{"name":"1"}])),
+        ("2", json!({"0":{"name":"0"},"2":{"name":"2"}})),
+    ] {
+        let members = [("app-api", "0"), ("app-web", second), ("app-other", "extra")];
+        let (stdout, stored) = invoke_with_members(
+            original,
+            &["pkg"],
+            &["get", "--workspaces", "--json"],
+            false,
+            &members,
+        );
+        assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap(), expected);
+        assert_eq!(stored, original);
+    }
 }
 
 #[test]

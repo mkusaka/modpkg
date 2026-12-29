@@ -236,15 +236,17 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
         ..
     } = options(args, json)?;
     let fields = &selection.args;
-    let mut aggregate = serde_json::json!({});
+    let mut aggregate = Vec::new();
     for (name, path) in selection.targets {
         let pkg = load_manifest(&path, false)?.content;
         let mut result = queryable::query_fields(&pkg, fields)?;
         if json {
             if let Some(name) = name {
-                aggregate[name] = result
+                aggregate.push((name, result));
             } else {
-                aggregate = result
+                normalize_projection(&mut result);
+                println!("{result:#}");
+                return Ok(());
             }
             continue;
         }
@@ -270,6 +272,7 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
         }
     }
     if json {
+        let mut aggregate = modpkg_cli::display::keyed_json(aggregate);
         normalize_projection(&mut aggregate);
         println!("{aggregate:#}")
     }

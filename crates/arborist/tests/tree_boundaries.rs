@@ -37,10 +37,13 @@ fn global_top_is_a_peer_placement_boundary() {
         );
         assert!(global.edge_valid(peer));
         assert_eq!(global.edge_error(peer), None);
-        let local_target = project.deepest_nesting_target(start, "provider").unwrap();
-        assert_eq!(local_target.location, "");
-        let global_target = global.deepest_nesting_target(start, "provider").unwrap();
-        assert_eq!(global_target.location, app);
+        // npm/cli 7acc3775: deepest-nesting-target.js reads a CaseInsensitiveMap.
+        for name in ["provider", "Provider", "ＰＲＯＶＩＤＥＲ"] {
+            let local_target = project.deepest_nesting_target(start, name).unwrap();
+            assert_eq!(local_target.location, "", "{start} {name}");
+            let global_target = global.deepest_nesting_target(start, name).unwrap();
+            assert_eq!(global_target.location, app, "{start} {name}");
+        }
     }
     assert_eq!(
         global
