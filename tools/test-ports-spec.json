@@ -8,5 +8,5 @@
   ["hosted-git-info", "test/gitlab.js", 331, "from manifest", "tests/templates.rs::from_manifest"],
   ["hosted-git-info", "test/localhost.js", 5, "supports extensions", "tests/templates.rs::supports_extensions"],
   ["hosted-git-info", "test/sourcehut.js", 93, "string methods populate correctly", "tests/templates.rs::sourcehut"],
-  ["npm-package-arg", "test/basic.js", 799, "invalid url", "tests/upstream.rs::invalid_file_url"]
+  ["npm-package-arg", "test/basic.js", 799, "invalid url", "src/lib.rs::invalid_file_url"]
 ]

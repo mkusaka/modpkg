@@ -14,6 +14,8 @@ on:
       - 'crates/pacote/src/git.rs'
       - 'crates/pacote/tests/git.rs'
       - 'crates/npm-package-arg/src/git.rs'
+      - 'crates/npm-package-arg/src/lib.rs'
+      - 'crates/npm-package-arg/tests/upstream.rs'
       - 'crates/npm-registry-fetch/src/deflate.rs'
       - 'crates/npm-registry-fetch/src/lib.rs'
       - 'crates/pacote/src/extracted.rs'
@@ -72,9 +74,12 @@ jobs:
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test remote
-      - name: Verify Git package argument parsing
+      - name: Verify Git and file package arguments
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-cli -p modpkg-npm-package-arg --lib 'git::tests::'
+        run: |
+          cargo test --locked -p modpkg-cli -p modpkg-npm-package-arg --lib -- \
+            'git::tests::' invalid_file_url result_reuse_compares_the_original_directory_spelling
+          cargo test --locked -p modpkg-npm-package-arg --test upstream empty_file_base_uses_current_directory -- --exact
       - name: Verify the requested Git subdirectory before extraction
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test git git_subdir_extraction -- --exact

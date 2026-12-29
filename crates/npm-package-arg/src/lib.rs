@@ -370,6 +370,14 @@ fn home_save(path: &Path, source: &str) -> PathBuf {
 }
 
 fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
+    from_file_with(res, base, |path| std::path::absolute(path))
+}
+
+fn from_file_with(
+    res: &mut PackageSpec,
+    base: &Path,
+    absolute: impl FnOnce(&Path) -> std::io::Result<PathBuf>,
+) -> Result<(), Error> {
     res.kind = if file_type(&res.raw_spec) {
         Kind::File
     } else {
@@ -383,7 +391,7 @@ fn from_file(res: &mut PackageSpec, base: &Path) -> Result<(), Error> {
         base
     };
     res.base = Some(base.to_owned());
-    let base = normalize(&std::path::absolute(base).map_err(|_| {
+    let base = normalize(&absolute(base).map_err(|_| {
         error(
             "EINVALIDFILE",
             "Invalid file: URL, must comply with RFC 8089",
@@ -478,6 +486,19 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 test/basic.js:799 mocks a failing URL
+    // constructor. Inject the failure at the native path resolution step.
+    #[test]
+    fn invalid_file_url() {
+        let mut spec = npa("file:./test", Path::new(".")).unwrap();
+        let err = from_file_with(&mut spec, Path::new("."), |_| {
+            Err(std::io::Error::other("something went wrong"))
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "EINVALIDFILE");
+        assert_eq!(err.message, "Invalid file: URL, must comply with RFC 8089");
+    }
 
     // npm/npm-package-arg e63b9418 test/basic.js:694-698 and lib/npa.js:27,91.
     #[test]
