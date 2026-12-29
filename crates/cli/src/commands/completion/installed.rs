@@ -1,4 +1,5 @@
 //! npm/cli lib/utils/installed-{deep,shallow}.js.
+use super::super::ls::inspection_number;
 use modpkg_arborist::Arborist;
 use std::{
     collections::HashSet,
@@ -6,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn deep(root: &Path, global: bool, depth: usize) -> Vec<String> {
+fn deep(root: &Path, global: bool, depth: f64) -> Vec<String> {
     let Ok(tree) = Arborist::new(root).load_actual() else {
         return Vec::new();
     };
@@ -18,7 +19,8 @@ fn deep(root: &Path, global: bool, depth: usize) -> Vec<String> {
         let level = location.matches("node_modules/").count();
         // Global top-level packages are project roots in npm's global
         // inventory, so depth zero also includes their direct children.
-        if level.saturating_sub(1 + usize::from(global)) <= depth {
+        let offset = if global { 2.0 } else { 1.0 };
+        if level as f64 - offset <= depth {
             rows.push((level, node.name.as_str()));
         }
     }
@@ -34,7 +36,7 @@ fn names(
     local: &Path,
     global: Option<&Path>,
     global_only: bool,
-    depth: Option<usize>,
+    depth: Option<f64>,
     remain: usize,
 ) -> Result<Option<Vec<String>>, String> {
     if depth.is_none() && remain > 3 {
@@ -71,7 +73,7 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
     };
     let local = super::super::prefix::local_prefix()?;
     let mut global = false;
-    let mut depth = usize::MAX;
+    let mut depth = None;
     // Do not scan an arbitrary global prefix selected by a project's .npmrc.
     let mut base = env::var_os("npm_config_prefix")
         .or_else(|| env::var_os("NPM_CONFIG_PREFIX"))
@@ -84,20 +86,21 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
             "--global" | "--global=true" | "-g" => global = true,
             "--no-global" | "--global=false" => global = false,
             "--prefix" => base = args.next().map(PathBuf::from),
-            "--depth" => {
-                let value = args.next().and_then(|s| s.parse().ok());
-                depth = value.unwrap_or(usize::MAX);
-            }
+            "--depth" => depth = Some(args.next().map_or("1", String::as_str)),
             s if s.starts_with("--prefix=") => base = Some(s[9..].into()),
-            s if s.starts_with("--depth=") => depth = s[8..].parse().unwrap_or(usize::MAX),
+            s if s.starts_with("--depth=") => depth = Some(&s[8..]),
             _ => remain += 1,
         }
     }
     // Local completion also offers global packages with a -g suffix.
     // Honor the user's configured prefix even without an environment override.
-    if base.is_none() {
+    let mut limit = depth.and_then(inspection_number);
+    if base.is_none() || (deep && depth.is_none()) {
         let cfg = modpkg_config::Config::load(&local).map_err(|e| e.to_string())?;
-        if cfg.source("prefix") != Some(modpkg_config::Source::Project) {
+        if deep && depth.is_none() {
+            limit = cfg.get("depth").and_then(inspection_number);
+        }
+        if base.is_none() && cfg.source("prefix") != Some(modpkg_config::Source::Project) {
             base = cfg.get("prefix").map(PathBuf::from);
         }
     }
@@ -106,7 +109,8 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
         path.push("lib");
     }
     let root = base.as_deref().filter(|p| global || *p != local);
-    if let Some(mut list) = names(&local, root, global, deep.then_some(depth), remain)? {
+    let depth = deep.then_some(limit.unwrap_or(f64::INFINITY));
+    if let Some(mut list) = names(&local, root, global, depth, remain)? {
         // The shell sorts completion words. Keep the inventory ordering
         // intact in the helper for callers that use the list directly.
         list.sort();
@@ -131,7 +135,7 @@ mod tests {
         fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
     }
 
-    fn inventory(global_only: bool, depth: usize) -> Vec<String> {
+    fn inventory(global_only: bool, depth: f64) -> Vec<String> {
         let tmp = tempfile::tempdir().unwrap();
         let local = tmp.path().join("local");
         let global = tmp.path().join("global");
@@ -174,12 +178,12 @@ mod tests {
         let expected = [
             "bar -g", "foo -g", "a-bar -g", "a", "b", "c", "ch", "d", "e", "f", "g", "bb",
         ];
-        assert_eq!(inventory(false, usize::MAX), expected);
+        assert_eq!(inventory(false, f64::INFINITY), expected);
     }
 
     #[test]
     fn deep_global() {
-        assert_eq!(inventory(true, usize::MAX), ["bar", "foo", "a-bar"]);
+        assert_eq!(inventory(true, f64::INFINITY), ["bar", "foo", "a-bar"]);
     }
 
     #[test]
@@ -187,12 +191,12 @@ mod tests {
         let expected = [
             "bar -g", "foo -g", "a-bar -g", "a", "b", "c", "ch", "d", "e", "f", "g",
         ];
-        assert_eq!(inventory(false, 0), expected);
+        assert_eq!(inventory(false, 0.0), expected);
     }
 
     #[test]
     fn deep_global_limit() {
-        assert_eq!(inventory(true, 0), ["bar", "foo", "a-bar"]);
+        assert_eq!(inventory(true, 0.0), ["bar", "foo", "a-bar"]);
     }
 
     fn shallow(global_only: bool, remain: usize) -> Option<Vec<String>> {

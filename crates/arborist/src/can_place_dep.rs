@@ -176,7 +176,8 @@ impl CanPlaceDep {
         use Placement::*;
         let dedupe = self.prefer_dedupe || edge.peer();
         let changed_ref = tree.changed_git_ref(edge, current);
-        if dep.matches(current) && (current.dep_valid(&edge.spec) || !dep.dep_valid(&edge.spec)) {
+        let satisfied = tree.satisfied_by(edge, current);
+        if dep.matches(current) && (satisfied || !tree.satisfied_by(edge, dep)) {
             return if self.explicit_request || changed_ref {
                 Replace
             } else {
@@ -196,7 +197,7 @@ impl CanPlaceDep {
         if try_replace && can_replace {
             return Replace;
         }
-        if !changed_ref && current.dep_valid(&edge.spec) && (!self.explicit_request || dedupe) {
+        if !changed_ref && satisfied && (!self.explicit_request || dedupe) {
             return Keep;
         }
         if (dedupe && !try_replace && can_replace) || (!edge.peer() && target.location == edge.from)

@@ -76,6 +76,15 @@ impl TryFrom<&Value> for RunOptions {
         );
         result.cmd = options["cmd"].as_str().map(str::to_owned);
         result.script_shell = options["scriptShell"].as_str().map(Into::into);
+        result.node_gyp = options["nodeGyp"].as_str().map(Into::into);
+        if let Some(paths) = options["binPaths"].as_array() {
+            for path in paths {
+                let path = path
+                    .as_str()
+                    .ok_or(TypeError("invalid binPaths option provided to runScript"))?;
+                result.bin_paths.push(path.into());
+            }
+        }
         if let Some(args) = options["args"].as_array() {
             for arg in args {
                 result.args.push(arg.as_str().ok_or(ARGS)?.to_owned());

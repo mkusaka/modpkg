@@ -2177,13 +2177,24 @@ older than node_modules. The nested project also advances just the last
 leaf directory past the hidden lock timestamp. This must invalidate the
 URL even though it belongs to an unrelated package. After checking npm
 and mod in every state, eight rounds alternate forward and reverse order.
-Each listing must use the expected URL, preserve both files and match
-the full graph.
+The changed-location control in each layout replaces the last package
+key in the hidden lock with an absent sibling. Entry count, byte length
+and modification time match the valid control. The public URL must win
+even though the metadata looks fresh. Each listing must use the expected
+URL, preserve both files and match the full graph.
 The timer includes process startup and JSON output but excludes fixture
 updates and verification. When tracing is available, separate runs
 report successful opens of the hidden lock. A valid lock should need
 one open and a lock older than node_modules should need none. A stale
-leaf is detected after one open.
+leaf and a changed location are each detected after one open.
+
+[Release measurements on c6cce777](https://github.com/mkusaka/modpkg/actions/runs/52596102227/job/162749714572)
+precede the changed-location control. Across eight warm invocations on
+Linux the 160-package nested inventory took a median 5.47 ms with a fresh
+lock, 5.13 ms with a stale root and 5.48 ms with a stale leaf. Tracing
+recorded one, zero and one hidden lock opens, respectively. The 128-package
+flat inventory took 4.41 ms fresh and 4.23 ms stale. These are independent
+CLI invocations with a warm filesystem cache.
 Headerless caches retain the separate display-only fallback.
 
 The two projects have 128 direct packages each. In the second project,

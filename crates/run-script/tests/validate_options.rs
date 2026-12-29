@@ -92,3 +92,33 @@ fn validated_native_fields() {
     validate_options(&mixed).unwrap();
     assert!(RunOptions::try_from(&mixed).is_err());
 }
+
+// npm/run-script v11.0.0 test/make-spawn-args.js, "provided binPaths"
+// and "provided options.nodeGyp", through the JSON options boundary.
+#[test]
+fn provided_tool_paths_reach_the_child_environment() {
+    use std::ffi::OsStr;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = json!({
+        "event":"test",
+        "path":dir.path(),
+        "args":["test arg"],
+        "binPaths":["/tmp/test-fixture/binpath", "other"],
+        "nodeGyp":"/test/path.js",
+        "env":{"npm_config_node_gyp":"from-env.js"}
+    });
+    let options = RunOptions::try_from(&input).unwrap();
+    let command = modpkg_run_script::make_spawn_args(&options, &json!({}), "echo test").unwrap();
+    let env = |name: &str| {
+        command
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case(OsStr::new(name)))
+            .and_then(|(_, value)| value)
+            .unwrap()
+    };
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let prefix = format!("/tmp/test-fixture/binpath{sep}other{sep}");
+    assert!(env("PATH").to_string_lossy().starts_with(&prefix));
+    assert_eq!(env("npm_config_node_gyp"), OsStr::new("/test/path.js"));
+}

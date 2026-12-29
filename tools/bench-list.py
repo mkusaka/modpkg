@@ -67,9 +67,22 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
         # Leave node_modules and the hidden file fresh. Only the final
         # nested package changes, invalidating the entire hidden lock.
         stamps["stale-leaf"] = stamps["valid"]
+    # Switch one location without changing the record count, file size
+    # or timestamp. A cache keyed by those properties would miss the edit.
+    last = next(reversed(entries))
+    absent = last[:-1] + "x"
+    if absent in entries or (root / absent).exists():
+        raise RuntimeError("Expected an absent package for the hidden lock control")
+    shifted = hidden.replace(json.dumps(last).encode(), json.dumps(absent).encode())
+    if len(shifted) != len(hidden) or shifted == hidden:
+        raise RuntimeError("Invalid same-size hidden lock control")
+    stamps["changed-location"] = stamps["valid"]
     samples = {state: [] for state in stamps}
 
     def listing(command, state):
+        content = shifted if state == "changed-location" else hidden
+        if cache.read_bytes() != content:
+            cache.write_bytes(content)
         os.utime(cache, (stamps[state], stamps[state]))
         if leaf:
             stamp = stamps["valid"] + 60 if state == "stale-leaf" else stamps["valid"] - 30
@@ -82,7 +95,7 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
         wanted = "hidden" if state == "valid" else "package-000"
         if dependencies(tree) != expected or url != f"https://example.invalid/{wanted}.tgz":
             raise RuntimeError(f"{state}: unexpected dependencies or source {url}")
-        if cache.read_bytes() != hidden or public.read_bytes() != source:
+        if cache.read_bytes() != content or public.read_bytes() != source:
             raise RuntimeError("Listing changed lock contents")
         return elapsed
 

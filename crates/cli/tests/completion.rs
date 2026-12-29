@@ -140,6 +140,45 @@ fn uninstall_completion_uses_the_user_prefix_without_a_global_flag() {
     assert_eq!(out.stdout.as_slice(), b"@scope/y -g\nbar\nfoo\nx -g\n");
 }
 
+// npm/cli 7acc3775 test/lib/commands/update.js "completion" and
+// test/lib/utils/installed-deep.js "limit depth" through the shell dispatcher.
+#[test]
+fn update_completion_respects_configured_depth_and_cli_overrides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let foo = root.join("node_modules/foo");
+    let bar = foo.join("node_modules/bar");
+    fs::create_dir_all(&bar).unwrap();
+    let packages = [
+        (root, "project"),
+        (foo.as_path(), "foo"),
+        (bar.as_path(), "bar"),
+    ];
+    for (dir, name) in packages {
+        let pkg = serde_json::json!({"name": name, "version": "1.0.0"});
+        fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+    }
+    fs::write(root.join(".npmrc"), "depth=0\n").unwrap();
+    let complete = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["completion", "--", "mod", "update"])
+            .args(args)
+            .arg("")
+            .env("COMP_CWORD", (2 + args.len()).to_string())
+            .env("npm_config_prefix", root.join("global"))
+            .env_remove("npm_config_depth")
+            .env_remove("NPM_CONFIG_DEPTH")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(complete(&[]), "foo\n");
+    assert_eq!(complete(&["--depth=0.5"]), "foo\n");
+    assert_eq!(complete(&["--depth", "1"]), "bar\nfoo\n");
+}
+
 #[test]
 fn fish_run_uses_index_order_and_utf16_description_limits() {
     let root = tempfile::tempdir().unwrap();

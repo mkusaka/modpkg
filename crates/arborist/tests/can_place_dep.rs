@@ -131,6 +131,50 @@ fn matching_version_does_not_satisfy_a_new_git_request() {
     assert_eq!(check.check(&tree, root, edge, &dep), Placement::Replace);
 }
 
+// npm/cli 7acc3775 test/can-place-dep.js: "keep an existing dep that
+// could dedupe, explicit request, preferDedupe" and its REPLACE counterpart.
+// Also exercise test/edge.js alternate ranges when the primary spec fails.
+#[test]
+fn explicit_dedupe_checks_the_full_requesting_edge() {
+    for (spec, accept, prefer_dedupe, expected) in [
+        ("*", None, false, Placement::Replace),
+        ("*", None, true, Placement::Keep),
+        ("2.x", Some("1.x"), true, Placement::Keep),
+        ("2.x", Some(""), true, Placement::Keep),
+        ("2.x", Some("3.x"), true, Placement::Replace),
+    ] {
+        let mut project = json!({
+            "name":"project","version":"1.2.3","dependencies":{"a":spec,"b":"1.2.3"}
+        });
+        if let Some(range) = accept {
+            project["acceptDependencies"] = json!({"a":range});
+        }
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":project,
+                "node_modules/a":{"version":"1.2.3"},
+                "node_modules/b":{"version":"1.2.3","dependencies":{"a":"1.2.3"}}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let root = tree.inventory.get("").unwrap();
+        let edge = &root.edges_out["a"];
+        let dep = Node::new("node_modules/a", json!({"name":"a","version":"2.3.4"})).unwrap();
+        let check = CanPlaceDep {
+            explicit_request: true,
+            prefer_dedupe,
+            force_peer_deps: false,
+        };
+        assert_eq!(
+            check.check(&tree, root, edge, &dep),
+            expected,
+            "{spec} accept={accept:?} prefer_dedupe={prefer_dedupe}"
+        );
+    }
+}
+
 #[test]
 fn ideal_tree_hoists_nests_and_closes_cycles() {
     let tree = Arborist::build_ideal_tree(json!({"dependencies":{"a":"1","b":"1"}}), |edge| {
