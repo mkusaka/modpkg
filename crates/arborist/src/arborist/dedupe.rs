@@ -56,8 +56,12 @@ impl Tree {
 
     fn dedupe_replacement(&self, node: &crate::Node) -> Option<String> {
         let (parent, _) = node.location.rsplit_once("/node_modules/")?;
-        let ancestor = parent.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
-        let other = self.resolve(ancestor, &node.name)?;
+        // Node.canDedupe follows resolveParent twice, including physical
+        // ancestors of a workspace below another workspace.
+        let ancestor = self
+            .parent_of(parent)
+            .or_else(|| self.fs_parent_of(parent))?;
+        let other = self.resolve(&ancestor.location, &node.name)?;
         let replacement = &self.inventory.nodes[&other];
         if replacement.target.is_some()
             || node.package_name() != replacement.package_name()

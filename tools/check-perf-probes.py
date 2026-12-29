@@ -38,8 +38,9 @@ def incremental(rows, runs, count, chain=None, dev_parent=False):
     if dev_parent:
         expected = {(cli, prefix + phase) for cli in ("npm", "mod", "mod-restage")
                     for prefix in ("dev-parent-shared-", "dev-parent-nested-") for phase in edits}
-        expected.update((cli, "dev-parent-batch-" + phase)
+        expected.update((cli, prefix + phase)
                         for cli in ("npm", "mod", "mod-restage")
+                        for prefix in ("dev-parent-batch-", "dev-parent-mixed-")
                         for phase in ("omit-two", "restore-two"))
     elif chain is not None:
         if chain < 2:

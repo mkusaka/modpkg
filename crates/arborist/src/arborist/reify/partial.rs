@@ -110,8 +110,8 @@ fn checked_hoists<'a>(tree: &'a Tree, root: &Value) -> Option<BTreeSet<&'a str>>
     Some(checked)
 }
 
-// One dev package and its conflicting leaf move as a unit. Other dev
-// packages must be direct leaves participating in the same transition.
+// One dev package and its conflicting leaf move as a unit. Other direct
+// dev packages may also use unchanged production dependencies.
 fn dev_subtree<'a>(
     tree: &'a Tree,
     flags: &IndexMap<&str, Flags>,
@@ -130,6 +130,8 @@ fn dev_subtree<'a>(
         dev: true,
         ..Default::default()
     };
+    let empty = IndexSet::new();
+    let hoisted = BTreeSet::new();
     let mut branch = None;
     for (name, request) in dev {
         let edge = root.edges_out.get(name)?;
@@ -155,7 +157,9 @@ fn dev_subtree<'a>(
             if production_dependencies(&node.package).is_some() {
                 return None;
             }
-        } else if branch.replace(node).is_some() {
+        } else if retained_edges(tree, node, &empty, &empty, &hoisted).is_none()
+            && branch.replace(node).is_some()
+        {
             return None;
         }
     }
@@ -1498,6 +1502,33 @@ mod tests {
         assert!(!accepts(&tree));
         tree.inventory.nodes[nested].package["hasInstallScript"] = Value::Null;
         tree.inventory.nodes[nested].package["version"] = "1.0.0".into();
+        assert!(!accepts(&tree));
+    }
+
+    #[test]
+    fn nested_batch_accepts_a_second_parent_only_with_stable_edges() {
+        let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+            "lockfileVersion":3, "packages":{
+                "":{"devDependencies":{"shared":"1","tool":"1"},"dependencies":{"leaf":"1"}},
+                "node_modules/shared":{"version":"1.0.0","dev":true,"dependencies":{"leaf":"1"}},
+                "node_modules/tool":{"version":"1.0.0","dev":true,"dependencies":{"leaf":"2"}},
+                "node_modules/leaf":{"version":"1.0.0"},
+                "node_modules/tool/node_modules/leaf":{
+                    "version":"2.0.0","dev":true,"integrity":"sha512-fixture",
+                    "resolved":"https://registry.npmjs.org/leaf/-/leaf-2.0.0.tgz"
+                }
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.carry_registry_names();
+        let accepts = |tree: &Tree| {
+            let flags = tree.calc_dep_flags(Flags::default());
+            dev_subtree(tree, &flags, Path::new(".")).is_some()
+        };
+        assert!(accepts(&tree));
+        let shared = &mut tree.inventory.nodes["node_modules/shared"];
+        shared.package["dependencies"]["leaf"] = "2".into();
         assert!(!accepts(&tree));
     }
 

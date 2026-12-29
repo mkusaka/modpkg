@@ -132,8 +132,8 @@ struct Pattern {
 }
 
 // globset understands brace alternatives. Translate minimatch's one-of
-// extglob with an optional literal prefix and suffix in one segment.
-// Keep nested expressions and classes intact.
+// extglob within one segment. Multiple arms keep surrounding wildcards
+// separate so adjacent stars cannot turn into a globstar.
 fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
     if !source.contains("@(") {
         return source.into();
@@ -151,13 +151,14 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
             result.push_str(segment);
             continue;
         };
+        let symbols: &[u8] = if body.contains('|') { b"-_.*?" } else { b"-_." };
         if body.contains(['(', ')', '[', ']', '{', '}', ','])
-            || body.contains("**")
+            || segment.contains("**")
             || body.split('|').any(str::is_empty)
             || !prefix
                 .bytes()
                 .chain(suffix.bytes())
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                .all(|b| b.is_ascii_alphanumeric() || symbols.contains(&b))
         {
             result.push_str(segment);
             continue;
@@ -752,6 +753,9 @@ mod tests {
         for (pattern, expected) in [
             ("packages/@(app|lib)-web", ["app-web", "lib-web"]),
             ("packages/app-@(web|api)", ["app-api", "app-web"]),
+            ("packages/*p-@(web|api)", ["app-api", "app-web"]),
+            ("packages/app-@(a|w)*", ["app-api", "app-web"]),
+            ("packages/app-@(a|w)??", ["app-api", "app-web"]),
         ] {
             lock["packages"][""]["workspaces"] = json!([pattern]);
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();

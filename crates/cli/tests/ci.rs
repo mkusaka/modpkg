@@ -146,6 +146,26 @@ fn read(root: &Path, path: &str) -> serde_json::Value {
     serde_json::from_slice(&fs::read(root.join(path)).unwrap()).unwrap()
 }
 
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js, "lockfile version".
+#[test]
+fn install_resets_an_explicit_lockfile_version_before_writing_a_new_lock() {
+    for (flag, expected) in [
+        ("--lockfile-version=2", 2),
+        ("--lockfile-version=null", 3),
+        ("--lockfile-version=false", 3),
+        ("--no-lockfile-version", 3),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+        fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+        invoke(root, &["install", "--package-lock-only", "--no-audit", flag]);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["lockfileVersion"], expected, "{flag}");
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
 // Reduced from webpack/webpack-cli. Verified against npm 12.2.3.
 #[test]
 fn frozen_workspace_reports_lock_version_and_install_refreshes_it() {

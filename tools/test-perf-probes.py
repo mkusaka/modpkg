@@ -57,11 +57,13 @@ class Reports(unittest.TestCase):
         nested = [dict(row, phase=row["phase"].replace("-shared-", "-nested-")) for row in parents]
         batch = [dict(row, phase=row["phase"].replace("-nested-", "-batch-").replace("-one", "-two"))
                  for row in nested]
-        complete = parents + nested + batch
+        mixed = [dict(row, phase=row["phase"].replace("-batch-", "-mixed-")) for row in batch]
+        complete = parents + nested + batch + mixed
         check(complete, 3, 4, dev_parent=True)
         # Reject the earlier full-restage samples in either direction.
         for phase in ("dev-parent-nested-omit-one", "dev-parent-nested-restore-one",
-                      "dev-parent-batch-omit-two", "dev-parent-batch-restore-two"):
+                      "dev-parent-batch-omit-two", "dev-parent-batch-restore-two",
+                      "dev-parent-mixed-omit-two", "dev-parent-mixed-restore-two"):
             baseline = next(row for row in complete if row["cli"] == "mod-restage" and row["phase"] == phase)
             old = [dict(baseline, cli="mod") if (row["cli"], row["phase"]) == ("mod", phase) else row
                    for row in complete]

@@ -544,6 +544,7 @@ pub(super) fn install_with_config(
     }
     let lock_version = cfg
         .get("lockfile-version")
+        .filter(|v| !matches!(*v, "null" | "false"))
         .map(|v| match v {
             "1" => Ok(1),
             "2" => Ok(2),

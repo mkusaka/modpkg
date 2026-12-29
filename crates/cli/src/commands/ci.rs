@@ -119,7 +119,7 @@ pub(super) fn config_from_flags(
             typed.record(&key[2..], choice);
             continue;
         }
-        if arg == "--no-script-shell" {
+        if matches!(arg.as_str(), "--no-script-shell" | "--no-lockfile-version") {
             cli.insert(arg[5..].into(), "null".into());
             continue;
         }

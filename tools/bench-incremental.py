@@ -167,7 +167,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
         empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False,
-        dev_parent=False, conflict=False, batch=False):
+        dev_parent=False, conflict=False, batch=False, mixed=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -197,7 +197,10 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     if batch:
         development.append("extra-development")
     if dev_parent:
+        # The first development parent may require its own nested copy.
         shared_edges = {development[0]: {names[0]: "2.0.0" if conflict else "^1.0.0"}}
+        if mixed:
+            shared_edges[development[1]] = {names[0]: "^1.0.0"}
     if scoped:
         development = ["@fixture/" + name for name in development]
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
@@ -371,7 +374,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 if aliases:
                     phase = "alias-" + phase
                 if batch:
-                    phase = "dev-parent-batch-" + phase.replace("-one", "-two")
+                    prefix = "dev-parent-mixed-" if mixed else "dev-parent-batch-"
+                    phase = prefix + phase.replace("-one", "-two")
                 elif conflict:
                     phase = "dev-parent-nested-" + phase
                 elif shared:
@@ -581,6 +585,7 @@ if __name__ == "__main__":
         run(args, shared=True, dev_parent=True)
         run(args, shared=True, dev_parent=True, conflict=True)
         run(args, shared=True, dev_parent=True, conflict=True, batch=True)
+        run(args, shared=True, dev_parent=True, conflict=True, batch=True, mixed=True)
         raise SystemExit(0)
     if args.chain is not None:
         if args.chain < 2:

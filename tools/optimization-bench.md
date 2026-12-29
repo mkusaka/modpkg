@@ -1351,8 +1351,12 @@ The last case requires `dev-parent-batch-omit-two` and
 Each trial compares the complete tree and both locks, checks the nested
 version after restoration and rejects registry connections after seeding.
 The optimized path requires every direct dev package to move in the same
-direction. Additional parents, scoped dev edits and partial batches use
-ordinary staging for this nested shape.
+direction. The additional `dev-parent-mixed-` rows replace the flat
+sibling with a second dev parent that uses the existing production
+version of the same dependency. The conflicting parent still requires
+a private version. All other dev parents must resolve every edge to a
+stable top-level production dependency. Multiple nested conflicts,
+scoped dev edits and partial batches still use ordinary staging.
 
 [Release run on c51b4b6e](https://github.com/mkusaka/modpkg/actions/runs/52505203962/job/162436940229)
 used four production packages with 4,096-byte assets. In all 12 mod

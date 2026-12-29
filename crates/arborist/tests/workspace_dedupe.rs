@@ -7,6 +7,30 @@ fn graph(packages: Value) -> Tree {
     Arborist::load_from_shrinkwrap(lock, None).unwrap()
 }
 
+// npm/cli 7acc3775 test/node.js: canDedupe also handles fsChildren properly.
+#[test]
+fn nested_workspace_dedupes_against_its_nearest_filesystem_parent() {
+    let mut tree = graph(json!({
+        "":{"workspaces":["packages/outer","packages/outer/inner"]},
+        "node_modules/outer":{"link":true,"resolved":"packages/outer"},
+        "node_modules/inner":{"link":true,"resolved":"packages/outer/inner"},
+        "packages/outer":{"name":"outer","version":"1.0.0","dependencies":{"a":"1"}},
+        "packages/outer/node_modules/a":{"version":"1.2.3"},
+        "packages/outer/inner":{"name":"inner","version":"1.0.0","dependencies":{"a":"1"}},
+        "packages/outer/inner/node_modules/a":{"version":"1.0.0"}
+    }));
+    let nested = "packages/outer/inner/node_modules/a";
+    assert!(tree.can_dedupe(nested, false, false));
+    assert_eq!(tree.dedupe().unwrap(), 1);
+    assert!(tree.inventory.get(nested).is_none());
+    let inner = tree.inventory.get("packages/outer/inner").unwrap();
+    assert_eq!(
+        inner.edges_out["a"].to.as_deref(),
+        Some("packages/outer/node_modules/a")
+    );
+    assert_eq!(tree.dedupe().unwrap(), 0);
+}
+
 // npm/cli 7acc3775 workspaces/arborist/test/node.js:2463-2481.
 #[test]
 fn dedupe_preserves_declared_bundle_without_an_in_bundle_flag() {
