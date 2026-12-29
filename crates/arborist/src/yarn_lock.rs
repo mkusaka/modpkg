@@ -23,12 +23,16 @@ fn compare(a: &str, b: &str) -> Ordering {
     ENGLISH.compare(a, b)
 }
 
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
 fn quote(value: &str) -> String {
     if !value.starts_with(|c: char| c.is_ascii_alphabetic())
         || value.starts_with("true")
         || value.starts_with("false")
         || value.contains([':', '\\', '"', ',', '[', ']'])
-        || value.contains(char::is_whitespace)
+        || value.contains(js_space)
     {
         Value::from(value).to_string()
     } else {
@@ -110,7 +114,7 @@ fn tokens(line: &str, delimiter: char) -> Option<Vec<String>> {
     let mut chunks = line.split(delimiter);
     let mut result = Vec::new();
     while let Some(chunk) = chunks.next() {
-        let chunk = chunk.trim();
+        let chunk = chunk.trim_matches(js_space);
         if let Some(first) = chunk.strip_prefix('"') {
             let mut word = first.to_owned();
             // Arborist's splitQuoted joins chunks without the separator.
@@ -178,7 +182,7 @@ impl YarnLock {
                 subkey = None;
                 continue;
             }
-            if !line.starts_with(char::is_whitespace) {
+            if !line.starts_with(js_space) {
                 let specs =
                     tokens(line.strip_suffix(':').ok_or_else(error)?, ',').ok_or_else(error)?;
                 let id = lock.entries.len();
@@ -195,7 +199,7 @@ impl YarnLock {
             let fields = &mut lock.entries[current.ok_or_else(error)?].fields;
             let rest = line.strip_prefix("  ").ok_or_else(error)?;
             let nested = rest.starts_with("  ");
-            if !nested && !rest.contains(char::is_whitespace) {
+            if !nested && !rest.contains(js_space) {
                 let key = rest
                     .strip_suffix(':')
                     .filter(|s| !s.is_empty())
@@ -204,8 +208,15 @@ impl YarnLock {
                 fields.insert(key.into(), Value::Object(Map::new()));
                 continue;
             }
-            let mut parts = tokens(rest.trim_start_matches("  "), ' ').ok_or_else(error)?;
-            if parts.len() != 2 || rest.starts_with("   ") {
+            // METADATA and SUBVAL require a non-whitespace key before
+            // splitQuoted trims each token. Do not trim excess indentation.
+            let body = rest.strip_prefix("  ").unwrap_or(rest);
+            let (key, _) = body.split_once(' ').ok_or_else(error)?;
+            if key.is_empty() || key.contains(js_space) {
+                return Err(error());
+            }
+            let mut parts = tokens(body, ' ').ok_or_else(error)?;
+            if parts.len() != 2 {
                 return Err(error());
             }
             let mut value = parts.pop().unwrap();

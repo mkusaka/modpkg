@@ -42,6 +42,32 @@ fn invalid_data() {
     assert_eq!(bad.content, "    foo bar baz blork\n");
 }
 
+// Extend npm/cli 7acc3775 yarn-lock.js: invalid yarn lockfile data throws.
+#[test]
+fn reject_whitespace_in_yarn_keys() {
+    for (prefix, bad_line, line) in [
+        ("a@1:\n", "  \tversion \"1.0.0\"\n", 2),
+        ("a@1:\n", "  ver\tsion \"1.0.0\"\n", 2),
+        ("a@1:\n", "  dep\u{feff}endencies:\n", 2),
+        ("a@1:\n  dependencies:\n", "    \tb \"1\"\n", 3),
+        ("a@1:\n  dependencies:\n", "    b\u{feff} \"1\"\n", 3),
+    ] {
+        let bad = YarnLock::parse(&format!("{prefix}{bad_line}")).unwrap_err();
+        assert_eq!(bad.line, line);
+        assert_eq!(bad.position, prefix.len());
+        assert_eq!(bad.content, bad_line);
+    }
+}
+
+#[test]
+fn yarn_selectors_use_javascript_whitespace() {
+    let input = "a\u{85}b@1:\n  version \"1.0.0\"\n";
+    let lock = YarnLock::parse(input).unwrap();
+    assert!(lock.get("a\u{85}b@1").is_some());
+    assert!(lock.to_string().contains(input));
+    assert!(YarnLock::parse("\u{feff}a@1:\n").is_err());
+}
+
 #[test]
 fn omit_empty_dependencies() {
     let input = r#"

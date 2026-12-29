@@ -187,6 +187,33 @@ fn init_workspaces_and_glob_matches() {
     init(root, &["-y", "-w", "../outside"], false);
 }
 
+// npm/cli 7acc3775 init.js: no args, existing folder, with object patterns.
+#[test]
+fn init_existing_member_preserves_object_workspace_patterns() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("packages/a");
+    fs::create_dir_all(&member).unwrap();
+    let manifest = r#"{"name":"top-level","workspaces":{"packages":["packages/*"]}}"#;
+    let path = root.join("package.json");
+    fs::write(&path, manifest).unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"a","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    init(
+        root,
+        &["-y", "-w", "packages/a", "--no-workspaces-update"],
+        true,
+    );
+    let pkg = read(&member);
+    assert_eq!(pkg["name"], "a");
+    assert_eq!(pkg["version"], "2.0.0");
+    assert_eq!(pkg["type"], "commonjs");
+    assert_eq!(fs::read_to_string(path).unwrap(), manifest);
+}
+
 #[test]
 fn interactive_abort_and_confirmation() {
     use std::{io::Write, process::Stdio};

@@ -135,7 +135,8 @@ pub fn compact(
         } else if entry.get("integrity") == Some(&Value::Null) {
             break;
         }
-        if !kept.iter().any(|old| same(old, &entry)) {
+        // npm prepends retained entries before scanning for a match.
+        if !kept.iter().rev().any(|old| same(old, &entry)) {
             kept.push(entry);
         }
     }
@@ -157,6 +158,41 @@ pub fn compact(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Extend npm/cacache v21.0.1 test/entry-index.js:42-61.
+    #[test]
+    fn compact_compares_retained_entries_oldest_first() {
+        use std::cell::RefCell;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let key = "my-test-key";
+        let sri = from_data(b"foobarbaz", "sha512").unwrap().to_string();
+        for (time, rev) in [(1, 1), (2, 2), (3, 2), (4, 1)] {
+            let options = EntryOptions {
+                time: Some(time),
+                metadata: Some(json!({"rev": rev})),
+                ..Default::default()
+            };
+            insert(cache, key, Some(&sri), options).unwrap();
+        }
+        let calls = RefCell::new(Vec::new());
+        let same = |old: &Value, entry: &Value| {
+            let a = old["time"].as_u64().unwrap();
+            let b = entry["time"].as_u64().unwrap();
+            calls.borrow_mut().push((a, b));
+            old["metadata"]["rev"] == entry["metadata"]["rev"]
+        };
+        let kept = compact(cache, key, same, None).unwrap();
+        assert_eq!(calls.into_inner(), [(4, 3), (3, 2), (3, 1), (4, 1)]);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0]["time"], 4);
+        assert_eq!(kept[1]["time"], 3);
+        let disk = bucket_entries(&bucket_path(cache, key).unwrap()).unwrap();
+        assert_eq!(disk.len(), 2);
+        assert_eq!(disk[0]["time"], 3);
+        assert_eq!(disk[1]["time"], 4);
+    }
+
     #[test]
     fn concurrent_seeds_publish_only_the_winning_record() {
         use std::{sync::Barrier, thread};

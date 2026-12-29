@@ -406,7 +406,7 @@ fn initialize_packages(
     if root
         .content
         .get("workspaces")
-        .is_some_and(|w| !w.is_array())
+        .is_some_and(|w| !w.is_array() && !w["packages"].is_array())
     {
         return Err("Expected workspace array".into());
     }
