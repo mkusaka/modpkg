@@ -69,7 +69,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo test --locked -p modpkg-cli -p modpkg-pacote --lib -- \
-            gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors \
+            gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors buffered_member_combines_short_reads \
             truncated_tar_body v7_tar_checks ignore_rename_keeps old_gnu_path old_pax_records gnu_metadata concatenated_members archive_destinations nested_paths_still_normalize
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
@@ -78,7 +78,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cargo test --locked -p modpkg-cli -p modpkg-npm-package-arg --lib -- \
-            'git::tests::' invalid_file_url result_reuse_compares_the_original_directory_spelling
+            'git::tests::' invalid_file_url result_reuse_compares_the_original_directory_spelling display_uses_the_first_nonempty_spec
           cargo test --locked -p modpkg-npm-package-arg --test upstream empty_file_base_uses_current_directory -- --exact
       - name: Verify the requested Git subdirectory before extraction
         if: ${{ !cancelled() }}

@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Arborist on 1e1418cd](https://github.com/mkusaka/modpkg/actions/runs/52417682457/job/162145355426)
+passed the legacy workspace self-reference and relative component tests.
+[Linux on 293cdfe4](https://github.com/mkusaka/modpkg/actions/runs/52414320131/job/162133873579)
+observed 34 getdents64 calls across 17 directories in the flat control.
+The nested graph and the graph with an additional unresolved request each
+made zero directory reads during partial-plan preparation. Both still
+require full staging. The probe excludes staging and publication.
+
 [The combined mapping check on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162133106462)
 matched 4,741 literal and 3,255 dynamic cases to passing Nextest tests.
 It also matched 214 parent calls, 123 outside calls and 196 standalone
@@ -36,6 +44,9 @@ passed 5,944 of 5,945 workspace tests. The failing file URL test used an
 empty base as a substitute for a failed URL constructor. npm uses the
 current directory for that input. The follow-up on 99e55762 separates
 the valid empty base from the injected error in test/basic.js:799.
+[The dedicated Linux job](https://github.com/mkusaka/modpkg/actions/runs/52416009004/job/162142874316)
+passed the injected failure, empty base and original directory spelling
+tests on 99e55762.
 
 [Same-revision Rust jobs on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682257)
 passed all workspace tests on [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162121693251)

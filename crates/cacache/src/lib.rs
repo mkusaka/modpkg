@@ -22,6 +22,7 @@ use std::{
     io::{ErrorKind, Result, Write},
     path::{Path, PathBuf},
 };
+use tempfile::NamedTempFile;
 pub use verified::{VerifiedContent, read_verified};
 pub use verify::{VerifyStats, verify};
 fn content_path(cache: &Path, hash: &Hash) -> PathBuf {
@@ -42,11 +43,28 @@ pub fn write(cache: &Path, sri: &Integrity, data: &[u8]) -> Result<()> {
 }
 
 fn publish(cache: &Path, hash: &Hash, data: &[u8]) -> Result<()> {
+    publish_with(cache, hash, data, |dir| NamedTempFile::new_in(dir))
+}
+
+fn publish_with(
+    cache: &Path,
+    hash: &Hash,
+    data: &[u8],
+    stage: impl FnOnce(&Path) -> Result<NamedTempFile>,
+) -> Result<()> {
     let path = content_path(cache, hash);
     util::mkdir(cache)?;
     let parent = path.parent().unwrap();
     crate::util::check_parent(cache, &path, true)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    // A repeated Windows put can skip the staging write after the
+    // caller's SRI check and a complete comparison with the regular file.
+    if cfg!(windows)
+        && path.symlink_metadata().is_ok_and(|m| m.is_file())
+        && matches!(same_content(&path, data), Ok(true))
+    {
+        return Ok(());
+    }
+    let mut tmp = stage(parent)?;
     tmp.write_all(data)?;
     // Close the staging handle before publishing. In particular, Windows
     // can deny replacing a target while another writer still has it open.
@@ -99,6 +117,22 @@ fn same_content(path: &Path, mut data: &[u8]) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn identical_put_skips_staging_but_corruption_is_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let data = b"abc";
+        let digest = modpkg_ssri::from_data(data, "sha256").unwrap();
+        let pin = Integrity::parse(&digest.to_string()).unwrap();
+        let hash = pin.check_data(data).unwrap();
+        write(cache, &pin, data).unwrap();
+        publish_with(cache, hash, data, |_| panic!("redundant staging")).unwrap();
+        fs::write(content_path(cache, hash), b"bad").unwrap();
+        write(cache, &pin, data).unwrap();
+        assert_eq!(read(cache, &pin).unwrap(), data);
+    }
+
     #[test]
     fn corruption() {
         let d = tempfile::tempdir().unwrap();

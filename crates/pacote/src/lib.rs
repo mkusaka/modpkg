@@ -308,6 +308,22 @@ fn plain_tar(prefix: &[u8], checkout: bool) -> bool {
     tar::Header::from_byte_slice(block).cksum().ok() == Some(sum)
 }
 
+// Windows archive readers can produce many small writes even for a
+// single large member. Bound the buffer independently of the tar header.
+fn copy_buffered_member(
+    input: &mut impl io::Read,
+    output: &mut impl io::Write,
+    size: u64,
+) -> io::Result<u64> {
+    use std::io::Write;
+
+    let capacity = size.min(64 * 1024) as usize;
+    let mut writer = io::BufWriter::with_capacity(capacity, output);
+    let written = io::copy(input, &mut writer)?;
+    writer.flush()?;
+    Ok(written)
+}
+
 fn unpack(
     mut reader: impl io::BufRead,
     dest: &Path,
@@ -656,7 +672,11 @@ fn visit_entries(
         }
         let mut file = options.open(path)?;
         let expected = entry.size();
-        let written = io::copy(&mut entry, &mut file)?;
+        let written = if cfg!(windows) && expected > 8192 {
+            copy_buffered_member(&mut entry, &mut file, expected)?
+        } else {
+            io::copy(&mut entry, &mut file)?
+        };
         if written != expected {
             if mode.is_checkout() {
                 return Err(Error::new(
@@ -704,6 +724,63 @@ mod tests {
 
     fn extract_files(data: &[u8], dest: &Path) -> io::Result<HashSet<PathBuf>> {
         Ok(extract_with_mode(data, dest, ArchiveMode::Extract)?.files)
+    }
+
+    #[test]
+    fn buffered_member_combines_short_reads_and_reports_final_write_errors() {
+        struct Chunks<'a>(&'a [u8]);
+        impl io::Read for Chunks<'_> {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                let len = out.len().min(4096);
+                io::Read::read(&mut self.0, &mut out[..len])
+            }
+        }
+
+        #[derive(Default)]
+        struct Output {
+            data: Vec<u8>,
+            writes: usize,
+            fail_after: Option<usize>,
+        }
+        impl io::Write for Output {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if self.fail_after == Some(self.writes) {
+                    return Err(Error::other("final write"));
+                }
+                self.writes += 1;
+                self.data.extend_from_slice(data);
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let body = (0..131_073).map(|i| i as u8).collect::<Vec<_>>();
+        let size = body.len() as u64;
+        let mut direct = Output::default();
+        assert_eq!(io::copy(&mut Chunks(&body), &mut direct).unwrap(), size);
+        let mut buffered = Output::default();
+        let n = copy_buffered_member(&mut Chunks(&body), &mut buffered, size).unwrap();
+        assert_eq!(n, size);
+        assert_eq!(buffered.data, body);
+        assert_eq!(direct.data, body);
+        assert!(buffered.writes < direct.writes);
+        assert_eq!(buffered.writes, 3);
+        eprintln!("member writes: {} -> {}", direct.writes, buffered.writes);
+
+        let mut failing = Output {
+            fail_after: Some(2),
+            ..Output::default()
+        };
+        let err = copy_buffered_member(&mut Chunks(&body), &mut failing, size).unwrap_err();
+        assert_eq!(err.to_string(), "final write");
+
+        // The caller needs the actual count for its truncated tar diagnostic.
+        let mut short = Chunks(&body[..8193]);
+        let n = copy_buffered_member(&mut short, &mut io::sink(), size).unwrap();
+        assert_eq!(n, 8193);
     }
 
     #[test]

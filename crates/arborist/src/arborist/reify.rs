@@ -1211,9 +1211,10 @@ impl Arborist {
                 }
             }
             // This is an upper bound before platform and dev omissions.
-            // On Linux a pair can avoid private cache seeding. Fetch
-            // deduplication and verification of each pin remain independent.
-            let minimum = if cfg!(target_os = "linux") { 3 } else { 2 };
+            // Avoid unpacking a third private copy for a pair on Linux and
+            // Windows. Each original pin is still independently verified.
+            let avoid_pair_seed = cfg!(any(target_os = "linux", windows));
+            let minimum = if avoid_pair_seed { 3 } else { 2 };
             seen.into_iter()
                 .filter(|(_, count)| *count >= minimum)
                 .map(|(hint, _)| hint.into_owned())

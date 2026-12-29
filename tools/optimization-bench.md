@@ -1054,6 +1054,32 @@ do not attribute the extra output to a specific installation step.
 `median_mod_minus_npm` and, when requested, `median_mod_minus_baseline`.
 The table uses the raw samples retained in the original logs.
 
+#### Windows archive and cache writes (PERF-021)
+
+The Windows extraction path buffers members over 8 KiB with a capacity
+of at most 64 KiB. The final flush is fallible. The caller still compares
+the actual byte count with the header and checks tar padding and the gzip
+trailer. To compare the direct writer with the buffered writer on the same
+131,073 bytes delivered in 4 KiB chunks, run:
+
+```sh
+cargo test --locked --release -p modpkg-pacote --lib buffered_member_combines_short_reads -- --nocapture
+cargo test --locked -p modpkg-cacache --lib identical_put_skips_staging
+cargo test --locked -p modpkg-arborist --test reify_mixed_pins
+```
+
+The first test counts calls to the writer, including the final partial
+chunk. It also checks short input and a failing final write. The second
+runs on Windows and rejects any staging attempt for a verified, identical
+bulk put. A same-length corrupt object must still be repaired. The third
+checks independent files for two aliases sharing a pin. Windows and Linux
+reserve private extraction cache seeding for three or more candidates.
+Two direct extractions may cost extra decompression.
+
+Keep these results separate from process I/O totals. Compare both seeded
+and empty-cache project profiles with the paired counters above before
+drawing conclusions about the effect on complete installations.
+
 #### Paired install time and peak memory (PERF-021)
 
 The following comparison reuses the per-round samples from

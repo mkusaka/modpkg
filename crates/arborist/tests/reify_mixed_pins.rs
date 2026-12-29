@@ -45,7 +45,7 @@ fn parallel_reify_groups_equivalent_pins_after_verifying_each_archive() {
                 let shared = match node.location.as_str() {
                     "node_modules/unique" => false,
                     "node_modules/pair" | "node_modules/pair-metadata" => {
-                        !cfg!(target_os = "linux")
+                        !cfg!(any(target_os = "linux", windows))
                     }
                     _ => true,
                 };
@@ -67,6 +67,11 @@ fn parallel_reify_groups_equivalent_pins_after_verifying_each_archive() {
             original
         );
     }
+    fs::write(modules.join("pair/abbrev.js"), b"changed pair").unwrap();
+    assert_eq!(
+        fs::read(modules.join("pair-metadata/abbrev.js")).unwrap(),
+        original
+    );
     assert_eq!(
         fs::read_to_string(root.join("package-lock.json")).unwrap(),
         lock.to_string()

@@ -134,7 +134,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --release -p modpkg-ssri --test integrity_stream
-          cargo test --locked --release -p modpkg-cacache --lib verified::tests -- --nocapture
+          cargo test --locked --release -p modpkg-cacache --lib -- verified::tests identical_put_skips_staging --nocapture
+          cargo test --locked --release -p modpkg-pacote --lib buffered_member_combines_short_reads -- --nocapture
           cargo run --locked --release -p modpkg-cacache --example snapshot-io
       - name: Probe Linux temporary filesystem clone support
         if: runner.os == 'Linux'
