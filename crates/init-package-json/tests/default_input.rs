@@ -298,6 +298,23 @@ fn private_defaults() {
     assert_eq!(f.yes(&[("init-private", "true")])["private"], true);
 }
 
+// npm/init-package-json v9.0.0 calls normalizeData from npm/package-json.
+#[test]
+fn init_normalizes_the_first_legacy_repository() {
+    let f = Fixture::new("existing");
+    let repositories = json!([
+        "https://example.org/first.git",
+        "https://example.org/second.git"
+    ]);
+    f.existing(json!({"repositories":repositories}));
+    let manifest = f.yes(&[]);
+    assert_eq!(manifest["repositories"], repositories);
+    assert_eq!(
+        manifest["repository"],
+        json!({"type":"git","url":"https://example.org/first.git"})
+    );
+}
+
 #[test]
 fn repository() {
     let f = Fixture::new("test-project");

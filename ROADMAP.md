@@ -25,6 +25,17 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149579117)
+passed 5,951 workspace tests and
+[Windows](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149579497)
+passed 5,646. Both included the replacement file URL tests. Windows
+also passed the failed final write, cache repair, independent aliases
+and nested restart cases. [Linux release instrumentation](https://github.com/mkusaka/modpkg/actions/runs/52418924206/job/162149579327)
+counted 33 direct writer calls and 3 buffered calls for 131,073 bytes
+delivered in 4 KiB chunks. These are calls to a test writer.
+[The Linux filesystem job](https://github.com/mkusaka/modpkg/actions/runs/52418924179/job/162151547524)
+passed the masked nested plan and stale lock controls.
+
 [Arborist on 1e1418cd](https://github.com/mkusaka/modpkg/actions/runs/52417682457/job/162145355426)
 passed the legacy workspace self-reference and relative component tests.
 [Linux on 293cdfe4](https://github.com/mkusaka/modpkg/actions/runs/52414320131/job/162133873579)
@@ -1653,6 +1664,23 @@ name to change. It checked routing for 503 spellings including
 for every command and option.
 
 ## Real projects
+
+[Linux on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924105)
+matched all 261 result rows from ce944c19, including the complete tree
+and both lock digests. The four intervals took 439, 341, 229 and 399 s.
+The longest interval exceeded the earlier 392 s reference, so the earlier
+282 s result alone cannot establish a repeatable reduction. Shard jobs
+now emit a separate duration per project and mode on stderr, covering
+source setup, both installs and snapshot comparison. Thread queue time
+is excluded. The JSON result rows are unchanged.
+
+[Windows on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924139/job/162149578314)
+matched eight of nine rows. The pinned npm process timed out after
+360 seconds on jQuery's first ci. This row remains unverified. Windows
+now allows 600 seconds per client, within the 45-minute job limit.
+The two-worker replay starts jQuery first and retains pin order in its
+output. [All four project builds](https://github.com/mkusaka/modpkg/actions/runs/52418924095)
+passed separately on b1fdda27.
 
 [Two workers on 2d097bbf](https://github.com/mkusaka/modpkg/actions/runs/52412794767)
 matched all 18 [serial results on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682339)

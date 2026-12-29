@@ -433,11 +433,16 @@ impl Shrinkwrap {
             meta.insert("name".to_owned(), name.into());
         }
         for &key in PACKAGE_FIELDS {
-            let value = if key == "license" && pkg[key]["type"].is_string() {
-                &pkg[key]["type"]
-            } else {
-                &pkg[key]
-            };
+            let value = &pkg[key];
+            if key == "license" {
+                // npm uses a truthy type, otherwise it retains the full
+                // license object. Even empty arrays and objects are truthy.
+                let kind = &value["type"];
+                if kind.is_array() || kind.is_object() || meaningful(kind) {
+                    meta.insert("license".into(), kind.clone());
+                    continue;
+                }
+            }
             if key == "funding" && value.is_string() && meaningful(value) {
                 meta.insert("funding".into(), serde_json::json!({"url":value}));
                 continue;
@@ -764,6 +769,24 @@ impl crate::Tree {
 #[cfg(test)]
 mod projection {
     use super::*;
+
+    // npm/cli 7acc3775 shrinkwrap.js metaFieldFromPkg.
+    #[test]
+    fn license_projection_preserves_objects_without_a_truthy_type() {
+        use serde_json::json;
+
+        for kind in [json!("MIT"), json!(""), json!(false), json!({})] {
+            let license = json!({"type":kind,"url":"https://example.org/license"});
+            let node = crate::Node::new("node_modules/pkg", json!({"license":license})).unwrap();
+            let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+            let expected = if kind == "MIT" || kind.is_object() {
+                kind
+            } else {
+                license
+            };
+            assert_eq!(meta["license"], expected);
+        }
+    }
 
     // npm/cli 7acc3775 shrinkwrap.js metaFromNode uses the target's own
     // name and realpath for an existing workspace, even on a fresh install.

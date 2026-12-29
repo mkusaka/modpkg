@@ -205,8 +205,10 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             }
         }
         Kind::Version if !wanted.is_empty() => {
+            // npm cleans the selector before SemVer enforces its length limit.
+            let selector = spec.fetch_spec.as_deref().unwrap_or(wanted);
             exact = Some(
-                SemVer::parse_with(wanted, LOOSE)
+                SemVer::parse_with(selector, LOOSE)
                     .map(|v| v.to_string())
                     .unwrap_or_default(),
             )

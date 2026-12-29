@@ -10,8 +10,11 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
+import threading
+import time
 
 HERE = Path(__file__).resolve().parent
 HIDDEN = "node_modules/.package-lock.json"
@@ -262,7 +265,10 @@ def compare(args, project):
             flags.append("--omit=dev")
         for cwd, command in [(oracle, ["node", args.npm, *flags]),
                              (native, [args.mod, *flags])]:
-            result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=360)
+            # Cold npm ci on the Windows jQuery fixture can exceed six minutes.
+            # Apply the same bounded timeout to both clients.
+            timeout = 600 if sys.platform == "win32" else 360
+            result = subprocess.run(command, cwd=cwd, capture_output=True, timeout=timeout)
             if result.returncode:
                 msg = (result.stdout + result.stderr).decode(errors="replace")
                 raise ValueError(f"{cwd.parent.name} {command_name} exited {result.returncode}: {msg[-1100:]}")
@@ -353,13 +359,25 @@ def main():
             parser.error("--npm-checkout requires --archives")
         prepare_npm_checkout(projects, args.npm_checkout, args.archives)
 
+    reporting = threading.Lock()
+
     def check(line):
+        started = time.monotonic()
         try:
             result = compare(args, line)
         except Exception as error:
             result = {"error": str(error)}
-        print(json.dumps({"project": line, "command": "install" if args.install else "ci",
-                          "omit": ["dev"] if args.production else [], **result}), flush=True)
+        command = "install" if args.install else "ci"
+        omit = ["dev"] if args.production else []
+        elapsed = time.monotonic() - started
+        with reporting:
+            if args.shard is not None:
+                # Include archive fetch, both installs and snapshots. Keep
+                # timing out of result JSON and exclude thread queue time.
+                timing = {"shard": args.shard, "project": line.split()[0],
+                          "command": command, "omit": omit, "seconds": round(elapsed, 3)}
+                print("Project duration " + json.dumps(timing), file=sys.stderr, flush=True)
+            print(json.dumps({"project": line, "command": command, "omit": omit, **result}), flush=True)
         return result
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:

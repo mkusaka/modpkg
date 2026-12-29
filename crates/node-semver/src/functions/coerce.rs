@@ -2,7 +2,7 @@ use crate::{Options, SemVer};
 pub fn coerce(text: &str) -> Option<SemVer> {
     coerce_with(text, Options::default(), false)
 }
-fn identifier_len(s: &str) -> usize {
+fn identifier_len(s: &str, prerelease: bool) -> usize {
     let mut len = 0;
     for part in s.split('.') {
         let n = part
@@ -10,6 +10,14 @@ fn identifier_len(s: &str) -> usize {
             .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
             .count();
         if n == 0 {
+            break;
+        }
+        // COERCEFULL requires strict numeric prerelease tokens even in loose mode.
+        if prerelease
+            && n > 1
+            && part.starts_with('0')
+            && part[..n].bytes().all(|b| b.is_ascii_digit())
+        {
             break;
         }
         len += n + usize::from(len > 0);
@@ -50,7 +58,7 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
         if o.include_prerelease {
             for sign in ['-', '+'] {
                 if let Some(rest) = text[end..].strip_prefix(sign) {
-                    let n = identifier_len(rest);
+                    let n = identifier_len(rest, sign == '-');
                     if n > 0 {
                         end += 1 + n;
                     }
@@ -101,5 +109,28 @@ pub fn coerce_input(
             coerce_with(&text, options, rtl).map(Cow::Owned)
         }
         _ => None,
+    }
+}
+
+// Extend npm/node-semver 10745038 test/functions/coerce.js:116-137.
+#[test]
+fn coerce_stops_before_padded_numeric_prerelease_parts() {
+    for loose in [false, true] {
+        let options = Options {
+            loose,
+            include_prerelease: true,
+        };
+        for (input, expected) in [
+            ("1.2.3-rc.5", "1.2.3-rc.5"),
+            ("1.2.3-01", "1.2.3"),
+            ("1.2.3-rc.01", "1.2.3-rc"),
+            ("1.2.3-01alpha", "1.2.3-01alpha"),
+        ] {
+            let version = coerce_with(input, options, false).unwrap();
+            assert_eq!(version.to_string(), expected);
+        }
+        let version = coerce_with("1.2.3-rc.0+01", options, false).unwrap();
+        assert_eq!(version.to_string(), "1.2.3-rc.0");
+        assert_eq!(version.build, ["01"]);
     }
 }

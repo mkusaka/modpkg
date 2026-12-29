@@ -1676,6 +1676,22 @@ console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, 
         assert!(!log.contains("mod notice run demo@1.0.0 start"), "{log}");
     }
 
+    for (flag, level) in [
+        ("-d", "info"),
+        ("--d", "info"),
+        ("--verbose", "verbose"),
+        ("--dd", "verbose"),
+        ("--ddd", "silly"),
+    ] {
+        let out = run(&["--ignore-scripts", "--silent", flag, "--", flag]);
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let expected = format!(r#"["true","{level}","{flag}"]"#);
+        assert!(stdout.contains(&expected), "{stdout}");
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(log.contains("mod notice run demo@1.0.0 start"), "{log}");
+    }
+
     let out = run(&["--ignore-scripts", "-q", "--loglevel", "error"]);
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);

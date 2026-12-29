@@ -202,6 +202,13 @@ fn link_target(source: &str) -> Result<String, Error> {
     Ok(parts.join("/"))
 }
 
+// npm/cli 7acc3775 shrinkwrap.js compares only the final section at equal depth.
+fn legacy_request_key(location: &str) -> (usize, &str) {
+    let mut parts = location.rsplit("node_modules");
+    let suffix = parts.next().unwrap_or(location);
+    (parts.count(), suffix)
+}
+
 fn legacy_spec(spec: &str) -> String {
     let Some(raw) = spec.strip_prefix("file:") else {
         return spec.to_owned();
@@ -746,7 +753,12 @@ impl Tree {
                 .iter()
                 .filter_map(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
                 .filter(|edge| git.is_none() || self.edge_valid(edge))
-                .min_by_key(|edge| (edge.from.matches("node_modules/").count(), &edge.from))
+                .min_by(|a, b| {
+                    let (ad, an) = legacy_request_key(&a.from);
+                    let (bd, bn) = legacy_request_key(&b.from);
+                    ad.cmp(&bd)
+                        .then_with(|| crate::printable::compare_english(an, bn))
+                })
                 .and_then(|edge| {
                     resolve(
                         Some(&edge.name),
@@ -887,6 +899,37 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::archive_version;
+
+    #[test]
+    fn legacy_equal_depth_requests_compare_the_final_package_path() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let url = "https://example.org/shared.tgz";
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"dependencies":{"left":"1","right":"1"}},
+                "node_modules/left":{"version":"1.0.0","dependencies":{"z":"1"}},
+                "node_modules/right":{"version":"1.0.0","dependencies":{"a":"1"}},
+                "node_modules/left/node_modules/z":{
+                    "version":"1.0.0","dependencies":{"shared":url}
+                },
+                "node_modules/right/node_modules/a":{
+                    "version":"1.0.0","dependencies":{"shared":"^1"}
+                },
+                "node_modules/shared":{"version":"1.0.0","resolved":url}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for version in [1, 2] {
+            let data = tree.lockfile_with_version(Some(version)).unwrap();
+            let shared = &data["dependencies"]["shared"];
+            assert_eq!(shared["version"], "1.0.0");
+            assert_eq!(shared["resolved"], url);
+        }
+    }
 
     #[test]
     fn legacy_relative_requests_keep_parent_components() {

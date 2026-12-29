@@ -1,8 +1,12 @@
 """Check the differential harness independently of either package manager."""
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+import io
+import json
 import os
 import runpy
 import subprocess
+import sys
 import tarfile
 import tempfile
 from unittest.mock import patch
@@ -65,6 +69,40 @@ class ProjectPins(unittest.TestCase):
                 self.assertEqual(groups[pins.index(git) % 4][0], git)
             else:
                 self.assertEqual(groups, [pins[i::4] for i in range(4)])
+
+    def test_sharded_commands_account_for_all_pins_and_propagate_failure(self):
+        pins = Path(__file__).with_name("projects.txt").read_text().splitlines()
+        groups = harness["corpus_shards"](pins)
+        failed = harness["GIT_PROJECT"]
+        main = harness["main"]
+
+        def compare(args, line):
+            if line == failed and args.production:
+                raise ValueError("simulated difference")
+            return {"entries": 1, "hidden_sha256": None}
+
+        with patch.dict(main.__globals__, compare=compare, pinned_npm=lambda p: p):
+            for index, group in enumerate(groups):
+                for mode in ([], ["--install"], ["--production"]):
+                    argv = ["tree-parity.py", "mod", "npm", "--all", "--jobs", "2", "--shard", str(index), *mode]
+                    out, err = io.StringIO(), io.StringIO()
+                    with patch.object(sys, "argv", argv), redirect_stdout(out), redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as exit_info:
+                            main()
+                    should_fail = failed in group and mode == ["--production"]
+                    self.assertEqual(exit_info.exception.code, int(should_fail))
+                    rows = [json.loads(s) for s in out.getvalue().splitlines() if s.startswith("{")]
+                    self.assertCountEqual([row["project"] for row in rows], group)
+                    self.assertEqual(sum("error" in row for row in rows), int(should_fail))
+                    times = [json.loads(s.removeprefix("Project duration ")) for s in err.getvalue().splitlines()]
+                    self.assertCountEqual([t["project"] for t in times], [pin.split()[0] for pin in group])
+                    for row in rows:
+                        self.assertNotIn("seconds", row)
+                    for timing in times:
+                        self.assertEqual(timing["shard"], index)
+                        self.assertEqual(timing["command"], "install" if mode == ["--install"] else "ci")
+                        self.assertEqual(timing["omit"], ["dev"] if mode == ["--production"] else [])
+                        self.assertGreaterEqual(timing["seconds"], 0)
 
     def test_reject_ambiguous_or_unpinned_inputs(self):
         sha = "a" * 40

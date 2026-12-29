@@ -37,6 +37,7 @@ class PlatformCorpus(unittest.TestCase):
                         member.size = 2
                         tar.addfile(member, io.BytesIO(b"{}"))
             else:
+                self.assertEqual(options["timeout"], 600 if sys.platform == "win32" else 360)
                 root = options["cwd"]
                 installs.append((root.parent.name, args))
                 modules = root / "node_modules"
@@ -72,10 +73,13 @@ class PlatformCorpus(unittest.TestCase):
 
     def test_two_workers_isolate_caches_and_keep_errors_in_pin_order(self):
         ready = threading.Barrier(2, timeout=15)
+        started = []
 
         def compare(args, project):
-            if project in projects[:2] and not args.install and not args.production:
-                ready.wait()
+            if not args.install and not args.production:
+                started.append(project)
+                if len(started) <= 2:
+                    ready.wait()
             if project == projects[1] and args.install:
                 raise ValueError("simulated difference")
             return {"cache": args.cache, "archive_dir": args.archives}
@@ -83,6 +87,7 @@ class PlatformCorpus(unittest.TestCase):
         run = corpus["parallel_replay"]
         with tempfile.TemporaryDirectory() as tmp, patch.dict(run.__globals__, compare=compare):
             rows = list(run(Path("mod"), Path("npm-cli.js"), projects, Path(tmp)))
+        self.assertCountEqual(started[:2], [projects[2], projects[0]])
         self.assertEqual([row["project"] for row in rows], [p for p in projects for _ in range(3)])
         self.assertEqual([i for i, row in enumerate(rows) if "error" in row], [4])
         self.assertEqual(rows[4]["error"], "simulated difference")

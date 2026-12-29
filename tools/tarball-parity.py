@@ -18,6 +18,10 @@ CORRUPT_GZIP = b"\x1f\x8b\x08" + bytes(20)
 snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
 
 
+# Two different full Windows write buffers and one final byte.
+BUFFERED_BODY = bytes(range(256)) * 256 + bytes(range(255, -1, -1)) * 256 + b"!"
+
+
 LAUNCHER = (
     b"#!/usr/bin/env node\r\n"
     b"const path = require('node:path')\r\n"
@@ -44,7 +48,9 @@ def archive(fmt, compressed, *, special=False, cli=b"#!/usr/bin/env node\nconsol
         ("lib/binary", bytes(range(256)), 0o444),
         ("lib/hello world", b"line\r\n", 0o755),
         ("lib/public", b"public", 0o775),
+        ("lib/buffered", BUFFERED_BODY, 0o644),
         ("lib/repeated", b"first version", 0o644),
+        ("lib/repeated", BUFFERED_BODY, 0o644),
         ("lib/repeated", b"last", 0o644),
         ("lib/executable-first", b"first", 0o755),
         ("lib/executable-first", b"last", 0o644),
@@ -223,6 +229,8 @@ def install(root, command, payload, mask, filename, *, invalid=False, bin_links=
             if error != expected or any(line.encode() not in result.stderr for line in lines):
                 raise AssertionError((command, error, result.stderr))
         return result.returncode
+    if (base / "lib/buffered").read_bytes() != BUFFERED_BODY:
+        raise AssertionError(f"Buffered member changed in {root.name}")
     for name in ("repeated", "executable-first", "executable-last"):
         path = base / "lib" / name
         if path.read_bytes() != b"last":
@@ -367,8 +375,9 @@ def gzip_samples():
     valid = archive(tarfile.USTAR_FORMAT, True)
     # A gzip member can end in a tar header or part-way through file data.
     raw = archive(tarfile.USTAR_FORMAT, False)
-    members = b"".join(gzip.compress(chunk, mtime=0)
-                       for chunk in (raw[:200], b"", raw[200:1541], raw[1541:]))
+    split = raw.index(BUFFERED_BODY) + 65535
+    chunks = (raw[:200], b"", raw[200:1541], raw[1541:split], raw[split:split + 2], raw[split + 2:])
+    members = b"".join(gzip.compress(chunk, mtime=0) for chunk in chunks)
     # RFC 1952 FEXTRA, FNAME and FCOMMENT fields precede deflate data.
     optional = (valid[:3] + bytes([28]) + valid[4:10]
                 + b"\x04\x00abcdsample.tar\0comment\0" + valid[10:])

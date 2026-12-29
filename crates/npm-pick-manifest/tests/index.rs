@@ -15,6 +15,21 @@ fn version(p: &Value, w: &str, o: &Options) -> String {
         .unwrap()
         .into()
 }
+
+// Extend npm-pick-manifest 32e5062c test/index.js:279-290.
+#[test]
+fn exact_versions_trim_before_the_semver_length_limit() {
+    let p = versions(&["1.0.0", "2.0.0"]);
+    let opts = Options::default();
+    for wanted in [
+        format!("{}1.0.0 ", " ".repeat(250)),
+        format!("{}1.0.0 ", " ".repeat(251)),
+        format!("{}=v1.0.0 ", "\u{feff}".repeat(256)),
+    ] {
+        assert_eq!(version(&p, &wanted, &opts), "1.0.0");
+    }
+}
+
 #[test]
 fn selectors() {
     let mut p = versions(&["1.0.0", "1.0.1", "1.0.2", "2.0.0"]);

@@ -60,9 +60,13 @@ def parallel_replay(mod, npm, projects, base):
         root.mkdir()
         return list(replay(mod, npm, [project], root))
 
+    # Start jQuery (over 20,000 files) first while the other worker handles
+    # lowdb and checkout. Keep the original cache indices and report order.
+    order = sorted(enumerate(projects), key=lambda item: not item[1].startswith("jquery/jquery "))
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for rows in pool.map(check, enumerate(projects)):
-            yield from rows
+        results = {index: pool.submit(check, (index, project)) for index, project in order}
+        for index in range(len(projects)):
+            yield from results[index].result()
 
 
 def main():

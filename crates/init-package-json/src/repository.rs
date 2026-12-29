@@ -41,7 +41,7 @@ pub(super) fn origin(root: &Path) -> Option<String> {
 }
 
 pub(super) fn normalize(dir: &Path, data: &mut Value) -> Result<(), String> {
-    const FIELDS: [&str; 3] = ["repository", "bugs", "homepage"];
+    const FIELDS: [&str; 4] = ["repositories", "repository", "bugs", "homepage"];
     if FIELDS.iter().all(|key| data.get(*key).is_none()) {
         return Ok(());
     }
