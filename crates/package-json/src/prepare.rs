@@ -192,7 +192,10 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
             .iter()
             .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
     {
-        data["scripts"]["install"] = "node-gyp rebuild".into();
+        // A named property on a JS array is absent from its JSON output.
+        if !data["scripts"].is_array() {
+            data["scripts"]["install"] = "node-gyp rebuild".into();
+        }
         data["gypfile"] = true.into();
     }
 }

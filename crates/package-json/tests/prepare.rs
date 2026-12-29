@@ -13,6 +13,21 @@ fn prepare(root: &Path, input: Value) -> Value {
     PackageJson::prepare(root).unwrap().content
 }
 
+// npm/package-json v8.0.0 lib/normalize.js gypfile and scriptpath steps.
+#[test]
+fn gyp_inference_preserves_array_script_positions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "binding.gyp", "{}");
+    let mut input = json!({"name":"test","version":"1.0.0","scripts":null});
+    let result = prepare(root, input.clone());
+    assert_eq!(result["scripts"], json!({"install":"node-gyp rebuild"}));
+    input["scripts"] = json!(["./node_modules/.bin/run", 0, "test", null]);
+    let result = prepare(root, input);
+    assert_eq!(result["scripts"], json!(["run", null, "test", null]));
+    assert_eq!(result["gypfile"], true);
+}
+
 #[test]
 fn errors_and_internal_fields() {
     let dir = tempfile::tempdir().unwrap();

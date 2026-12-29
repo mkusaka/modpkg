@@ -223,21 +223,12 @@ fn bundles(
 }
 
 fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Vec<String>>) {
-    let Some(map) = data.get_mut("scripts").and_then(Value::as_object_mut) else {
-        if data.shift_remove("scripts").is_some() {
-            change!(changes, r#"Removed invalid "scripts""#);
-        }
-        return;
-    };
-    map.retain(|key, v| {
-        if !v.is_string() {
+    let mut clean = |key: &str, v: &mut Value| {
+        let Some(s) = v.as_str() else {
             change!(changes, r#"Invalid scripts."{key}" was removed"#);
-        }
-        v.is_string()
-    });
-    if fix {
-        for (key, v) in map {
-            let s = v.as_str().unwrap();
+            return false;
+        };
+        if fix {
             let path = s
                 .strip_prefix("./")
                 .or_else(|| s.strip_prefix(".\\"))
@@ -254,6 +245,24 @@ fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Ve
                 );
                 *v = rest.into()
             }
+        }
+        true
+    };
+    match data.get_mut("scripts") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(map)) => map.retain(|key, value| clean(key, value)),
+        Some(Value::Array(items)) => {
+            // normalize.js deletes invalid array properties. JSON.stringify
+            // represents the resulting holes as null without shifting indices.
+            for (index, value) in items.iter_mut().enumerate() {
+                if !clean(&index.to_string(), value) {
+                    *value = Value::Null;
+                }
+            }
+        }
+        Some(_) => {
+            data.shift_remove("scripts");
+            change!(changes, r#"Removed invalid "scripts""#);
         }
     }
 }

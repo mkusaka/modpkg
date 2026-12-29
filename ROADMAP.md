@@ -25,9 +25,30 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on a9f067cd](https://github.com/mkusaka/modpkg/actions/runs/52432429570)
+retained all 261 results from b1fdda27, including every tree and both
+lock digests. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52432429545)
+each matched nine installations. [All four pinned builds](https://github.com/mkusaka/modpkg/actions/runs/52432429479)
+and the [Arborist upstream tree replay](https://github.com/mkusaka/modpkg/actions/runs/52432429607)
+passed on the same commit.
+
+[Linux on 66165f02](https://github.com/mkusaka/modpkg/actions/runs/52429315317)
+matched all 261 installation results from b1fdda27. The
+[Windows and macOS checks](https://github.com/mkusaka/modpkg/actions/runs/52429315332)
+matched all nine comparisons per host. [SemVer on a9f067cd](https://github.com/mkusaka/modpkg/actions/runs/52432429546/job/162195050943)
+matched all 74,176 cases, including 320 right-to-left conversions.
+
+[CLI comparison on 4c33a73e](https://github.com/mkusaka/modpkg/actions/runs/52428047770/job/162180362864)
+found the correct first legacy repository at the wrong position in the
+init manifest. The fix on a9f067cd reserves the repository field between
+scripts and keywords. The original manifest and preview byte checks remain.
+
 [Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630219/job/162168922006)
 passed 5,956 workspace tests and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52424630219/job/162168922293)
-passed 5,651. The [SemVer check on 4c33a73e](https://github.com/mkusaka/modpkg/actions/runs/52428047770/job/162180362979)
+passed 5,651. [macOS](https://github.com/mkusaka/modpkg/actions/runs/52424630219/job/162168922435)
+passed 5,870. [The combined report](https://github.com/mkusaka/modpkg/actions/runs/52424630219/job/162192722297)
+confirmed 4,741 literal and 3,255 dynamic entries and separately tracked
+nine known differences. The [SemVer check on 4c33a73e](https://github.com/mkusaka/modpkg/actions/runs/52428047770/job/162180362979)
 matched 512 forward coerce, 28,800 subset and 44,544 validRange cases.
 Right-to-left extraction is a separate matrix introduced on 66165f02.
 

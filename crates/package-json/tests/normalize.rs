@@ -301,6 +301,33 @@ fn normalize_optional_only_and_strip_internal_keys() {
     );
 }
 
+// Extend @npmcli/package-json v8.0.0 test/normalize.js script cleanup.
+#[test]
+fn script_arrays_preserve_indices_and_report_changes_in_enumeration_order() {
+    let input = json!({"scripts":["./node_modules/.bin/run",0,"test",null]});
+    let mut pkg = fixture(input.clone());
+    assert_eq!(
+        normalize(input)["scripts"],
+        json!(["./node_modules/.bin/run", null, "test", null])
+    );
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["scriptpath"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["scripts"], json!(["run", null, "test", null]));
+    assert_eq!(
+        changes,
+        [
+            r#"scripts entry "0" was fixed to remove node_modules/.bin reference"#,
+            r#"Invalid scripts."1" was removed"#,
+            r#"Invalid scripts."3" was removed"#,
+        ]
+    );
+    for scripts in [Value::Null, json!([])] {
+        let result = normalize(json!({"scripts":scripts}));
+        assert_eq!(result.get("scripts"), Some(&scripts));
+    }
+}
+
 #[test]
 fn fix_scripts_and_bundle_metadata() {
     for input in [

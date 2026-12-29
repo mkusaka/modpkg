@@ -3953,6 +3953,7 @@ def init_packages(base, command, registry):
         ("compact", b'{"name":"compact","description":"Existing","typings":"index.d.ts"}'),
         ("legacy", b'{"name":"legacy","repositories":["https://example.org/first.git",'
                    b'"https://example.org/second.git"]}'),
+        ("array-scripts", b'{"name":"array-scripts","scripts":["./node_modules/.bin/run",0,"test",null]}'),
     ):
         root = base / name
         root.mkdir(parents=True)
