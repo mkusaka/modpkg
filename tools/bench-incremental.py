@@ -167,7 +167,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
         empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False,
-        dev_parent=False, conflict=False, batch=False, mixed=False):
+        dev_parent=False, conflict=False, batch=False, mixed=False, combined=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -199,6 +199,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     if dev_parent:
         # The first development parent may require its own nested copy.
         shared_edges = {development[0]: {names[0]: "2.0.0" if conflict else "^1.0.0"}}
+        if combined:
+            shared_edges[development[0]][names[1]] = "^1.0.0"
         if mixed:
             shared_edges[development[1]] = {names[0]: "^1.0.0"}
     if scoped:
@@ -375,6 +377,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                     phase = "alias-" + phase
                 if batch:
                     prefix = "dev-parent-mixed-" if mixed else "dev-parent-batch-"
+                    if combined:
+                        prefix = "dev-parent-combined-"
                     phase = prefix + phase.replace("-one", "-two")
                 elif conflict:
                     phase = "dev-parent-nested-" + phase
@@ -586,6 +590,7 @@ if __name__ == "__main__":
         run(args, shared=True, dev_parent=True, conflict=True)
         run(args, shared=True, dev_parent=True, conflict=True, batch=True)
         run(args, shared=True, dev_parent=True, conflict=True, batch=True, mixed=True)
+        run(args, shared=True, dev_parent=True, conflict=True, batch=True, mixed=True, combined=True)
         raise SystemExit(0)
     if args.chain is not None:
         if args.chain < 2:

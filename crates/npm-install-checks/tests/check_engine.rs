@@ -1,4 +1,4 @@
-// npm-install-checks/test/check-engine.js.
+// npm-install-checks v9.0.0 test/check-engine.js.
 use modpkg_npm_install_checks::check_engine;
 use serde_json::json;
 
@@ -39,7 +39,28 @@ fn check_engine_cases() {
         (Some("1.2.3"), Some("69.420.0-yolo")),
         (Some("1.2.3"), None),
         (None, Some("1.2.3")),
+        (Some("1.2.3"), Some("")),
+        (Some(""), Some("1.2.3")),
     ] {
         check_engine(&pkg, npm, node, false).unwrap();
+    }
+}
+
+#[test]
+fn non_string_engine_requirements_follow_javascript_truthiness() {
+    let version = Some("1.2.3");
+    for value in [json!(false), json!(0), json!(""), json!(null)] {
+        let pkg = json!({"engines":{"node":value,"npm":value}});
+        check_engine(&pkg, version, version, false).unwrap();
+    }
+    for value in [json!([]), json!({}), json!(true), json!(1)] {
+        let pkg = json!({"engines":{"node":value}});
+        let err = check_engine(&pkg, version, version, false).unwrap_err();
+        assert_eq!(err.code, "EBADENGINE");
+        assert_eq!(*err.required, pkg["engines"]);
+        check_engine(&pkg, version, version, true).unwrap();
+        let pkg = json!({"engines":{"npm":value}});
+        let err = check_engine(&pkg, version, version, true).unwrap_err();
+        assert_eq!(err.code, "EBADENGINE");
     }
 }

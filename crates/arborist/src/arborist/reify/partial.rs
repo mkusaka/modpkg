@@ -165,13 +165,26 @@ fn dev_subtree<'a>(
     }
     let parent = branch?;
     let deps = production_dependencies(&parent.package)?;
-    if parent.edges_out.len() != 1 || deps.len() != 1 {
+    if parent.edges_out.len() != deps.len() {
         return None;
     }
-    let (leaf, spec) = deps.iter().next()?;
-    let spec = spec.as_str()?;
-    let child_edge = parent.edges_out.get(leaf)?;
-    let child = tree.inventory.get(child_edge.to.as_deref()?)?;
+    // Only the complete dev batch may change. Other targets must be
+    // unchanged direct production packages.
+    let mut nested = None;
+    for (name, spec) in deps {
+        let target = prod_target(tree, parent, name, spec)?;
+        if target.location.strip_prefix("node_modules/") == Some(name.as_str()) {
+            if direct.get(name)?.as_str()?.starts_with("npm:")
+                || target.package_name() != *name
+                || flags.get(target.location.as_str()) != Some(&Flags::default())
+            {
+                return None;
+            }
+        } else if nested.replace((name, spec.as_str()?, target)).is_some() {
+            return None;
+        }
+    }
+    let (leaf, spec, child) = nested?;
     let top = tree.inventory.get(&format!("node_modules/{leaf}"))?;
     if leaf.contains('/')
         || !valid_part(leaf)
@@ -180,16 +193,7 @@ fn dev_subtree<'a>(
         || flags.get(top.location.as_str()) != Some(&Flags::default())
         || modpkg_node_semver::satisfies(top.package["version"].as_str()?, spec)
         || child.location != format!("{}/node_modules/{leaf}", parent.location)
-        || child.name != *leaf
         || flags.get(child.location.as_str()) != Some(&dev_only)
-        || child_edge.kind != crate::EdgeType::Prod
-        || child_edge.override_key.is_some()
-        || child_edge.spec != spec
-        || child_edge.raw_spec != spec
-        || spec.starts_with("npm:")
-        || !tree.edge_valid(child_edge)
-        || child_edge.from != parent.location
-        || child_edge.name != *leaf
         || child.edges_in.len() != 1
         || child.edges_in[0].0 != parent.location
         || child.edges_in[0].1 != *leaf
@@ -343,6 +347,25 @@ fn hoisted_production(tree: &Tree, node: &Node) -> bool {
         })
 }
 
+fn prod_target<'a>(tree: &'a Tree, node: &Node, name: &str, spec: &Value) -> Option<&'a Node> {
+    let edge = node.edges_out.get(name)?;
+    let target = tree.inventory.get(edge.to.as_deref()?)?;
+    if edge.kind != crate::EdgeType::Prod
+        || edge.from != node.location
+        || edge.name != name
+        || edge.spec != spec.as_str()?
+        || edge.spec != edge.raw_spec
+        || edge.override_key.is_some()
+        || target.name != name
+        || edge.spec.starts_with("npm:")
+        || !modpkg_node_semver::satisfies(target.package["version"].as_str()?, &edge.spec)
+        || !tree.edge_valid(edge)
+    {
+        return None;
+    }
+    Some(target)
+}
+
 // Never follow a changed request, alias, override or nested resolution here.
 fn retained_edges(
     tree: &Tree,
@@ -403,21 +426,8 @@ fn validate_edges(
         return None;
     }
     for (name, spec) in deps {
-        let edge = node.edges_out.get(name)?;
-        let target = tree.inventory.get(edge.to.as_deref()?)?;
-        if edge.kind != crate::EdgeType::Prod
-            || edge.from != node.location
-            || edge.name != *name
-            || edge.spec != spec.as_str()?
-            || edge.spec != edge.raw_spec
-            || edge.override_key.is_some()
-            || target.name != *name
-            || target.location.strip_prefix("node_modules/") != Some(name.as_str())
-            || !stable(target)
-            || edge.spec.starts_with("npm:")
-            || !modpkg_node_semver::satisfies(target.package["version"].as_str()?, &edge.spec)
-            || !tree.edge_valid(edge)
-        {
+        let target = prod_target(tree, node, name, spec)?;
+        if target.location.strip_prefix("node_modules/") != Some(name.as_str()) || !stable(target) {
             return None;
         }
     }
@@ -1529,6 +1539,33 @@ mod tests {
         assert!(accepts(&tree));
         let shared = &mut tree.inventory.nodes["node_modules/shared"];
         shared.package["dependencies"]["leaf"] = "2".into();
+        assert!(!accepts(&tree));
+    }
+
+    #[test]
+    fn conflicting_parent_can_also_request_a_stable_production_dependency() {
+        let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+            "lockfileVersion":3, "packages":{
+                "":{"devDependencies":{"tool":"1"},"dependencies":{"leaf":"1","shared":"1"}},
+                "node_modules/shared":{"version":"1.0.0"},
+                "node_modules/tool":{"version":"1.0.0","dev":true,"dependencies":{"leaf":"2","shared":"1"}},
+                "node_modules/leaf":{"version":"1.0.0"},
+                "node_modules/tool/node_modules/leaf":{
+                    "version":"2.0.0","dev":true,"integrity":"sha512-fixture",
+                    "resolved":"https://registry.npmjs.org/leaf/-/leaf-2.0.0.tgz"
+                }
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        tree.carry_registry_names();
+        let accepts = |tree: &Tree| {
+            let flags = tree.calc_dep_flags(Flags::default());
+            dev_subtree(tree, &flags, Path::new(".")).is_some()
+        };
+        assert!(accepts(&tree));
+        let tool = &mut tree.inventory.nodes["node_modules/tool"];
+        tool.package["dependencies"]["shared"] = "2".into();
         assert!(!accepts(&tree));
     }
 

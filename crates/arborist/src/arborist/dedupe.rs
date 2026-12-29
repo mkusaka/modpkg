@@ -28,11 +28,7 @@ impl Tree {
         if prefer_dedupe || explicit_request {
             return true;
         }
-        let overridden = node.edges_in.iter().any(|(from, name)| {
-            self.inventory.nodes[from].edges_out[name]
-                .override_key
-                .is_some()
-        });
+        let overridden = self.overridden(node);
         replacement
             .version
             .as_deref()

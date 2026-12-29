@@ -67,6 +67,15 @@ impl Error {
     }
 }
 
+fn required(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 pub fn check_engine(
     pkg: &Value,
     npm: Option<&str>,
@@ -78,11 +87,17 @@ pub fn check_engine(
         ..Options::default()
     };
     for (name, version) in [("node", node.filter(|_| !force)), ("npm", npm)] {
-        let Some((range, version)) = pkg["engines"][name].as_str().zip(version) else {
+        let Some(version) = version.filter(|v| !v.is_empty()) else {
             continue;
         };
-        if !Range::parse_with(range, opts)
-            .is_ok_and(|r| SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v)))
+        let range = &pkg["engines"][name];
+        if !required(range) {
+            continue;
+        }
+        if !range
+            .as_str()
+            .and_then(|s| Range::parse_with(s, opts).ok())
+            .is_some_and(|r| SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v)))
         {
             return Err(Error {
                 required: Box::new(pkg["engines"].clone()),
@@ -103,13 +118,7 @@ pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<
         ("cpu", Some(env.cpu)),
         ("libc", env.libc),
     ] {
-        let required = match &pkg[name] {
-            Value::Null | Value::Bool(false) => false,
-            Value::Number(n) => n.as_f64() != Some(0.0),
-            Value::String(s) => !s.is_empty(),
-            _ => true,
-        };
-        if required && !current.is_some_and(|v| check_list(v, &pkg[name])) {
+        if required(&pkg[name]) && !current.is_some_and(|v| check_list(v, &pkg[name])) {
             return Err(Error {
                 required: Box::new(
                     serde_json::json!({"os":pkg["os"],"cpu":pkg["cpu"],"libc":pkg["libc"]}),

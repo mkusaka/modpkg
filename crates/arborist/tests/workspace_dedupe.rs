@@ -144,3 +144,26 @@ fn dedupe_workspace_copies_preserves_links_and_incompatible_versions() {
     }
     assert_eq!(tree.dedupe().unwrap(), 0);
 }
+
+// npm/cli 7acc3775 test/node.js: canDedupe() and node.overridden.
+// A range rewrites the request without pinning the nested version.
+#[test]
+fn range_override_allows_a_newer_compatible_ancestor() {
+    let tree = graph(json!({
+        "":{
+            "name":"root",
+            "dependencies":{"bar":"1","baz":"^1.0.0"},
+            "overrides":{"baz":"^1.0.0"}
+        },
+        "node_modules/bar":{"version":"1.0.0","dependencies":{"baz":"2.0.0"}},
+        "node_modules/baz":{"version":"1.2.3"},
+        "node_modules/bar/node_modules/baz":{"version":"1.0.0"}
+    }));
+    let nested = "node_modules/bar/node_modules/baz";
+    let edge = &tree.inventory.get("node_modules/bar").unwrap().edges_out["baz"];
+    assert_eq!(edge.raw_spec, "2.0.0");
+    assert_eq!(edge.spec, "^1.0.0");
+    assert!(tree.edge_valid(edge));
+    assert!(!tree.overridden(tree.inventory.get(nested).unwrap()));
+    assert!(tree.can_dedupe(nested, false, false));
+}

@@ -1241,6 +1241,18 @@ fn shell_operand(value: &str) -> bool {
     !value.is_empty() && (!value.starts_with('-') || value.starts_with("--") || value == "-")
 }
 
+// nopt accepts an explicit choice even after a negated nullable option.
+fn normalize_lockfile_choice(args: &mut [String]) {
+    let value = if args[0] == "--no-lockfile-version" {
+        args.get(1).map(String::as_str)
+    } else {
+        args[0].strip_prefix("--no-lockfile-version=")
+    };
+    if matches!(value, Some("1" | "2" | "3" | "null")) {
+        args[0].replace_range(2..5, "");
+    }
+}
+
 fn bind_negated_shell(args: &mut Vec<String>, index: usize) {
     if args[index] != "--no-script-shell" {
         return;
@@ -1320,6 +1332,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         expand_group(args, i);
         expand_prefix(&mut args[i..]);
         modpkg_config::normalize_cli_flag(&mut args[i])?;
+        normalize_lockfile_choice(&mut args[i..]);
         if args[i] == "--no-script-shell" {
             leading_shell_reset = true;
             bind_negated_shell(args, i);
@@ -1842,6 +1855,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
+            if install {
+                normalize_lockfile_choice(&mut args[end..]);
+            }
             if (run || install || matches!(family, Some("ls" | "ll" | "exec")))
                 && let Some(level) = log_shorthand(&args[end])
             {

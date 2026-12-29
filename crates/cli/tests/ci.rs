@@ -169,6 +169,28 @@ fn install_resets_an_explicit_lockfile_version_before_writing_a_new_lock() {
     }
 }
 
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js,
+// "lockfile version", extended through nopt's negated choice handling.
+#[test]
+fn explicit_lockfile_choice_after_negation_is_not_a_package() {
+    for args in [
+        &["install", "--no-lockfile-version", "2"][..],
+        &["--no-lockfile-version", "2", "install"],
+        &["install", "--no-lockfile-version=2"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+        let mut flags = args.to_vec();
+        flags.extend(["--package-lock-only", "--no-audit"]);
+        invoke(root, &flags);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["lockfileVersion"], 2, "{args:?}");
+        assert!(lock["packages"][""]["dependencies"].is_null());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
 // Reduced from webpack/webpack-cli. Verified against npm 12.2.3.
 #[test]
 fn frozen_workspace_reports_lock_version_and_install_refreshes_it() {

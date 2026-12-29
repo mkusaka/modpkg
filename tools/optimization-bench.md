@@ -1375,7 +1375,10 @@ The optimized path requires every direct dev package to move in the same
 direction. The additional `dev-parent-mixed-` rows replace the flat
 sibling with a second dev parent that uses the existing production
 version of the same dependency. The conflicting parent still requires
-a private version. All other dev parents must resolve every edge to a
+a private version. In the `dev-parent-combined-` rows this parent also
+requests a second, unchanged production package. Its nested leaf moves
+with the parent while both top-level targets must stay intact.
+All other dev parents must resolve every edge to a
 stable top-level production dependency. Multiple nested conflicts,
 scoped dev edits and partial batches still use ordinary staging.
 
