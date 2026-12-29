@@ -164,6 +164,22 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python3 tools/bench.py "$binary" "$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js" \
             --count 1 --extra-files 1 --file-bytes 12582912 --runs "$REPEATS" --resources
+      - name: Check out main for the Windows staging comparison
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/windows-io-')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: profile-reference
+          persist-credentials: false
+      - name: Build the independent Windows reference binary
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/windows-io-')
+        working-directory: profile-reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          cargo build --locked --release --bin mod
+          test -f target/release/mod.exe
       - name: Replay offline and empty-cache installs from pinned project inputs
         env:
           REPEATS: ${{ inputs.repeats || '3' }}
@@ -173,6 +189,10 @@ jobs:
           binary=target/release/mod
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python3 tools/test-bench-project.py
+          baseline=()
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/codex/windows-io-* ]]; then
+            baseline=(--baseline profile-reference/target/release/mod.exe)
+          fi
           oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           for project in typicode/lowdb actions/checkout; do
             revision=$(awk -v project="$project" '$1 == project { print $2 }' tools/projects.txt)
@@ -191,7 +211,7 @@ jobs:
               node "$oracle" ci --ignore-scripts --no-audit --no-fund --cache "$base/cache"
             )
             python3 tools/bench-project.py "$binary" "$oracle" "$project" \
-              "$base/inputs" "$base/cache" --runs "$REPEATS"
+              "$base/inputs" "$base/cache" --runs "$REPEATS" "${baseline[@]}"
             python3 tools/bench-project.py "$binary" "$oracle" "$project" \
               "$base/inputs" "$base/cache" --runs "$REPEATS" --cold
           done

@@ -1129,8 +1129,11 @@ caller-owned byte vector. These larger snapshots still use streaming
 extraction, with size and SRI checked before the first read. Network
 input and generic cache reads retain the original thresholds.
 Push a branch matching `codex/windows-io-*` with a change to the measured
-paths to run the Windows release profile before integration. The main
-branch still runs all three platforms.
+paths to run the Windows release profile before integration. For offline
+trials only, the staging job builds main in a separate checkout, logs its
+revision and alternates native execution order within each npm-validated
+round. Compare `median_mod_minus_baseline` and both executable digests.
+The main branch still runs all three platforms without an extra build.
 
 The Windows extraction path buffers members over 8 KiB with a capacity
 of at most 64 KiB. The final flush is fallible. The caller still compares
