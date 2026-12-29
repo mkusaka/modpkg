@@ -25,6 +25,33 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+### Installation and archive checks on b8ac530d
+
+The [Rust matrix](https://github.com/mkusaka/modpkg/actions/runs/52471575619)
+passed 5,988 tests on Linux, 5,902 on macOS and 5,675 on Windows.
+The [206 offline workspace cases](https://github.com/mkusaka/modpkg/actions/runs/52471575696)
+matched npm 12.2.3 on complete trees and both locks. The
+[Linux installation comparison](https://github.com/mkusaka/modpkg/actions/runs/52471575629)
+retained all 261 results from a163ec9d, covering 2,548,277 files,
+326,645 directories and 5,984 symlinks. All public locks and 256
+hidden locks matched. Five production cases omitted the hidden lock on
+both sides. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52471575581)
+each retained nine rows. All [four project checks](https://github.com/mkusaka/modpkg/actions/runs/52471575601)
+passed, including the Homebridge template's synthetic registration.
+
+The [archive checks](https://github.com/mkusaka/modpkg/actions/runs/52471575663)
+distinguish reserved fixed symbols 286 and 287 at the beginning of the
+first DEFLATE block from a truncated prefix. Both clients preserved the
+input manifest and public lock. Other malformed streams still need
+individual comparison. The nine documented differences and five upstream
+skips remain separate from the passing upstream cases.
+
+The four Linux shards kept the same 87 revisions. The longest comparison
+took 367 seconds [before reordering](https://github.com/mkusaka/modpkg/actions/runs/52453333515),
+372 seconds [on a163ec9d](https://github.com/mkusaka/modpkg/actions/runs/52464481809)
+and 304 seconds on b8ac530d. Start times on b8ac530d differed by nine
+minutes. Runner availability prevents a claim of faster end-to-end CI.
+
 [Linux on 9491af3d](https://github.com/mkusaka/modpkg/actions/runs/52446824450)
 retained all 261 tree and lock comparison rows from 1d648366.
 [Linux Nextest](https://github.com/mkusaka/modpkg/actions/runs/52446824407/job/162242979487)

@@ -40,6 +40,26 @@ fn no_map() {
     );
 }
 
+// npm/cli 7acc3775: _setWorkspaces only assigns nonempty discovery results.
+#[test]
+fn unmatched_workspace_glob_warns_once_for_the_entire_filter() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"name":"root","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    let tree = Arborist::new(dir.path()).load_actual_force().unwrap();
+    let mut warnings = Vec::new();
+    let root = tree.root().unwrap();
+    let nodes = tree.workspace_nodes(root, &["a", "b"], |scope, msg| {
+        assert_eq!(scope, "workspaces");
+        warnings.push(msg.to_owned());
+    });
+    assert!(nodes.is_empty());
+    assert_eq!(warnings, ["filter set, but no workspaces present"]);
+}
+
 #[test]
 fn unknown_name() {
     warning(

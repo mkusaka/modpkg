@@ -5,6 +5,11 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# A correction on the same Codex branch replaces the entire staging run,
+# including queued OS builds. Other events keep independent workflow runs.
+concurrency:
+  group: rust-staging-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/') }}
 jobs:
   # Report formatting immediately even when the build matrix is queued.
   format:

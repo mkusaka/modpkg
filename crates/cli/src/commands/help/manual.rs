@@ -190,7 +190,15 @@ pub(super) fn matcher(term: &str) -> Option<globset::GlobMatcher> {
     // Support the optional prefix form used by npm help, e.g. ?(un)publish.
     let pattern =
         if let Some((prefix, rest)) = term.strip_prefix("?(").and_then(|s| s.split_once(')')) {
-            format!("{{,{prefix}}}{rest}")
+            if prefix.contains('|')
+                && prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'|'))
+            {
+                format!("{{,{}}}{rest}", prefix.replace('|', ","))
+            } else {
+                format!("{{,{prefix}}}{rest}")
+            }
         } else {
             term.to_owned()
         };
@@ -395,6 +403,11 @@ mod tests {
         let d = manuals();
         let list = pages(d.path());
         let page = find(&list, None, "?(un)publish").unwrap();
+        // Extend npm/cli 7acc3775 help.js with optional glob alternatives.
+        let alternate = find(&list, None, "?(re|un)publish").unwrap();
+        assert_eq!(alternate.path, page.path);
+        let bare = find(&list, None, "?(re|un)install").unwrap();
+        assert!(bare.path.ends_with("npm-install.1"));
         let cmd = page.command("woman").unwrap();
         assert_eq!(cmd.get_program(), "emacsclient");
         assert_eq!(cmd.get_args().len(), 2);

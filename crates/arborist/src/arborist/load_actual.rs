@@ -608,8 +608,10 @@ impl Arborist {
             if target.is_empty() && !node.package["workspaces"].is_null() {
                 let workspaces = modpkg_map_workspaces::map_workspaces(&node.package, root, &[])
                     .map_err(|e| Error::new(e.code, e.message))?;
-                queue.extend(workspaces.values().cloned());
-                node.load_workspaces(workspaces, root)?;
+                if !workspaces.is_empty() {
+                    queue.extend(workspaces.values().cloned());
+                    node.load_workspaces(workspaces, root)?;
+                }
             }
             // The store itself is intentionally excluded from the root
             // scan. Follow declared sibling edges only, including optional

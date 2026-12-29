@@ -132,8 +132,8 @@ struct Pattern {
 }
 
 // globset understands brace alternatives. Translate minimatch's one-of
-// extglob when it occupies one segment and each choice can be represented
-// literally as a brace arm. Keep nested expressions and classes intact.
+// extglob at the start of a segment, optionally followed by a literal
+// suffix. Keep nested expressions and classes intact.
 fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
     if !source.contains("@(") {
         return source.into();
@@ -143,22 +143,29 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
         if index > 0 {
             result.push('/');
         }
-        let Some(body) = segment.strip_prefix("@(").and_then(|s| s.strip_suffix(')')) else {
+        let parts = segment.strip_prefix("@(").and_then(|s| s.split_once(')'));
+        let Some((body, suffix)) = parts else {
             result.push_str(segment);
             continue;
         };
         if body.contains(['(', ')', '[', ']', '{', '}', ','])
             || body.contains("**")
             || body.split('|').any(str::is_empty)
+            || !suffix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
         {
             result.push_str(segment);
-        } else if body.contains('|') {
+            continue;
+        }
+        if body.contains('|') {
             result.push('{');
             result.push_str(&body.replace('|', ","));
             result.push('}');
         } else {
             result.push_str(body);
         }
+        result.push_str(suffix);
     }
     result.into()
 }
@@ -714,6 +721,35 @@ pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // npm/cli 7acc3775 mapWorkspaces.virtual selects lock keys via minimatch.
+    #[test]
+    fn one_of_workspaces_keep_literal_suffixes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = json!({"packages":{"":{"workspaces":["packages/@(app|lib)-web"]}}});
+        for name in [
+            "app-web",
+            "lib-web",
+            ".app-web",
+            "app",
+            "api-web",
+            "app-web/sub",
+        ] {
+            let key = format!("packages/{name}");
+            let dir = root.join(&key);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":name.replace('/', "-")});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            lock["packages"][key] = pkg;
+        }
+        let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+        let cached = map_virtual(&lock, root).unwrap();
+        for result in [disk, cached] {
+            let names = result.into_keys().collect::<Vec<_>>();
+            assert_eq!(names, ["app-web", "lib-web"]);
+        }
+    }
 
     #[test]
     fn overlapping_patterns_read_each_candidate_once_including_missing_manifests() {
