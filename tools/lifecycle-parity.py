@@ -282,6 +282,8 @@ console.log(JSON.stringify([e.npm_lifecycle_event, ...settings, ...process.argv.
 """
     hooks = ["stop", "prestart", "start", "poststart", "postrestart"]
     cases = [
+        (["--ignore-scripts=1", "--silent", "--", "--ignore-scripts=0"],
+         [["stop"], ["start", "1", "--ignore-scripts=0"], ["postrestart"]]),
         (["--ignore-scripts", "--silent", "--", "--if-present", "a b"],
          [["stop"], ["start", "--if-present", "a b"], ["postrestart"]]),
         (["--foreground-scripts", "--", "--foreground-scripts"],

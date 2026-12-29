@@ -732,6 +732,12 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
         let value = match inline {
             Some("true") => true,
             Some("false") => false,
+            // nopt splits --boolean=value before looking for true or false.
+            // Other plain operands remain positional for the start script.
+            Some(value) if !value.starts_with('-') || value == "-" => {
+                args.push(value.to_owned());
+                true
+            }
             None => it
                 .next_if(|s| matches!(s.as_str(), "true" | "false"))
                 .is_none_or(|s| s == "true"),

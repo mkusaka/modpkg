@@ -77,9 +77,24 @@ class Replay(unittest.TestCase):
         self.assertEqual(self.calls, ["npm", "mod", "npm", "mod", "mod", "npm"])
         self.assertEqual(result["median_ms"], {"npm": 4.5, "mod": 4.5})
         self.assertEqual([r["elapsed_ms"] for r in result["samples"]], [3, 4, 5, 6])
+        for sample in result["samples"]:
+            self.assertEqual(sample["node_modules_bytes"], len(b"fixturehidden"))
+            self.assertNotIn("write_minus_module_bytes", sample)
         self.assertEqual(result["tree"]["hidden_sha256"], hashlib.sha256(b"hidden").hexdigest())
         self.assertEqual(self.seed.read_bytes(), b"original")
         self.assertFalse((self.checkout / "node_modules").exists())
+
+    def test_logical_output_can_exceed_reported_process_writes(self):
+        def measure(command, **options):
+            sample = json.loads(self.measure(command, **options))
+            return json.dumps(dict(sample, read_operations=0, write_operations=1,
+                                   read_bytes=0, write_bytes=5))
+
+        with patch("subprocess.check_output", measure):
+            result = self.replay(1)
+        for sample in result["samples"]:
+            self.assertEqual(sample["write_minus_module_bytes"], -8)
+        self.assertEqual(result["median_mod_minus_npm"]["write_bytes"], 0)
 
     def test_invalid_project_measurements_cannot_enter_paired_results(self):
         for field, values in [("elapsed_ms", [None, "1", True, 0, -1, float("nan"), float("inf")]),
@@ -150,7 +165,10 @@ class Replay(unittest.TestCase):
                                    read_bytes=0, write_bytes=n * 512))
 
         with patch("subprocess.check_output", measure):
-            changes = self.replay(3)["median_mod_minus_npm"]
+            result = self.replay(3)
+        for sample in result["samples"]:
+            self.assertEqual(sample["write_minus_module_bytes"], sample["write_bytes"] - 13)
+        changes = result["median_mod_minus_npm"]
         self.assertEqual(changes["write_operations"], 1)
         self.assertEqual(changes["write_bytes"], 512)
         self.assertEqual(changes["read_bytes"], 0)

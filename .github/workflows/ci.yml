@@ -72,6 +72,7 @@ jobs:
         run: |
           node --test tools/test-http3-bench.cjs
           python3 tools/test-bench-syscalls.py
+          python3 tools/test-bench-project.py
       - run: cargo check --locked --workspace --all-targets
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo build --locked --workspace

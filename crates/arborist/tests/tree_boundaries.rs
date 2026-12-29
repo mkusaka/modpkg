@@ -242,7 +242,7 @@ fn linked_subdirectory_uses_its_filesystem_parent_for_peer_placement() {
 
 #[test]
 fn linked_filesystem_tops_load_dev_edges_but_store_payloads_do_not() {
-    use modpkg_arborist::Node;
+    use modpkg_arborist::{Node, Shrinkwrap};
 
     let manifest = json!({
         "name":"fixture","version":"1.0.0",
@@ -264,5 +264,12 @@ fn linked_filesystem_tops_load_dev_edges_but_store_payloads_do_not() {
         let node = Node::new(location, manifest.clone()).unwrap();
         assert!(node.edges_out["prod"].prod(), "{location}");
         assert_eq!(node.edges_out.contains_key("tool"), dev, "{location}");
+        // npm/cli 7acc3775 test/shrinkwrap.js: construct metadata from node and package data.
+        let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+        assert_eq!(
+            meta.get("devDependencies"),
+            dev.then_some(&manifest["devDependencies"]),
+            "{location}"
+        );
     }
 }

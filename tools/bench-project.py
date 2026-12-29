@@ -109,7 +109,11 @@ def trial(command, files, state, project, *, timeout=180):
     peak = sample.get("max_rss_bytes")
     if type(peak) is not int or peak <= 0:
         raise ValueError("Invalid project peak memory")
-    entries = TREE["snapshot"](project)
+    # Compare process counters with logical bytes in the completed output.
+    # Reuse the snapshot metadata outside the measured command.
+    entries = TREE["snapshot"](project, module_totals=sample)
+    if type(sample.get("write_bytes")) is int:
+        sample["write_minus_module_bytes"] = sample["write_bytes"] - sample["node_modules_bytes"]
     for name, data in files.items():
         if (project / name).read_bytes() != data:
             raise ValueError(f"Changed benchmark input: {name}")

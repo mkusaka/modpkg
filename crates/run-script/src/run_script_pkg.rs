@@ -47,12 +47,19 @@ pub fn script_command<'a>(opts: &'a RunOptions, pkg: &'a Value) -> Option<&'a st
 /// The implicit install command follows the same rules as execution.
 pub fn package_script<'a>(path: &std::path::Path, event: &str, pkg: &'a Value) -> Option<&'a str> {
     let scripts = &pkg["scripts"];
-    let script = |name: &str| scripts[name].as_str().filter(|s| !s.is_empty());
-    if let Some(cmd) = script(event) {
+    if let Some(cmd) = scripts[event].as_str().filter(|s| !s.is_empty()) {
         return Some(cmd);
     }
+    // npm checks the raw fields before defaulting to node-gyp.
+    let absent = |name: &str| match &scripts[name] {
+        Value::Null | Value::Bool(false) => true,
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        Value::String(s) => s.is_empty(),
+        _ => false,
+    };
     if event == "install"
-        && script("preinstall").is_none()
+        && absent("install")
+        && absent("preinstall")
         && pkg["gypfile"] != false
         && path.join("binding.gyp").is_file()
     {
@@ -152,6 +159,14 @@ fn package_event_lookup_preserves_native_defaults_and_execution_overrides() {
     for (pkg, expected) in [
         (json!({}), Some("node-gyp rebuild")),
         (json!({"scripts":{"install":""}}), Some("node-gyp rebuild")),
+        // npm/run-script v11.0.0 test/run-script-pkg.js: no install or
+        // preinstall script, node-gyp files present, stdio pipe.
+        (json!({"scripts":{"preinstall":0}}), Some("node-gyp rebuild")),
+        (json!({"scripts":{"preinstall":[]}}), None),
+        (json!({"scripts":{"preinstall":{}}}), None),
+        (json!({"scripts":{"preinstall":true}}), None),
+        (json!({"scripts":{"preinstall":1}}), None),
+        (json!({"scripts":{"install":[]}}), None),
         (json!({"scripts":{"preinstall":"prepare"}}), None),
         (json!({"gypfile":false}), None),
         (json!({"scripts":{"install":"custom"}}), Some("custom")),

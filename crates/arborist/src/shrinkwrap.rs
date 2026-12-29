@@ -469,7 +469,12 @@ impl Shrinkwrap {
                 meta.insert(key.trim_start_matches('_').into(), value.clone());
             }
         }
-        if node.is_top() && pkg["devDependencies"].is_object() {
+        // Match Node::read_deps for linked filesystem tops below an
+        // installed package, excluding isolated store payloads.
+        if node.in_node_modules().is_none()
+            && !node.is_in_store()
+            && pkg["devDependencies"].is_object()
+        {
             meta.insert("devDependencies".into(), pkg["devDependencies"].clone());
         }
         for key in ["integrity", "inBundle", "resolved", "patched"] {

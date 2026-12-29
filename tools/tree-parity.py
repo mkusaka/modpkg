@@ -61,8 +61,9 @@ def scheduled_projects(projects, jobs):
     return projects
 
 
-def snapshot(root):
+def snapshot(root, *, module_totals=None):
     entries = {}
+    module_bytes = 0
     # Millions of small files share one read buffer per snapshot. Keep it
     # local so concurrent project comparisons never share mutable storage.
     buffer = memoryview(bytearray(256 * 1024))
@@ -81,8 +82,11 @@ def snapshot(root):
                     continue
                 path = child.path
                 # Preserve Windows path-based mode checks, including executable extensions.
-                mode = (os.lstat(path) if os.name == "nt" else child.stat(follow_symlinks=False)).st_mode
+                info = os.lstat(path) if os.name == "nt" else child.stat(follow_symlinks=False)
+                mode = info.st_mode
                 if stat.S_ISREG(mode):
+                    if module_totals is not None and in_modules:
+                        module_bytes += info.st_size
                     digest = hashlib.sha256()
                     with open(path, "rb", buffering=0) as f:
                         while count := f.readinto(buffer):
@@ -100,6 +104,8 @@ def snapshot(root):
             raise ValueError(f"Missing regular file: {key}")
     if "node_modules" in entries and (HIDDEN not in entries or not stat.S_ISREG((root / HIDDEN).lstat().st_mode)):
         raise ValueError(f"Missing hidden lock in {root.parent.name}")
+    if module_totals is not None:
+        module_totals["node_modules_bytes"] = module_bytes
     return entries
 
 

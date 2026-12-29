@@ -1077,6 +1077,16 @@ do not attribute the extra output to a specific installation step.
 `median_mod_minus_npm` and, when requested, `median_mod_minus_baseline`.
 The table uses the raw samples retained in the original logs.
 
+Project samples also record `node_modules_bytes`, the sum of regular
+file sizes under node_modules, including the hidden lock and excluding
+symlinks and the two root inputs. The snapshot reuses its existing stat
+results after the measured process exits. On Windows,
+`write_minus_module_bytes` subtracts that logical size from the reported
+process write bytes. A negative result means the counter is smaller than
+the completed output. It does not measure bytes saved. Process counters
+also cover non-file handles, while logical sizes count each pathname and
+exclude temporary and cache files. Neither measures physical disk traffic.
+
 #### Windows archive and cache writes (PERF-021)
 
 The Windows extraction path buffers members over 8 KiB with a capacity

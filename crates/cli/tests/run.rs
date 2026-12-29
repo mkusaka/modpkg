@@ -1646,6 +1646,19 @@ console.log(JSON.stringify([e.npm_config_ignore_scripts, e.npm_config_loglevel, 
             .output()
             .unwrap()
     };
+    let literal = "--ignore-scripts=0";
+    let out = run(&["--ignore-scripts=1", "--silent", "--", literal]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "stopped",
+            r#"["true","silent","1","--ignore-scripts=0"]"#,
+            "finished"
+        ]
+    );
     let out = run(&["--ignore-scripts", "--silent", "--", "--if-present", "a b"]);
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
