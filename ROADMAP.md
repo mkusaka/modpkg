@@ -25,6 +25,21 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Real project builds on 9491af3d](https://github.com/mkusaka/modpkg/actions/runs/52446824505)
+passed lowdb, actions/checkout, actions/labeler and the Homebridge plugin
+template. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52446824409)
+retained all nine comparison rows per platform from 1d648366.
+[Windows Nextest](https://github.com/mkusaka/modpkg/actions/runs/52446824407/job/162242979385)
+passed 5,665 workspace tests and 140 npm comparisons. The format check
+flagged two expressions in partial.rs. Both changed in the omission patch.
+
+[Linux on 1d648366](https://github.com/mkusaka/modpkg/actions/runs/52443813659)
+retained all 261 results from 6042a63f, including all tree and lock
+digests. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52443813721)
+each retained nine results. The [four real project checks on 6042a63f](https://github.com/mkusaka/modpkg/actions/runs/52442039584)
+passed. The subsequent project run on 1d648366 was cancelled while
+queued, so it contributes no new build evidence.
+
 [Linux on 6042a63f](https://github.com/mkusaka/modpkg/actions/runs/52442039601)
 matched all 261 rows from 67df3400, including 2,548,277 files, 326,645
 directories, 5,984 symlinks, 261 public locks and 256 hidden locks.
@@ -1774,6 +1789,13 @@ to 70.1 seconds on macOS and from 837.0 to 950.6 seconds on Windows.
 The platform replay now logs each client's elapsed time, the combined
 snapshot time and total per mode on stderr, separate from the JSON records.
 
+A follow-up traversal uses directory entries and carries relative prefixes
+instead of rebuilding them for each directory. It still checks Windows
+modes with lstat and never descends through directory symlinks. Using the
+same 6,365-entry local fixture, all 15 alternating pairs and two concurrent
+reads matched. Median time changed from 195.0 to 143.1 ms. Compare only
+within this run, as local filesystem timings vary between runs.
+
 [Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630272)
 matched all 261 rows from b1fdda27, including both locks, across
 2,548,277 files, 326,645 directories and 5,984 symlinks. Five hidden
@@ -2499,11 +2521,18 @@ matched npm 12.2.3 with zero warm requests in three trials per operation
 on ext4 and XFS. npm retained all eight production files. Both native
 variants replaced all eight files (16,556 bytes) on every edit. Native
 median restore time was 5.110 ms on ext4 and 5.561 ms on XFS.
-The new restoration
-gate requires the native client to keep every stable file when adding a
-missing dev parent with one conflicting leaf. The forced control must
-replace every file. Omission and edits under an installed parent still
-use full staging. The CLI regression removes the nested archive before an
+
+[Restoration at 9491af3d](https://github.com/mkusaka/modpkg/actions/runs/52446824463/job/162242978989)
+preserved all eight production files in all three trials on each volume.
+The ext4 and XFS medians were 3.935 and 3.933 ms, respectively, versus
+4.234 and 4.159 ms with forced restaging on the same runners. Omission
+still replaced 16,556 bytes in each trial on that revision.
+
+The next gate requires retention in both directions. Omission is limited
+to the same dev parent and its one conflicting leaf. The parent and
+child must independently match their pinned archives. A changed file,
+an unexpected sibling or a link disqualifies the plan. Other nested edits
+continue to use full staging. The CLI regression removes the nested archive before an
 offline restore and checks that failure leaves the old files and locks
 untouched. Publication tests cover interruption after the parent moves
 and unexpected children before publication and during rollback.

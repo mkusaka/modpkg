@@ -325,6 +325,30 @@ fn nested_dev_restore_is_atomic_when_the_child_archive_is_missing() {
     for path in ["package-lock.json", "node_modules/.package-lock.json"] {
         assert_eq!(read(root, path)["packages"][nested]["version"], "2.0.0");
     }
+
+    for dirty in [None, Some(nested), Some("node_modules/parent")] {
+        if let Some(location) = dirty {
+            invoke(root, &args);
+            let payload = root.join(location).join("test");
+            assert_eq!(fs::read(&payload).unwrap(), b"test file");
+            // Same size and mode, different bytes in the retiring subtree.
+            fs::write(&payload, b"TEST FILE").unwrap();
+        }
+        #[cfg(target_os = "linux")]
+        let before = identity();
+        invoke(root, &["install", "--omit=dev", "--no-audit"]);
+        #[cfg(target_os = "linux")]
+        assert_eq!(identity() == before, dirty.is_none(), "{dirty:?}");
+        assert!(!root.join("node_modules/parent").exists());
+        let payload = fs::read(root.join("node_modules/leaf/test")).unwrap();
+        assert_eq!(payload, b"test file");
+        let public = read(root, "package-lock.json");
+        let hidden = read(root, "node_modules/.package-lock.json");
+        for location in ["node_modules/parent", nested] {
+            assert!(public["packages"].get(location).is_some());
+            assert!(hidden["packages"].get(location).is_none());
+        }
+    }
 }
 
 #[test]

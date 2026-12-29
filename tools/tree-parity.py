@@ -63,34 +63,38 @@ def scheduled_projects(projects, jobs):
 
 def snapshot(root):
     entries = {}
-    def fail(error):
-        raise error
     # Millions of small files share one read buffer per snapshot. Keep it
     # local so concurrent project comparisons never share mutable storage.
     buffer = memoryview(bytearray(256 * 1024))
-    for parent, dirs, files in os.walk(root, onerror=fail):
-        parts = Path(parent).relative_to(root).parts
-        prefix = "/".join(parts) + "/" if parts else ""
-        in_modules = "node_modules" in parts
-        for name in dirs + files:
-            key = prefix + name
-            if not in_modules and name != "node_modules" and key not in ("package.json", "package-lock.json"):
-                continue
-            path = os.path.join(parent, name)
-            mode = os.lstat(path).st_mode
-            if stat.S_ISREG(mode):
-                digest = hashlib.sha256()
-                with open(path, "rb", buffering=0) as f:
-                    while count := f.readinto(buffer):
-                        digest.update(buffer[:count])
-                value = digest.hexdigest()
-            elif stat.S_ISLNK(mode):
-                value = os.readlink(path)
-            elif stat.S_ISDIR(mode):
-                value = None
-            else:
-                raise ValueError(f"Unexpected file type: {key}")
-            entries[key] = (oct(mode), value)
+    # Carry the relative prefix and module membership down the traversal.
+    # Each directory handle closes before we inspect the next directory.
+    pending = [(root, "", False)]
+    while pending:
+        parent, prefix, in_modules = pending.pop()
+        with os.scandir(parent) as children:
+            for child in children:
+                key = prefix + child.name
+                selected = in_modules or child.name == "node_modules"
+                if child.is_dir(follow_symlinks=False):
+                    pending.append((child.path, key + "/", selected))
+                if not selected and key not in ("package.json", "package-lock.json"):
+                    continue
+                path = child.path
+                # Preserve Windows path-based mode checks, including executable extensions.
+                mode = (os.lstat(path) if os.name == "nt" else child.stat(follow_symlinks=False)).st_mode
+                if stat.S_ISREG(mode):
+                    digest = hashlib.sha256()
+                    with open(path, "rb", buffering=0) as f:
+                        while count := f.readinto(buffer):
+                            digest.update(buffer[:count])
+                    value = digest.hexdigest()
+                elif stat.S_ISLNK(mode):
+                    value = os.readlink(path)
+                elif stat.S_ISDIR(mode):
+                    value = None
+                else:
+                    raise ValueError(f"Unexpected file type: {key}")
+                entries[key] = (oct(mode), value)
     for key in ("package.json", "package-lock.json"):
         if key not in entries or not stat.S_ISREG((root / key).lstat().st_mode):
             raise ValueError(f"Missing regular file: {key}")

@@ -58,9 +58,7 @@ def incremental(rows, runs, count, chain=None, dev_parent=False):
             raise ValueError(f"Incomplete trials: {case}")
         if row["connections"] != 0 or row["retained_files"] != files:
             raise ValueError(f"Unexpected registry connection or payload count: {case}")
-        # Omission still requires full staging. Restoration must reuse every stable file.
-        fallback = case == ("mod", "dev-parent-nested-omit-one")
-        changed = files if row["cli"] == "mod-restage" or fallback else 0
+        changed = files if row["cli"] == "mod-restage" else 0
         check_samples(row, case, changed)
     if expected:
         raise ValueError(f"Missing incremental results: {sorted(expected)}")

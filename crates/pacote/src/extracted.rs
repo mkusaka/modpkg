@@ -280,16 +280,33 @@ pub use modpkg_cacache::VerifiedContent;
 /// A partial install must also preserve extraction modes and isolation.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn matches_install(mut content: VerifiedContent, dest: &Path) -> io::Result<bool> {
-    compare(&mut content, dest, true)
+    compare(&mut content, dest, true, None)
+}
+
+/// Check both complete payloads before retiring a parent and its only
+/// nested dependency together. Neither archive may own the other's paths.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn matches_install_with_child(
+    mut parent: VerifiedContent,
+    dest: &Path,
+    leaf: &str,
+    child: VerifiedContent,
+) -> io::Result<bool> {
+    compare(&mut parent, dest, true, Some((leaf, child)))
 }
 
 /// Require all regular files in the package to match the verified archive.
 /// Nested dependencies, generated files and links force a clean installation.
 pub fn matches_verified(mut content: VerifiedContent, dest: &Path) -> io::Result<bool> {
-    compare(&mut content, dest, false)
+    compare(&mut content, dest, false, None)
 }
 
-fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Result<bool> {
+fn compare(
+    content: &mut VerifiedContent,
+    dest: &Path,
+    strict: bool,
+    mut nested: Option<(&str, VerifiedContent)>,
+) -> io::Result<bool> {
     if !dest.symlink_metadata()?.is_dir() {
         return Ok(false);
     }
@@ -321,6 +338,34 @@ fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Resu
             let name = item.file_name();
             let rel = super::destination(&path, Path::new(&name), &mut relative);
             let kind = item.file_type()?;
+            if rel == Path::new("node_modules")
+                && let Some((leaf, mut child)) = nested.take()
+            {
+                if !kind.is_dir() || dirs.contains(rel) {
+                    return Ok(false);
+                }
+                let modules = item.path();
+                let meta = modules.symlink_metadata()?;
+                if !meta.is_dir() {
+                    return Ok(false);
+                }
+                #[cfg(unix)]
+                if meta.mode() & 0o7777 != 0o755 {
+                    return Ok(false);
+                }
+                let mut entries = modules.read_dir()?;
+                let Some(only) = entries.next().transpose()? else {
+                    return Ok(false);
+                };
+                if only.file_name() != leaf
+                    || entries.next().is_some()
+                    || !only.file_type()?.is_dir()
+                    || !compare(&mut child, &only.path(), true, None)?
+                {
+                    return Ok(false);
+                }
+                continue;
+            }
             if kind.is_dir() && dirs.remove(rel) {
                 pending.push(rel.to_owned());
             } else if !kind.is_file() || !files.remove(rel) {
@@ -328,7 +373,7 @@ fn compare(content: &mut VerifiedContent, dest: &Path, strict: bool) -> io::Resu
             }
         }
     }
-    Ok(files.is_empty() && dirs.is_empty())
+    Ok(nested.is_none() && files.is_empty() && dirs.is_empty())
 }
 
 pub(super) fn compare_file<R: io::Read>(
@@ -915,6 +960,57 @@ mod tests {
             assert!(original.is_symlink());
             assert_eq!(fs::read(outside.join("b/d")).unwrap(), b"data");
         }
+    }
+
+    // PERF-008: extend the verified comparison to one independently pinned child.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn nested_install_requires_both_archives_and_exact_membership() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let data = include_bytes!("../tests/fixtures/abbrev-1.1.1.tgz");
+        let raw = modpkg_ssri::from_data(data, "sha512").unwrap();
+        let pin = modpkg_ssri::Integrity::parse(&raw.to_string()).unwrap();
+        let source = || VerifiedContent::from_reader(&data[..], &pin, None).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("parent");
+        let modules = root.join("node_modules");
+        let child = modules.join("leaf");
+        fs::create_dir(&root).unwrap();
+        super::super::extract(data, &root).unwrap();
+        let matches = || {
+            matches_install_with_child(source(), &root, "leaf", source()).unwrap_or(false)
+        };
+        assert!(!matches());
+        fs::create_dir_all(&child).unwrap();
+        super::super::extract(data, &child).unwrap();
+        for dir in [&root, &modules, &child] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(matches());
+        assert!(!matches_install(source(), &root).unwrap());
+        for dir in [&root, &child] {
+            let file = dir.join("abbrev.js");
+            let original = fs::read(&file).unwrap();
+            let mut changed = original.clone();
+            changed[0] ^= 1;
+            fs::write(&file, changed).unwrap();
+            assert!(!matches());
+            fs::write(&file, original).unwrap();
+            assert!(matches());
+        }
+        fs::create_dir(modules.join("extra")).unwrap();
+        assert!(!matches());
+        fs::remove_dir(modules.join("extra")).unwrap();
+        fs::set_permissions(&modules, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!matches());
+        fs::set_permissions(&modules, fs::Permissions::from_mode(0o755)).unwrap();
+        let outside = temp.path().join("outside");
+        fs::rename(&child, &outside).unwrap();
+        symlink(&outside, &child).unwrap();
+        assert!(!matches());
+        fs::remove_file(&child).unwrap();
+        assert!(!matches());
     }
 
     #[test]

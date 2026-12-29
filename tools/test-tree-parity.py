@@ -263,6 +263,23 @@ class TreeComparison(unittest.TestCase):
         (nested / ".config").write_bytes(b"two")
         self.assertNotEqual(changed, snapshot(self.root))
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory links")
+    def test_directory_links_do_not_expand_or_hide_workspace_modules(self):
+        self.modules.mkdir()
+        self.hidden.write_bytes(b"{}")
+        target = self.root / "packages" / "pkg" / "node_modules" / "leaf"
+        target.mkdir(parents=True)
+        (target / "asset").write_bytes(b"ok")
+        (self.modules / "pkg").symlink_to("../packages/pkg", target_is_directory=True)
+        (target / "cycle").symlink_to("..", target_is_directory=True)
+        entries = snapshot(self.root)
+        self.assertEqual(entries["node_modules/pkg"][1], "../packages/pkg")
+        self.assertFalse(any(name.startswith("node_modules/pkg/") for name in entries))
+        prefix = "packages/pkg/node_modules/leaf/"
+        self.assertEqual(entries[prefix + "asset"][1], hashlib.sha256(b"ok").hexdigest())
+        self.assertEqual(entries[prefix + "cycle"][1], "..")
+        self.assertEqual(summary(entries)["symlinks"], 2)
+
     @unittest.skipUnless(os.name == "posix", "POSIX permissions and links")
     def test_modes_and_literal_targets(self):
         self.modules.mkdir()

@@ -2,7 +2,7 @@
 //! payload must match a private SRI-verified snapshot before skipping extraction.
 use super::{
     check_supported, io_error, read_manifest, valid_part, Arborist, Error, Flags, IndexSet, Node,
-    Tree,
+    Tree, VerifiedContent,
 };
 use indexmap::IndexMap;
 use rustix::fs::{open, renameat_with, Mode, OFlags, RenameFlags};
@@ -32,7 +32,11 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 // Record each path once, including directory modes and replacement identity.
 // Contents are still checked against the independently verified archive.
-fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<()> {
+fn record_payload(
+    root: &Path,
+    stamps: &mut BTreeMap<PathBuf, Stamp>,
+    nested: Option<&str>,
+) -> Option<()> {
     let mut pending = vec![root.to_owned()];
     while let Some(dir) = pending.pop() {
         if !dir.symlink_metadata().ok()?.is_dir() {
@@ -43,7 +47,20 @@ fn record_payload(root: &Path, stamps: &mut BTreeMap<PathBuf, Stamp>) -> Option<
             let file = item.path();
             let meta = item.metadata().ok()?;
             if item.file_name() == "node_modules" {
-                return None;
+                let leaf = nested?;
+                if dir != root || !meta.is_dir() || meta.mode() & 0o7777 != 0o755 {
+                    return None;
+                }
+                let child = file.join(leaf);
+                let info = child.symlink_metadata().ok()?;
+                let device = stamps.get(root)?.0;
+                if !info.is_dir() || info.dev() != device || meta.dev() != device {
+                    return None;
+                }
+                stamps.insert(file, metadata_stamp(&meta));
+                stamps.insert(child.clone(), metadata_stamp(&info));
+                record_payload(&child, stamps, None)?;
+                continue;
             }
             if meta.is_dir() {
                 pending.push(file.clone());
@@ -93,8 +110,8 @@ fn checked_hoists<'a>(tree: &'a Tree, root: &Value) -> Option<BTreeSet<&'a str>>
     Some(checked)
 }
 
-// A missing dev package and its one conflicting leaf can be staged
-// together. No existing nested directory is inspected or edited in place.
+// A dev package and its one conflicting leaf can move together. Never
+// change the contents of an installed parent in place.
 fn dev_subtree<'a>(
     tree: &'a Tree,
     flags: &IndexMap<&str, Flags>,
@@ -224,11 +241,34 @@ fn installed_packages(
     Some(entries)
 }
 
-fn verified_payload(node: &Node, path: &Path, verify: &super::VerifyContent<'_>) -> Option<()> {
+fn pinned_content(node: &Node, verify: &super::VerifyContent<'_>) -> Option<VerifiedContent> {
     let mut content = verify(node)?;
     let pin = modpkg_ssri::Integrity::parse(node.package["integrity"].as_str()?).ok()?;
     content.check_pin(&pin).ok()?;
-    if !modpkg_pacote::extracted::matches_install(content, path).ok()? {
+    Some(content)
+}
+
+fn verified_payload(
+    node: &Node,
+    path: &Path,
+    verify: &super::VerifyContent<'_>,
+    nested: Option<&Node>,
+) -> Option<()> {
+    use modpkg_pacote::extracted::{matches_install, matches_install_with_child};
+
+    let content = pinned_content(node, verify)?;
+    if let Some(child) = nested {
+        let source = pinned_content(child, verify)?;
+        if !matches_install_with_child(content, path, &child.name, source).ok()? {
+            return None;
+        }
+        let dir = path.join("node_modules").join(&child.name);
+        let pkg = read_manifest(&dir).ok()?;
+        check_supported(&pkg).ok()?;
+        if !retained_manifest(child, &pkg) {
+            return None;
+        }
+    } else if !matches_install(content, path).ok()? {
         return None;
     }
     let pkg = read_manifest(path).ok()?;
@@ -708,11 +748,10 @@ impl Plan {
         // Reuse the preflight result while the same immutable tree is borrowed.
         let (mut hoisted, subtree) = match checked_hoists(tree, root) {
             Some(checked) => (checked, None),
-            None if inert.is_empty() => {
+            None => {
                 let pair = dev_subtree(tree, flags, &arb.path)?;
                 (BTreeSet::new(), Some(pair))
             }
-            None => return None,
         };
         let current = arb.path.join("node_modules");
         let mut stamps = BTreeMap::new();
@@ -726,10 +765,16 @@ impl Plan {
         let mut entries = installed_packages(&current, Some(&mut stamps))?;
         let mut previous = IndexSet::new();
         if let Some((parent, child)) = subtree {
-            if entries.contains(&parent.name) {
+            let present = entries.contains(&parent.name);
+            if !present && inert.is_empty() {
+                previous.insert(child.location.clone());
+            } else if !present
+                || inert.len() != 2
+                || !inert.contains(&parent.location)
+                || !inert.contains(&child.location)
+            {
                 return None;
             }
-            previous.insert(child.location.clone());
         }
         let mut retained = Vec::new();
         let mut edits = BTreeMap::new();
@@ -809,11 +854,10 @@ impl Plan {
         if edits.is_empty() || retained.len() <= removed {
             return None;
         }
-        if subtree.is_some_and(|(parent, _)| {
-            edits.len() != 1 || edits.get(&parent.name) != Some(&Edit::Add)
-        })
-        {
-            return None;
+        if let Some((parent, _)) = subtree {
+            if edits.len() != 1 || !edits.contains_key(&parent.name) {
+                return None;
+            }
         }
         let create = new_scopes(
             &edits,
@@ -827,11 +871,16 @@ impl Plan {
         for node in new_parents {
             validate_edges(tree, node, &previous, inert, &hoisted, true)?;
         }
+        let child_of = |node: &Node| {
+            let (parent, child) = subtree?;
+            (parent.location == node.location).then_some(child)
+        };
         for (node, path) in &retained {
-            if production_dependencies(&node.package).is_some() {
+            let child = child_of(node);
+            if child.is_none() && production_dependencies(&node.package).is_some() {
                 retained_edges(tree, node, &previous, inert, &hoisted)?;
             }
-            record_payload(path, &mut stamps)?;
+            record_payload(path, &mut stamps, child.map(|n| n.name.as_str()))?;
         }
         // Keep matching read-only and drain every worker before publication
         // or the ordinary staging path. An unverifiable file requires a
@@ -839,7 +888,7 @@ impl Plan {
         let mut scheduler = super::scheduler::Scheduler::verification(batch_size);
         for batch in retained.chunks(batch_size) {
             let checked = scheduler.run(batch, &|node, path| {
-                verified_payload(node, path, verify)
+                verified_payload(node, path, verify, child_of(node))
                     .ok_or_else(|| Error::new("ESTALE", &node.location))
             });
             if checked.iter().any(Result::is_err) {
@@ -961,10 +1010,14 @@ impl Plan {
         // The parent is a single publication unit. Pin the nested directory
         // and its only child before the first move, including for rollback.
         let nested = if let Some((name, child)) = self.nested {
-            if edits.len() != 1 || edits.get(&name) != Some(&Edit::Add) {
+            if edits.len() != 1 {
                 return Err(stale());
             }
-            let parent = pin(&source, &name, true)?;
+            let from = match edits.get(&name).ok_or_else(stale)? {
+                Edit::Add => &source,
+                Edit::Retire => &live,
+            };
+            let parent = pin(from, &name, true)?;
             let modules = pin(&parent, "node_modules", true)?;
             let leaf = pin(&modules, &child, true)?;
             Some((name, parent, modules, BTreeMap::from([(child, leaf)])))
@@ -1020,6 +1073,9 @@ impl Plan {
                 pin(from, leaf, true).map(|file| (leaf, from, to, anchor, file))
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        let nested_intact = || {
+            nested.is_none() || packages.iter().all(|&(n, _, to, _, _)| complete(to, n))
+        };
         if installed_packages(staged, None).as_ref() != Some(&expected)
             || !intact()
             || self
@@ -1044,7 +1100,7 @@ impl Plan {
             }
             if !intact()
                 || !fresh.keys().all(|name| complete(&live, name))
-                || nested.as_ref().is_some_and(|(name, ..)| !complete(&live, name))
+                || !nested_intact()
                 || !same_entry(&live, LOCK, &prior)
                 || !same_entry(&backup, LOCK, &next)
             {
@@ -1052,7 +1108,11 @@ impl Plan {
             }
             exchange().map_err(|e| io_error(e.into()))?;
             committed = true;
-            finish()
+            finish()?;
+            if !nested_intact() {
+                return Err(stale());
+            }
+            Ok(())
         })();
         if let Err(cause) = result {
             let lock_error = committed
@@ -1582,6 +1642,71 @@ mod tests {
         node.package["name"] = Value::String("@local/alias".into());
         assert!(!accepts(&node, selector));
         assert!(accepts(&node, "^1.0.0"));
+    }
+
+    #[test]
+    fn nested_retirement_commits_or_restores_both_payloads_with_the_lock() {
+        for interrupt in [false, true] {
+            let (_root, current, staged, mut plan) = fixture(false);
+            plan.nested = Some(("development".into(), "leaf".into()));
+            let parent = current.join("development");
+            let child = parent.join("node_modules/leaf");
+            fs::create_dir_all(&child).unwrap();
+            fs::write(child.join("asset"), "v2").unwrap();
+            let paths = [parent.join("asset"), child.join("asset"), current.join(LOCK)];
+            let snapshot = || {
+                paths
+                    .each_ref()
+                    .map(|path| (path.metadata().unwrap().ino(), fs::read(path).unwrap()))
+            };
+            let before = snapshot();
+            let result = plan.publish(&current, &staged, || {
+                assert!(!parent.exists());
+                assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
+                if interrupt {
+                    return Err(Error::new("EINTR", "interrupted subtree retirement"));
+                }
+                Ok(())
+            });
+            if interrupt {
+                assert_eq!(result.unwrap_err().code, "EINTR");
+                assert_eq!(snapshot(), before);
+            } else {
+                result.unwrap();
+                assert!(!parent.exists());
+                assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
+            }
+        }
+    }
+
+    #[test]
+    fn nested_retirement_keeps_recovery_data_if_a_sibling_appears() {
+        let (root, current, staged, mut plan) = fixture(false);
+        plan.nested = Some(("development".into(), "leaf".into()));
+        let modules = "development/node_modules";
+        fs::create_dir_all(current.join(modules).join("leaf")).unwrap();
+        let backup = || {
+            let prefix = ".modpkg-restore-";
+            let name = root
+                .path()
+                .read_dir()
+                .unwrap()
+                .map(Result::unwrap)
+                .map(|e| e.file_name())
+                .find(|n| n.to_string_lossy().starts_with(prefix))
+                .unwrap();
+            root.path().join(name).join(modules)
+        };
+        let err = plan
+            .publish(&current, &staged, || {
+                fs::create_dir(backup().join("foreign")).unwrap();
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "EREIFYROLLBACK");
+        assert!(backup().join("foreign").is_dir());
+        assert!(backup().join("leaf").is_dir());
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
     }
 
     #[test]
@@ -2283,7 +2408,7 @@ mod tests {
         fs::create_dir_all(&nested).unwrap();
         fs::write(nested.join("asset"), "original").unwrap();
         let mut seen = BTreeMap::new();
-        assert!(record_payload(root.path(), &mut seen).is_some());
+        assert!(record_payload(root.path(), &mut seen, None).is_some());
         assert_eq!(seen.len(), 3);
         assert!(seen.contains_key(&nested));
         assert!(seen.contains_key(&nested.join("asset")));
@@ -2295,7 +2420,7 @@ mod tests {
                 "hard-link" => fs::hard_link(nested.join("asset"), &child).unwrap(),
                 _ => fs::create_dir(&child).unwrap(),
             }
-            assert!(record_payload(root.path(), &mut BTreeMap::new()).is_none());
+            assert!(record_payload(root.path(), &mut BTreeMap::new(), None).is_none());
             if name == "node_modules" {
                 fs::remove_dir(&child).unwrap();
             } else {
