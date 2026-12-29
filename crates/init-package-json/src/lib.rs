@@ -161,10 +161,10 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
             .map_or(NO_TEST, |(_, command)| command);
         pkg["scripts"] = json!({"test":command});
     }
-    if missing_default(&pkg["repository"])
-        && let Some(url) = repository::origin(dir)
-    {
-        pkg["repository"] = url.into();
+    if missing_default(&pkg["repository"]) {
+        // default-input.js emits an empty answer here. normalizeData can
+        // fill this slot from repositories before empty fields are removed.
+        pkg["repository"] = repository::origin(dir).unwrap_or_default().into();
     }
     if missing_default(&pkg["keywords"]) {
         pkg["keywords"] = json!([])

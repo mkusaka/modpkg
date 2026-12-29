@@ -60,10 +60,16 @@ fn latest(cache: &Path, index: &str, key: &str) -> Result<Option<Value>> {
         .find(|e| e["key"] == key))
 }
 
+// cacache formatEntry hides both null and empty integrity strings.
+// Compaction separately treats only a literal null as a deletion barrier.
+fn has_integrity(entry: &Value) -> bool {
+    entry["integrity"].as_str().is_some_and(|s| !s.is_empty())
+}
+
 pub fn find(cache: &Path, key: &str) -> Result<Option<Value>> {
     for index in ["mod-index-v1", "index-v5"] {
         if let Some(item) = latest(cache, index, key)? {
-            return Ok(item["integrity"].is_string().then_some(item));
+            return Ok(has_integrity(&item).then_some(item));
         }
     }
     Ok(None)
@@ -78,7 +84,7 @@ pub fn read_http(cache: &Path, url: &str, accept: impl Fn(&Value) -> bool) -> Re
         let Some(item) = latest(cache, index, &key)? else {
             continue;
         };
-        if !item["integrity"].is_string() || !accept(&item["metadata"]) {
+        if !has_integrity(&item) || !accept(&item["metadata"]) {
             break;
         }
         match read_entry(cache, &item) {
@@ -126,7 +132,7 @@ fn scan(dir: &Path, depth: usize, items: &mut BTreeMap<String, Value>) -> Result
         }
         for item in existing_entries(&entry.path())? {
             let key = item["key"].as_str().unwrap();
-            if item["integrity"].is_string() {
+            if has_integrity(&item) {
                 items.insert(key.to_owned(), item);
             } else {
                 items.remove(key);

@@ -29,6 +29,30 @@ fn failure(root: &Path, args: &[&str]) -> String {
     assert!(!out.status.success(), "{out:?}");
     String::from_utf8(out.stderr).unwrap().replace("\r\n", "\n")
 }
+// npm/cli test/lib/commands/test.js and config definitions/index.js.
+#[test]
+fn test_consumes_log_shorthands_before_the_child_separator() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    manifest(root, json!({"scripts":{"test":"node probe.cjs"}}));
+    fs::write(
+        root.join("probe.cjs"),
+        "console.log(JSON.stringify([process.env.npm_config_loglevel,...process.argv.slice(2)]))",
+    )
+    .unwrap();
+    for (flag, level) in [
+        ("-d", "info"),
+        ("--d", "info"),
+        ("--dd", "verbose"),
+        ("--verbose", "verbose"),
+        ("--ddd", "silly"),
+    ] {
+        let stdout = output(root, &["test", flag, "--", flag]);
+        let actual: Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(actual, json!([level, flag]), "{flag}");
+    }
+}
+
 #[test]
 fn lifecycle_aliases_forward_positional_arguments_with_script_shell() {
     let temp = tempfile::tempdir().unwrap();

@@ -125,11 +125,13 @@ fn has_bundle_ancestor(tree: &Tree, node: &Node) -> bool {
     })
 }
 
-fn in_dependency_bundle(tree: &Tree, node: &Node) -> bool {
-    has_bundle_ancestor(tree, node)
-        && tree
-            .bundler(&node.location)
-            .is_some_and(|owner| !owner.location.is_empty())
+impl Tree {
+    pub(crate) fn in_dependency_bundle(&self, node: &Node) -> bool {
+        has_bundle_ancestor(self, node)
+            && self
+                .bundler(&node.location)
+                .is_some_and(|owner| !owner.location.is_empty())
+    }
 }
 
 // npm transfers direct and transitive bundled children to an unchanged
@@ -267,7 +269,7 @@ impl FilteredDiff {
                     &mut result.unchanged
                 }
                 (Some(_), None) => &mut result.removed,
-                (None, Some(node)) if in_dependency_bundle(ideal, node) => &mut result.unchanged,
+                (None, Some(node)) if ideal.in_dependency_bundle(node) => &mut result.unchanged,
                 (None, Some(_)) => &mut result.added,
                 (Some(a), Some(b)) if changed(actual, ideal, a, b, dir)? => &mut result.changed,
                 (Some(_), Some(_)) => &mut result.unchanged,

@@ -309,6 +309,11 @@ fn init_normalizes_the_first_legacy_repository() {
     f.existing(json!({"repositories":repositories}));
     let manifest = f.yes(&[]);
     assert_eq!(manifest["repositories"], repositories);
+    let fields = manifest.as_object().unwrap();
+    let keys: Vec<_> = fields.keys().map(String::as_str).collect();
+    let index = keys.iter().position(|k| *k == "repository").unwrap();
+    assert_eq!(keys[index - 1], "scripts");
+    assert_eq!(keys[index + 1], "keywords");
     assert_eq!(
         manifest["repository"],
         json!({"type":"git","url":"https://example.org/first.git"})

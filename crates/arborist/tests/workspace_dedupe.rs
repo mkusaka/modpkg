@@ -7,6 +7,30 @@ fn graph(packages: Value) -> Tree {
     Arborist::load_from_shrinkwrap(lock, None).unwrap()
 }
 
+// npm/cli 7acc3775 workspaces/arborist/test/node.js:2463-2481.
+#[test]
+fn dedupe_preserves_declared_bundle_without_an_in_bundle_flag() {
+    let mut tree = graph(json!({
+        "":{"dependencies":{"a":"1","bundler":"1","wrapper":"1"}},
+        "node_modules/a":{"version":"1.2.3","integrity":"a123"},
+        "node_modules/bundler":{
+            "version":"1.0.0","bundleDependencies":["a"],"dependencies":{"a":"1"}
+        },
+        "node_modules/bundler/node_modules/a":{"version":"1.2.3","integrity":"a123"},
+        "node_modules/wrapper":{"version":"1.0.0","dependencies":{"a":"1"}},
+        "node_modules/wrapper/node_modules/a":{"version":"1.2.3","integrity":"a123"}
+    }));
+    let bundled = "node_modules/bundler/node_modules/a";
+    let ordinary = "node_modules/wrapper/node_modules/a";
+    for prefer in [false, true] {
+        assert!(!tree.can_dedupe(bundled, prefer, false));
+        assert!(tree.can_dedupe(ordinary, prefer, false));
+    }
+    assert_eq!(tree.dedupe().unwrap(), 1);
+    assert!(tree.inventory.get(bundled).is_some());
+    assert!(tree.inventory.get(ordinary).is_none());
+}
+
 #[test]
 fn can_dedupe() {
     let tree = graph(json!({

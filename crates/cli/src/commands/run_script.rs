@@ -710,11 +710,9 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
         let level = match (flag, inline) {
             ("--silent" | "-s", None) => Some("silent".to_owned()),
             ("--quiet" | "-q", None) => Some("warn".to_owned()),
-            ("-d" | "--d", None) => Some("info".to_owned()),
-            ("--verbose" | "--dd", None) => Some("verbose".to_owned()),
-            ("--ddd", None) => Some("silly".to_owned()),
             ("--loglevel", Some(value)) if valid(value) => Some(value.to_owned()),
             ("--loglevel", None) => it.next_if(|value| valid(value)),
+            (_, None) => crate::utils::cmd_list::log_shorthand(flag).map(str::to_owned),
             _ => None,
         };
         if let Some(level) = level {

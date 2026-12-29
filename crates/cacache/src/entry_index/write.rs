@@ -96,9 +96,8 @@ pub fn insert(
 
 fn inserted(cache: &Path, entry: Value, result: Result<()>) -> Result<Option<Value>> {
     match result {
-        Ok(()) => Ok(entry["integrity"]
-            .is_string()
-            .then(|| super::format_entry(cache, entry))),
+        Ok(()) if super::has_integrity(&entry) => Ok(Some(super::format_entry(cache, entry))),
+        Ok(()) => Ok(None),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }

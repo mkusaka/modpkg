@@ -1252,6 +1252,15 @@ fn bind_negated_shell(args: &mut Vec<String>, index: usize) {
     }
 }
 
+pub(crate) fn log_shorthand(flag: &str) -> Option<&'static str> {
+    match flag {
+        "-d" | "--d" => Some("info"),
+        "--dd" | "--verbose" => Some("verbose"),
+        "--ddd" => Some("silly"),
+        _ => None,
+    }
+}
+
 /// Return the original config alias when it immediately followed an
 /// unbound CLI option. nopt warns about that token after loading loglevel.
 pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
@@ -1374,20 +1383,13 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             continue;
         }
+        if let Some(level) = log_shorthand(a) {
+            *a = format!("--loglevel={level}");
+            i += 1;
+            continue;
+        }
         match a.as_str() {
             "-q" | "--quiet" => i += 1,
-            "-d" | "--d" => {
-                *a = "--loglevel=info".into();
-                i += 1;
-            }
-            "--dd" | "--verbose" => {
-                *a = "--loglevel=verbose".into();
-                i += 1;
-            }
-            "--ddd" => {
-                *a = "--loglevel=silly".into();
-                i += 1;
-            }
             "-g" | "--global" | "--no-global" | "--local" => {
                 if matches!(a.as_str(), "--local" | "--no-global") {
                     leading_path.get_or_insert(i);
@@ -1831,6 +1833,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
+            if run && let Some(level) = log_shorthand(&args[end]) {
+                args[end] = format!("--loglevel={level}");
+            }
             if run || install || command == "exec" {
                 bind_negated_shell(args, end);
                 // For Number options nopt converts a missing operand to

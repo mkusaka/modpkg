@@ -19,6 +19,26 @@ fn add(cache: &Path, key: &str, meta: Value) -> Value {
     .unwrap()
 }
 
+// Extend npm/cacache v21.0.1 test/entry-index.js and test/ls.js.
+#[test]
+fn empty_integrity_shadows_an_older_record_without_rewriting_the_bucket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let key = "empty";
+    add(cache, key, json!(1));
+    let result = insert(cache, key, Some(""), Default::default()).unwrap();
+    assert!(result.is_none());
+    assert!(find(cache, key).unwrap().is_none());
+    assert!(info(cache, key).unwrap().is_none());
+    assert!(listing(cache).unwrap().next().is_none());
+    let entries = bucket_entries(&bucket_path(cache, key).unwrap()).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["integrity"], SRI);
+    assert_eq!(entries[1]["integrity"], "");
+    let latest = add(cache, key, json!(2));
+    assert_eq!(info(cache, key).unwrap(), Some(latest));
+}
+
 #[test]
 fn insertion_header_and_metadata() {
     let tmp = tempfile::tempdir().unwrap();

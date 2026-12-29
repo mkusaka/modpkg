@@ -131,6 +131,7 @@ fn scp(s: &str) -> bool {
         !user.is_empty()
             && location.split_once(':').is_some_and(|(host, path)| {
                 !path.is_empty()
+                    && !path.contains(['\r', '\n', '\u{2028}', '\u{2029}'])
                     && host
                         .split_once('.')
                         .is_some_and(|(first, rest)| !first.is_empty() && !rest.is_empty())
@@ -487,6 +488,26 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Extend npm/npm-package-arg e63b9418 test/basic.js:395-401.
+    #[test]
+    fn scp_shorthand_excludes_javascript_line_terminators_in_the_path() {
+        let base = Path::new(".");
+        let arg = "not-git@hostname.com:some/repo";
+        let parsed = npa(arg, base).unwrap();
+        assert_eq!(parsed.kind, Kind::Git);
+        assert_eq!(parsed.name, None);
+        assert_eq!(parsed.fetch_spec.as_deref(), Some(arg));
+        for sep in ['\r', '\n', '\u{2028}', '\u{2029}'] {
+            let input = format!("not-git@hostname.com:some{sep}repo");
+            let err = npa(&input, base).unwrap_err();
+            assert_eq!(err.code, "EINVALIDTAGNAME");
+        }
+        for sep in [' ', '\u{85}'] {
+            let input = format!("not-git@hostname.com:some{sep}repo");
+            assert_eq!(npa(&input, base).unwrap().kind, Kind::Git);
+        }
+    }
 
     // Extend npm/npm-package-arg e63b9418 test/basic.js:678-683.
     #[test]

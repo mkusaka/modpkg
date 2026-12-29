@@ -51,6 +51,7 @@ impl Tree {
                 .location
                 .rsplit_once("/node_modules/")
                 .is_some_and(|(parent, _)| self.inventory.get(parent).is_some())
+            && !self.in_dependency_bundle(node)
     }
 
     fn dedupe_replacement(&self, node: &crate::Node) -> Option<String> {
