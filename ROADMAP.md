@@ -25,6 +25,14 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Rust on a9f067cd](https://github.com/mkusaka/modpkg/actions/runs/52432429546)
+passed 5,963 workspace tests on Linux, 5,877 on macOS and 5,658 on
+Windows. The [Linux comparison](https://github.com/mkusaka/modpkg/actions/runs/52432429546/job/162195051560)
+confirmed the init manifest and preview, workspace links and both locks.
+[Cross-platform reconciliation](https://github.com/mkusaka/modpkg/actions/runs/52432429546/job/162210144521)
+confirmed 4,741 literal and 3,255 dynamic mappings. The nine known
+differences and five skipped upstream cases remain separate.
+
 [Linux on a9f067cd](https://github.com/mkusaka/modpkg/actions/runs/52432429570)
 retained all 261 results from b1fdda27, including every tree and both
 lock digests. [Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52432429545)
@@ -1696,6 +1704,16 @@ name to change. It checked routing for 503 spellings including
 for every command and option.
 
 ## Real projects
+
+[Linux on a8aed9f0](https://github.com/mkusaka/modpkg/actions/runs/52435917746)
+matched all 261 rows before changing the snapshot reader. Each snapshot
+now reuses one 256 KiB buffer and constructs relative prefixes once per
+directory. A local Python 3.12 comparison used 120 packages split evenly
+between the root and a workspace. Each package contained 50 small files
+(0 to 1,225 bytes), a 524,289-byte file and a relative symlink. All 6,365
+entries matched across seven alternating pairs and two concurrent reads.
+Median snapshot time changed from 5,979 to 1,517 ms on the local sandbox.
+These figures exclude installation and hosted runner queue time.
 
 [Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630272)
 matched all 261 rows from b1fdda27, including both locks, across

@@ -1,6 +1,7 @@
 """Check the differential harness independently of either package manager."""
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+import hashlib
 import io
 import json
 import os
@@ -222,6 +223,28 @@ class TreeComparison(unittest.TestCase):
         self.modules.mkdir()
         with self.assertRaisesRegex(ValueError, "Missing hidden lock"):
             snapshot(self.root)
+
+    def test_snapshot_reads_every_block_and_ignores_unrelated_workspace_files(self):
+        self.modules.mkdir()
+        self.hidden.write_bytes(b"{}")
+        workspace = self.root / "packages" / "client"
+        nested = workspace / "node_modules" / "日本語"
+        nested.mkdir(parents=True)
+        (workspace / "package.json").write_bytes(b"ignored")
+        payloads = {
+            "full": bytes(range(256)) * 1024,
+            "partial": bytes(range(255, -1, -1)) * 2048 + b"!",
+            "empty": b"",
+            "short": b"end",
+        }
+        for name, payload in payloads.items():
+            (nested / name).write_bytes(payload)
+        entries = snapshot(self.root)
+        self.assertNotIn("packages/client/package.json", entries)
+        self.assertIn("packages/client/node_modules", entries)
+        for name, payload in payloads.items():
+            key = "packages/client/node_modules/日本語/" + name
+            self.assertEqual(entries[key][1], hashlib.sha256(payload).hexdigest())
 
     def test_hidden_lock_bytes_and_workspace_contents(self):
         self.modules.mkdir()

@@ -65,23 +65,32 @@ def snapshot(root):
     entries = {}
     def fail(error):
         raise error
+    # Millions of small files share one read buffer per snapshot. Keep it
+    # local so concurrent project comparisons never share mutable storage.
+    buffer = memoryview(bytearray(256 * 1024))
     for parent, dirs, files in os.walk(root, onerror=fail):
+        parts = Path(parent).relative_to(root).parts
+        prefix = "/".join(parts) + "/" if parts else ""
+        in_modules = "node_modules" in parts
         for name in dirs + files:
-            path = Path(parent, name)
-            key = path.relative_to(root)
-            if "node_modules" not in key.parts and str(key) not in ("package.json", "package-lock.json"):
+            key = prefix + name
+            if not in_modules and name != "node_modules" and key not in ("package.json", "package-lock.json"):
                 continue
-            mode = path.lstat().st_mode
+            path = os.path.join(parent, name)
+            mode = os.lstat(path).st_mode
             if stat.S_ISREG(mode):
-                with path.open("rb") as f:
-                    value = hashlib.file_digest(f, "sha256").hexdigest()
+                digest = hashlib.sha256()
+                with open(path, "rb", buffering=0) as f:
+                    while count := f.readinto(buffer):
+                        digest.update(buffer[:count])
+                value = digest.hexdigest()
             elif stat.S_ISLNK(mode):
                 value = os.readlink(path)
             elif stat.S_ISDIR(mode):
                 value = None
             else:
                 raise ValueError(f"Unexpected file type: {key}")
-            entries[key.as_posix()] = (oct(mode), value)
+            entries[key] = (oct(mode), value)
     for key in ("package.json", "package-lock.json"):
         if key not in entries or not stat.S_ISREG((root / key).lstat().st_mode):
             raise ValueError(f"Missing regular file: {key}")
