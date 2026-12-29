@@ -251,6 +251,7 @@ impl ExitHandler {
             "incorrect length check",
             "invalid stored block lengths",
             "invalid block type",
+            "invalid literal/length code",
             "too many length or distance symbols",
         ];
         let archive = match message.split_once(": ") {
