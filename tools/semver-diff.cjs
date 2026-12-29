@@ -43,13 +43,22 @@ function subsetCases (semver, rows) {
 function coerceCases (semver, rows) {
   for (const mode of [0, 1, 2, 3]) {
     const options = { loose: Boolean(mode & 1), includePrerelease: Boolean(mode & 2) }
+    const check = (input, rtl) => {
+      const value = semver.coerce(input, { ...options, rtl })
+      const result = value ? value.version + '+' + value.build.join('.') : 'invalid'
+      rows.push(['coerce', mode, input, rtl ? 'rtl' : 'ltr', result].join('\t'))
+    }
     for (const core of ['1', '1.2', '1.2.3', 'version 1.2.3']) {
       for (const pre of ['', '-0', '-01', '-01alpha', '-rc.0', '-rc.01', '-rc.01alpha', '-rc.5']) {
         for (const build of ['', '+0', '+01', '+linux.001']) {
-          const input = core + pre + build
-          const value = semver.coerce(input, options)
-          const result = value ? value.version + '+' + value.build.join('.') : 'invalid'
-          rows.push(['coerce', mode, input, '', result].join('\t'))
+          check(core + pre + build, false)
+        }
+      }
+    }
+    for (const core of ['1', '1.2', '1.2.3', '1.2.3.4']) {
+      for (const suffix of ['-rc.5', '-alpha.4.beta', '+build.4.foo.5.b', '-rc.1+linux.3']) {
+        for (const tail of ['', '!', '!!', '\u672b', '\u{1f980}']) {
+          check(core + suffix + tail, true)
         }
       }
     }
@@ -124,7 +133,7 @@ function run (checkout, tmp) {
   rangeCases(semver, rows)
   assert.equal(rows.length, 73344)
   coerceCases(semver, rows)
-  assert.equal(rows.length, 73856)
+  assert.equal(rows.length, 74176)
 
   // This crate has no dependencies. Keep every build artifact outside the workspace.
   const lib = join(tmp, 'libmodpkg_node_semver.rlib')

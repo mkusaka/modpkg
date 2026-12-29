@@ -65,12 +65,15 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
                 }
             }
         }
-        if end > prev_end {
+        // Overlapping RTL candidates may end earlier inside a suffix.
+        // Skip only candidates sharing the previous terminus.
+        if end != prev_end {
             result =
                 SemVer::parse_with(&format!("{}{}", core.join("."), &text[suffix..end]), o).ok();
             prev_end = end;
         }
-        if !rtl || end == text.len() {
+        // COERCERTLFULL consumes one trailing non-digit UTF-16 code unit.
+        if !rtl || text[end..].encode_utf16().nth(1).is_none() {
             break;
         }
     }
@@ -132,5 +135,25 @@ fn coerce_stops_before_padded_numeric_prerelease_parts() {
         let version = coerce_with("1.2.3-rc.0+01", options, false).unwrap();
         assert_eq!(version.to_string(), "1.2.3-rc.0");
         assert_eq!(version.build, ["01"]);
+    }
+}
+
+// Extend npm/node-semver 10745038 test/functions/coerce.js:142-149.
+#[test]
+fn rtl_coercion_compares_overlapping_match_termini() {
+    let options = Options {
+        loose: false,
+        include_prerelease: true,
+    };
+    for (input, expected) in [
+        ("1.2.3.4-rc.5", "2.3.4-rc.5"),
+        ("1.2.3-alpha.4.beta!", "1.2.3-alpha.4.beta"),
+        ("1.2.3-alpha.4.beta!!", "4.0.0"),
+        ("1.2.3-alpha.4.beta\u{672b}", "1.2.3-alpha.4.beta"),
+        ("1.2.3-alpha.4.beta\u{1f980}", "4.0.0"),
+        ("1.2.3+build.4.foo.5.b!!!", "5.0.0"),
+    ] {
+        let version = coerce_with(input, options, true).unwrap();
+        assert_eq!(version.to_string(), expected, "{input}");
     }
 }

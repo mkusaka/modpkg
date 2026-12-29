@@ -6,7 +6,7 @@ use std::{
 };
 
 fn main() -> io::Result<ExitCode> {
-    let mut coercions = 0;
+    let mut coercions = [0, 0];
     let (mut subsets, mut ranges, mut mismatches) = (0, 0, 0);
     for line in io::stdin().lock().lines() {
         let line = line?;
@@ -31,8 +31,13 @@ fn main() -> io::Result<ExitCode> {
                     .map(|value| value.to_string())
             }
             "coerce" => {
-                coercions += 1;
-                coerce_with(a, options, false).map(|v| format!("{v}+{}", v.build.join(".")))
+                let rtl = match b {
+                    "ltr" => false,
+                    "rtl" => true,
+                    _ => return Err(io::Error::other("Invalid coerce direction")),
+                };
+                coercions[usize::from(rtl)] += 1;
+                coerce_with(a, options, rtl).map(|v| format!("{v}+{}", v.build.join(".")))
             }
             "validRange" => {
                 ranges += 1;
@@ -50,9 +55,9 @@ fn main() -> io::Result<ExitCode> {
             }
         }
     }
-    println!("{coercions} coerce cases");
+    println!("{} forward and {} RTL coerce cases", coercions[0], coercions[1]);
     println!("{subsets} subset cases, {ranges} validRange cases, {mismatches} mismatches");
-    if (subsets, ranges, coercions) != (28_800, 44_544, 512) {
+    if (subsets, ranges, coercions) != (28_800, 44_544, [512, 320]) {
         return Err(io::Error::other("Incomplete comparison matrix"));
     }
     Ok(if mismatches == 0 {

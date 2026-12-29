@@ -100,3 +100,36 @@ fn do_not_guess_version_from_unknown_tarball() {
         assert!(entry.get("version").is_none());
     }
 }
+
+#[test]
+fn invalid_remote_request_cannot_replace_a_valid_registry_request() {
+    let stale = "https://example.org/stale.tgz";
+    for valid_parent in [false, true] {
+        let mut packages = json!({
+            "":{"dependencies":{"registry":stale}},
+            "node_modules/registry":{"version":"1.2.3","resolved":URL}
+        });
+        if valid_parent {
+            packages[""]["dependencies"]["parent"] = json!("1");
+            packages["node_modules/parent"] = json!({
+                "version":"1.0.0","dependencies":{"registry":"^1"}
+            });
+        }
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":packages
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        for version in [1, 2] {
+            let data = tree.lockfile_with_version(Some(version)).unwrap();
+            let entry = &data["dependencies"]["registry"];
+            if valid_parent {
+                assert_eq!(entry["version"], "1.2.3");
+                assert_eq!(entry["resolved"], URL);
+            } else {
+                assert_eq!(entry["version"], URL);
+                assert!(entry.get("resolved").is_none());
+            }
+        }
+    }
+}

@@ -1457,3 +1457,25 @@ fn explicit_user_agent_templates_reach_owner_and_script_children() {
         }
     }
 }
+
+// npm/cli test/lib/commands/exec.js "call with args".
+#[test]
+fn call_with_args_uses_effective_error_output_settings() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
+
+    let out = run(root, &["--call", "foo", "bar"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EUSAGE");
+
+    let out = run(
+        root,
+        &["--json", "false", "--loglevel=notice", "--call", "foo", "bar"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("mod error code EUSAGE"));
+}

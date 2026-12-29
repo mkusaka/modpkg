@@ -127,7 +127,10 @@ fn check_offline_specs(
     Ok(())
 }
 
-pub fn exec(args: &[String]) -> Result<i32, String> {
+pub fn exec(
+    args: &[String],
+    exit: &mut crate::utils::exit_handler::ExitHandler,
+) -> Result<i32, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let index = crate::utils::cmd_list::exec_options_end(args);
     let mut cli_args = args.to_vec();
@@ -258,14 +261,16 @@ pub fn exec(args: &[String]) -> Result<i32, String> {
         }
     }
     let call = call.filter(|value| !value.is_empty());
-    if call.is_some() && !rest.is_empty() {
-        return Err(super::help::usage_error("exec", ""));
-    }
     // A failed explicit chdir must never execute against the caller's tree.
     if let Some(path) = crate::utils::cmd_list::missing_project_prefix() {
         return Err(super::prefix::missing_lstat(path));
     }
     let cfg = typed.load(prefix, &mut cli, &selection)?;
+    exit.json = cfg.get("json") == Some("true");
+    exit.silent = cfg.get("loglevel") == Some("silent");
+    if call.is_some() && !rest.is_empty() {
+        return Err(super::help::usage_error("exec", ""));
+    }
     crate::base_cmd::warn_force(&cfg);
     super::script_env::report_legacy(&cfg, args);
     let mut env = super::script_env::script_env_for_selection(

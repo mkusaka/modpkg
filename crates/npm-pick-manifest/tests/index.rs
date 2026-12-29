@@ -368,7 +368,7 @@ fn ranking_is_stable_for_build_metadata_and_preserves_preference_order() {
 }
 
 #[test]
-fn minute_precision_cutoff_includes_the_exact_prerelease_time() {
+fn zoned_cutoff_includes_the_exact_prerelease_time() {
     // Date.parse results used by npm-pick-manifest/lib/index.js isBefore.
     let mut p = versions(&["1.0.0", "2.0.0-beta.1", "2.0.0-beta.2"]);
     p["dist-tags"] = json!({"next":"2.0.0-beta.2"});
@@ -376,6 +376,9 @@ fn minute_precision_cutoff_includes_the_exact_prerelease_time() {
         "2020-05-06T10:21Z",
         "2020-05-06T03:21-07:00",
         "2020-05-06T03:21-0700",
+        "2020-05-06T03:21:00-0700",
+        "2020-05-06T03:21:00.000-0700",
+        "2020-05-06T15:51:00.000+0530",
     ] {
         p["time"] = json!({"2.0.0-beta.2":date});
         let mut options = Options {

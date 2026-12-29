@@ -78,7 +78,7 @@ fn publication_time(date: &str) -> Option<i64> {
             {
                 return None;
             }
-            return minute_time(&format!("{day}00:00"), zone)?.checked_add(86_400_000);
+            return zoned_time(&format!("{day}00:00"), ":00", zone)?.checked_add(86_400_000);
         }
         if suffix.starts_with(":60") {
             return None;
@@ -86,18 +86,27 @@ fn publication_time(date: &str) -> Option<i64> {
         if matches!(suffix, "Z" | "z")
             || (matches!(suffix.len(), 5 | 6) && suffix.starts_with(['+', '-']))
         {
-            return minute_time(minute, suffix);
+            return zoned_time(minute, ":00", suffix);
+        }
+        // Date.parse also accepts compact offsets after fractional seconds.
+        if suffix.starts_with(':')
+            && let Some(offset) = suffix.find(['+', '-'])
+        {
+            let (seconds, zone) = suffix.split_at(offset);
+            if zone.len() == 5 {
+                return zoned_time(minute, seconds, zone);
+            }
         }
     }
     timestamp(date)
 }
 
-fn minute_time(minute: &str, zone: &str) -> Option<i64> {
+fn zoned_time(minute: &str, seconds: &str, zone: &str) -> Option<i64> {
     if zone.len() == 5 && zone.is_ascii() {
         let (hours, minutes) = zone.split_at(3);
-        return timestamp(&format!("{minute}:00{hours}:{minutes}"));
+        return timestamp(&format!("{minute}{seconds}{hours}:{minutes}"));
     }
-    timestamp(&format!("{minute}:00{zone}"))
+    timestamp(&format!("{minute}{seconds}{zone}"))
 }
 
 fn engine_ok(manifest: &Value, o: &Options) -> bool {

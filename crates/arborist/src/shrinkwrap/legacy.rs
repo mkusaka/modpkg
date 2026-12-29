@@ -752,7 +752,7 @@ impl Tree {
                 .edges_in
                 .iter()
                 .filter_map(|(from, name)| self.inventory.get(from)?.edges_out.get(name))
-                .filter(|edge| git.is_none() || self.edge_valid(edge))
+                .filter(|edge| self.edge_valid(edge))
                 .min_by(|a, b| {
                     let (ad, an) = legacy_request_key(&a.from);
                     let (bd, bn) = legacy_request_key(&b.from);
@@ -770,6 +770,14 @@ impl Tree {
                         Path::new("."),
                     )
                     .ok()
+                })
+                .or_else(|| {
+                    // Without a valid requester npm falls back to the
+                    // recorded resolution for file and remote archives.
+                    let pin = meta["resolved"].as_str()?;
+                    modpkg_npm_package_arg::npa(pin, Path::new("."))
+                        .ok()
+                        .filter(|r| matches!(r.kind, Kind::File | Kind::Remote))
                 });
             let archive = request
                 .as_ref()
