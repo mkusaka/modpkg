@@ -4,9 +4,8 @@ mod replace_peers;
 mod retire;
 mod virtual_peers;
 use crate::can_place_dep::{child_location, PeerConstraint, PlacementReport};
-use crate::{CanPlaceDep, Edge, Error, Node, Placement, Tree};
-
-use crate::InstallStrategy;
+use crate::case_insensitive_map::normalize;
+use crate::{CanPlaceDep, Edge, Error, InstallStrategy, Node, Placement, Tree};
 use std::collections::HashMap;
 
 /// Index the pending and resolved requests by package name while constructing
@@ -59,12 +58,13 @@ impl Requests {
             let mut index = HashMap::<String, Vec<String>>::new();
             for (key, node) in tree.inventory.iter() {
                 for name in node.edges_out.keys() {
-                    index.entry(name.clone()).or_default().push(key.to_owned());
+                    let name = normalize(name).into_owned();
+                    index.entry(name).or_default().push(key.to_owned());
                 }
             }
             index
         });
-        let name = next.name.clone();
+        let name = normalize(&next.name).into_owned();
         let outgoing: Vec<_> = next.edges_out.keys().cloned().collect();
         tree.inventory.add(next);
 
@@ -75,6 +75,9 @@ impl Requests {
                 if tree.resolve(from, &name).as_deref() != Some(&location) {
                     continue;
                 }
+                // Keep the declaring node's spelling in both edge lists.
+                let request = tree.inventory.nodes[from].placement_edge(&name).unwrap();
+                let name = request.name.clone();
                 let previous = tree.inventory.nodes[from].edges_out[&name]
                     .to
                     .replace(location.clone());
@@ -85,11 +88,12 @@ impl Requests {
                 }
                 tree.inventory.nodes[&location]
                     .edges_in
-                    .push((from.clone(), name.clone()));
+                    .push((from.clone(), name));
             }
         }
         for key in outgoing {
-            index.entry(key.clone()).or_default().push(location.clone());
+            let name = normalize(&key).into_owned();
+            index.entry(name).or_default().push(location.clone());
             if let Some(to) = tree.resolve(&location, &key) {
                 tree.inventory.nodes[&location].edges_out[&key].to = Some(to.clone());
                 tree.inventory.nodes[&to]

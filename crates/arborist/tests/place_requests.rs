@@ -186,6 +186,8 @@ fn skip_peer_consumer_during_walkup() {
             InstallStrategy::Hoisted,
         );
         assert_eq!(loc, "node_modules/v", "{peer}");
+        let source = tree.inventory.get("node_modules/b").unwrap();
+        assert_eq!(source.edges_out[peer].to.as_deref(), Some(loc.as_str()));
         assert_eq!(tree.inventory.get(&loc).unwrap().edges_in.len(), 2);
     }
 }
