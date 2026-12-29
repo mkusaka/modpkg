@@ -66,7 +66,9 @@ fn checked_hoists<'a>(tree: &'a Tree, root: &Value) -> Option<BTreeSet<&'a str>>
         .filter_map(|field| root[field].as_object())
         .map(|requests| requests.len())
         .sum();
-    if nodes < 3 || requests == 0 {
+    // Unresolved or overlapping direct requests can mask nested copies
+    // in the node count. Use the existing name index before touching disk.
+    if nodes < 3 || requests == 0 || tree.inventory.repeated_install_names() {
         return None;
     }
     let mut checked = BTreeSet::new();
@@ -1023,11 +1025,20 @@ mod tests {
         };
         let tree = load(data.clone());
         assert!(checked_hoists(&tree, &tree.root().unwrap().package).is_none());
+        let mut masked = data.clone();
+        masked["packages"][""]["dependencies"]["missing"] = "1".into();
+        let masked = load(masked);
+        assert!(masked.inventory.repeated_install_names());
+        assert!(checked_hoists(&masked, &masked.root().unwrap().package).is_none());
         data["packages"]
             .as_object_mut()
             .unwrap()
             .remove("node_modules/@scope/parent/node_modules/leaf");
+        // The root shares the alias's directory name. packageName is
+        // different, and no second installed copy remains.
+        data["packages"][""]["name"] = "leaf".into();
         let flat = load(data);
+        assert!(!flat.inventory.repeated_install_names());
         assert!(checked_hoists(&flat, &flat.root().unwrap().package)
             .unwrap()
             .is_empty());
@@ -1036,7 +1047,11 @@ mod tests {
         // The flat control scans it before rejecting incomplete metadata.
         // The nested graph must reject the plan before reading any scope.
         let tmp = tempfile::tempdir().unwrap();
-        for (label, graph) in [("flat-control", &flat), ("nested-plan", &tree)] {
+        for (label, graph) in [
+            ("flat-control", &flat),
+            ("nested-plan", &tree),
+            ("masked-plan", &masked),
+        ] {
             let root = tmp.path().join(label);
             let modules = root.join("node_modules");
             fs::create_dir_all(&modules).unwrap();

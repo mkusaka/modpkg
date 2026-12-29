@@ -108,7 +108,7 @@ jobs:
           import re, sys
           from pathlib import Path
           trace = Path(sys.argv[1]).read_text()
-          for label, expected in (("flat-control", 17), ("nested-plan", 0)):
+          for label, expected in (("flat-control", 17), ("nested-plan", 0), ("masked-plan", 0)):
               pattern = rf"getdents64\(\d+<[^>]*?/{label}/(node_modules(?:/@s\d+)?)>"
               reads = re.findall(pattern, trace)
               count = len(set(reads))

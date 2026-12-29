@@ -697,11 +697,15 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             args.extend(it);
             break;
         }
-        if matches!(arg.as_str(), "--silent" | "-s") {
+        let level = match arg.as_str() {
+            "--silent" | "-s" => Some("silent"),
+            "--quiet" | "-q" => Some("warn"),
+            _ => None,
+        };
+        if let Some(level) = level {
+            // Suppress only the nested start notices, preserving its log level.
             flags.silent = true;
-            flags
-                .env
-                .insert("npm_config_loglevel".into(), "silent".into());
+            flags.env.insert("npm_config_loglevel".into(), level.into());
             continue;
         }
         let (flag, inline) = arg

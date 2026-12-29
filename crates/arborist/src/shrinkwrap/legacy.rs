@@ -204,10 +204,9 @@ fn link_target(source: &str) -> Result<String, Error> {
 
 fn legacy_spec(spec: &str) -> String {
     if let Some(raw) = spec.strip_prefix("file:") {
-        return format!(
-            "file:{}",
-            raw.trim_start_matches("./").trim_end_matches('/')
-        );
+        let path = raw.trim_start_matches("./").trim_end_matches('/');
+        // npm serializes the current directory as an empty relative path.
+        return format!("file:{}", if path == "." { "" } else { path });
     }
     spec.to_owned()
 }
@@ -873,6 +872,33 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::archive_version;
+
+    // npm/cli 7acc3775 shrinkwrap.js #buildLegacyLockfile and relpath.js.
+    #[test]
+    fn workspace_self_request_uses_an_empty_legacy_relative_path() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        for spec in ["file:.", "file:./", "file:./."] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{"name":"proj","workspaces":["ws/*"]},
+                    "node_modules/kit":{"link":true,"resolved":"ws/kit"},
+                    "ws/kit":{"name":"kit","version":"1.0.0","dependencies":{"kit":spec}}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            for version in [1, 2] {
+                let data = tree.lockfile_with_version(Some(version)).unwrap();
+                assert_eq!(data["dependencies"]["kit"]["requires"]["kit"], "file:");
+                if version == 2 {
+                    assert_eq!(data["packages"]["ws/kit"]["dependencies"]["kit"], spec);
+                }
+            }
+        }
+    }
 
     // A link under two nested packages points to a much shallower target.
     // The leaf must be emitted under both logical paths, with the back-link

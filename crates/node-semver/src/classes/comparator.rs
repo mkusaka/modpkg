@@ -30,7 +30,13 @@ impl Comparator {
             } else {
                 Cow::Borrowed(v)
             };
-            Some(SemVer::parse_with(&version, o)?)
+            // Comparator.parse passes only the loose flag to the bound's
+            // SemVer constructor. The range retains its prerelease policy.
+            let options = Options {
+                loose: o.loose,
+                include_prerelease: false,
+            };
+            Some(SemVer::parse_with(&version, options)?)
         };
         Ok(Self { operator, semver })
     }

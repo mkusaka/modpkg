@@ -292,6 +292,25 @@ impl Inventory {
         Some(node)
     }
 
+    // A flat installation can share a name with the root but cannot
+    // have two installed children with the same directory name.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn repeated_install_names(&self) -> bool {
+        let Some(names) = self.indexes.get("name") else {
+            return false;
+        };
+        if names.len() == self.nodes.len() {
+            return false;
+        }
+        let root_shared = self.get("").is_some_and(|root| {
+            matches!(
+                names.get(&Lookup(Some(&root.name))),
+                Some(Locations::Shared(_))
+            )
+        });
+        names.len() + usize::from(root_shared) < self.nodes.len()
+    }
+
     pub fn values(&self, key: &str) -> impl Iterator<Item = Option<&str>> {
         self.indexes
             .get(key)

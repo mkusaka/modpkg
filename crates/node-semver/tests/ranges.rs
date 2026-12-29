@@ -2,6 +2,28 @@
 use modpkg_node_semver::*;
 use std::{borrow::Cow, collections::HashSet, sync::Arc};
 
+// Extend npm/node-semver 10745038 test/classes/comparator.js:7-22.
+#[test]
+fn comparator_bounds_inherit_only_the_loose_flag() {
+    for loose in [false, true] {
+        let options = Options {
+            loose,
+            include_prerelease: true,
+        };
+        let cmp = Comparator::parse_with(">= v1.2.3", options).unwrap();
+        assert_eq!(cmp.to_string(), ">=1.2.3");
+        assert!(cmp.test_str("1.2.4", options));
+        assert!(!cmp.test_str("not a version string", options));
+        let bound = cmp.semver.as_ref().unwrap();
+        assert_eq!(bound.options.loose, loose);
+        assert!(!bound.options.include_prerelease);
+        let rebuilt = SemVer::from_version(bound, options).unwrap();
+        assert!(matches!(rebuilt, Cow::Owned(_)));
+        let range = Range::parse_with(">=1.2.3", options).unwrap();
+        assert!(range.test(&SemVer::parse("1.2.4-beta").unwrap()));
+    }
+}
+
 #[test]
 fn every_option_combination_retains_the_original_range_inputs() {
     let mut modes: [Vec<_>; 4] = std::array::from_fn(|_| Vec::new());

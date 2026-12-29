@@ -25,13 +25,27 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Same-revision Rust jobs on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682257)
+passed all workspace tests on [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162121693251)
+(5,943), [macOS](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162121692949)
+(5,857) and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162121693297)
+(5,637). Windows also passed the 20 lease stress iterations. On Linux,
+the run notice test passed both independently and against npm 12.2.3.
+[Platform comparisons](https://github.com/mkusaka/modpkg/actions/runs/52410682339)
+passed nine real installations each on macOS and Windows.
+[Linux replay on 2d097bbf](https://github.com/mkusaka/modpkg/actions/runs/52412794784/job/162128748735)
+passed direct local owner ordering for both lock projections.
+[All 261 Linux comparisons](https://github.com/mkusaka/modpkg/actions/runs/52412796248)
+produced exactly the same result rows as ce944c19. The four intervals
+were 331, 280, 160 and 328 seconds.
+
 The legacy link regression passed in three separate Rust jobs.
 [Linux on e33c7e3b](https://github.com/mkusaka/modpkg/actions/runs/52409060039/job/162116251721)
 passed 5,924 workspace tests,
 [macOS on 116ebbd3](https://github.com/mkusaka/modpkg/actions/runs/52408547251/job/162114563106)
 passed 5,796 and
 [Windows on 011f0226](https://github.com/mkusaka/modpkg/actions/runs/52408621930/job/162114816758)
-passed 5,606. Same-revision evidence is still required.
+passed 5,606.
 [Platform comparisons on 9421f17c](https://github.com/mkusaka/modpkg/actions/runs/52407657274)
 matched all nine installations per OS on macOS and Windows.
 [Arborist on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682251/job/162121693309)
