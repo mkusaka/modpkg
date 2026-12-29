@@ -1218,8 +1218,12 @@ fn publish_config_warnings_follow_declaration_order_and_log_level() {
         assert!(text.contains("access = \"public\""), "{text}");
         let log = String::from_utf8(out.stderr).unwrap();
         if level == "warn" {
-            let z = log.find("Unknown publishConfig config \"z-extra\"").unwrap();
-            let a = log.find("Unknown publishConfig config \"a-extra\"").unwrap();
+            let z = log
+                .find("Unknown publishConfig config \"z-extra\"")
+                .unwrap();
+            let a = log
+                .find("Unknown publishConfig config \"a-extra\"")
+                .unwrap();
             assert!(z < a, "{log}");
         } else {
             assert!(log.is_empty(), "{log}");
