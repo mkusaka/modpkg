@@ -55,15 +55,10 @@ pub(super) fn missing_urls(root: &Path) -> std::collections::BTreeMap<String, St
         .collect()
 }
 
-pub(super) fn hidden(root: &Path, tree: &Tree) -> Option<Shrinkwrap> {
+pub(super) fn legacy_hidden(root: &Path, tree: &Tree) -> Option<Shrinkwrap> {
     let modules = root.join("node_modules");
     if !modules.symlink_metadata().ok()?.is_dir() {
         return None;
-    }
-    match Shrinkwrap::load_hidden(root, tree) {
-        Ok(lock) => return Some(lock),
-        Err(e) if e.code == "EINVALIDLOCK" => {}
-        Err(_) => return None,
     }
     // Older hidden caches contain a packages table with no format header.
     // Only attach metadata after verifying the installed identities and freshness.

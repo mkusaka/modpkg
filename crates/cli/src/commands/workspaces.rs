@@ -601,8 +601,17 @@ impl Selection {
     ) -> Result<Scope, String> {
         let configured = self.inspection_targets(args, cfg)?;
         let selected = configured.as_ref().unwrap_or(self);
-        if let Some(root) = &selected.workspace_prefix
-            && selected.targets.iter().all(|(_, path)| path == root)
+        selected.require_workspace_member(args, cfg)?;
+        selected.configured_scope(args, cfg)
+    }
+
+    pub(super) fn require_workspace_member(
+        &self,
+        args: &[String],
+        cfg: &modpkg_config::Config,
+    ) -> Result<(), String> {
+        if let Some(root) = &self.workspace_prefix
+            && self.targets.iter().all(|(_, path)| path == root)
         {
             let mut filters = options(args, false)?.filters;
             if filters.is_empty() {
@@ -610,7 +619,7 @@ impl Selection {
             }
             return Err(no_matches(&filters));
         }
-        selected.configured_scope(args, cfg)
+        Ok(())
     }
 
     pub(super) fn effective_scope(
@@ -618,10 +627,10 @@ impl Selection {
         args: &[String],
         cfg: &modpkg_config::Config,
     ) -> Result<Scope, String> {
-        self.configured_targets(args, cfg)?
-            .as_ref()
-            .unwrap_or(self)
-            .configured_scope(args, cfg)
+        let configured = self.configured_targets(args, cfg)?;
+        let selected = configured.as_ref().unwrap_or(self);
+        selected.require_workspace_member(args, cfg)?;
+        selected.configured_scope(args, cfg)
     }
 
     fn scope_with(&self, args: &[String], enabled: bool) -> Scope {

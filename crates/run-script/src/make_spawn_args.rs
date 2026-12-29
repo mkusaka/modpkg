@@ -175,7 +175,7 @@ fn configure(
     for key in opts.env.keys().filter(|k| k.eq_ignore_ascii_case("path")) {
         command.env(key, &path);
     }
-    if let Some(node_gyp) = &opts.node_gyp {
+    if let Some(node_gyp) = opts.node_gyp_override() {
         command.env("npm_config_node_gyp", node_gyp);
     } else if !opts.env.contains_key("npm_config_node_gyp")
         && std::env::var_os("npm_config_node_gyp").is_none()

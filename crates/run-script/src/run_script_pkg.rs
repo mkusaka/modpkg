@@ -6,8 +6,8 @@ use std::{fs, io, path::PathBuf};
 // package-relative fallback stays inside this private, disposable directory.
 fn node_gyp_shims(opts: &RunOptions) -> io::Result<Option<tempfile::TempDir>> {
     let configured = opts
-        .node_gyp
-        .clone()
+        .node_gyp_override()
+        .map(PathBuf::from)
         .or_else(|| opts.env.get("npm_config_node_gyp").map(PathBuf::from))
         .or_else(|| std::env::var_os("npm_config_node_gyp").map(PathBuf::from));
     let Some(tool) = configured else {
@@ -145,6 +145,30 @@ pub fn run_foreground_pkg(opts: &RunOptions, pkg: &Value) -> io::Result<ScriptRe
         super::signal_manager::propagate(signal)?;
     }
     Ok(result)
+}
+
+// npm/run-script v11.0.0 test/make-spawn-args.js,
+// "provided env" and "provided options.nodeGyp".
+#[test]
+fn empty_node_gyp_override_keeps_the_environment_tool() {
+    use std::ffi::OsStr;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut opts = RunOptions::new(dir.path(), "test");
+    opts.env
+        .insert("npm_config_node_gyp".into(), "from-env.js".into());
+    fs::write(dir.path().join("from-env.js"), "").unwrap();
+    for (provided, expected) in [("", "from-env.js"), ("explicit.js", "explicit.js")] {
+        opts.node_gyp = Some(provided.into());
+        let shims = node_gyp_shims(&opts).unwrap();
+        assert_eq!(shims.is_some(), provided.is_empty());
+        let command = prepare(&opts, &Value::Null, "echo test", None).unwrap();
+        let actual = command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new("npm_config_node_gyp"))
+            .and_then(|(_, value)| value);
+        assert_eq!(actual, Some(OsStr::new(expected)));
+    }
 }
 
 #[test]

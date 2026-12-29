@@ -49,6 +49,32 @@ fn get(dir: &Path, args: &[&str]) -> Value {
     serde_json::from_str(&text(dir, args)).unwrap()
 }
 
+// npm/cli 7acc3775 test/lib/utils/get-workspaces.js, "missing workspace".
+#[test]
+fn install_root_does_not_satisfy_a_missing_workspace_filter() {
+    for command in ["install", "ci", "update"] {
+        let tmp = fixture();
+        let root = tmp.path();
+        let out = run(
+            root,
+            &[
+                command,
+                "--workspace=missing",
+                "--include-workspace-root",
+                "--offline",
+                "--no-audit",
+                "--ignore-scripts",
+            ],
+        );
+        assert!(!out.status.success(), "{command}: {out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("No workspaces found"), "{error}");
+        assert!(error.contains("--workspace=missing"), "{error}");
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
 #[test]
 fn run_in_declared_workspace_order_and_forward_arguments() {
     let tmp = fixture();

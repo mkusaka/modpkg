@@ -330,8 +330,13 @@ impl Node {
     /// siblings. Inspect the root-relative location so a project checked
     /// out under a store path still has its own dev dependencies.
     pub(crate) fn store_slot(&self) -> Option<&str> {
-        let (slot, _) = self.location.split_once("/node_modules/")?;
-        let key = slot.strip_prefix("node_modules/.store/")?;
+        const STORE: &str = "node_modules/.store/";
+        let (prefix, rest) = self.location.split_once(STORE)?;
+        if !prefix.is_empty() && !prefix.ends_with('/') {
+            return None;
+        }
+        let (key, _) = rest.split_once("/node_modules/")?;
+        let slot = &self.location[..prefix.len() + STORE.len() + key.len()];
         let key = if key.starts_with('@') {
             let (scope, key) = key.split_once('/')?;
             if scope.len() == 1 {
@@ -383,15 +388,23 @@ impl Arborist {
         reference: Option<&InstallReference<'_>>,
     ) -> Result<Tree, Error> {
         self.read_actual(false, false, reference)
+            .map(|(tree, _)| tree)
+    }
+
+    /// Return the reason a hidden cache was rejected alongside the installed
+    /// tree. Display commands can handle legacy formats without a second
+    /// read of every valid or stale lock.
+    pub fn load_actual_with_cache_status(&self) -> Result<(Tree, Option<Error>), Error> {
+        self.read_actual(false, false, None)
     }
 
     /// Include non-directory entries that a clean install would remove.
     pub fn load_actual_for_diff(&self) -> Result<Tree, Error> {
-        self.read_actual(true, false, None)
+        self.read_actual(true, false, None).map(|(tree, _)| tree)
     }
     /// Ignore the hidden cache and inspect the installed manifests.
     pub fn load_actual_force(&self) -> Result<Tree, Error> {
-        self.read_actual(false, true, None)
+        self.read_actual(false, true, None).map(|(tree, _)| tree)
     }
 
     fn read_actual(
@@ -399,12 +412,21 @@ impl Arborist {
         files: bool,
         force_actual: bool,
         reference: Option<&InstallReference<'_>>,
-    ) -> Result<Tree, Error> {
+    ) -> Result<(Tree, Option<Error>), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_actual(&root, files, None)?;
-        let hidden = (!force_actual)
-            .then(|| crate::Shrinkwrap::read_hidden(&root, &tree, true).ok())
-            .flatten();
+        let mut rejection = None;
+        let hidden = if force_actual {
+            None
+        } else {
+            match crate::Shrinkwrap::read_hidden(&root, &tree, true) {
+                Ok(lock) => Some(lock),
+                Err(error) => {
+                    rejection = Some(error);
+                    None
+                }
+            }
+        };
         if let Some(lock) = hidden {
             for (loc, meta) in &lock.packages {
                 if loc.is_empty() || meta["link"] == true {
@@ -429,7 +451,7 @@ impl Arborist {
                 }
             }
         }
-        Ok(tree)
+        Ok((tree, rejection))
     }
 
     /// Read installed manifests and edges under a canonical project root.

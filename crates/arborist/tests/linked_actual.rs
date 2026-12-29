@@ -248,6 +248,37 @@ mod store {
         );
     }
 
+    // npm/cli 7acc3775 load-actual.js, installed transitive optional dep in a workspace store.
+    #[test]
+    fn workspace_store_loads_installed_optional_sibling() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        package(root, "", json!({"name":"root","workspaces":["packages/*"]}));
+        package(
+            root,
+            "packages/app",
+            json!({"name":"app","version":"1.0.0","dependencies":{"dep":"1"}}),
+        );
+        let app = root.join("packages/app");
+        link(&app, "node_modules/dep", "dep");
+        package(
+            &app,
+            &location("dep"),
+            json!({"name":"dep","version":"1.0.0","optionalDependencies":{"opt":"1"}}),
+        );
+        let opt = "node_modules/.store/dep@1.0.0/node_modules/opt";
+        package(&app, opt, json!({"name":"opt","version":"1.0.0"}));
+
+        let tree = Arborist::new(root).load_actual_force().unwrap();
+        let dep_path = format!("packages/app/{}", location("dep"));
+        let dep = tree.inventory.get(&dep_path).unwrap();
+        assert!(dep.is_in_store());
+        let edge = &dep.edges_out["opt"];
+        let expected = format!("packages/app/{opt}");
+        assert_eq!(edge.to.as_deref(), Some(expected.as_str()));
+        assert_eq!(tree.edge_error(edge), None);
+    }
+
     #[test]
     fn store_ignores_dev_and_loads_optional_sibling() {
         let tmp = tempdir().unwrap();

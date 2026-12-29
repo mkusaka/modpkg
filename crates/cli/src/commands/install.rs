@@ -595,6 +595,7 @@ pub(super) fn install_with_config(
         }
         selection = configured;
     }
+    selection.require_workspace_member(args, &cfg)?;
     // install.js runs preinstall before loading the ideal tree, so the
     // owner can generate local dependencies. The remaining hooks run only
     // after successful reification and publication of any lockfile.

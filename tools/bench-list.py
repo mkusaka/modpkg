@@ -41,6 +41,52 @@ def dependencies(node):
             for name, child in node.get("dependencies", {}).items()}
 
 
+def cache_listing(binary, oracle, root, env, expected, tracer):
+    modules = root / "node_modules"
+    cache = modules / ".package-lock.json"
+    public = root / "package-lock.json"
+    entries = {f"node_modules/{name}": dict(version="1.0.0", resolved=f"https://example.invalid/{name}.tgz")
+               for name in expected}
+    manifest = json.loads((root / "package.json").read_bytes())
+    source = json.dumps(dict(lockfileVersion=3, packages={"": manifest, **entries})).encode()
+    public.write_bytes(source)
+    entries["node_modules/package-000"]["resolved"] = "https://example.invalid/hidden.tgz"
+    hidden = json.dumps(dict(lockfileVersion=3, packages=entries)).encode()
+    cache.write_bytes(hidden)
+    stamps = {"valid": int(time.time()) + 60, "stale": 1_600_000_000}
+    samples = {state: [] for state in stamps}
+
+    def listing(command, state):
+        os.utime(cache, (stamps[state], stamps[state]))
+        start = time.perf_counter_ns()
+        result = subprocess.check_output([*command, "ls", "--all", "--json"], cwd=root, env=env, timeout=60)
+        elapsed = (time.perf_counter_ns() - start) / 1e6
+        tree = json.loads(result)
+        url = tree["dependencies"]["package-000"].get("resolved")
+        wanted = "hidden" if state == "valid" else "package-000"
+        if dependencies(tree) != expected or url != f"https://example.invalid/{wanted}.tgz":
+            raise RuntimeError(f"{state}: unexpected dependencies or source {url}")
+        if cache.read_bytes() != hidden or public.read_bytes() != source:
+            raise RuntimeError("Listing changed lock contents")
+        return elapsed
+
+    for state in stamps:
+        listing(["node", oracle], state)
+        listing([binary], state)
+    for i in range(8):
+        for state in reversed(stamps) if i % 2 else stamps:
+            samples[state].append(listing([binary], state))
+    for state, times in samples.items():
+        record = dict(layout="flat", cache=state, packages=len(expected), samples_ms=times,
+                      median_ms=statistics.median(times), traced=bool(tracer))
+        if tracer:
+            log = root.parent / "opens.log"
+            listing([tracer, "-qq", "-f", "-e", "trace=open,openat,openat2", "-o", log, "--", binary], state)
+            opens = sum(f'"{cache}"' in line and " = -1" not in line for line in log.read_text().splitlines())
+            record["hidden_opens"] = opens
+        print(json.dumps(record))
+
+
 def run(binary, oracle):
     tracer = shutil.which("strace")
     flags = ["-qq", "-f", "-c", "-e", "trace=%file"]
@@ -81,6 +127,8 @@ def run(binary, oracle):
                               readlinks=sum(counts["syscalls"].get(call, {}).get("calls", 0)
                                             for call in ("readlink", "readlinkat")))
             print(json.dumps(record))
+            if not nested:
+                cache_listing(binary, oracle, root, env, expected, tracer)
 
 
 if __name__ == "__main__":

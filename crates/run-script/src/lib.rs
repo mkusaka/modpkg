@@ -46,6 +46,12 @@ impl RunOptions {
         }
     }
 
+    fn node_gyp_override(&self) -> Option<&Path> {
+        self.node_gyp
+            .as_deref()
+            .filter(|p| !p.as_os_str().is_empty())
+    }
+
     fn validate(&self) -> io::Result<()> {
         if self.event.is_empty() {
             return Err(io::Error::new(
