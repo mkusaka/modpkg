@@ -387,7 +387,10 @@ mod borrowed_lock {
         assert_eq!(link.target.as_deref(), Some("packages/a"));
         assert!(tree.edge_valid(&tree.root().unwrap().edges_out["a"]));
 
-        data["packages"].as_object_mut().unwrap().remove("packages/a");
+        data["packages"]
+            .as_object_mut()
+            .unwrap()
+            .remove("packages/a");
         let error = load(data).err().unwrap();
         assert_eq!(error.code, "EMISSINGTARGET");
         assert!(error.message.contains("\"packages/a\""));
