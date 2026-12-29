@@ -348,7 +348,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                         sample["scope_replaced"] = int(fingerprint(parent)[:2] != scope_id)
                         if sample["scope_replaced"]:
                             raise RuntimeError(f"{label}: replaced the retained scope during {phase}")
-                    if label == "mod-restage" or (conflict and label == "mod"):
+                    fallback = conflict and label == "mod" and phase == "omit-one"
+                    if label == "mod-restage" or fallback:
                         if any(a[:2] == b[:2] for a, b in zip(before[:-2], after[:-2])):
                             raise RuntimeError(f"{label}: restage retained files during {phase}")
                     elif phase in ("omit-one", "restore-one") and any(changed[:-2]):

@@ -55,10 +55,19 @@ class Reports(unittest.TestCase):
         parents = [dict(row, phase="dev-parent-" + row["phase"]) for row in rows
                    if row["phase"].startswith("shared-")]
         nested = [dict(row, phase="dev-parent-nested-" + row["phase"].removeprefix("shared-")) for row in rows
-                  if row["phase"].startswith("shared-") and row["cli"] != "mod"]
-        nested.extend(dict(row, cli="mod") for row in list(nested) if row["cli"] == "mod-restage")
+                  if row["phase"].startswith("shared-")
+                  and (row["cli"], row["phase"]) != ("mod", "shared-omit-one")]
+        control = next(row for row in nested if row["cli"] == "mod-restage"
+                       and row["phase"].endswith("omit-one"))
+        nested.append(dict(control, cli="mod"))
         complete = parents + nested
         check(complete, 3, 4, dev_parent=True)
+        # A complete report from the full-restage baseline must now fail.
+        restore = "dev-parent-nested-restore-one"
+        baseline = next(row for row in nested if row["cli"] == "mod-restage" and row["phase"] == restore)
+        old = [dict(baseline, cli="mod") if (row["cli"], row["phase"]) == ("mod", restore) else row
+               for row in complete]
+        self.assertRaises(ValueError, check, old, 3, 4, dev_parent=True)
         for bad in (parents, nested, complete[:-1], chain, complete + complete):
             self.assertRaises(ValueError, check, bad, 3, 4, dev_parent=True)
         check(chain, 3, 2, 2)

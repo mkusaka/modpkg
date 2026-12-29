@@ -1,4 +1,4 @@
-//! Small dependency transitions in a flat registry tree. Every retained
+//! Small dependency transitions in registry trees. Every retained
 //! payload must match a private SRI-verified snapshot before skipping extraction.
 use super::{
     check_supported, io_error, read_manifest, valid_part, Arborist, Error, Flags, IndexSet, Node,
@@ -91,6 +91,83 @@ fn checked_hoists<'a>(tree: &'a Tree, root: &Value) -> Option<BTreeSet<&'a str>>
         }
     }
     Some(checked)
+}
+
+// A missing dev package and its one conflicting leaf can be staged
+// together. No existing nested directory is inspected or edited in place.
+fn dev_subtree<'a>(
+    tree: &'a Tree,
+    flags: &IndexMap<&str, Flags>,
+    base: &Path,
+) -> Option<(&'a Node, &'a Node)> {
+    let root = tree.root()?;
+    let direct = production_dependencies(&root.package)?;
+    let dev = root.package["devDependencies"].as_object()?;
+    if dev.len() != 1 || tree.inventory.iter().len() != direct.len() + 3 {
+        return None;
+    }
+    let (name, request) = dev.iter().next()?;
+    let edge = root.edges_out.get(name)?;
+    let parent = tree.inventory.get(edge.to.as_deref()?)?;
+    let deps = production_dependencies(&parent.package)?;
+    let dev_only = Flags {
+        dev: true,
+        ..Default::default()
+    };
+    if name.contains('/')
+        || !valid_part(name)
+        || parent.name != *name
+        || parent.package_name() != name.as_str()
+        || parent.location.strip_prefix("node_modules/") != Some(name.as_str())
+        || flags.get(parent.location.as_str()) != Some(&dev_only)
+        || edge.kind != crate::EdgeType::Dev
+        || edge.override_key.is_some()
+        || edge.spec != request.as_str()?
+        || edge.raw_spec != edge.spec
+        || edge.spec.starts_with("npm:")
+        || !tree.edge_valid(edge)
+        || !matches!(parent.edges_in.as_slice(), [(from, key)] if from.is_empty() && key == name)
+        || parent.edges_out.len() != 1
+        || deps.len() != 1
+    {
+        return None;
+    }
+    let (leaf, spec) = deps.iter().next()?;
+    let spec = spec.as_str()?;
+    let child_edge = parent.edges_out.get(leaf)?;
+    let child = tree.inventory.get(child_edge.to.as_deref()?)?;
+    let top = tree.inventory.get(&format!("node_modules/{leaf}"))?;
+    if leaf.contains('/')
+        || !valid_part(leaf)
+        || !direct.contains_key(leaf)
+        || top.package_name() != leaf.as_str()
+        || flags.get(top.location.as_str()) != Some(&Flags::default())
+        || modpkg_node_semver::satisfies(top.package["version"].as_str()?, spec)
+        || child.location != format!("{}/node_modules/{leaf}", parent.location)
+        || child.name != *leaf
+        || flags.get(child.location.as_str()) != Some(&dev_only)
+        || child_edge.kind != crate::EdgeType::Prod
+        || child_edge.override_key.is_some()
+        || child_edge.spec != spec
+        || child_edge.raw_spec != spec
+        || spec.starts_with("npm:")
+        || !tree.edge_valid(child_edge)
+        || child_edge.from != parent.location
+        || child_edge.name != *leaf
+        || child.edges_in.len() != 1
+        || child.edges_in[0].0 != parent.location
+        || child.edges_in[0].1 != *leaf
+        || !child.edges_out.is_empty()
+        || production_dependencies(&child.package).is_some()
+        || child.target.is_some()
+        || !child.errors.is_empty()
+        || !plain(&child.package)
+        || !child.package["integrity"].as_str()?.starts_with("sha512-")
+        || !direct_request(child, spec, child.package["version"].as_str()?, base)
+    {
+        return None;
+    }
+    Some((parent, child))
 }
 
 fn top_level(name: &str) -> bool {
@@ -602,6 +679,7 @@ fn probe_volume(stage: &Path) -> Option<()> {
 }
 
 pub(super) struct Plan {
+    nested: Option<(String, String)>,
     create: BTreeSet<String>,
     edits: BTreeMap<String, Edit>,
     stamps: BTreeMap<PathBuf, Stamp>,
@@ -628,7 +706,14 @@ impl Plan {
             return None;
         }
         // Reuse the preflight result while the same immutable tree is borrowed.
-        let mut hoisted = checked_hoists(tree, root)?;
+        let (mut hoisted, subtree) = match checked_hoists(tree, root) {
+            Some(checked) => (checked, None),
+            None if inert.is_empty() => {
+                let pair = dev_subtree(tree, flags, &arb.path)?;
+                (BTreeSet::new(), Some(pair))
+            }
+            None => return None,
+        };
         let current = arb.path.join("node_modules");
         let mut stamps = BTreeMap::new();
         stamps.insert(current.clone(), stamp(&current)?);
@@ -640,11 +725,20 @@ impl Plan {
         stamps.insert(hidden.clone(), metadata_stamp(&metadata));
         let mut entries = installed_packages(&current, Some(&mut stamps))?;
         let mut previous = IndexSet::new();
+        if let Some((parent, child)) = subtree {
+            if entries.contains(&parent.name) {
+                return None;
+            }
+            previous.insert(child.location.clone());
+        }
         let mut retained = Vec::new();
         let mut edits = BTreeMap::new();
         let mut new_parents = Vec::new();
         let mut removed = 0;
         for (loc, node) in tree.inventory.iter().filter(|(loc, _)| !loc.is_empty()) {
+            if subtree.is_some_and(|(_, child)| child.location == loc) {
+                continue;
+            }
             let name = &node.name;
             let dev = &root["devDependencies"][name];
             let prod = &root["dependencies"][name];
@@ -679,7 +773,9 @@ impl Plan {
             let present = entries.remove(name);
             let omitted = inert.contains(loc);
             if !present {
-                if production_dependencies(&node.package).is_some() {
+                if production_dependencies(&node.package).is_some()
+                    && subtree.is_none_or(|(parent, _)| parent.location != loc)
+                {
                     new_parents.push(node);
                 }
                 previous.insert(loc.to_owned());
@@ -711,6 +807,12 @@ impl Plan {
             }
         }
         if edits.is_empty() || retained.len() <= removed {
+            return None;
+        }
+        if subtree.is_some_and(|(parent, _)| {
+            edits.len() != 1 || edits.get(&parent.name) != Some(&Edit::Add)
+        })
+        {
             return None;
         }
         let create = new_scopes(
@@ -745,6 +847,7 @@ impl Plan {
             }
         }
         Some(Self {
+            nested: subtree.map(|(parent, child)| (parent.name.clone(), child.name.clone())),
             create,
             edits,
             stamps,
@@ -855,8 +958,27 @@ impl Plan {
             edits.insert(scope.clone(), Edit::Add);
             fresh.insert(scope, (parent, children));
         }
+        // The parent is a single publication unit. Pin the nested directory
+        // and its only child before the first move, including for rollback.
+        let nested = if let Some((name, child)) = self.nested {
+            if edits.len() != 1 || edits.get(&name) != Some(&Edit::Add) {
+                return Err(stale());
+            }
+            let parent = pin(&source, &name, true)?;
+            let modules = pin(&parent, "node_modules", true)?;
+            let leaf = pin(&modules, &child, true)?;
+            Some((name, parent, modules, BTreeMap::from([(child, leaf)])))
+        } else {
+            None
+        };
         let scopes = pin_scopes(&edits, &live, &source, &backup)?;
         let complete = |dir: &fs::File, name: &str| {
+            if let Some((owner, parent, modules, children)) = &nested {
+                return owner == name
+                    && same_entry(dir, name, parent)
+                    && same_entry(parent, "node_modules", modules)
+                    && scope_intact(modules, children);
+            }
             fresh.get(name).is_none_or(|(parent, children)| {
                 same_entry(dir, name, parent) && scope_intact(parent, children)
             })
@@ -922,6 +1044,7 @@ impl Plan {
             }
             if !intact()
                 || !fresh.keys().all(|name| complete(&live, name))
+                || nested.as_ref().is_some_and(|(name, ..)| !complete(&live, name))
                 || !same_entry(&live, LOCK, &prior)
                 || !same_entry(&backup, LOCK, &next)
             {
@@ -1258,6 +1381,35 @@ mod tests {
     }
 
     #[test]
+    fn nested_restore_requires_one_conflicting_dev_leaf() {
+        let lock = crate::Shrinkwrap::from_json(serde_json::json!({
+            "lockfileVersion":3, "packages":{
+                "":{"devDependencies":{"tool":"1"},"dependencies":{"leaf":"1"}},
+                "node_modules/tool":{"version":"1.0.0","dev":true,"dependencies":{"leaf":"2"}},
+                "node_modules/leaf":{"version":"1.0.0"},
+                "node_modules/tool/node_modules/leaf":{
+                    "version":"2.0.0","dev":true,"integrity":"sha512-fixture",
+                    "resolved":"https://registry.npmjs.org/leaf/-/leaf-2.0.0.tgz"
+                }
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let nested = "node_modules/tool/node_modules/leaf";
+        let accepts = |tree: &Tree| {
+            let flags = tree.calc_dep_flags(Flags::default());
+            dev_subtree(tree, &flags, Path::new(".")).is_some()
+        };
+        tree.carry_registry_names();
+        assert!(accepts(&tree));
+        tree.inventory.nodes[nested].package["hasInstallScript"] = true.into();
+        assert!(!accepts(&tree));
+        tree.inventory.nodes[nested].package["hasInstallScript"] = Value::Null;
+        tree.inventory.nodes[nested].package["version"] = "1.0.0".into();
+        assert!(!accepts(&tree));
+    }
+
+    #[test]
     fn dev_parent_requires_stable_production_targets() {
         let lock = crate::Shrinkwrap::from_json(serde_json::json!({
             "lockfileVersion":3, "packages":{
@@ -1432,11 +1584,44 @@ mod tests {
         assert!(accepts(&node, "^1.0.0"));
     }
 
+    #[test]
+    fn nested_restore_preserves_foreign_children_during_rollback() {
+        let (_root, current, staged, mut plan) = fixture(true);
+        plan.nested = Some(("development".into(), "leaf".into()));
+        let modules = "development/node_modules";
+        fs::create_dir_all(staged.join(modules).join("leaf")).unwrap();
+        let extra = current.join(modules).join("foreign");
+        let err = plan
+            .publish(&current, &staged, || {
+                fs::create_dir(&extra).unwrap();
+                Err(Error::new("EINTR", "interrupted with extra child"))
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "EREIFYROLLBACK");
+        assert!(extra.is_dir());
+        assert!(!staged.join("development").exists());
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+    }
+
+    #[test]
+    fn nested_restore_rejects_unplanned_siblings() {
+        let (_root, current, staged, mut plan) = fixture(true);
+        plan.nested = Some(("development".into(), "leaf".into()));
+        let modules = staged.join("development/node_modules");
+        fs::create_dir_all(modules.join("leaf")).unwrap();
+        fs::create_dir(modules.join("extra")).unwrap();
+        let err = plan.publish(&current, &staged, || Ok(())).unwrap_err();
+        assert_eq!(err.code, "ESTALE");
+        assert!(modules.join("extra").is_dir());
+        assert!(!current.join("development").exists());
+        assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "previous");
+    }
+
     // PERF-008: simulate an interruption after publication, before cleanup.
-    // No nested placements qualify for incremental preflight yet.
     #[test]
     fn new_parent_stages_its_nested_leaf_and_rolls_back_as_one_unit() {
         let (_root, current, staged, mut plan) = fixture(true);
+        plan.nested = Some(("development".into(), "leaf".into()));
         let nested = "development/node_modules/leaf";
         fs::create_dir_all(staged.join(nested)).unwrap();
         let child_asset = staged.join(nested).join("asset");
@@ -1481,6 +1666,7 @@ mod tests {
         fs::create_dir(&package).unwrap();
         fs::write(package.join("asset"), "payload").unwrap();
         let plan = Plan {
+            nested: None,
             create: BTreeSet::new(),
             edits: BTreeMap::from([(
                 "development".to_owned(),

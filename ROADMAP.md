@@ -25,13 +25,26 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 6042a63f](https://github.com/mkusaka/modpkg/actions/runs/52442039601)
+matched all 261 rows from 67df3400, including 2,548,277 files, 326,645
+directories, 5,984 symlinks, 261 public locks and 256 hidden locks.
+Five cases lacked a hidden lock on both sides.
+[Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52442039663)
+matched all nine rows per host. On Windows the jQuery ci comparison took
+444.359 s for npm, 50.984 s for mod and 8.750 s for both snapshots.
+The two project workers overlap. Per-client timings are not additive
+across projects. [Rust on b2e5a01f](https://github.com/mkusaka/modpkg/actions/runs/52440480542)
+passed all three test jobs and the mapped-test check.
+
 [Workspace flags on 6042a63f](https://github.com/mkusaka/modpkg/actions/runs/52442039474/job/162227196896)
 matched 206 complete offline trees and both locks.
 [Command comparisons](https://github.com/mkusaka/modpkg/actions/runs/52442039574/job/162227197266)
 matched usage and help for 68 commands, 56 aliases and 11 subcommands.
 [Arborist tree replay](https://github.com/mkusaka/modpkg/actions/runs/52442039559)
-also passed. The Rust format check requested a line break in the CLI
-shorthand condition. These results do not establish full matrix parity.
+also passed. [The OS jobs](https://github.com/mkusaka/modpkg/actions/runs/52442039529)
+passed 5,970 workspace tests on Linux, 5,884 on macOS and 5,664 on
+Windows. The separate Rust format check requested a line break in the
+CLI shorthand condition and [passed on 1d648366](https://github.com/mkusaka/modpkg/actions/runs/52443813627/job/162233129981).
 
 [Linux on b2e5a01f](https://github.com/mkusaka/modpkg/actions/runs/52440480542/job/162222020644)
 passed 255 CLI comparisons. The pack notice test took 2.959 seconds.
@@ -2371,7 +2384,7 @@ to locate the controls and platform limits.
 | PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
 | PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) checked both authenticated paths after a 401. |
 | PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
-| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. Nested dependency edits still require full staging. |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. A single missing dev subtree has a restore probe. Other nested edits require full staging. |
 | PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
 | PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) confirmed the final single request at each limit. |
 | PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |
@@ -2424,7 +2437,7 @@ matched npm on both lockfiles and retained all eight files across six
 timed edits. Restaging rewrote 16,692 bytes per edit. A separate run
 passed the complete 36-row report check with four packages, 4,096-byte
 assets and one trial. The partial publication unit suite passed 34 tests.
-Nested placements and lifecycle builds still require full staging.
+The flat-tree result excludes nested placements and lifecycle builds.
 
 The incremental probe also removes the shared leaf from the project's
 direct dependencies. npm must place it at the top level for three direct
@@ -2481,11 +2494,19 @@ The root requests stable-0000 at 1.0.0 and only-development requests it at
 2.0.0. npm must put the second copy under only-development, with the dev
 flag set. The report requires six shared rows and six nested rows. Every
 trial checks the complete tree, both lockfiles and zero warm requests.
-For the nested baseline, both native variants must replace all production
-files on omission and restoration. The CLI regression removes the nested
-archive before an offline restore and checks that failure leaves the old
-files and locks untouched. A separate publication test injects interruption
-after the parent moves. These tests do not enable incremental nested edits.
+[The nested baseline on 1d648366](https://github.com/mkusaka/modpkg/actions/runs/52443813729/job/162234454296)
+matched npm 12.2.3 with zero warm requests in three trials per operation
+on ext4 and XFS. npm retained all eight production files. Both native
+variants replaced all eight files (16,556 bytes) on every edit. Native
+median restore time was 5.110 ms on ext4 and 5.561 ms on XFS.
+The new restoration
+gate requires the native client to keep every stable file when adding a
+missing dev parent with one conflicting leaf. The forced control must
+replace every file. Omission and edits under an installed parent still
+use full staging. The CLI regression removes the nested archive before an
+offline restore and checks that failure leaves the old files and locks
+untouched. Publication tests cover interruption after the parent moves
+and unexpected children before publication and during rollback.
 
 ### PERF-008 reverse-ordered indirect dependencies
 

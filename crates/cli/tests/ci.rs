@@ -307,7 +307,17 @@ fn nested_dev_restore_is_atomic_when_the_child_archive_is_missing() {
     }
 
     modpkg_cacache::write(&cache, &sri, &archive).unwrap();
+    #[cfg(target_os = "linux")]
+    let identity = || {
+        use std::os::unix::fs::MetadataExt;
+        let file = fs::metadata(root.join("node_modules/leaf/test")).unwrap();
+        (file.dev(), file.ino())
+    };
+    #[cfg(target_os = "linux")]
+    let before = identity();
     invoke(root, &args);
+    #[cfg(target_os = "linux")]
+    assert_eq!(identity(), before);
     let direct = read(root, "node_modules/leaf/package.json");
     let restored = read(root, &format!("{nested}/package.json"));
     assert_eq!(direct["version"], "1.0.0");
