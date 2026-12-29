@@ -77,6 +77,24 @@ fn directories() {
     check(root, &root.join("packages/a"), &["../c"], false, &["c"]);
 }
 
+// npm/cli 7acc3775 workspaces/config/test/index.js, "finds other workspace parent".
+#[test]
+fn sibling_filter_skips_ancestors_that_do_not_own_the_member() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let cwd = root.join("packages/a");
+    for manifest in [r#"{"workspaces":["other/*"]}"#, "not json"] {
+        fs::write(root.join("packages/package.json"), manifest).unwrap();
+        let args = ["--workspace=../b".to_owned()];
+        let selected = select_at(&args, true, cwd.clone(), &cwd).unwrap();
+        assert_eq!(selected.workspace_prefix.as_deref(), Some(root));
+        assert_eq!(
+            selected.targets,
+            [(Some("b".to_owned()), root.join("packages/b"))]
+        );
+    }
+}
+
 #[test]
 fn parents() {
     let tmp = fixture();

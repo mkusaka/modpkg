@@ -175,7 +175,8 @@ impl Arborist {
             let target = meta["resolved"]
                 .as_str()
                 .ok_or_else(|| Error::new("EMISSINGTARGET", location))?;
-            let target = target.strip_prefix("./").unwrap_or(target);
+            let normalized = Shrinkwrap::link_target_key(target);
+            let target = normalized.as_ref();
             let target_node = inventory.get(target).ok_or_else(|| Error::new("EMISSINGTARGET",
                 format!("Missing target in lock file: \"{target}\" is referenced by \"{location}\" but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install")))?;
             let link = Node::with_target(
@@ -365,6 +366,32 @@ impl Tree {
 #[cfg(test)]
 mod borrowed_lock {
     use super::*;
+
+    // npm/cli 7acc3775 arborist/test/arborist/load-virtual.js, linked and missing targets.
+    #[test]
+    fn virtual_links_resolve_redundant_relative_components() {
+        let mut data = json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"dependencies":{"a":"file:packages/a"}},
+                "node_modules/a":{"link":true,"resolved":"./packages//./a/"},
+                "packages/a":{"name":"a","version":"1.0.0"}
+            }
+        });
+        let load = |data| {
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            Arborist::load_from_shrinkwrap(lock, None)
+        };
+        let tree = load(data.clone()).unwrap();
+        let link = tree.inventory.get("node_modules/a").unwrap();
+        assert_eq!(link.target.as_deref(), Some("packages/a"));
+        assert!(tree.edge_valid(&tree.root().unwrap().edges_out["a"]));
+
+        data["packages"].as_object_mut().unwrap().remove("packages/a");
+        let error = load(data).err().unwrap();
+        assert_eq!(error.code, "EMISSINGTARGET");
+        assert!(error.message.contains("\"packages/a\""));
+    }
 
     #[test]
     fn links_match_validated_nodes_without_retaining_target_edge_storage() {

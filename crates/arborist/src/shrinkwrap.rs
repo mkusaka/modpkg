@@ -29,6 +29,23 @@ pub struct InstallReference<'a> {
 }
 
 impl Shrinkwrap {
+    // Match resolve + relpath for ordinary in-project lockfile paths.
+    pub(crate) fn link_target_key(raw: &str) -> std::borrow::Cow<'_, str> {
+        let path = raw.strip_prefix("./").unwrap_or(raw);
+        if path.starts_with('/')
+            || path.contains([':', '\\'])
+            || path.split('/').any(|part| part == "..")
+            || !path.split('/').any(|part| matches!(part, "" | "."))
+        {
+            return path.into();
+        }
+        path.split('/')
+            .filter(|part| !matches!(*part, "" | "."))
+            .collect::<Vec<_>>()
+            .join("/")
+            .into()
+    }
+
     // A direct file request identifies a local copy or tarball even
     // without a release version. Check the raw edge here, then verify
     // the actual source, workspace membership and integrity at reify.
@@ -648,7 +665,9 @@ impl crate::Tree {
                     .original
                     .as_ref()
                     .and_then(|lock| lock.packages.get(loc))
-                    .is_some_and(|entry| entry["link"] == true && entry["resolved"] == target);
+                    .filter(|entry| entry["link"] == true)
+                    .and_then(|entry| entry["resolved"].as_str())
+                    .is_some_and(|raw| Shrinkwrap::link_target_key(raw) == target);
                 if !replayed && !self.canonical_link_first(node, target) {
                     aliased_targets.push((target, node.package_name()));
                 }

@@ -63,6 +63,17 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // Date.parse defaults missing ISO month and day fields to January and 1.
+    if date.len() == 4 && date.bytes().all(|b| b.is_ascii_digit()) {
+        return timestamp(&format!("{date}-01-01"));
+    }
+    if date.len() == 7
+        && date.as_bytes()[4] == b'-'
+        && date[..4].bytes().all(|b| b.is_ascii_digit())
+        && date[5..].bytes().all(|b| b.is_ascii_digit())
+    {
+        return timestamp(&format!("{date}-01"));
+    }
     if matches!(date.as_bytes().get(10), Some(b'T' | b't' | b' '))
         && date.as_bytes().get(13) == Some(&b':')
     {

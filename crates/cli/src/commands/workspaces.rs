@@ -363,18 +363,12 @@ fn select_at_inner(
     // Config.loadLocalPrefix stops at an explicit --prefix. Applying it to a
     // member must not enable selectors for siblings in the parent project.
     let fixed_root = matches!(lookup, Lookup::ConfiguredRoot) || explicit;
-    if !fixed_root && pkg.get("workspaces").is_none() {
-        for parent in prefix.ancestors().skip(1) {
-            if !parent.join("package.json").is_file() {
-                continue;
-            }
-            let candidate = PackageJson::load(parent)?.content;
-            if candidate.get("workspaces").is_some() {
-                root = parent.into();
-                pkg = candidate;
-                break;
-            }
-        }
+    if !fixed_root
+        && pkg.get("workspaces").is_none()
+        && let Some((_, parent)) = super::prefix::workspace_parent(&prefix)?
+    {
+        pkg = PackageJson::load(&parent)?.content;
+        root = parent;
     }
     let members = map_workspaces(&pkg, &root, &[]).map_err(|e| format!("{}: {}", e.code, e))?;
     if root != prefix && !members.values().any(|path| path == &prefix) {

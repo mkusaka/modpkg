@@ -332,6 +332,30 @@ fn explicit_tags_bound_the_date_fallback_but_implicit_tags_do_not() {
     assert_eq!(version(&p, "stable", &opts), "1.0.0");
 }
 
+// npm-pick-manifest v12.0.0 test/index.js,
+// "accepts opts.before option to do date-based cutoffs", with partial ISO dates.
+#[test]
+fn year_and_month_release_dates_start_at_midnight_utc() {
+    let mut p = versions(&["1.0.0", "1.1.0"]);
+    p["dist-tags"] = json!({"latest":"1.1.0"});
+    let opts = Options {
+        before: timestamp("2026-03-01"),
+        ..Default::default()
+    };
+    for (date, expected) in [
+        ("2026", "1.1.0"),
+        ("2026-03", "1.1.0"),
+        ("2026-04", "1.0.0"),
+        ("2026-00", "1.0.0"),
+        ("2026-13", "1.0.0"),
+    ] {
+        p["time"] = json!({"1.1.0":date});
+        for selector in ["*", "latest", "^1"] {
+            assert_eq!(version(&p, selector, &opts), expected, "{date} {selector}");
+        }
+    }
+}
+
 #[test]
 fn absent_and_malformed_release_times_have_distinct_outcomes() {
     let mut p = versions(&["1.0.0", "1.1.0"]);
