@@ -25,6 +25,12 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630219/job/162168922006)
+passed 5,956 workspace tests and [Windows](https://github.com/mkusaka/modpkg/actions/runs/52424630219/job/162168922293)
+passed 5,651. The [SemVer check on 4c33a73e](https://github.com/mkusaka/modpkg/actions/runs/52428047770/job/162180362979)
+matched 512 forward coerce, 28,800 subset and 44,544 validRange cases.
+Right-to-left extraction is a separate matrix introduced on 66165f02.
+
 [Linux on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149579117)
 passed 5,951 workspace tests and
 [Windows](https://github.com/mkusaka/modpkg/actions/runs/52418924137/job/162149579497)
@@ -1669,6 +1675,17 @@ name to change. It checked routing for 503 spellings including
 for every command and option.
 
 ## Real projects
+
+[Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630272)
+matched all 261 rows from b1fdda27, including both locks, across
+2,548,277 files, 326,645 directories and 5,984 symlinks. Five hidden
+locks were absent on both sides. All 261 timing records matched their
+project and mode. Socket.IO took 323 seconds across the three modes,
+including 250 seconds for ci. [Both platform jobs](https://github.com/mkusaka/modpkg/actions/runs/52424630262)
+matched nine rows each. [All four project builds](https://github.com/mkusaka/modpkg/actions/runs/52424630339)
+passed. The two-worker smoke check now schedules npm/cli before Axios
+and jQuery. It finished last in each mode on both fd3f4cee and b1fdda27.
+The serial order and the four corpus groups are unchanged.
 
 [Linux on b1fdda27](https://github.com/mkusaka/modpkg/actions/runs/52418924105)
 matched all 261 result rows from ce944c19, including the complete tree

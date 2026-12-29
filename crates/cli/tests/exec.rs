@@ -1473,7 +1473,14 @@ fn call_with_args_uses_effective_error_output_settings() {
 
     let out = run(
         root,
-        &["--json", "false", "--loglevel=notice", "--call", "foo", "bar"],
+        &[
+            "--json",
+            "false",
+            "--loglevel=notice",
+            "--call",
+            "foo",
+            "bar",
+        ],
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");

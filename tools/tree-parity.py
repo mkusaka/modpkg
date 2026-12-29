@@ -55,7 +55,9 @@ def scheduled_projects(projects, jobs):
     # The pinned Git dependency still needs network access on warm runs.
     # Begin it alongside other projects instead of leaving one worker at the end.
     if jobs > 1:
-        return sorted(projects, key=lambda project: project != GIT_PROJECT)
+        # The three-project smoke run otherwise starts npm/cli only after
+        # one worker finishes. Keep the Git pin first in the full corpus.
+        return sorted(projects, key=lambda p: (p != GIT_PROJECT, not p.startswith("npm/cli ")))
     return projects
 
 

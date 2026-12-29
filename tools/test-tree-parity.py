@@ -49,10 +49,15 @@ class ProjectPins(unittest.TestCase):
         self.assertIn(git, projects)
         for shard in range(4):
             rows = projects[shard::4]
-            expected = [git] + [row for row in rows if row != git] if git in rows else rows
+            expected = [row for row in rows if row == git]
+            expected.extend(row for row in rows if row.startswith("npm/cli "))
+            expected.extend(row for row in rows if row != git and not row.startswith("npm/cli "))
             self.assertEqual(schedule(rows, 2), expected)
             self.assertEqual(schedule(rows, 1), rows)
-        self.assertEqual(schedule(projects[:3], 2), projects[:3])
+        axios, jquery, npm = projects[:3]
+        self.assertEqual(schedule(projects[:3], 2), [npm, axios, jquery])
+        self.assertEqual(schedule(projects[:3], 1), projects[:3])
+        self.assertEqual(schedule([axios, npm, git, jquery], 2), [git, npm, axios, jquery])
 
     def test_corpus_shards_keep_every_pin_and_balance_the_git_dependency(self):
         split = harness["corpus_shards"]
