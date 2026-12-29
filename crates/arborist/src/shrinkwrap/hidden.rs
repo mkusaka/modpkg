@@ -71,11 +71,20 @@ impl Shrinkwrap {
     }
 
     pub fn load_hidden(root: &Path, actual: &Tree) -> Result<Self, Error> {
+        Self::read_hidden(root, actual, false)
+    }
+
+    pub(crate) fn read_hidden(
+        root: &Path,
+        actual: &Tree,
+        allow_early_stale: bool,
+    ) -> Result<Self, Error> {
         let modules = root.join("node_modules");
         let path = modules.join(".package-lock.json");
         let stale = |s: String| Error::new("ESTALE", s);
         let io = |e: std::io::Error| Error::new("EIO", e.to_string());
-        if !modules.symlink_metadata().map_err(io)?.is_dir() {
+        let modules_meta = modules.symlink_metadata().map_err(io)?;
+        if !modules_meta.is_dir() {
             return Err(stale("Invalid node_modules".into()));
         }
         let meta = path.symlink_metadata().map_err(io)?;
@@ -83,6 +92,12 @@ impl Shrinkwrap {
             return Err(stale("Invalid hidden lockfile".into()));
         }
         let time = meta.modified().map_err(io)?;
+        // loadActual discards any cache error. Reject a known stale root
+        // before reading the file, but preserve parse errors for direct
+        // callers. Still recheck the root after parsing on a possible hit.
+        if allow_early_stale && modules_meta.modified().is_ok_and(|mtime| mtime > time) {
+            return Err(stale("out of date, updated: node_modules".into()));
+        }
         let data = serde_json::from_slice(&fs::read(&path).map_err(io)?)
             .map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
         let lock = Self::from_json(data)?;
@@ -219,6 +234,39 @@ impl Shrinkwrap {
 mod tests {
     use crate::{Arborist, Flags, Shrinkwrap};
     use serde_json::json;
+
+    #[test]
+    fn stale_modules_short_circuit_only_for_cache_lookups() {
+        use std::{fs, time::UNIX_EPOCH};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let arb = Arborist::new(root);
+        let actual = arb.load_actual_force().unwrap();
+        let path = modules.join(".package-lock.json");
+        fs::write(&path, "{").unwrap();
+        let set_time = |time| {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        set_time(UNIX_EPOCH);
+        let error = Shrinkwrap::read_hidden(root, &actual, true).unwrap_err();
+        assert_eq!(error.code, "ESTALE");
+        assert_eq!(error.message, "out of date, updated: node_modules");
+        let error = Shrinkwrap::load_hidden(root, &actual).unwrap_err();
+        assert_eq!(error.code, "EJSONPARSE");
+        let directory_time = modules.metadata().unwrap().modified().unwrap();
+        set_time(directory_time);
+        let error = Shrinkwrap::read_hidden(root, &actual, true).unwrap_err();
+        assert_eq!(error.code, "EJSONPARSE");
+    }
 
     #[test]
     fn skip_inert_nodes_in_commit() {

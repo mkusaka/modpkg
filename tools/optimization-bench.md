@@ -2557,7 +2557,10 @@ cargo run --release --locked -p modpkg-arborist --example inventory-alloc -- --h
 ```
 
 The existing npm cache at `node_modules/.package-lock.json` survives
-between invocations. Arborist still reads it each time and checks the
+between invocations. When the top-level node_modules directory is
+strictly newer than the hidden file, loadActual skips reading that
+stale file. Direct validation still reports parse errors first. On a
+possible hit Arborist reads the file, rechecks the root and checks the
 observed inventory, package identities, provenance, links, store slots
 and directory modification times. The freshness pass borrows relative
 paths from that inventory and reuses one absolute path buffer. No path

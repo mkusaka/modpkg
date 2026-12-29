@@ -403,7 +403,7 @@ impl Arborist {
         let root = self.path.canonicalize().map_err(io_error)?;
         let mut tree = self.scan_actual(&root, files, None)?;
         let hidden = (!force_actual)
-            .then(|| crate::Shrinkwrap::load_hidden(&root, &tree).ok())
+            .then(|| crate::Shrinkwrap::read_hidden(&root, &tree, true).ok())
             .flatten();
         if let Some(lock) = hidden {
             for (loc, meta) in &lock.packages {
