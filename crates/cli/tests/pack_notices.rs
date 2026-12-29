@@ -59,33 +59,6 @@ fn npmrc_environment_and_ordered_flags_control_pack_notices() {
     assert!(out.stderr.is_empty(), "{out:?}");
     fs::write(root.join(".npmrc"), "loglevel=notice\n").unwrap();
 
-    // A stalled npm invocation previously consumed Nextest's entire 300s
-    // budget. Fail that invocation with diagnostics, without retrying it.
-    // Keep the helper outside the packed directory and off the native path.
-    let watchdog = dir.path().join("pack-watchdog.cjs");
-    if std::env::var_os("MODPKG_NPM_ORACLE").is_some() {
-        fs::write(
-            &watchdog,
-            r#"// Observe only npm's public timer events and resource types. Never log
-// environment variables, command arguments, file names or request data.
-const active = new Set()
-const phases = new Set(['npm', 'npm:load', 'command:pack'])
-process.on('time', (action, name) => {
-  if (!phases.has(name)) return
-  if (action === 'start') active.add(name)
-  if (action === 'end') active.delete(name)
-})
-setTimeout(() => {
-  const resources = process.getActiveResourcesInfo()
-  const state = JSON.stringify({ active: [...active], resources })
-  require('node:fs').writeSync(2, 'npm pack stalled ' + state + '\n')
-  process.exit(124)
-}, 60000).unref()
-"#,
-        )
-        .unwrap();
-    }
-
     for (env, flags, visible) in [
         (None, &[][..], true),
         (Some("warn"), &[], false),
@@ -132,8 +105,16 @@ setTimeout(() => {
             );
         }
         if let Some(oracle) = std::env::var_os("MODPKG_NPM_ORACLE") {
-            let mut npm = Command::new("node");
-            npm.arg("--require").arg(&watchdog);
+            // An in-process timer did not fire during a Linux npm stall.
+            // Keep the pipes and fail on timeout, including partial output.
+            let timeout = Path::new("/usr/bin/timeout");
+            let mut npm = if cfg!(target_os = "linux") && timeout.is_file() {
+                let mut cmd = Command::new(timeout);
+                cmd.args(["--kill-after=5s", "60s", "node"]);
+                cmd
+            } else {
+                Command::new("node")
+            };
             npm.arg(fs::canonicalize(oracle).unwrap());
             assert_eq!(lines, report(npm, "npm "), "{env:?} {flags:?}");
         }

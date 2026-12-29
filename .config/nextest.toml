@@ -1,3 +1,9 @@
 # Bound each test independently so a stalled fixture cannot consume a runner.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+# The seven offline npm invocations have intermittently stalled during
+# the parallel CLI comparison. Reserve the runner for this one case.
+[[profile.default.overrides]]
+filter = 'binary(=pack_notices) & test(=npmrc_environment_and_ordered_flags_control_pack_notices)'
+threads-required = "num-cpus"
