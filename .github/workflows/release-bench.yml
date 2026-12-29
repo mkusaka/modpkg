@@ -1,7 +1,7 @@
 name: Release I/O profiles
 on:
   push:
-    branches: [main, 'codex/windows-io-*']
+    branches: [main, 'codex/windows-io-*', 'codex/macos-io-*']
     paths:
       - '.github/workflows/release-bench.yml'
       - 'tools/bench-release.py'
@@ -48,6 +48,7 @@ jobs:
       matrix:
         os: >-
           ${{ fromJSON(
+            github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/macos-io-') && '["macos-latest"]' ||
             github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/windows-io-') && '["windows-latest"]' ||
             (github.event_name == 'push' || inputs.platform == 'all') && '["ubuntu-latest","macos-latest","windows-latest"]' ||
             inputs.platform == 'windows-latest' && '["windows-latest"]' ||
@@ -60,7 +61,7 @@ jobs:
     timeout-minutes: ${{ matrix.os == 'windows-latest' && (inputs.repeats == '7' && 110 || 65) || 45 }}
     concurrency:
       group: release-profile-${{ github.event_name }}-${{ github.ref }}-${{ matrix.os }}
-      cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/windows-io-') }}
+      cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,9 +190,10 @@ jobs:
           binary=target/release/mod
           if [[ "$RUNNER_OS" == Windows ]]; then binary+=.exe; fi
           python3 tools/test-bench-project.py
-          baseline=()
+          # Bash 3.2 with nounset rejects expansion of an empty array.
+          offline_args=(--runs "$REPEATS")
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/codex/windows-io-* ]]; then
-            baseline=(--baseline profile-reference/target/release/mod.exe)
+            offline_args+=(--baseline profile-reference/target/release/mod.exe)
           fi
           oracle="$RUNNER_TEMP/oracle/node_modules/npm/bin/npm-cli.js"
           for project in typicode/lowdb actions/checkout; do
@@ -211,7 +213,7 @@ jobs:
               node "$oracle" ci --ignore-scripts --no-audit --no-fund --cache "$base/cache"
             )
             python3 tools/bench-project.py "$binary" "$oracle" "$project" \
-              "$base/inputs" "$base/cache" --runs "$REPEATS" "${baseline[@]}"
+              "$base/inputs" "$base/cache" "${offline_args[@]}"
             python3 tools/bench-project.py "$binary" "$oracle" "$project" \
               "$base/inputs" "$base/cache" --runs "$REPEATS" --cold
           done
