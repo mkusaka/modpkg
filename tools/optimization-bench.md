@@ -1121,7 +1121,18 @@ wrote 4,615,472 bytes above the installed output, with one such archive
 of 4,377,468 bytes. These sizes suggest a source of writes without
 attributing the difference from npm to physical disk traffic.
 
-For Windows archive cache hits, cacache can reserve up to 16 MiB across
+[Windows on 1bd60a93](https://github.com/mkusaka/modpkg/actions/runs/52579016996/job/162690713926)
+compared a 16 MiB reservation pool against ec4ed0f1 on the same runner
+using three offline pairs per project. All tree and lock digests matched
+npm 12.2.3. The lowdb process wrote 16,012,004 fewer bytes but used
+13,258,752 more peak RSS bytes (median paired differences). Median
+elapsed time rose from 416 to 560 ms. Checkout wrote 4,377,468 fewer
+bytes with median time falling from 7,820 to 7,097 ms. The direction of
+the timing change varied within each set of pairs. These are process
+counters, not physical disk measurements. The smaller pool below limits
+the extra memory and cannot hold both large lowdb archives at once.
+
+For Windows archive cache hits, cacache can reserve up to 8 MiB across
 workers for additional private snapshots above the normal 4 MiB cutoff.
 There is no wait for capacity. Excess snapshots keep the disk path.
 The reservation ends when the snapshot is dropped or converted to a

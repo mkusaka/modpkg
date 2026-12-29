@@ -15,7 +15,7 @@ const MEMORY_LIMIT: usize = 4 * 1024 * 1024;
 
 // Windows cannot use the Linux clone path. Bound extra private cache
 // snapshots across all workers, falling back to disk without waiting.
-const ARCHIVE_BUDGET: usize = 16 * 1024 * 1024;
+const ARCHIVE_BUDGET: usize = 8 * 1024 * 1024;
 static AVAILABLE: AtomicUsize = AtomicUsize::new(ARCHIVE_BUDGET);
 
 struct Reservation(usize);
