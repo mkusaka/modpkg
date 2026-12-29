@@ -25,6 +25,15 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The a8aed9f0 matrix](https://github.com/mkusaka/modpkg/actions/runs/52435917689)
+passed 5,965 workspace tests on Linux, 5,879 on macOS and 5,660 on
+Windows. The [Linux npm comparison](https://github.com/mkusaka/modpkg/actions/runs/52435917689/job/162206841629)
+confirmed init output with the array fixture, but a separate pack notice
+comparison timed out at 300 seconds. Its native-only pass succeeded.
+The timeout log did not identify the pending child. The test now records
+each invocation separately and disables npm update checks in its isolated
+environment. The timeout and notice assertions are unchanged.
+
 [Rust on a9f067cd](https://github.com/mkusaka/modpkg/actions/runs/52432429546)
 passed 5,963 workspace tests on Linux, 5,877 on macOS and 5,658 on
 Windows. The [Linux comparison](https://github.com/mkusaka/modpkg/actions/runs/52432429546/job/162195051560)
@@ -1714,6 +1723,12 @@ between the root and a workspace. Each package contained 50 small files
 entries matched across seven alternating pairs and two concurrent reads.
 Median snapshot time changed from 5,979 to 1,517 ms on the local sandbox.
 These figures exclude installation and hosted runner queue time.
+[After the change on 67df3400](https://github.com/mkusaka/modpkg/actions/runs/52438117859),
+all 261 comparison rows were identical, including 256 hidden lock
+digests and five mutual absences. Comparison intervals by shard were
+258, 179, 210 and 198 seconds, versus 436, 418, 151 and 313 seconds
+on a8aed9f0. One shard took longer and the runner start times differed.
+The shorter maximum interval does not establish an end-to-end CI speedup.
 
 [Linux on fd3f4cee](https://github.com/mkusaka/modpkg/actions/runs/52424630272)
 matched all 261 rows from b1fdda27, including both locks, across

@@ -29,6 +29,8 @@ fn isolated_env(cmd: &mut Command, root: &Path) {
     let home = root.parent().unwrap().join("home");
     cmd.env("HOME", &home)
         .env("USERPROFILE", &home)
+        // env_clear also removes CI markers. Skip npm's unrelated update check.
+        .env("npm_config_update_notifier", "false")
         .env("npm_config_userconfig", home.join(".npmrc"))
         .env("npm_config_color", "false");
 }
@@ -51,6 +53,7 @@ fn npmrc_environment_and_ordered_flags_control_pack_notices() {
     let native = || Command::new(env!("CARGO_BIN_EXE_mod"));
     let mut seed = native();
     isolated(&mut seed, &root);
+    eprintln!("pack notices: creating the local archive");
     let out = seed.output().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
@@ -70,6 +73,8 @@ fn npmrc_environment_and_ordered_flags_control_pack_notices() {
             if let Some(level) = env {
                 command.env("npm_config_loglevel", level);
             }
+            // Keep child stdout and stderr intact for the exact notice checks.
+            eprintln!("pack notices: {prefix}loglevel={env:?} flags={flags:?}");
             let result = command
                 .args(["--allow-file=all", "--dry-run", "--no-unicode"])
                 .args(flags)
