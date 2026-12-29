@@ -110,8 +110,8 @@ fn checked_hoists<'a>(tree: &'a Tree, root: &Value) -> Option<BTreeSet<&'a str>>
     Some(checked)
 }
 
-// A dev package and its one conflicting leaf can move together. Never
-// change the contents of an installed parent in place.
+// One dev package and its conflicting leaf move as a unit. Other dev
+// packages must be direct leaves participating in the same transition.
 fn dev_subtree<'a>(
     tree: &'a Tree,
     flags: &IndexMap<&str, Flags>,
@@ -120,33 +120,48 @@ fn dev_subtree<'a>(
     let root = tree.root()?;
     let direct = production_dependencies(&root.package)?;
     let dev = root.package["devDependencies"].as_object()?;
-    if dev.len() != 1 || tree.inventory.iter().len() != direct.len() + 3 {
+    if dev.is_empty()
+        || dev.len() > MAX_EDITS
+        || tree.inventory.iter().len() != direct.len() + dev.len() + 2
+    {
         return None;
     }
-    let (name, request) = dev.iter().next()?;
-    let edge = root.edges_out.get(name)?;
-    let parent = tree.inventory.get(edge.to.as_deref()?)?;
-    let deps = production_dependencies(&parent.package)?;
     let dev_only = Flags {
         dev: true,
         ..Default::default()
     };
-    if name.contains('/')
-        || !valid_part(name)
-        || parent.name != *name
-        || parent.package_name() != name.as_str()
-        || parent.location.strip_prefix("node_modules/") != Some(name.as_str())
-        || flags.get(parent.location.as_str()) != Some(&dev_only)
-        || edge.kind != crate::EdgeType::Dev
-        || edge.override_key.is_some()
-        || edge.spec != request.as_str()?
-        || edge.raw_spec != edge.spec
-        || edge.spec.starts_with("npm:")
-        || !tree.edge_valid(edge)
-        || !matches!(parent.edges_in.as_slice(), [(from, key)] if from.is_empty() && key == name)
-        || parent.edges_out.len() != 1
-        || deps.len() != 1
-    {
+    let mut branch = None;
+    for (name, request) in dev {
+        let edge = root.edges_out.get(name)?;
+        let node = tree.inventory.get(edge.to.as_deref()?)?;
+        if name.contains('/')
+            || !valid_part(name)
+            || direct.contains_key(name)
+            || node.name != *name
+            || node.package_name() != name.as_str()
+            || node.location.strip_prefix("node_modules/") != Some(name.as_str())
+            || flags.get(node.location.as_str()) != Some(&dev_only)
+            || edge.kind != crate::EdgeType::Dev
+            || edge.override_key.is_some()
+            || edge.spec != request.as_str()?
+            || edge.raw_spec != edge.spec
+            || edge.spec.starts_with("npm:")
+            || !tree.edge_valid(edge)
+            || !matches!(node.edges_in.as_slice(), [(from, key)] if from.is_empty() && key == name)
+        {
+            return None;
+        }
+        if node.edges_out.is_empty() {
+            if production_dependencies(&node.package).is_some() {
+                return None;
+            }
+        } else if branch.replace(node).is_some() {
+            return None;
+        }
+    }
+    let parent = branch?;
+    let deps = production_dependencies(&parent.package)?;
+    if parent.edges_out.len() != 1 || deps.len() != 1 {
         return None;
     }
     let (leaf, spec) = deps.iter().next()?;
@@ -769,7 +784,7 @@ impl Plan {
             if !present && inert.is_empty() {
                 previous.insert(child.location.clone());
             } else if !present
-                || inert.len() != 2
+                || inert.len() != root["devDependencies"].as_object()?.len() + 1
                 || !inert.contains(&parent.location)
                 || !inert.contains(&child.location)
             {
@@ -854,8 +869,15 @@ impl Plan {
         if edits.is_empty() || retained.len() <= removed {
             return None;
         }
-        if let Some((parent, _)) = subtree {
-            if edits.len() != 1 || !edits.contains_key(&parent.name) {
+        if subtree.is_some() {
+            let dev = root["devDependencies"].as_object()?;
+            let action = if inert.is_empty() {
+                Edit::Add
+            } else {
+                Edit::Retire
+            };
+            let missing = dev.keys().any(|name| edits.get(name) != Some(&action));
+            if edits.len() != dev.len() || missing {
                 return None;
             }
         }
@@ -1010,10 +1032,14 @@ impl Plan {
         // The parent is a single publication unit. Pin the nested directory
         // and its only child before the first move, including for rollback.
         let nested = if let Some((name, child)) = self.nested {
-            if edits.len() != 1 {
+            let action = edits.get(&name).ok_or_else(stale)?;
+            let incompatible = edits
+                .iter()
+                .any(|(key, edit)| key.contains('/') || edit != action);
+            if !fresh.is_empty() || edits.len() > MAX_EDITS || incompatible {
                 return Err(stale());
             }
-            let from = match edits.get(&name).ok_or_else(stale)? {
+            let from = match action {
                 Edit::Add => &source,
                 Edit::Retire => &live,
             };
@@ -1027,10 +1053,11 @@ impl Plan {
         let scopes = pin_scopes(&edits, &live, &source, &backup)?;
         let complete = |dir: &fs::File, name: &str| {
             if let Some((owner, parent, modules, children)) = &nested {
-                return owner == name
-                    && same_entry(dir, name, parent)
-                    && same_entry(parent, "node_modules", modules)
-                    && scope_intact(modules, children);
+                if owner == name {
+                    return same_entry(dir, name, parent)
+                        && same_entry(parent, "node_modules", modules)
+                        && scope_intact(modules, children);
+                }
             }
             fresh.get(name).is_none_or(|(parent, children)| {
                 same_entry(dir, name, parent) && scope_intact(parent, children)
@@ -1443,7 +1470,8 @@ mod tests {
     fn nested_restore_requires_one_conflicting_dev_leaf() {
         let lock = crate::Shrinkwrap::from_json(serde_json::json!({
             "lockfileVersion":3, "packages":{
-                "":{"devDependencies":{"tool":"1"},"dependencies":{"leaf":"1"}},
+                "":{"devDependencies":{"extra":"1","tool":"1"},"dependencies":{"leaf":"1"}},
+                "node_modules/extra":{"version":"1.0.0","dev":true},
                 "node_modules/tool":{"version":"1.0.0","dev":true,"dependencies":{"leaf":"2"}},
                 "node_modules/leaf":{"version":"1.0.0"},
                 "node_modules/tool/node_modules/leaf":{
@@ -1460,6 +1488,11 @@ mod tests {
             dev_subtree(tree, &flags, Path::new(".")).is_some()
         };
         tree.carry_registry_names();
+        assert!(accepts(&tree));
+        let extra = "node_modules/extra";
+        tree.inventory.nodes[extra].package["dependencies"] = serde_json::json!({"absent":"1"});
+        assert!(!accepts(&tree));
+        tree.inventory.nodes[extra].package["dependencies"] = Value::Null;
         assert!(accepts(&tree));
         tree.inventory.nodes[nested].package["hasInstallScript"] = true.into();
         assert!(!accepts(&tree));
@@ -1641,6 +1674,40 @@ mod tests {
         node.package["name"] = Value::String("@local/alias".into());
         assert!(!accepts(&node, selector));
         assert!(accepts(&node, "^1.0.0"));
+    }
+
+    #[test]
+    fn interrupted_dev_batch_restores_flat_leaf_subtree_and_lock() {
+        for adding in [false, true] {
+            let (_root, current, staged, mut plan) = pair(adding);
+            plan.nested = Some(("development".into(), "leaf".into()));
+            let source = if adding { &staged } else { &current };
+            let nested = "development/node_modules/leaf";
+            fs::create_dir_all(source.join(nested)).unwrap();
+            fs::write(source.join(nested).join("asset"), "child").unwrap();
+            let paths = [
+                current.join(LOCK),
+                source.join("development/asset"),
+                source.join(nested).join("asset"),
+                source.join("second/asset"),
+            ];
+            let snapshot = || {
+                paths
+                    .each_ref()
+                    .map(|path| (path.metadata().unwrap().ino(), fs::read(path).unwrap()))
+            };
+            let before = snapshot();
+            let result = plan.publish(&current, &staged, || {
+                assert_eq!(current.join(nested).exists(), adding);
+                assert_eq!(current.join("second").exists(), adding);
+                assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
+                Err(Error::new("EINTR", "interrupted dev batch"))
+            });
+            assert_eq!(result.unwrap_err().code, "EINTR");
+            assert_eq!(snapshot(), before);
+            assert_eq!(current.join(nested).exists(), !adding);
+            assert_eq!(current.join("second").exists(), !adding);
+        }
     }
 
     #[test]

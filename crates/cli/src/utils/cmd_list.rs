@@ -463,7 +463,11 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             || matches!(arg.as_str(), "--global" | "-g" | "--location=global");
         if scope
             || exec_config_value(arg.split('=').next().unwrap())
-            || (arg == "--loglevel" && width == 2 && !tail.as_slice()[1].starts_with('-'))
+            || (matches!(arg.as_str(), "--call" | "-c" | "--loglevel")
+                && width == 2
+                && !tail.as_slice()[1].starts_with('-'))
+            || arg.starts_with("--call=")
+            || arg.starts_with("-c=")
             || arg.starts_with("--loglevel=")
         {
             args.extend(tail.by_ref().take(width));

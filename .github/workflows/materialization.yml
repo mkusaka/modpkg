@@ -2,7 +2,8 @@ name: Linux file materialization
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    # Opt in to release filesystem probes before merging incremental changes.
+    branches: [main, 'codex/incremental-*']
     paths:
       # The CLI and its installation path span the workspace, including config,
       # graph resolution, cache verification, extraction and generated launchers.
@@ -42,11 +43,11 @@ on:
       - 'tools/tree-parity.py'
 permissions:
   contents: read
-# Keep running measurements intact. Coalesce queued main pushes while
-# leaving manually requested comparisons independent.
+# Preserve running main and manual measurements. Only a superseded
+# incremental staging push can cancel its own branch's previous run.
 concurrency:
   group: materialization-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/codex/incremental-') }}
 jobs:
   filesystems:
     runs-on: ubuntu-latest

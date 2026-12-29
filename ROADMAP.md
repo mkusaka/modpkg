@@ -25,6 +25,26 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Linux on 234a7a52](https://github.com/mkusaka/modpkg/actions/runs/52493646626)
+matched all 261 tree and lock rows from 1246887d. Across 2,548,277 files,
+326,645 directories and 5,984 symlinks there were 261 public locks and
+256 hidden locks. Five hidden locks were absent for both clients.
+[Windows and macOS](https://github.com/mkusaka/modpkg/actions/runs/52493646608)
+matched nine rows each. [Workspace omission](https://github.com/mkusaka/modpkg/actions/runs/52493646642)
+matched all 206 offline trees and both lock formats.
+[The four projects](https://github.com/mkusaka/modpkg/actions/runs/52493646824)
+passed with 27 lowdb tests, 128 checkout tests, 130 labeler tests and the
+Homebridge lint, build and synthetic registration checks.
+
+On 8f7ca02f, [one npm pack comparison](https://github.com/mkusaka/modpkg/actions/runs/52495254361/job/162403200036)
+timed out despite a timer in the Node process. The next revision removed
+the preload, reserved Nextest capacity for the test and bounded each npm
+invocation on Linux runners with an external timeout.
+[The f6d9ab05 matrix](https://github.com/mkusaka/modpkg/actions/runs/52500909293)
+passed 5,997 Linux, 5,911 macOS and 5,684 Windows workspace tests.
+The Linux pack notice comparison took 1.851 s and all 256 CLI comparisons
+passed. The original cause of the intermittent stall is still unknown.
+
 ### Installation and archive checks on b8ac530d
 
 The [Rust matrix](https://github.com/mkusaka/modpkg/actions/runs/52471575619)
@@ -2445,7 +2465,7 @@ to locate the controls and platform limits.
 | PERF-005 | PERF-P0 | Fetch and extraction pipeline | Bounded buffering, overlap and cancellation | [Measured](tools/optimization-bench.md#in-flight-registry-archives-perf-005). Sampled RSS covers two blocked transfers. Use the rollback probe for cancellation and retry. |
 | PERF-006 | PERF-P0 | Request deduplication | Request counts, independent credentials and errors | [Measured locally](tools/optimization-bench.md#queued-registry-identities-perf-006). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) checked both authenticated paths after a 401. |
 | PERF-007 | PERF-P0 | HTTP connection pooling | Connection reuse, TLS and origin separation | [Measured](tools/optimization-bench.md#tls-and-scoped-registry-pools). Serial TLS uses one connection per origin. Repeat when changing client or trust settings. |
-| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. One conflicting dev subtree supports omission and restoration on ext4 and XFS. Other nested edits require full staging. |
+| PERF-008 | PERF-P0 | Incremental installation | Unchanged and small edits, rollback and disk writes | [Restricted](tools/optimization-bench.md#incremental-dependency-edits-perf-008). Linux flat registry edits have rollback and reuse results. [Native macOS checks](#perf-008-macos-volume-and-incremental-checks) passed on the tested volume. One conflicting dev subtree supports omission and restoration on ext4 and XFS. The batch probe adds a flat dev sibling to that subtree. More complex nested edits require full staging. |
 | PERF-009 | PERF-P1 | Reduce existence checks | Filesystem call counts | [Measured](tools/optimization-bench.md#scoped-metadata-probes-perf-009). Keep syscall counts separate from untraced elapsed times. |
 | PERF-010 | PERF-P1 | Adaptive concurrency | Resource bounds and throughput under load | [Measured locally](tools/optimization-bench.md#sustained-mixed-delay-queues-perf-010). [Linux release](#linux-release-checks-for-perf-006-and-perf-010) confirmed the final single request at each limit. |
 | PERF-011 | PERF-P1 | Memory optimization | Peak RSS on large mixed trees | [Measured](tools/optimization-bench.md#same-host-workspace-memory-perf-011). Six alternating pairs confirm lower RSS for the combined Arborist changes. |

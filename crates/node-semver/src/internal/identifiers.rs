@@ -10,7 +10,8 @@ pub fn compare_identifiers(a: &str, b: &str) -> Ordering {
             .total_cmp(&b.parse::<f64>().unwrap()),
         (true, false) => Ordering::Less,
         (false, true) => Ordering::Greater,
-        (false, false) => a.cmp(b),
+        (false, false) if a.is_ascii() || b.is_ascii() => a.cmp(b),
+        (false, false) => a.encode_utf16().cmp(b.encode_utf16()),
     }
 }
 pub fn rcompare_identifiers(a: &str, b: &str) -> Ordering {
@@ -19,9 +20,16 @@ pub fn rcompare_identifiers(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // node-semver v7.8.6 test/internal/identifiers.js:
+    // "rcompareIdentifiers and compareIdentifiers", extended to UTF-16 ordering.
     #[test]
     fn compare_and_reverse() {
-        for (a, b) in [("1", "2"), ("alpha", "beta"), ("0", "beta")] {
+        for (a, b) in [
+            ("1", "2"),
+            ("alpha", "beta"),
+            ("0", "beta"),
+            ("\u{10000}", "\u{e000}"),
+        ] {
             assert_eq!(compare_identifiers(a, b), Ordering::Less);
             assert_eq!(rcompare_identifiers(a, b), Ordering::Greater);
         }

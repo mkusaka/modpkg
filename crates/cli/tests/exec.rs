@@ -1478,11 +1478,23 @@ fn call_with_args_uses_effective_error_output_settings() {
     let root = tmp.path();
     fs::write(root.join(".npmrc"), "json=true\nloglevel=silent\n").unwrap();
 
-    let out = run(root, &["--call", "foo", "bar"]);
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(out.stderr.is_empty(), "{out:?}");
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["error"]["code"], "EUSAGE");
+    for args in [
+        &["--call", "foo", "bar"][..],
+        &["tool", "--call", "foo"],
+        &["tool", "-c", "foo"],
+        &["tool", "--call=foo"],
+        &["tool", "-c=foo"],
+    ] {
+        let out = run(root, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EUSAGE");
+    }
+    let literal = run(root, &["--json=false", "tool", "--", "--call", "foo"]);
+    assert_eq!(literal.status.code(), Some(7), "{literal:?}");
+    let stdout = String::from_utf8(literal.stdout).unwrap();
+    assert_eq!(stdout.replace("\r\n", "\n"), "app npx\n--call\nfoo\n");
 
     let out = run(
         root,

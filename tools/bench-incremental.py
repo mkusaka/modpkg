@@ -1,4 +1,4 @@
-"""Measure retained package files during offline install with one dev dependency."""
+"""Measure retained package files during offline development dependency edits."""
 import argparse
 import base64
 from contextlib import contextmanager
@@ -167,7 +167,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
         empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False,
-        dev_parent=False, conflict=False):
+        dev_parent=False, conflict=False, batch=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -194,6 +194,8 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     development = ["only-development", "other-development"] if nested else ["only-development"]
     if last_child:
         development = ["only-development"]
+    if batch:
+        development.append("extra-development")
     if dev_parent:
         shared_edges = {development[0]: {names[0]: "2.0.0" if conflict else "^1.0.0"}}
     if scoped:
@@ -368,7 +370,9 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
                 if aliases:
                     phase = "alias-" + phase
-                if conflict:
+                if batch:
+                    phase = "dev-parent-batch-" + phase.replace("-one", "-two")
+                elif conflict:
                     phase = "dev-parent-nested-" + phase
                 elif shared:
                     phase = ("hoisted-" if hoisted else "shared-") + phase
@@ -576,6 +580,7 @@ if __name__ == "__main__":
     if args.dev_parent:
         run(args, shared=True, dev_parent=True)
         run(args, shared=True, dev_parent=True, conflict=True)
+        run(args, shared=True, dev_parent=True, conflict=True, batch=True)
         raise SystemExit(0)
     if args.chain is not None:
         if args.chain < 2:

@@ -55,15 +55,18 @@ class Reports(unittest.TestCase):
         parents = [dict(row, phase="dev-parent-" + row["phase"]) for row in rows
                    if row["phase"].startswith("shared-")]
         nested = [dict(row, phase=row["phase"].replace("-shared-", "-nested-")) for row in parents]
-        complete = parents + nested
+        batch = [dict(row, phase=row["phase"].replace("-nested-", "-batch-").replace("-one", "-two"))
+                 for row in nested]
+        complete = parents + nested + batch
         check(complete, 3, 4, dev_parent=True)
         # Reject the earlier full-restage samples in either direction.
-        for phase in ("dev-parent-nested-omit-one", "dev-parent-nested-restore-one"):
-            baseline = next(row for row in nested if row["cli"] == "mod-restage" and row["phase"] == phase)
+        for phase in ("dev-parent-nested-omit-one", "dev-parent-nested-restore-one",
+                      "dev-parent-batch-omit-two", "dev-parent-batch-restore-two"):
+            baseline = next(row for row in complete if row["cli"] == "mod-restage" and row["phase"] == phase)
             old = [dict(baseline, cli="mod") if (row["cli"], row["phase"]) == ("mod", phase) else row
                    for row in complete]
             self.assertRaises(ValueError, check, old, 3, 4, dev_parent=True)
-        for bad in (parents, nested, complete[:-1], chain, complete + complete):
+        for bad in (parents, nested, parents + nested, complete[:-1], chain, complete + complete):
             self.assertRaises(ValueError, check, bad, 3, 4, dev_parent=True)
         check(chain, 3, 2, 2)
         for subset, depth in [(chain, 1), (chain, 3), (chain[:-1], 2), (chain + chain, 2)]:

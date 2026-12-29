@@ -1304,6 +1304,17 @@ cache. The 4 MiB boundary itself is tested in
 
 ### Incremental dependency edits (PERF-008)
 
+Use `--dev-parent` with both `bench-incremental.py` and the incremental
+report checker to compare a shared production target, one conflicting
+nested leaf, and the same conflict with a second direct dev package.
+The last case requires `dev-parent-batch-omit-two` and
+`dev-parent-batch-restore-two` rows for npm, mod and forced restaging.
+Each trial compares the complete tree and both locks, checks the nested
+version after restoration and rejects registry connections after seeding.
+The optimized path requires every direct dev package to move in the same
+direction. Additional parents, scoped dev edits and partial batches use
+ordinary staging for this nested shape.
+
 Run `python3 tools/bench-incremental.py target/release/mod /path/to/npm-cli.js`
 with npm 12.2.3. A loopback registry seeds separate caches and a common
 public lock. The default fixture has 24 production packages and one dev
