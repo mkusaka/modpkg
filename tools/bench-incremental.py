@@ -49,12 +49,16 @@ class Listener(ThreadingHTTPServer):
 
 
 @contextmanager
-def registry(names, size, asset="asset.bin", *, commands=False, empty_maps=False, shared_edges=None):
+def registry(names, size, asset="asset.bin", *, commands=False, empty_maps=False,
+             shared_edges=None, nested_leaf=None):
     with Listener(("127.0.0.1", 0), Registry) as server:
         origin = f"http://127.0.0.1:{server.server_port}/"
         server.payloads = {}
-        for name in names:
-            manifest = {"name": name, "version": "1.0.0"}
+        sources = [(name, "1.0.0", name) for name in names]
+        if nested_leaf:
+            sources.append((nested_leaf, "2.0.0", nested_leaf + "-v2"))
+        for name, version, archive in sources:
+            manifest = {"name": name, "version": version}
             if shared_edges and name in shared_edges:
                 manifest["dependencies"] = shared_edges[name]
             if empty_maps:
@@ -65,17 +69,19 @@ def registry(names, size, asset="asset.bin", *, commands=False, empty_maps=False
             buf = io.BytesIO()
             with tarfile.open(mode="w:gz", fileobj=buf) as tgz:
                 for file, data in [("package.json", json.dumps(manifest).encode()),
-                                   (asset, hashlib.shake_256(name.encode()).digest(size))]:
+                                   (asset, hashlib.shake_256(archive.encode()).digest(size))]:
                     member = tarfile.TarInfo("package/" + file)
                     member.size = len(data)
                     tgz.addfile(member, io.BytesIO(data))
             body = buf.getvalue()
             sri = "sha512-" + base64.b64encode(hashlib.sha512(body).digest()).decode()
-            manifest["dist"] = {"tarball": origin + name + ".tgz", "integrity": sri}
-            server.payloads["/" + name + ".tgz"] = body
-            server.payloads["/" + name] = json.dumps({
-                "name": name, "dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": manifest}
-            }).encode()
+            manifest["dist"] = {"tarball": origin + archive + ".tgz", "integrity": sri}
+            server.payloads["/" + archive + ".tgz"] = body
+            pack = json.loads(server.payloads.get("/" + name, b"{}"))
+            pack.setdefault("versions", {})[version] = manifest
+            pack["name"] = name
+            pack["dist-tags"] = {"latest": version}
+            server.payloads["/" + name] = json.dumps(pack).encode()
             if name.startswith("@"):
                 for separator in ("%2f", "%2F"):
                     server.payloads["/" + name.replace("/", separator)] = server.payloads["/" + name]
@@ -160,7 +166,8 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
 
 
 def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, commands=False,
-        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False, dev_parent=False):
+        empty_maps=False, shared=False, hoisted=False, leaves=1, cycle=False, chain=False,
+        dev_parent=False, conflict=False):
     asset = "lib/data/asset.bin" if nested else "asset.bin"
     spec = "^1.0.0" if nested else "1.0.0"
     names = [f"stable-{i:04}" for i in range(min(args.count, 4) if nested else args.count)]
@@ -188,7 +195,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
     if last_child:
         development = ["only-development"]
     if dev_parent:
-        shared_edges = {development[0]: {names[0]: "^1.0.0"}}
+        shared_edges = {development[0]: {names[0]: "2.0.0" if conflict else "^1.0.0"}}
     if scoped:
         development = ["@fixture/" + name for name in development]
     manifest = dict(name="incremental", version="1.0.0", dependencies=dict.fromkeys(names, spec),
@@ -213,7 +220,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
 
     with tempfile.TemporaryDirectory() as tmp, registry(
             targets.values(), args.bytes, asset, commands=commands, empty_maps=empty_maps,
-            shared_edges=shared_edges) as (server, url):
+            shared_edges=shared_edges, nested_leaf=names[0] if conflict else None) as (server, url):
         work = Path(tmp)
         env = dict(PATH=os.environ["PATH"], HOME=tmp, TMPDIR=tmp, NO_PROXY="127.0.0.1",
                    npm_config_userconfig=str(work / "empty-user.npmrc"),
@@ -259,6 +266,12 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
         invoke("npm", "install")
         if shared:
             locked = json.loads((npm / "package-lock.json").read_text())["packages"]
+            if conflict:
+                child = f"node_modules/{development[0]}/node_modules/{names[0]}"
+                if (locked[f"node_modules/{names[0]}"]["version"] != "1.0.0"
+                        or locked.get(child, {}).get("version") != "2.0.0"
+                        or not locked[child].get("dev")):
+                    raise RuntimeError("npm did not create the nested development conflict")
             if hoisted:
                 for leaf in names[-leaves:]:
                     if leaf in locked[""]["dependencies"] or f"node_modules/{leaf}" not in locked:
@@ -316,6 +329,13 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names, asset)
                     trees[label] = snapshot(root)
+                    if conflict:
+                        leaf = root / child
+                        if phase == "omit-one":
+                            if leaf.exists():
+                                raise RuntimeError(f"{label}: nested child survived omission")
+                        elif json.loads((leaf / "package.json").read_text())["version"] != "2.0.0":
+                            raise RuntimeError(f"{label}: nested child was not restored")
                     present = [(root / "node_modules" / name / asset).is_file() for name in development]
                     if any(flagged != (phase != "omit-one") for flagged in present) or server.connections != connections:
                         raise RuntimeError(f"{label} {phase}: unexpected dependency or network activity")
@@ -328,9 +348,9 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                         sample["scope_replaced"] = int(fingerprint(parent)[:2] != scope_id)
                         if sample["scope_replaced"]:
                             raise RuntimeError(f"{label}: replaced the retained scope during {phase}")
-                    if label == "mod-restage":
+                    if label == "mod-restage" or (conflict and label == "mod"):
                         if any(a[:2] == b[:2] for a, b in zip(before[:-2], after[:-2])):
-                            raise RuntimeError(f"Forced restage retained files during {phase}")
+                            raise RuntimeError(f"{label}: restage retained files during {phase}")
                     elif phase in ("omit-one", "restore-one") and any(changed[:-2]):
                         raise RuntimeError(f"{label}: retained package files changed during {phase}")
                     sample.update(changed_files=sum(changed[:-2]),
@@ -342,6 +362,30 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                         diff = sorted(k for k in trees["npm"].keys() | trees[label].keys()
                                       if trees["npm"].get(k) != trees[label].get(k))
                         raise RuntimeError(f"{label} {phase}: output differs at {diff[:8]}")
+
+        def report():
+            for (label, phase), samples in records.items():
+                median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
+                if aliases:
+                    phase = "alias-" + phase
+                if conflict:
+                    phase = "dev-parent-nested-" + phase
+                elif shared:
+                    phase = ("hoisted-" if hoisted else "shared-") + phase
+                    if dev_parent:
+                        phase = "dev-parent-" + phase
+                    elif chain:
+                        phase = f"{leaves}-chain-" + phase
+                    elif cycle:
+                        phase = "cycle-" + phase
+                    elif leaves > 1:
+                        phase = f"{leaves}-leaves-{phase}"
+                print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
+                                      connections=server.connections - connections, median=median, samples=samples)))
+
+        if conflict:
+            report()
+            return
         if commands or empty_maps:
             case = "Empty dependency maps" if empty_maps else "Non-install scripts"
             for (label, phase), samples in records.items():
@@ -511,22 +555,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             print(f"Mixed edits matched npm with {len(names) * 2} retained files per variant"
                   f" (scoped={scoped})", file=sys.stderr)
             return
-        for (label, phase), samples in records.items():
-            median = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
-            if aliases:
-                phase = "alias-" + phase
-            if shared:
-                phase = ("hoisted-" if hoisted else "shared-") + phase
-                if dev_parent:
-                    phase = "dev-parent-" + phase
-                elif chain:
-                    phase = f"{leaves}-chain-" + phase
-                elif cycle:
-                    phase = "cycle-" + phase
-                elif leaves > 1:
-                    phase = f"{leaves}-leaves-{phase}"
-            print(json.dumps(dict(cli=label, phase=phase, runs=len(samples), retained_files=len(names) * 2,
-                                  connections=server.connections - connections, median=median, samples=samples)))
+        report()
 
 
 if __name__ == "__main__":
@@ -546,6 +575,7 @@ if __name__ == "__main__":
         parser.error("runs, count and bytes must be positive")
     if args.dev_parent:
         run(args, shared=True, dev_parent=True)
+        run(args, shared=True, dev_parent=True, conflict=True)
         raise SystemExit(0)
     if args.chain is not None:
         if args.chain < 2:

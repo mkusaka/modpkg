@@ -54,8 +54,12 @@ class Reports(unittest.TestCase):
                  if row["phase"].startswith("hoisted-")]
         parents = [dict(row, phase="dev-parent-" + row["phase"]) for row in rows
                    if row["phase"].startswith("shared-")]
-        check(parents, 3, 4, dev_parent=True)
-        for bad in (parents[1:], chain, parents + parents):
+        nested = [dict(row, phase="dev-parent-nested-" + row["phase"].removeprefix("shared-")) for row in rows
+                  if row["phase"].startswith("shared-") and row["cli"] != "mod"]
+        nested.extend(dict(row, cli="mod") for row in list(nested) if row["cli"] == "mod-restage")
+        complete = parents + nested
+        check(complete, 3, 4, dev_parent=True)
+        for bad in (parents, nested, complete[:-1], chain, complete + complete):
             self.assertRaises(ValueError, check, bad, 3, 4, dev_parent=True)
         check(chain, 3, 2, 2)
         for subset, depth in [(chain, 1), (chain, 3), (chain[:-1], 2), (chain + chain, 2)]:

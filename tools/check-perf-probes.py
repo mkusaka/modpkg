@@ -36,8 +36,8 @@ def incremental(rows, runs, count, chain=None, dev_parent=False):
     expected.update((cli, prefix + phase) for cli in ("npm", "mod", "mod-restage")
                     for prefix in ("alias-", "shared-", "hoisted-", "2-leaves-hoisted-", "cycle-hoisted-") for phase in edits)
     if dev_parent:
-        expected = {(cli, "dev-parent-shared-" + phase)
-                    for cli in ("npm", "mod", "mod-restage") for phase in edits}
+        expected = {(cli, prefix + phase) for cli in ("npm", "mod", "mod-restage")
+                    for prefix in ("dev-parent-shared-", "dev-parent-nested-") for phase in edits}
     elif chain is not None:
         if chain < 2:
             raise ValueError("Chain depth must be at least two")
@@ -58,7 +58,9 @@ def incremental(rows, runs, count, chain=None, dev_parent=False):
             raise ValueError(f"Incomplete trials: {case}")
         if row["connections"] != 0 or row["retained_files"] != files:
             raise ValueError(f"Unexpected registry connection or payload count: {case}")
-        changed = files if row["cli"] == "mod-restage" else 0
+        # Nested edits currently fall back to staging the entire installation.
+        fallback = row["cli"] == "mod" and row["phase"].startswith("dev-parent-nested-")
+        changed = files if row["cli"] == "mod-restage" or fallback else 0
         check_samples(row, case, changed)
     if expected:
         raise ValueError(f"Missing incremental results: {sorted(expected)}")

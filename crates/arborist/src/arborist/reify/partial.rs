@@ -788,9 +788,11 @@ impl Plan {
     }
 
     pub(super) fn retains(&self, location: &str) -> bool {
-        location
-            .strip_prefix("node_modules/")
-            .is_some_and(|name| !self.edits.contains_key(name))
+        location.strip_prefix("node_modules/").is_some_and(|name| {
+            // The rename publishes the entire top-level package as one unit.
+            let owner = name.split("/node_modules/").next().unwrap();
+            !self.edits.contains_key(owner)
+        })
     }
 
     pub(super) fn publish(
@@ -1428,6 +1430,42 @@ mod tests {
         node.package["name"] = Value::String("@local/alias".into());
         assert!(!accepts(&node, selector));
         assert!(accepts(&node, "^1.0.0"));
+    }
+
+    // PERF-008: simulate an interruption after publication, before cleanup.
+    // No nested placements qualify for incremental preflight yet.
+    #[test]
+    fn new_parent_stages_its_nested_leaf_and_rolls_back_as_one_unit() {
+        let (_root, current, staged, mut plan) = fixture(true);
+        let nested = "development/node_modules/leaf";
+        fs::create_dir_all(staged.join(nested)).unwrap();
+        let child_asset = staged.join(nested).join("asset");
+        fs::write(&child_asset, "v2").unwrap();
+        fs::create_dir(current.join("leaf")).unwrap();
+        let direct = current.join("leaf/asset");
+        fs::write(&direct, "v1").unwrap();
+        plan.stamps
+            .insert(current.clone(), stamp(&current).unwrap());
+        assert!(plan.retains("node_modules/leaf"));
+        assert!(!plan.retains("node_modules/development/node_modules/leaf"));
+
+        let paths = [current.join(LOCK), direct, child_asset];
+        let snapshot = || {
+            paths
+                .each_ref()
+                .map(|path| (path.metadata().unwrap().ino(), fs::read(path).unwrap()))
+        };
+        let before = snapshot();
+        let result = plan.publish(&current, &staged, || {
+            assert_eq!(fs::read_to_string(current.join(LOCK)).unwrap(), "next");
+            assert_eq!(fs::read_to_string(&paths[1]).unwrap(), "v1");
+            let asset = current.join(nested).join("asset");
+            assert_eq!(fs::read_to_string(asset).unwrap(), "v2");
+            Err(Error::new("EINTR", "interrupted subtree addition"))
+        });
+        assert_eq!(result.unwrap_err().code, "EINTR");
+        assert_eq!(snapshot(), before);
+        assert!(!current.join("development").exists());
     }
 
     fn fixture(adding: bool) -> (tempfile::TempDir, PathBuf, PathBuf, Plan) {

@@ -241,6 +241,82 @@ fn cached_package(root: &Path, name: &str, mut meta: serde_json::Value) -> serde
     meta
 }
 
+// PERF-008: npm/cli 7acc3775 install --include=dev after ci --omit=dev.
+// The root and the restored subtree require incompatible versions of leaf.
+#[test]
+fn nested_dev_restore_is_atomic_when_the_child_archive_is_missing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"project","version":"1.0.0",
+        "dependencies":{"leaf":"1.0.0"},
+        "devDependencies":{"parent":"1.0.0"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let leaf = cached_package(root, "leaf", json!({"version":"1.0.0"}));
+    let mut parent = cached_package(
+        root,
+        "parent",
+        json!({"version":"1.0.0","dependencies":{"leaf":"2.0.0"}}),
+    );
+    let mut child = cached_package(root, "leaf", json!({"version":"2.0.0"}));
+    parent["dev"] = json!(true);
+    child["dev"] = json!(true);
+    let sri = modpkg_ssri::Integrity::parse(child["integrity"].as_str().unwrap()).unwrap();
+    let nested = "node_modules/parent/node_modules/leaf";
+    let lock = json!({
+        "name":"project","version":"1.0.0","lockfileVersion":3,"requires":true,
+        "packages":{"":pkg,"node_modules/leaf":leaf,"node_modules/parent":parent,(nested):child}
+    });
+    fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+    invoke(root, &["ci", "--omit=dev", "--no-audit"]);
+    assert!(!root.join("node_modules/parent").exists());
+
+    let cache = root.join("cache/_cacache");
+    let archive = fs::read(root.join("leaf-2.0.0.tgz")).unwrap();
+    assert!(modpkg_cacache::remove_content(&cache, &sri).unwrap());
+    let snapshot = || {
+        [
+            "package.json",
+            "package-lock.json",
+            "node_modules/.package-lock.json",
+            "node_modules/leaf/package.json",
+            "node_modules/leaf/test",
+        ]
+        .map(|path| fs::read(root.join(path)).unwrap())
+    };
+    let before = snapshot();
+    let args = ["install", "--include=dev", "--no-audit"];
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(args)
+        .args(["--offline", "--ignore-scripts", "--cache=cache"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ENOTCACHED"),
+        "{out:?}"
+    );
+    assert_eq!(snapshot(), before);
+    assert!(!root.join("node_modules/parent").exists());
+    for entry in fs::read_dir(root).unwrap() {
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        assert!(!name.starts_with(".modpkg-stage-") && !name.starts_with(".modpkg-restore-"));
+    }
+
+    modpkg_cacache::write(&cache, &sri, &archive).unwrap();
+    invoke(root, &args);
+    let direct = read(root, "node_modules/leaf/package.json");
+    let restored = read(root, &format!("{nested}/package.json"));
+    assert_eq!(direct["version"], "1.0.0");
+    assert_eq!(restored["version"], "2.0.0");
+    for path in ["package-lock.json", "node_modules/.package-lock.json"] {
+        assert_eq!(read(root, path)["packages"][nested]["version"], "2.0.0");
+    }
+}
+
 #[test]
 fn issue_8726_optional_peer_respects_locked_version() {
     let tmp = tempfile::tempdir().unwrap();

@@ -25,6 +25,19 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Workspace flags on 6042a63f](https://github.com/mkusaka/modpkg/actions/runs/52442039474/job/162227196896)
+matched 206 complete offline trees and both locks.
+[Command comparisons](https://github.com/mkusaka/modpkg/actions/runs/52442039574/job/162227197266)
+matched usage and help for 68 commands, 56 aliases and 11 subcommands.
+[Arborist tree replay](https://github.com/mkusaka/modpkg/actions/runs/52442039559)
+also passed. The Rust format check requested a line break in the CLI
+shorthand condition. These results do not establish full matrix parity.
+
+[Linux on b2e5a01f](https://github.com/mkusaka/modpkg/actions/runs/52440480542/job/162222020644)
+passed 255 CLI comparisons. The pack notice test took 2.959 seconds.
+[Reconciliation on 67df3400](https://github.com/mkusaka/modpkg/actions/runs/52438117978/job/162226756652)
+confirmed 4,741 literal and 3,255 dynamic mappings across the three hosts.
+
 [Linux on 67df3400](https://github.com/mkusaka/modpkg/actions/runs/52438117978/job/162214140453)
 passed 5,965 workspace tests and 255 CLI comparisons. The pack notice
 comparison passed in 3.127 seconds with the same test code as a8aed9f0,
@@ -2462,6 +2475,17 @@ Concurrent development builds limit timing comparisons.
 python3 tools/bench-incremental.py "$MOD" "$NPM_CLI" --dev-parent --count 4 --runs 3 --bytes 4096 > dev.jsonl
 python3 tools/check-perf-probes.py incremental --dev-parent --count 4 --runs 3 dev.jsonl
 ```
+
+The same command now also measures a conflicting development dependency.
+The root requests stable-0000 at 1.0.0 and only-development requests it at
+2.0.0. npm must put the second copy under only-development, with the dev
+flag set. The report requires six shared rows and six nested rows. Every
+trial checks the complete tree, both lockfiles and zero warm requests.
+For the nested baseline, both native variants must replace all production
+files on omission and restoration. The CLI regression removes the nested
+archive before an offline restore and checks that failure leaves the old
+files and locks untouched. A separate publication test injects interruption
+after the parent moves. These tests do not enable incremental nested edits.
 
 ### PERF-008 reverse-ordered indirect dependencies
 
