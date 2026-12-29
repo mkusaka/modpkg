@@ -93,7 +93,9 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
             _ => remain += 1,
         }
     }
-    if global && base.is_none() {
+    // Local completion also offers global packages with a -g suffix.
+    // Honor the user's configured prefix even without an environment override.
+    if base.is_none() {
         let cfg = modpkg_config::Config::load(&local).map_err(|e| e.to_string())?;
         if cfg.source("prefix") != Some(modpkg_config::Source::Project) {
             base = cfg.get("prefix").map(PathBuf::from);

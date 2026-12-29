@@ -54,6 +54,8 @@ jobs:
     timeout-minutes: 25
     env:
       CARGO_PROFILE_TEST_DEBUG: '0'
+      # This runner never edits Rust sources or reuses its target directory.
+      CARGO_PROFILE_TEST_INCREMENTAL: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,8 +89,10 @@ jobs:
             cat "$RUNNER_TEMP/ls.jsonl"
             echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify missing, present and linked child directories
-        run: cargo test --locked -p modpkg-arborist --lib 'load_actual::'
+      - name: Build Arborist fixtures together and verify child directories
+        run: |
+          cargo test --locked -p modpkg-arborist --no-run --lib --test actual_lock_cache --test lock_snapshot
+          cargo test --locked -p modpkg-arborist --lib 'load_actual::'
       - name: Verify partial publication, rollback and lock snapshot invalidation
         run: |
           cargo test --locked -p modpkg-arborist --lib 'reify::partial::'

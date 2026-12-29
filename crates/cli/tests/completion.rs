@@ -104,6 +104,42 @@ fn installed_names_with_explicit_global_prefix() {
     assert_eq!(complete(&["project", "other"]), "");
 }
 
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "completion" and
+// test/lib/utils/installed-shallow.js "global not set, include globals with -g".
+#[test]
+fn uninstall_completion_uses_the_user_prefix_without_a_global_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    for name in ["foo", "bar"] {
+        fs::create_dir_all(project.join("node_modules").join(name)).unwrap();
+    }
+    let prefix = tmp.path().join("global");
+    let modules = if cfg!(windows) {
+        prefix.join("node_modules")
+    } else {
+        prefix.join("lib/node_modules")
+    };
+    fs::create_dir_all(modules.join("@scope/y")).unwrap();
+    fs::create_dir_all(modules.join("x")).unwrap();
+    let user = tmp.path().join("user.npmrc");
+    let path = prefix.to_string_lossy().replace('\\', "/");
+    fs::write(&user, format!("prefix={path}\n")).unwrap();
+    fs::write(project.join(".npmrc"), format!("prefix={path}/ignored\n")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(&project)
+        .args(["completion", "--", "mod", "uninstall", ""])
+        .env("COMP_CWORD", "2")
+        .env_remove("PREFIX")
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env_remove("npm_config_prefix")
+        .env_remove("NPM_CONFIG_USERCONFIG")
+        .env("npm_config_userconfig", user)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout.as_slice(), b"@scope/y -g\nbar\nfoo\nx -g\n");
+}
+
 #[test]
 fn fish_run_uses_index_order_and_utf16_description_limits() {
     let root = tempfile::tempdir().unwrap();

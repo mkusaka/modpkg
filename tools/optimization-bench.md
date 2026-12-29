@@ -1132,6 +1132,16 @@ the timing change varied within each set of pairs. These are process
 counters, not physical disk measurements. The smaller pool below limits
 the extra memory and cannot hold both large lowdb archives at once.
 
+[The 8 MiB trial on 78ce525f](https://github.com/mkusaka/modpkg/actions/runs/52586601333/job/162716981214)
+repeated the same comparison against ec4ed0f1 on a new runner. Paired
+process write volume fell by 6,235,378 bytes for lowdb and 4,377,468 for
+checkout. Median paired peak RSS changes were +3,538,944 and -151,552
+bytes. Median elapsed times were 523 to 517 ms and 9,519 to 9,651 ms,
+respectively. Checkout was slower in all three pairs. The smaller pool
+limits extra memory while reducing writes on both inputs. Neither run
+establishes a general speedup. In all four cache/project combinations
+the process still recorded more write bytes than npm.
+
 For Windows archive cache hits, cacache can reserve up to 8 MiB across
 workers for additional private snapshots above the normal 4 MiB cutoff.
 There is no wait for capacity. Excess snapshots keep the disk path.
@@ -2160,15 +2170,20 @@ These counts cover the watched files only and do not measure wall time.
 python3 tools/bench-list.py target/release/mod "$oracle"
 ```
 
-The flat project also measures fresh CLI processes with warm filesystem
+Both projects also measure fresh CLI processes with warm filesystem
 caches (PERF-015). A public lock and a hidden lock disagree on one
-resolved URL. After checking npm and mod in both states, eight pairs
-alternate the order of valid and backdated hidden locks. Each listing
-must use the expected URL, preserve both files and match the full graph.
+top-level resolved URL. Each project compares a valid cache with a cache
+older than node_modules. The nested project also advances just the last
+leaf directory past the hidden lock timestamp. This must invalidate the
+URL even though it belongs to an unrelated package. After checking npm
+and mod in every state, eight rounds alternate forward and reverse order.
+Each listing must use the expected URL, preserve both files and match
+the full graph.
 The timer includes process startup and JSON output but excludes fixture
 updates and verification. When tracing is available, separate runs
 report successful opens of the hidden lock. A valid lock should need
-one open and a lock older than node_modules should need none.
+one open and a lock older than node_modules should need none. A stale
+leaf is detected after one open.
 Headerless caches retain the separate display-only fallback.
 
 The two projects have 128 direct packages each. In the second project,

@@ -67,6 +67,70 @@ fn basic_placement_checks() {
     }
 }
 
+// npm/cli 7acc3775 test/can-place-dep.js: keep an existing dep that matches.
+// Exercise test/node.js "detect that two nodes are the same thing" at placement.
+#[test]
+fn placement_uses_the_strongest_shared_package_identity() {
+    let url = "https://registry.npmjs.org/x/-/x-1.2.3.tgz";
+    let mirror = "https://mirror.example/x/-/x-1.2.3.tgz";
+    for (current, candidate, expected) in [
+        (
+            json!({"version":"1.2.3","integrity":"sha512-xyzabc","resolved":url}),
+            json!({"version":"1.2.3","integrity":"sha512-xyzabc","resolved":mirror}),
+            Placement::Keep,
+        ),
+        (
+            json!({"version":"1.2.3","integrity":"sha512-xyzabc","resolved":url}),
+            json!({"version":"1.2.3","integrity":"sha512-foobar","resolved":url}),
+            Placement::Replace,
+        ),
+        (
+            json!({"version":"1.2.3-a","resolved":url}),
+            json!({"version":"1.2.3-b","resolved":url}),
+            Placement::Keep,
+        ),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"project","dependencies":{"x":"*"}},
+                "node_modules/x":current
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let root = tree.inventory.get("").unwrap();
+        let edge = &root.edges_out["x"];
+        let dep = Node::new("node_modules/x", candidate).unwrap();
+        let check = CanPlaceDep::default();
+        assert_eq!(check.check(&tree, root, edge, &dep), expected);
+    }
+}
+
+// npm/cli 7acc3775 test/can-place-dep.js:
+// "do not keep existing dep that matches, but does not satisfy".
+#[test]
+fn matching_version_does_not_satisfy_a_new_git_request() {
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","version":"1.2.3","dependencies":{"a":"foo/bar"}},
+            "node_modules/a":{"name":"a","version":"1.2.3"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let root = tree.inventory.get("").unwrap();
+    let edge = &root.edges_out["a"];
+    let dep = Node::new(
+        "node_modules/a",
+        json!({"name":"a","version":"1.2.3","resolved":"git+ssh://github.com/foo/bar"}),
+    )
+    .unwrap();
+    let check = CanPlaceDep::default();
+    assert_eq!(check.check(&tree, root, edge, &dep), Placement::Replace);
+}
+
 #[test]
 fn ideal_tree_hoists_nests_and_closes_cycles() {
     let tree = Arborist::build_ideal_tree(json!({"dependencies":{"a":"1","b":"1"}}), |edge| {

@@ -176,11 +176,7 @@ impl CanPlaceDep {
         use Placement::*;
         let dedupe = self.prefer_dedupe || edge.peer();
         let changed_ref = tree.changed_git_ref(edge, current);
-        let matches = current.package_name() == dep.package_name()
-            && current.version == dep.version
-            && current.package["resolved"] == dep.package["resolved"]
-            && current.package["integrity"] == dep.package["integrity"];
-        if matches && (current.dep_valid(&edge.spec) || !dep.dep_valid(&edge.spec)) {
+        if dep.matches(current) && (current.dep_valid(&edge.spec) || !dep.dep_valid(&edge.spec)) {
             return if self.explicit_request || changed_ref {
                 Replace
             } else {

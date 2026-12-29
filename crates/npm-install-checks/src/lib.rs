@@ -20,10 +20,30 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
+// npm-install-checks 510a6fff lib/index.js uses fallback values for empty
+// overrides. None already represents an undetected libc on a supplied host.
+fn platform_defaults(mut env: Environment<'_>) -> Environment<'_> {
+    if env.os.is_empty() {
+        env.os = Environment::current().os;
+    }
+    if env.cpu.is_empty() {
+        env.cpu = Environment::current().cpu;
+    }
+    if env.libc == Some("") {
+        env.libc = if env.os == "linux" {
+            Environment::current().libc
+        } else {
+            None
+        };
+    }
+    env
+}
+
 impl Error {
     /// Format npm's platform rejection using only the fields this package
     /// actually requires. Nonempty allow/deny lists retain declaration order.
     pub fn platform_message(&self, pkgid: &str, environment: Environment<'_>) -> String {
+        let environment = platform_defaults(environment);
         let mut expected = serde_json::Map::new();
         let mut actual = serde_json::Map::new();
         let mut fields = Vec::new();
@@ -113,6 +133,7 @@ pub fn check_platform(pkg: &Value, force: bool, env: Environment<'_>) -> Result<
     if force {
         return Ok(());
     }
+    let env = platform_defaults(env);
     for (name, current) in [
         ("os", Some(env.os)),
         ("cpu", Some(env.cpu)),

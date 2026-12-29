@@ -51,6 +51,42 @@ fn no_opinions_skips_only_falsy_platform_fields() {
     }
 }
 
+// npm-install-checks 510a6fff test/check-platform.js, "wrong libc with overridden libc".
+// Repeat with a matching CPU so only the libc constraint can cause the error.
+#[test]
+fn wrong_libc_with_overridden_libc() {
+    let pkg = json!({"cpu":"enten-cpu","os":"any","libc":"enten-libc"});
+    for cpu in ["", "enten-cpu"] {
+        let env = Environment {
+            os: "",
+            cpu,
+            libc: Some("another-libc"),
+        };
+        let err = check_platform(&pkg, false, env).unwrap_err();
+        assert_eq!(err.code, "EBADPLATFORM");
+        assert_eq!(*err.required, pkg);
+    }
+}
+
+#[test]
+fn empty_platform_overrides_use_the_effective_os() {
+    let host = Environment::current();
+    let env = Environment {
+        os: "",
+        cpu: "",
+        libc: Some(""),
+    };
+    let pkg = json!({"os":host.os,"cpu":host.cpu,"libc":host.libc});
+    check_platform(&pkg, false, env).unwrap();
+    let other = Environment {
+        os: "darwin",
+        ..env
+    };
+    let err = check_platform(&json!({"libc":"any"}), false, other).unwrap_err();
+    assert_eq!(err.code, "EBADPLATFORM");
+    assert!(err.platform_message("pkg", other).contains("undefined"));
+}
+
 #[test]
 fn overridden_environment() {
     let env = Environment {

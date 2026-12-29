@@ -47,6 +47,15 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
     public = root / "package-lock.json"
     entries = {f"node_modules/{name}": dict(version="1.0.0", resolved=f"https://example.invalid/{name}.tgz")
                for name in expected}
+    leaf = None
+    for name, (_, children) in expected.items():
+        parent = f"node_modules/{name}"
+        if children:
+            entries[parent]["dependencies"] = dict.fromkeys(children, "1.0.0")
+        for child in children:
+            path = f"{parent}/node_modules/{child}"
+            entries[path] = dict(version="1.0.0", resolved=f"https://example.invalid/{child}.tgz")
+            leaf = root / path
     manifest = json.loads((root / "package.json").read_bytes())
     source = json.dumps(dict(lockfileVersion=3, packages={"": manifest, **entries})).encode()
     public.write_bytes(source)
@@ -54,10 +63,17 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
     hidden = json.dumps(dict(lockfileVersion=3, packages=entries)).encode()
     cache.write_bytes(hidden)
     stamps = {"valid": int(time.time()) + 60, "stale": 1_600_000_000}
+    if leaf:
+        # Leave node_modules and the hidden file fresh. Only the final
+        # nested package changes, invalidating the entire hidden lock.
+        stamps["stale-leaf"] = stamps["valid"]
     samples = {state: [] for state in stamps}
 
     def listing(command, state):
         os.utime(cache, (stamps[state], stamps[state]))
+        if leaf:
+            stamp = stamps["valid"] + 60 if state == "stale-leaf" else stamps["valid"] - 30
+            os.utime(leaf, (stamp, stamp))
         start = time.perf_counter_ns()
         result = subprocess.check_output([*command, "ls", "--all", "--json"], cwd=root, env=env, timeout=60)
         elapsed = (time.perf_counter_ns() - start) / 1e6
@@ -77,13 +93,13 @@ def cache_listing(binary, oracle, root, env, expected, tracer):
         for state in reversed(stamps) if i % 2 else stamps:
             samples[state].append(listing([binary], state))
     for state, times in samples.items():
-        record = dict(layout="flat", cache=state, packages=len(expected), samples_ms=times,
+        record = dict(layout=root.name, cache=state, packages=len(entries), samples_ms=times,
                       median_ms=statistics.median(times), traced=bool(tracer))
         if tracer:
             log = root.parent / "opens.log"
             listing([tracer, "-qq", "-f", "-e", "trace=open,openat,openat2", "-o", log, "--", binary], state)
             opens = sum(f'"{cache}"' in line and " = -1" not in line for line in log.read_text().splitlines())
-            if opens != int(state == "valid"):
+            if opens != int(state != "stale"):
                 raise RuntimeError(f"{state}: unexpected hidden lock open count {opens}")
             record["hidden_opens"] = opens
         print(json.dumps(record))
@@ -129,8 +145,7 @@ def run(binary, oracle):
                               readlinks=sum(counts["syscalls"].get(call, {}).get("calls", 0)
                                             for call in ("readlink", "readlinkat")))
             print(json.dumps(record))
-            if not nested:
-                cache_listing(binary, oracle, root, env, expected, tracer)
+            cache_listing(binary, oracle, root, env, expected, tracer)
 
 
 if __name__ == "__main__":
