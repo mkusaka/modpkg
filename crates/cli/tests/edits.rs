@@ -607,6 +607,21 @@ fn edit_argument_json_and_update_depth_warning() {
     assert!(root.join("node_modules/a/package.json").exists());
 }
 
+// npm/cli 7acc3775 install.js, "should not self-install package if prefix is the same as CWD".
+#[cfg(unix)]
+#[test]
+fn global_install_filters_the_prefix_before_inferring_the_current_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"project","version":"1.0.0"}));
+    let prefix = root.join("global");
+    fs::create_dir_all(global_modules(&prefix)).unwrap();
+    let path = prefix.to_str().unwrap();
+    run(root, &["install", "-g", "--prefix", path, path], true);
+    let target = global_modules(&prefix).join("project");
+    assert_eq!(target.canonicalize().unwrap(), root.canonicalize().unwrap());
+}
+
 #[cfg(unix)]
 #[test]
 fn repeated_global_directory_install_has_no_additions() {

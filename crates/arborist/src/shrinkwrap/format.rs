@@ -155,11 +155,14 @@ impl Shrinkwrap {
     }
 
     pub(super) fn detect_indent(text: &str) -> Option<&str> {
-        text.lines().find_map(|line| {
-            let trimmed = line.trim_start_matches([' ', '\t']);
-            (trimmed.starts_with('"') && trimmed.len() < line.len())
-                .then(|| &line[..(line.len() - trimmed.len()).min(10)])
-        })
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text).trim_start();
+        let body = text.strip_prefix('{').or_else(|| text.strip_prefix('['))?;
+        if !body.starts_with('\n') && !body.starts_with("\r\n") {
+            return None;
+        }
+        let first = body.trim_start_matches(['\r', '\n']);
+        let width = first.len() - first.trim_start_matches([' ', '\t']).len();
+        (width > 0).then(|| &first[..width.min(10)])
     }
 
     pub(super) fn stringify(

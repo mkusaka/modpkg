@@ -369,9 +369,10 @@ impl<'a> RegistryFetcher<'a> {
     }
 
     fn load(&mut self) -> Result<Arc<Value>, String> {
+        // A corgi 404 changes the Accept header, not the original cache key.
+        let kind = if self.full { "full" } else { "corgi" };
+        let key = format!("{kind}:{}", self.url);
         loop {
-            let kind = if self.full { "full" } else { "corgi" };
-            let key = format!("{kind}:{}", self.url);
             if let Some(hit) = self.cache.and_then(|cache| cache.get(&key)) {
                 return Ok(hit);
             }

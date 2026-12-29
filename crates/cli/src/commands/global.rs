@@ -1761,6 +1761,17 @@ pub(super) fn run_with_config(
     if lock_only.unwrap_or_else(|| cfg.get("package-lock-only") == Some("true")) {
         return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
     }
+    // npm filters the destination before inferring "." for a bare global install.
+    if cmd == "install"
+        && !specs.is_empty()
+        && let Some(destination) = prefix.or_else(|| cfg.get("prefix"))
+    {
+        let cwd = std::env::current_dir().map_err(io_error)?;
+        let destination = Path::new(destination);
+        specs.retain(|arg| {
+            arg.is_empty() || super::workspaces::resolved_filter(&cwd, arg) != destination
+        });
+    }
     let mut local = None;
     let inferred;
     if specs.is_empty() && cmd == "install" {

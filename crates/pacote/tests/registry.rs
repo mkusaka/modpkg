@@ -339,6 +339,7 @@ fn full_metadata_does_not_reuse_corgi() {
     f.server.join().unwrap();
 }
 
+// npm/pacote v22.0.1 test/registry.js, "packument that falls back to fullMetadata".
 #[test]
 fn fallback_to_full_metadata() {
     for found in [true, false] {
@@ -412,11 +413,11 @@ fn fallback_to_full_metadata() {
             .unwrap();
         if found {
             assert_eq!(f.packument().unwrap(), &pack);
-            assert!(cache.get(&format!("corgi:{base}no-tarball")).is_none());
-            assert_eq!(
-                &*cache.get(&format!("full:{base}no-tarball")).unwrap(),
-                &pack
-            );
+            assert!(cache.get(&format!("full:{base}no-tarball")).is_none());
+            let cached = cache.get(&format!("corgi:{base}no-tarball")).unwrap();
+            assert_eq!(&*cached, &pack);
+            let mut next = cache.fetcher("no-tarball", "", None).unwrap();
+            assert!(std::ptr::eq(next.packument().unwrap(), &*cached));
         } else {
             assert!(f.resolve().unwrap_err().starts_with("E404"));
         }

@@ -1077,6 +1077,14 @@ do not attribute the extra output to a specific installation step.
 `median_mod_minus_npm` and, when requested, `median_mod_minus_baseline`.
 The table uses the raw samples retained in the original logs.
 
+After timing, `seed_archives` matches installed lock locations to the
+offline seed, verifies each distinct single SRI pin and reports compressed
+bytes. Locations without a matching single pin are counted as unmatched.
+`large_bytes` counts the subset strictly above cacache's 4 MiB in-memory
+limit. These are candidates for private disk snapshots on a seeded read.
+The same seed describes the workload for empty-cache trials. Counts do
+not imply that a client read a given object or wrote it exactly once.
+
 Project samples also record `node_modules_bytes`, the sum of regular
 file sizes under node_modules, including the hidden lock and excluding
 symlinks and the two root inputs. The snapshot reuses its existing stat

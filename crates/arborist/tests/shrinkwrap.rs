@@ -91,6 +91,22 @@ fn v2_is_superset_of_v1_and_v3() {
     );
 }
 
+// npm/cli 7acc3775 shrinkwrap.js, "load the unindented file, and generate expected contents".
+#[test]
+fn nested_indentation_does_not_set_the_lockfile_indent() {
+    let data = json!({"lockfileVersion":3,"packages":{"":{"name":"app"}}});
+    let expected = Shrinkwrap::render(&data, b"{}").unwrap();
+    for reference in [
+        "{\n\"packages\": {\n    \"\": {}\n}\n}\n",
+        "{\"packages\": {\n\t\"\": {}\n}}\n",
+    ] {
+        assert_eq!(
+            Shrinkwrap::render(&data, reference.as_bytes()).unwrap(),
+            expected
+        );
+    }
+}
+
 #[test]
 fn render_preserves_bom_indentation_newlines_and_unchanged_bytes() {
     let reference = "\u{feff}{\r\n\t\"version\": \"1.0.0\",\r\n\t\"name\": \"app\"\r\n}";

@@ -11,6 +11,7 @@ reference in each offline round. With --cold, measured runs use fresh empty cach
 registry requests after an offline parity check. Times include command startup and exclude snapshots and staging.
 """
 import argparse
+import base64
 import hashlib
 import json
 import math
@@ -122,6 +123,42 @@ def trial(command, files, state, project, *, timeout=180):
     return sample, entries
 
 
+def seed_archives(seed, lock, entries):
+    """Account for distinct installed pins after timing, including large snapshot candidates."""
+    # Match cacache::verified::MEMORY_LIMIT. Count each archive once even
+    # when aliases or nested copies reference it from multiple locations.
+    limit = 4 * 1024 * 1024
+    sizes = {}
+    installed = unmatched = 0
+    for location, package in json.loads(lock).get("packages", {}).items():
+        if not location or location not in entries:
+            continue
+        installed += 1
+        pin = package.get("integrity", "")
+        algorithm, _, encoded = pin.partition("-")
+        if algorithm not in ("sha1", "sha256", "sha384", "sha512") or len(pin.split()) != 1:
+            unmatched += 1
+            continue
+        digest = base64.b64decode(encoded, validate=True)
+        if len(digest) != hashlib.new(algorithm).digest_size:
+            raise ValueError(f"Invalid archive pin for {location}")
+        if pin in sizes:
+            continue
+        key = digest.hex()
+        path = seed / "content-v2" / algorithm / key[:2] / key[2:4] / key[4:]
+        if not path.is_file():
+            unmatched += 1
+            continue
+        with path.open("rb") as source:
+            if hashlib.file_digest(source, algorithm).digest() != digest:
+                raise ValueError(f"Seed content differs from archive pin for {location}")
+            sizes[pin] = os.fstat(source.fileno()).st_size
+    large = [size for size in sizes.values() if size > limit]
+    return dict(installed=installed, unmatched=unmatched, unique=len(sizes),
+                archive_bytes=sum(sizes.values()), memory_limit=limit,
+                large_count=len(large), large_bytes=sum(large))
+
+
 def paired_changes(samples, runs, reference):
     """Subtract the reference in each round before taking the median."""
     by_pair = {(row["pair"], row["runner"]): row for row in samples}
@@ -196,6 +233,7 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                   cache_state="empty" if cold else "seeded", validation_offline=True,
                   npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
                   tree=TREE["summary"](expected), median_ms=medians, samples=samples,
+                  seed_archives=seed_archives(seed, files["package-lock.json"], expected),
                   command_timeout_seconds=timeout,
                   median_mod_minus_npm=paired_changes(samples, runs, "npm"))
     if baseline is not None:

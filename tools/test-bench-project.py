@@ -71,6 +71,29 @@ class Replay(unittest.TestCase):
         (cwd / bench["TREE"]["HIDDEN"]).write_bytes(b"hidden")
         return json.dumps({"elapsed_ms": len(self.calls), "max_rss_bytes": 900}).encode()
 
+    def test_seed_archives_count_distinct_installed_pins_above_the_memory_limit(self):
+        import base64
+
+        limit = 4 * 1024 * 1024
+        packages = {"": {}, "node_modules/skipped": {}, "node_modules/local": {}}
+        for name, size in (("exact", limit), ("large", limit + 1)):
+            payload = b"x" * size
+            digest = hashlib.sha512(payload).digest()
+            key = digest.hex()
+            path = self.seed.parent / "content-v2/sha512" / key[:2] / key[2:4] / key[4:]
+            path.parent.mkdir(parents=True)
+            path.write_bytes(payload)
+            packages[f"node_modules/{name}"] = {"integrity": "sha512-" + base64.b64encode(digest).decode()}
+        packages["node_modules/alias"] = packages["node_modules/large"]
+        entries = packages.keys() - {"node_modules/skipped"}
+        lock = json.dumps({"packages": packages})
+        self.assertEqual(bench["seed_archives"](self.seed.parent, lock, entries), dict(
+            installed=4, unmatched=1, unique=2, archive_bytes=2 * limit + 1,
+            memory_limit=limit, large_count=1, large_bytes=limit + 1))
+        path.write_bytes(b"y" * size)
+        with self.assertRaisesRegex(ValueError, "Seed content differs"):
+            bench["seed_archives"](self.seed.parent, lock, entries)
+
     def test_replay_and_isolation(self):
         with patch("subprocess.check_output", self.measure):
             result = self.replay()
