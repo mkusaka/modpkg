@@ -127,8 +127,8 @@ fn case_with_flags(site: &str, flags: &[&str]) {
     }
     if args[0] == "completion" {
         command
-            .env_remove("npm_config_prefix")
             .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &global)
             .env_remove("PREFIX")
             .env("COMP_CWORD", "2");
     }

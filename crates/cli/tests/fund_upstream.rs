@@ -52,8 +52,8 @@ fn completion() {
     write(d, "", "project", json!({}));
     write(d, "node_modules/foo", "foo", json!({}));
     let o = cmd(d)
-        .env_remove("npm_config_prefix")
         .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", d.join("global"))
         .env_remove("PREFIX")
         .env("COMP_CWORD", "2")
         .args(["completion", "--", "mod", "fund", ""])
