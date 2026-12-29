@@ -10,6 +10,8 @@ on:
       - 'crates/arborist/examples/ideal_tap_full.rs'
       - 'crates/arborist/examples/inventory-alloc.rs'
       - 'crates/arborist/src/**'
+      - 'crates/pacote/src/extracted.rs'
+      - 'crates/pacote/src/extracted/**'
       - 'crates/arborist/tests/ideal_tap.rs'
       - 'crates/arborist/tests/ideal_audit.rs'
       - 'crates/arborist/tests/audit_*.rs'
@@ -110,4 +112,4 @@ jobs:
         run: |
           cargo test --locked -p modpkg-arborist --lib -- \
             arborist::reify::scheduler::tests shrinkwrap::projection shrinkwrap::legacy::tests \
-            direct_request_bound_counts_scopes_and_aliases_but_not_nested_copies
+            arborist::reify::partial::tests

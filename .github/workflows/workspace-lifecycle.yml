@@ -19,6 +19,7 @@ on:
       - 'crates/npm-registry-fetch/src/deflate.rs'
       - 'crates/npm-registry-fetch/src/lib.rs'
       - 'crates/pacote/src/extracted.rs'
+      - 'crates/pacote/src/extracted/**'
       - 'crates/arborist/src/arborist/deps_queue.rs'
       - 'crates/arborist/src/arborist/rebuild.rs'
       - 'crates/arborist/src/arborist/rebuild/**'
@@ -52,6 +53,9 @@ jobs:
       # Include the CLI in each package selection to reuse its dependency features.
       # Keep the pinned oracle scoped to the foreground hook comparison.
       - run: cargo test --locked -p modpkg-cli --no-fail-fast --test workspace_bin_lifecycle --test ci_archives
+      - name: Check nested dependency restoration and omission with an isolated cache
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p modpkg-cli --test ci nested_dev_restore_is_atomic_when_the_child_archive_is_missing -- --exact
       - name: Compare approved foreground hook queues and shared bin ownership
         if: ${{ !cancelled() }}
         run: |
@@ -70,7 +74,8 @@ jobs:
         run: |
           cargo test --locked -p modpkg-cli -p modpkg-pacote --lib -- \
             gzip_header::tests gzip_trailer_errors_are_distinct_from_tar_errors buffered_member_combines_short_reads \
-            truncated_tar_body v7_tar_checks ignore_rename_keeps old_gnu_path old_pax_records gnu_metadata concatenated_members archive_destinations nested_paths_still_normalize
+            truncated_tar_body v7_tar_checks ignore_rename_keeps old_gnu_path old_pax_records gnu_metadata concatenated_members archive_destinations nested_paths_still_normalize \
+            nested_install_requires_both_archives_and_exact_membership verified_comparison_rejects_drift_without_repairing_it
       - name: Verify streamed and buffered remote archives
         if: ${{ !cancelled() }}
         run: cargo test --locked -p modpkg-cli -p modpkg-pacote --test remote

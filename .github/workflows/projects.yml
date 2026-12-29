@@ -21,6 +21,8 @@ on:
       - 'crates/run-script/**'
       - 'crates/package-json/src/**'
       - 'crates/pacote/src/gzip_header.rs'
+      - 'crates/pacote/src/extracted.rs'
+      - 'crates/pacote/src/extracted/**'
       - 'crates/pacote/src/lib.rs'
       - 'crates/map-workspaces/src/**'
   workflow_dispatch:
