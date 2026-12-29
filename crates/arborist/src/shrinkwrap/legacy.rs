@@ -1072,7 +1072,10 @@ mod tests {
                 "{source}"
             );
         }
-        assert_eq!(archive_version("foo", "file:foo-1.2.3+bad..build.tgz"), None);
+        assert_eq!(
+            archive_version("foo", "file:foo-1.2.3+bad..build.tgz"),
+            None
+        );
     }
 
     #[test]

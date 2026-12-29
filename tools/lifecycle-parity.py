@@ -277,12 +277,16 @@ def check_restart(base, npm, mod):
 const e = process.env
 if (e.EXPECT_NPM && require('node:fs').realpathSync(e.npm_execpath) !== e.EXPECT_NPM)
   throw new Error('restart ran a different npm')
-console.log(JSON.stringify([e.npm_lifecycle_event, ...process.argv.slice(2)]))
+const settings = e.npm_config_foreground_scripts ? [e.npm_config_foreground_scripts] : []
+console.log(JSON.stringify([e.npm_lifecycle_event, ...settings, ...process.argv.slice(2)]))
 """
     hooks = ["stop", "prestart", "start", "poststart", "postrestart"]
     cases = [
         (["--ignore-scripts", "--silent", "--", "--if-present", "a b"],
          [["stop"], ["start", "--if-present", "a b"], ["postrestart"]]),
+        (["--foreground-scripts", "--", "--foreground-scripts"],
+         [["stop"], ["prestart", "true"], ["start", "true", "--foreground-scripts"],
+          ["poststart", "true"], ["postrestart"]]),
         (["before", "---", "--ignore-scripts", "--"],
          [["stop"], ["prestart"], ["start", "before", "--ignore-scripts", "--"],
           ["poststart"], ["postrestart"]]),
