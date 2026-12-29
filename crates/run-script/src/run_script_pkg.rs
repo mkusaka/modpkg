@@ -161,7 +161,10 @@ fn package_event_lookup_preserves_native_defaults_and_execution_overrides() {
         (json!({"scripts":{"install":""}}), Some("node-gyp rebuild")),
         // npm/run-script v11.0.0 test/run-script-pkg.js: no install or
         // preinstall script, node-gyp files present, stdio pipe.
-        (json!({"scripts":{"preinstall":0}}), Some("node-gyp rebuild")),
+        (
+            json!({"scripts":{"preinstall":0}}),
+            Some("node-gyp rebuild"),
+        ),
         (json!({"scripts":{"preinstall":[]}}), None),
         (json!({"scripts":{"preinstall":{}}}), None),
         (json!({"scripts":{"preinstall":true}}), None),
