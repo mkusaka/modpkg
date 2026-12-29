@@ -36,18 +36,18 @@ fn node_args(package: &Path, source: &Path) -> Option<String> {
             break first.strip_prefix("#!")?.trim_start_matches(js_space);
         }
     };
-    // cmd-shim allows horizontal whitespace between env, -S and node.
-    // Preserve the exact separators between switches in the emitted bytes.
-    fn word(line: &str) -> Option<(&str, &str)> {
-        line.trim_start_matches([' ', '\t']).split_once([' ', '\t'])
+    // cmd-shim v9.0.2 uses JS whitespace after env and -S, but only
+    // spaces and tabs delimit the interpreter from its arguments.
+    fn after_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+        let rest = line.strip_prefix(word)?;
+        rest.starts_with(js_space)
+            .then(|| rest.trim_start_matches(js_space))
     }
-    let (mut program, mut rest) = word(line)?;
-    if program == "/usr/bin/env" {
-        (program, rest) = word(rest)?;
-        if program == "-S" {
-            (program, rest) = word(rest)?;
-        }
-    }
+    let line = match after_word(line, "/usr/bin/env") {
+        Some(rest) => after_word(rest, "-S").unwrap_or(rest),
+        None => line,
+    };
+    let (program, rest) = line.split_once([' ', '\t'])?;
     if program != "node" {
         return None;
     }
@@ -228,6 +228,8 @@ mod tests {
             "node\t",
             "/usr/bin/env   node\t",
             "/usr/bin/env\t-S\t node  ",
+            "/usr/bin/env\u{a0}node ",
+            "/usr/bin/env\u{feff}-S\u{2003}node ",
         ] {
             std::fs::write(&source, format!("#!{line}{flags}\r\n")).unwrap();
             assert_eq!(
@@ -235,7 +237,13 @@ mod tests {
                 Some(flags)
             );
         }
-        for line in ["node2 ", "/usr/bin/env-S node ", "/usr/bin/env -Snode "] {
+        for line in [
+            "node2 ",
+            "/usr/bin/env-S node ",
+            "/usr/bin/env -Snode ",
+            "/usr/bin/env\u{85}node ",
+            "/usr/bin/env node\u{a0}",
+        ] {
             std::fs::write(&source, format!("#!{line}{flags}\n")).unwrap();
             assert!(super::node_args(root.path(), &source).is_none());
         }

@@ -16,7 +16,7 @@ pub fn consistent_resolve(
     };
     if matches!(spec.kind, Kind::File | Kind::Directory) {
         let path = spec.fetch_spec?;
-        if let Some(base) = to.filter(|_| rel_paths) {
+        if let Some(base) = to.filter(|path| rel_paths && !path.as_os_str().is_empty()) {
             let base = std::path::absolute(base).ok()?;
             let file = Path::new(&path);
             let text = crate::relpath::relpath(&base, file);

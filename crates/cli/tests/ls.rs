@@ -48,6 +48,10 @@ fn matches_subset(actual: &Value, expected: &Value) {
 }
 
 fn case(site: &str) {
+    case_with_flags(site, &[]);
+}
+
+fn case_with_flags(site: &str, flags: &[&str]) {
     let test = &DATA["cases"][site];
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -88,6 +92,7 @@ fn case(site: &str) {
     command
         .current_dir(&project)
         .args(&args)
+        .args(flags)
         .env("HOME", &root)
         .env("USERPROFILE", &root)
         .env("npm_config_offline", "true");
@@ -187,6 +192,13 @@ fn case(site: &str) {
 #[test]
 fn ls_132_no_args() {
     case("132");
+}
+
+#[test]
+fn ls_132_trailing_log_shorthands_preserve_the_tree() {
+    for flag in ["-d", "--d", "--dd", "--ddd", "--verbose"] {
+        case_with_flags("132", &[flag]);
+    }
 }
 
 #[test]

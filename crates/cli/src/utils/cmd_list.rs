@@ -1833,7 +1833,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if (run || install)
+            if (run || install || matches!(family, Some("ls" | "ll")))
                 && let Some(level) = log_shorthand(&args[end])
             {
                 args[end] = format!("--loglevel={level}");

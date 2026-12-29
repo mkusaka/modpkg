@@ -119,7 +119,11 @@ fn engine_ok(manifest: &Value, o: &Options) -> bool {
     .is_ok()
 }
 fn deprecated(m: &Value) -> bool {
-    match &m["deprecated"] {
+    truthy(&m["deprecated"])
+}
+
+fn truthy(value: &Value) -> bool {
+    match value {
         Value::String(s) => !s.is_empty(),
         Value::Bool(b) => *b,
         // npm tests the JSON value for JavaScript truthiness both when
@@ -247,7 +251,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         };
         if let Some(v) = tags[&o.default_tag].as_str()
             && (request == "*" || matches(v))
-            && !restricted.contains_key(v)
+            && !restricted.get(v).is_some_and(truthy)
             && !avoided(v)
             && !v.is_empty()
             && let Some(m) = versions.get(v)
@@ -255,7 +259,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             && before(v)
             && engine_ok(m, o)
             && !deprecated(m)
-            && !staged.contains_key(v)
+            && !staged.get(v).is_some_and(truthy)
         {
             return Ok((v.to_string(), m.clone()));
         }
@@ -283,8 +287,8 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
                 let fresh = !deprecated(manifest);
                 let rank = (
                     !avoid.as_ref().is_some_and(|r| r.test(&version)),
-                    !restricted.contains_key(key),
-                    !staged.contains_key(key),
+                    !restricted.get(key).is_some_and(truthy),
+                    !staged.get(key).is_some_and(truthy),
                     fresh && engine,
                     engine,
                     fresh,
@@ -338,7 +342,7 @@ pub fn pick_manifest_with_key(
     modpkg_npm_normalize_package_bin::normalize(&mut picked);
     let policy = &packument["policyRestrictions"];
     if let Some(version) = picked["version"].as_str()
-        && !policy["versions"][version].is_null()
+        && truthy(&policy["versions"][version])
     {
         let name = packument["name"].as_str().unwrap_or("undefined");
         fn policy_text(value: &Value) -> String {

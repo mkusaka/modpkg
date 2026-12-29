@@ -206,6 +206,31 @@ fn engines() {
         assert_eq!(version(&p, "1.x", &o), format!("1.{expect}.0"));
     }
 }
+// Extend npm-pick-manifest 32e5062c test/index.js:437-468.
+#[test]
+fn falsy_markers_do_not_demote_or_block_published_versions() {
+    let opts = Options {
+        include_staged: true,
+        ..Default::default()
+    };
+    for field in ["stagedVersions", "policyRestrictions"] {
+        for marker in [json!(false), json!(0), json!(""), Value::Null] {
+            let mut p = versions(&["1.0.0", "2.0.0"]);
+            p["dist-tags"] = json!({"latest":"1.0.0"});
+            p[field] = json!({"versions":{"1.0.0":marker}});
+            assert_eq!(version(&p, "*", &opts), "1.0.0");
+
+            p["dist-tags"] = json!({});
+            p[field] = json!({"versions":{"2.0.0":marker}});
+            assert_eq!(version(&p, "*", &opts), "2.0.0");
+            assert_eq!(version(&p, "2.0.0", &opts), "2.0.0");
+
+            p[field] = versions(&["2.0.0"]);
+            assert_eq!(version(&p, "*", &opts), "1.0.0");
+        }
+    }
+}
+
 #[test]
 fn staged() {
     let mut p = versions(&["1.0.0"]);

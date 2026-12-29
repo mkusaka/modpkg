@@ -28,6 +28,8 @@ fn file_and_directory_paths() {
         assert_eq!(cr(Some(&to), false), absolute, "{raw}");
         for rel in [true, false] {
             assert_eq!(cr(None, rel), absolute, "{raw}");
+            // npm/cli 7acc3775 treats an empty toPath as unset too.
+            assert_eq!(cr(Some(Path::new("")), rel), absolute, "{raw}");
         }
     }
 }
