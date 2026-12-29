@@ -88,7 +88,11 @@ fn workspace_json_requires_consecutive_names_in_selection_order() {
         ("1", json!([{"name":"0"},{"name":"1"}])),
         ("2", json!({"0":{"name":"0"},"2":{"name":"2"}})),
     ] {
-        let members = [("app-api", "0"), ("app-web", second), ("app-other", "extra")];
+        let members = [
+            ("app-api", "0"),
+            ("app-web", second),
+            ("app-other", "extra"),
+        ];
         let (stdout, stored) = invoke_with_members(
             original,
             &["pkg"],
