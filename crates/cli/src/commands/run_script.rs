@@ -36,14 +36,15 @@ pub(super) type NoticeHistory = std::sync::Arc<std::sync::Mutex<std::collections
 // npm/cli display.js sends run notices to stderr. Deduplication spans all
 // workspaces and lifecycle hooks in one command, including a nested restart.
 pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + use<> {
-    notices(cfg, None)
+    notices(cfg, None, None)
 }
 
 fn notices(
     cfg: &modpkg_config::Config,
     history: Option<NoticeHistory>,
+    override_level: Option<&str>,
 ) -> impl FnMut(&str) + use<> {
-    let level = cfg.get("loglevel");
+    let level = override_level.or_else(|| cfg.get("loglevel"));
     let quiet = matches!(level, Some("silent" | "error" | "warn"));
     let verbose = matches!(level, Some("verbose" | "silly"));
     let color = log_color(cfg);
@@ -77,7 +78,7 @@ pub(super) fn owner_notices(
     cfg: &modpkg_config::Config,
     history: Option<NoticeHistory>,
 ) -> impl FnMut(&RunOptions, &Value) + Send + use<> {
-    let mut notice = notices(cfg, history);
+    let mut notice = notices(cfg, history, None);
     move |opts, pkg| {
         let Some([title, line]) = script_banner(opts, pkg) else {
             return;
@@ -407,7 +408,7 @@ pub(super) fn run_selected(
         shell: cfg.script_shell().map(PathBuf::from),
         env,
     };
-    let mut notice = notices(&cfg, history);
+    let mut notice = notices(&cfg, history, None);
     let mut aggregate = Vec::new();
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
@@ -697,20 +698,27 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             args.extend(it);
             break;
         }
-        let level = match arg.as_str() {
-            "--silent" | "-s" => Some("silent"),
-            "--quiet" | "-q" => Some("warn"),
-            _ => None,
-        };
-        if let Some(level) = level {
-            // Suppress only the nested start notices, preserving its log level.
-            flags.silent = true;
-            flags.env.insert("npm_config_loglevel".into(), level.into());
-            continue;
-        }
         let (flag, inline) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        let valid = |level: &str| {
+            matches!(
+                level,
+                "silent" | "error" | "warn" | "notice" | "http" | "info" | "verbose" | "silly"
+            )
+        };
+        let level = match (flag, inline) {
+            ("--silent" | "-s", None) => Some("silent".to_owned()),
+            ("--quiet" | "-q", None) => Some("warn".to_owned()),
+            ("--loglevel", Some(value)) if valid(value) => Some(value.to_owned()),
+            ("--loglevel", None) => it.next_if(|value| valid(value)),
+            _ => None,
+        };
+        if let Some(level) = level {
+            flags.silent = level == "silent";
+            flags.env.insert("npm_config_loglevel".into(), level);
+            continue;
+        }
         let target = match flag {
             "--ignore-scripts" | "--no-ignore-scripts" => &mut ignore,
             "--if-present" | "--no-if-present" => &mut flags.if_present,
@@ -836,7 +844,8 @@ fn run_at(
                     &[]
                 };
                 // Each command has its own notice history in npm.
-                let mut child_notice = run_notices(flags.config);
+                let level = nested.env.get("npm_config_loglevel").map(String::as_str);
+                let mut child_notice = notices(flags.config, None, level);
                 let failure = run_at(
                     root,
                     &manifest.content,

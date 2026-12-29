@@ -83,6 +83,7 @@ impl fmt::Display for PackageSpec {
         let spec = self
             .save_spec
             .as_deref()
+            .filter(|s| !s.is_empty())
             .or(self.fetch_spec.as_deref())
             .filter(|s| !s.is_empty())
             .unwrap_or(&self.raw_spec);
@@ -486,6 +487,23 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Extend npm/npm-package-arg e63b9418 test/basic.js:678-683.
+    #[test]
+    fn display_uses_the_first_nonempty_spec() {
+        let mut result = npa("./x/y", Path::new(".")).unwrap();
+        for (save, fetch, expected) in [
+            (Some("save"), Some("fetch"), "save"),
+            (Some(""), Some("fetch"), "fetch"),
+            (Some(""), Some(""), "./x/y"),
+            (None, Some("fetch"), "fetch"),
+            (Some(""), None, "./x/y"),
+        ] {
+            result.save_spec = save.map(String::from);
+            result.fetch_spec = fetch.map(String::from);
+            assert_eq!(result.to_string(), expected);
+        }
+    }
 
     // npm/npm-package-arg e63b9418 test/basic.js:799 mocks a failing URL
     // constructor. Inject the failure at the native path resolution step.

@@ -25,6 +25,18 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[The combined mapping check on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162133106462)
+matched 4,741 literal and 3,255 dynamic cases to passing Nextest tests.
+It also matched 214 parent calls, 123 outside calls and 196 standalone
+calls. The nine known differences and five upstream skips have separate
+regressions and remain outside the compatibility count.
+
+[Linux on 2d097bbf](https://github.com/mkusaka/modpkg/actions/runs/52412794837/job/162128750329)
+passed 5,944 of 5,945 workspace tests. The failing file URL test used an
+empty base as a substitute for a failed URL constructor. npm uses the
+current directory for that input. The follow-up on 99e55762 separates
+the valid empty base from the injected error in test/basic.js:799.
+
 [Same-revision Rust jobs on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682257)
 passed all workspace tests on [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162121693251)
 (5,943), [macOS](https://github.com/mkusaka/modpkg/actions/runs/52410682257/job/162121692949)
@@ -1631,6 +1643,14 @@ for every command and option.
 
 ## Real projects
 
+[Two workers on 2d097bbf](https://github.com/mkusaka/modpkg/actions/runs/52412794767)
+matched all 18 [serial results on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682339)
+after omitting only the run ID and commit. Each OS compared lowdb,
+checkout and jQuery in three modes. From the platform command to the
+last row or replay timer, macOS took about 136 s then 96 s and Windows
+took about 863 s then 686 s. These are single observations with different
+runners and isolated project caches. Queue and build time are excluded.
+
 [Linux on ce944c19](https://github.com/mkusaka/modpkg/actions/runs/52410682285)
 matched npm 12.2.3 for all 87 projects under ci, install and ci --omit=dev.
 All 261 rows, including tree and lock digests, were identical to
@@ -2214,7 +2234,7 @@ to locate the controls and platform limits.
 | PERF-018 | PERF-P2 | PGO | Independent training and evaluation sets | [Decision measured](tools/optimization-bench.md#perf-018-profile-guided-optimization). Keep PGO opt-in. The two release evaluations held out the same checkout project. |
 | PERF-019 | PERF-P2 | BOLT | Profiled builds, portability and binary size | [Decision measured](tools/optimization-bench.md#perf-019-bolt). Keep BOLT opt-in given binary growth and higher checkout RSS. |
 | PERF-020 | PERF-P2 | HTTP/3 | Transport negotiation, fallback and latency | [Decision measured](tools/optimization-bench.md#native-loopback-transport-comparison). Keep HTTP/3 experimental given the release results and UDP failure cost. |
-| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). All three platforms have release replays. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. [Release profiles](https://github.com/mkusaka/modpkg/actions/runs/52355831210) confirmed 1,027 to 131 file calls in all eight pairs on each host. |
+| PERF-021 | PERF-P2 | OS-specific I/O | Linux, macOS and Windows profiles | [Restricted](tools/optimization-bench.md#pinned-project-replay-on-three-platforms). [Paired process counters](tools/optimization-bench.md#paired-process-io-on-ce944c19-perf-021) show higher Windows write volume in all four cases despite lower elapsed time and peak memory. [Large verified copies](tools/optimization-bench.md#large-file-snapshots-on-macos-and-windows) use a bounded 64 KiB buffer on all three. [Release profiles](https://github.com/mkusaka/modpkg/actions/runs/52355831210) confirmed 1,027 to 131 file calls in all eight pairs on each host. |
 
 ### Linux release checks for PERF-006 and PERF-010
 

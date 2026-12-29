@@ -203,12 +203,27 @@ fn link_target(source: &str) -> Result<String, Error> {
 }
 
 fn legacy_spec(spec: &str) -> String {
-    if let Some(raw) = spec.strip_prefix("file:") {
+    let Some(raw) = spec.strip_prefix("file:") else {
+        return spec.to_owned();
+    };
+    if raw.starts_with('/') || raw.contains([':', '\\']) {
         let path = raw.trim_start_matches("./").trim_end_matches('/');
-        // npm serializes the current directory as an empty relative path.
-        return format!("file:{}", if path == "." { "" } else { path });
+        return format!("file:{path}");
     }
-    spec.to_owned()
+    // npm serializes relative requests without empty or current-directory
+    // components. Keep parent components for the local directory validator.
+    let mut out = String::with_capacity(spec.len());
+    out.push_str("file:");
+    for part in raw.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if out.len() > "file:".len() {
+            out.push('/');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 pub(super) fn hydrate_links(
@@ -873,13 +888,20 @@ impl Tree {
 mod tests {
     use super::archive_version;
 
+    #[test]
+    fn legacy_relative_requests_keep_parent_components() {
+        assert_eq!(super::legacy_spec("file:.././kit//."), "file:../kit");
+        assert_eq!(super::legacy_spec("file:././a//b/"), "file:a/b");
+        assert_eq!(super::legacy_spec(".././kit"), ".././kit");
+    }
+
     // npm/cli 7acc3775 shrinkwrap.js #buildLegacyLockfile and relpath.js.
     #[test]
     fn workspace_self_request_uses_an_empty_legacy_relative_path() {
         use crate::{Arborist, Shrinkwrap};
         use serde_json::json;
 
-        for spec in ["file:.", "file:./", "file:./."] {
+        for spec in ["file:.", "file:./", "file:./.", "file:.//."] {
             let lock = Shrinkwrap::from_json(json!({
                 "lockfileVersion":3,
                 "packages":{

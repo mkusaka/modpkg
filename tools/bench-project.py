@@ -121,10 +121,20 @@ def trial(command, files, state, project, *, timeout=180):
 def paired_changes(samples, runs, reference):
     """Subtract the reference in each round before taking the median."""
     by_pair = {(row["pair"], row["runner"]): row for row in samples}
+    keys = ["elapsed_ms", "max_rss_bytes"]
+    # Windows process I/O includes non-file handles. Unix block counters
+    # have different units. Only compare complete sets within one job.
+    for counters in (("read_operations", "write_operations", "read_bytes", "write_bytes"),
+                     ("block_inputs", "block_outputs")):
+        if any(key in row for key in counters for row in samples):
+            for key in counters:
+                if any(type(row.get(key)) is not int or row[key] < 0 for row in samples):
+                    raise ValueError(f"Missing or invalid project I/O counter: {key}")
+            keys.extend(counters)
     return {
         key: statistics.median(by_pair[i, "mod"][key] - by_pair[i, reference][key]
                                for i in range(1, runs + 1))
-        for key in ("elapsed_ms", "max_rss_bytes")
+        for key in keys
     }
 
 

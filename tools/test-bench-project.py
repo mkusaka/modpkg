@@ -140,6 +140,35 @@ class Replay(unittest.TestCase):
             result = self.replay(3)
         self.assertEqual(result["median_mod_minus_npm"], {"elapsed_ms": 1, "max_rss_bytes": -1024})
 
+    def test_paired_io_counters_keep_platform_units_and_exclude_warmup(self):
+        counts = iter([900, 1, 1, 2, 110, 100, 10, 1])
+
+        def measure(command, **options):
+            sample = json.loads(self.measure(command, **options))
+            n = next(counts)
+            return json.dumps(dict(sample, read_operations=0, write_operations=n,
+                                   read_bytes=0, write_bytes=n * 512))
+
+        with patch("subprocess.check_output", measure):
+            changes = self.replay(3)["median_mod_minus_npm"]
+        self.assertEqual(changes["write_operations"], 1)
+        self.assertEqual(changes["write_bytes"], 512)
+        self.assertEqual(changes["read_bytes"], 0)
+        self.assertNotIn("block_outputs", changes)
+
+        rows = [dict(pair=1, runner=name, elapsed_ms=1, max_rss_bytes=1,
+                     block_inputs=0, block_outputs=blocks) for name, blocks in [("mod", 2), ("npm", 5)]]
+        changes = bench["paired_changes"](rows, 1, "npm")
+        self.assertEqual(changes["block_outputs"], -3)
+        self.assertNotIn("write_bytes", changes)
+        for invalid in (True, -1, 1.5, None):
+            rows[0]["block_outputs"] = invalid
+            with self.assertRaisesRegex(ValueError, "block_outputs"):
+                bench["paired_changes"](rows, 1, "npm")
+        del rows[0]["block_outputs"]
+        with self.assertRaisesRegex(ValueError, "block_outputs"):
+            bench["paired_changes"](rows, 1, "npm")
+
     def test_paired_baseline_drift_and_unsafe_modes_are_rejected(self):
         def drift(command, **options):
             output = self.measure(command, **options)
@@ -248,6 +277,10 @@ Path('node_modules/.package-lock.json').write_bytes(b'{}')
         sample, tree = bench["trial"]([sys.executable, "-c", stub], self.inputs, state, project, timeout=300)
         self.assertIn("elapsed_ms", sample)
         self.assertIn("max_rss_bytes", sample)
+        rows = [dict(sample, pair=1, runner=name) for name in ("mod", "npm")]
+        changes = bench["paired_changes"](rows, 1, "npm")
+        counter = "write_operations" if sys.platform == "win32" else "block_outputs"
+        self.assertEqual(changes[counter], 0)
         self.assertIn("node_modules/.package-lock.json", tree)
 
     def test_never_retries_offline_failure(self):

@@ -107,4 +107,7 @@ jobs:
             --test audit_snapshots --test audit_nonregistry
       - name: Check extraction destination guards and lock projections
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p modpkg-arborist --lib -- arborist::reify::scheduler::tests shrinkwrap::projection
+        run: |
+          cargo test --locked -p modpkg-arborist --lib -- \
+            arborist::reify::scheduler::tests shrinkwrap::projection shrinkwrap::legacy::tests \
+            direct_request_bound_counts_scopes_and_aliases_but_not_nested_copies

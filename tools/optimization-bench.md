@@ -1017,6 +1017,43 @@ layout and host filesystem. Empty-cache trials include network latency.
 The long Windows checkout times are observations on that runner. These
 trials do not isolate the cause.
 
+#### Paired process I/O on ce944c19 (PERF-021)
+
+[Release replay 52410682304](https://github.com/mkusaka/modpkg/actions/runs/52410682304)
+recorded three measured pairs per condition after a warmup. All six
+platform and project combinations matched their tree, public and hidden
+lock digests across cache states. For each metric below, subtract npm
+12.2.3 from mod within the pair, then take the median. Empty-cache
+trials include network requests. Times and peak memory are rounded.
+
+The output column uses Windows process write operations or Unix
+`ru_oublock` as reported by the host. Their units differ. Windows
+process counters include non-file handles. A zero on macOS cannot
+establish an absence of disk writes.
+
+| Host | Project | Cache | Time Δ ms | Peak Δ MiB | Output Δ | Windows write Δ bytes |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121692776) | lowdb | seeded | -565 | -186 | 32096 | n/a |
+| [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121692776) | lowdb | empty | -853 | -151 | 26544 | n/a |
+| [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121692776) | checkout | seeded | -2761 | -425 | 9320 | n/a |
+| [Linux](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121692776) | checkout | empty | -2808 | -339 | -1680 | n/a |
+| [macOS](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693067) | lowdb | seeded | -309 | -184 | 0 | n/a |
+| [macOS](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693067) | lowdb | empty | -524 | -152 | 0 | n/a |
+| [macOS](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693067) | checkout | seeded | -1148 | -454 | 0 | n/a |
+| [macOS](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693067) | checkout | empty | -1068 | -353 | 0 | n/a |
+| [Windows](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693072) | lowdb | seeded | -12058 | -164 | 6916 | 25868616 |
+| [Windows](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693072) | lowdb | empty | -12597 | -122 | 6737 | 24395225 |
+| [Windows](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693072) | checkout | seeded | -122904 | -329 | 23948 | 77095385 |
+| [Windows](https://github.com/mkusaka/modpkg/actions/runs/52410682304/job/162121693072) | checkout | empty | -127859 | -289 | 19329 | 74754265 |
+
+All 12 paired medians favored mod for elapsed time and peak memory.
+All four Windows conditions had higher process write counts and bytes.
+Linux reported more block outputs in three conditions. These measurements
+do not attribute the extra output to a specific installation step.
+`tools/bench-project.py` now includes the applicable counters in
+`median_mod_minus_npm` and, when requested, `median_mod_minus_baseline`.
+The table uses the raw samples retained in the original logs.
+
 #### Paired install time and peak memory (PERF-021)
 
 The following comparison reuses the per-round samples from

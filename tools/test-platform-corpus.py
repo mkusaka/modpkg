@@ -2,7 +2,7 @@
 import io
 import os
 import sys
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import runpy
 import subprocess
@@ -103,12 +103,14 @@ class PlatformCorpus(unittest.TestCase):
             (root / "package.json").write_text('{"name":"npm","version":"12.2.3"}')
             summary = root / "summary"
             output = io.StringIO()
+            timing = io.StringIO()
             rows = [{"error": "first project failed"}, {"entries": 3}]
             with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), \
                     patch.object(sys, "argv", ["platform-corpus", str(mod), str(npm)]), \
                     patch.dict(corpus["main"].__globals__, replay=lambda *args: iter(rows)), \
-                    redirect_stdout(output):
+                    redirect_stdout(output), redirect_stderr(timing):
                 self.assertEqual(corpus["main"](), 1)
+            self.assertIn("Platform replay: 2 rows, 1 worker(s)", timing.getvalue())
             self.assertEqual(len(output.getvalue().splitlines()), 2)
             self.assertIn(output.getvalue(), summary.read_text())
 
