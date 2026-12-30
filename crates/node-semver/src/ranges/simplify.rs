@@ -38,7 +38,7 @@ fn ordered<'a>(versions: &[&'a str], o: Options) -> Result<Vec<(SemVer, &'a str)
         .iter()
         .map(|s| SemVer::parse_with(s, o).map(|v| (v, *s)))
         .collect::<Result<Vec<_>, _>>()?;
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    crate::functions::sort_versions(&mut sorted, |p| &p.0, SemVer::compare_npm);
     Ok(sorted)
 }
 
@@ -90,6 +90,20 @@ fn simplified(sorted: &[(SemVer, &str)], input: RangeInput<'_>, o: Options) -> S
         result
     } else {
         range.to_string()
+    }
+}
+
+// npm/node-semver@10745038 ranges/simplify.js sorts with compare,
+// retaining the original order when two prerelease numbers round equal.
+#[test]
+fn simplify_preserves_rounded_prerelease_ties_in_place() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    for [first, second] in [[a, b], [b, a]] {
+        let mut list = ["2.0.0", first, second];
+        let result = simplify_in_place(&mut list, ">=1.0.0-0", Options::default());
+        assert_eq!(result.unwrap(), "*");
+        assert_eq!(list, [first, second, "2.0.0"]);
     }
 }
 

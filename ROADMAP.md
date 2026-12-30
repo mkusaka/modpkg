@@ -25,6 +25,13 @@ test oracle. User-authored scripts may invoke tools of their choice.
 
 ## Verification status
 
+[Full installation comparison on 812f4f94](https://github.com/mkusaka/modpkg/actions/runs/52784388180)
+matched all 261 trees and public locks across 87 Linux projects with
+npm 12.2.3. The 2,880,906 entries comprised 2,548,277 files, 326,645
+directories and 5,984 symlinks. Hidden locks matched in 256 rows and
+were absent on both sides in five. The [Rust matrix and mapped tests](https://github.com/mkusaka/modpkg/actions/runs/52784388108)
+also passed on that main revision.
+
 [Real project checks on 812f4f94](https://github.com/mkusaka/modpkg/actions/runs/52784388208)
 passed 27 lowdb, 128 checkout and 130 labeler tests. Homebridge passed
 lint, build and synthetic registration for both clients. The

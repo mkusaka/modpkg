@@ -75,7 +75,7 @@ pub fn rcompare_input<'a>(
 ) -> Result<Ordering, Error> {
     compare_input(b, a, options)
 }
-// compareBuild can return equality for differently spelled numbers
+// comparePre and compareBuild can return equality for differently spelled numbers
 // without looking at the next field. That relation is not transitive:
 // 1.b == 01.a == 1.a, yet 1.b > 1.a. Never pass it to slice::sort_by.
 fn sort_build_ties<T: Copy>(
@@ -150,9 +150,21 @@ fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
             order_with_build(a, b)
         }
     };
+    sort_versions(&mut pairs, |p| &p.0, compare);
+    Ok(pairs.into_iter().map(|(_, s)| s).collect())
+}
+
+// simplifyRange sorts by precedence alone, whereas sort and rsort also
+// use build metadata. Both must preserve input order on numeric ties.
+pub(crate) fn sort_versions<T>(
+    pairs: &mut [T],
+    version: fn(&T) -> &SemVer,
+    compare: impl Fn(&SemVer, &SemVer) -> Ordering + Copy,
+) {
+    let by_version = |a: &T, b: &T| compare(version(a), version(b));
     // Only leading zeroes and integers beyond binary64 precision can
     // introduce ties between distinct numeric spellings.
-    if pairs.iter().any(|(v, _)| {
+    if pairs.iter().map(version).any(|v| {
         v.prerelease.iter().chain(&v.build).any(|s| {
             (s.len() >= 16 || s.len() > 1 && s.starts_with('0'))
                 && s.bytes().all(|b| b.is_ascii_digit())
@@ -160,12 +172,22 @@ fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
     }) {
         let mut order: Vec<_> = (0..pairs.len()).collect();
         let mut scratch = order.clone();
-        let by_index = |i: usize, j: usize| compare(&pairs[i].0, &pairs[j].0);
+        let by_index = |i: usize, j: usize| by_version(&pairs[i], &pairs[j]);
         sort_build_ties(&mut order, &mut scratch, by_index);
-        return Ok(order.into_iter().map(|i| pairs[i].1).collect());
+        // Reuse scratch as the permutation from source to destination.
+        for (dest, src) in order.into_iter().enumerate() {
+            scratch[src] = dest;
+        }
+        for i in 0..pairs.len() {
+            while scratch[i] != i {
+                let dest = scratch[i];
+                pairs.swap(i, dest);
+                scratch.swap(i, dest);
+            }
+        }
+    } else {
+        pairs.sort_by(by_version);
     }
-    pairs.sort_by(|a, b| compare(&a.0, &b.0));
-    Ok(pairs.into_iter().map(|(_, s)| s).collect())
 }
 /// Mirror Array.sort: return the same slice with the original entries in
 /// stable order, including parsed versions whose build fields compare equal.

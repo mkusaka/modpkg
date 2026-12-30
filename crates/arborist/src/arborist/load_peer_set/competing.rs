@@ -211,8 +211,9 @@ struct SiblingMoves {
 }
 
 struct SiblingPlacement {
+    preferred: usize,
     moves: BTreeMap<String, String>,
-    optional_provider: Option<(usize, String)>,
+    optional_provider: Option<String>,
     private_anchor: Option<(usize, BTreeMap<String, String>)>,
     retired: Option<String>,
 }
@@ -276,8 +277,14 @@ impl Tree {
         use crate::EdgeType::{Optional, Prod};
 
         let root = self.root()?;
-        let consumer = self.inventory.get(&peers[start])?;
-        let peer = consumer.edges_out.values().find(|edge| edge.peer())?;
+        // A broad consumer may have already accepted the parent's pin.
+        // Resolve the unsatisfied peer first when it can satisfy every
+        // sibling, regardless of their order in the dependency step.
+        let (preferred, peer) = peers.iter().enumerate().skip(start).find_map(|(i, loc)| {
+            let consumer = self.inventory.get(loc)?;
+            let edge = consumer.edges_out.values().find(|edge| edge.peer())?;
+            (!self.edge_valid(edge)).then_some((i, edge))
+        })?;
         let request = owner.edges_out.get(&peer.name)?;
         let provider = self.inventory.get(request.to.as_deref()?)?;
         let ordinary = |node: &Node| {
@@ -318,14 +325,23 @@ impl Tree {
                     .values()
                     .all(|dep| dep.name == peer.name || pending_child(dep))
                 || !edge.peer()
-                || !same_range(&edge.spec, &peer.spec)
                 || edge.to != request.to
-                || self.edge_valid(edge)
                 || !matches!(sibling.kind, Prod | Optional)
                 || sibling.to.as_deref() != Some(location.as_str())
                 || !self.edge_valid(sibling)
                 || root.edges_out.contains_key(&node.name)
                 || !self.links_in(location).is_empty()
+            {
+                return None;
+            }
+            if same_range(&edge.spec, &peer.spec) {
+                if self.edge_valid(edge) {
+                    return None;
+                }
+            } else if peer.optional()
+                || edge.optional()
+                || !modpkg_node_semver::subset_with(&peer.spec, &edge.spec, Default::default())
+                    .unwrap_or(false)
             {
                 return None;
             }
@@ -391,8 +407,9 @@ impl Tree {
             );
         }
         Some(SiblingPlacement {
+            preferred,
             moves,
-            optional_provider: optional.then(|| (start, peer.name.clone())),
+            optional_provider: optional.then(|| peer.name.clone()),
             private_anchor: None,
             retired,
         })
@@ -443,6 +460,20 @@ impl Tree {
                 required.push((index, edge));
             }
         }
+        // A flexible sibling accepting both disjoint peer versions can
+        // stay with the advisory consumer. Its required edge then keeps
+        // the outer version in the lock on subsequent installs.
+        if let Some((_, narrow)) = required.iter().copied().find(|(_, edge)| {
+            modpkg_node_semver::intersects(&edge.spec, &optional.spec) == Ok(false)
+        }) {
+            required.retain(|(_, edge)| {
+                let accepts = |spec: &str| {
+                    modpkg_node_semver::subset_with(spec, &edge.spec, Default::default())
+                        .unwrap_or(false)
+                };
+                !accepts(&optional.spec) || !accepts(&narrow.spec)
+            });
+        }
         let &(first, request) = required.first()?;
         if modpkg_node_semver::intersects(&request.spec, &optional.spec) != Ok(false) {
             return None;
@@ -476,8 +507,9 @@ impl Tree {
             }
         }
         Some(SiblingPlacement {
+            preferred: outer,
             moves,
-            optional_provider: Some((outer, optional.name.clone())),
+            optional_provider: Some(optional.name.clone()),
             private_anchor: Some((anchor, deferred)),
             retired: None,
         })
@@ -799,12 +831,13 @@ impl Tree {
                 self.inventory.delete(&slot);
                 self.resolve_edges();
             }
-            if let Some((outer, name)) = grouping
+            let outer = grouping.preferred;
+            peers.swap(start, outer);
+            if let Some(name) = grouping
                 .optional_provider
                 .filter(|_| refine || !self.trust_optional_peers)
             {
-                group.displaced.insert(peers[outer].clone(), name);
-                peers.swap(start, outer);
+                group.displaced.insert(peers[start].clone(), name);
                 if let Some((anchor, deferred)) = grouping.private_anchor {
                     let index = if anchor == start { outer } else { anchor };
                     peers.swap(start + 1, index);

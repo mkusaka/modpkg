@@ -2281,3 +2281,58 @@ fn update_save_normalizes_workspace_owners_without_adding_implicit_dependencies(
         assert_eq!(lock["packages"]["node_modules/a"]["resolved"], "a");
     }
 }
+
+// npm/cli 7acc3775 reify.js updateNodes saves ordinary directories as
+// relative file: paths. It uses a release range only for workspace links.
+#[test]
+fn update_save_normalizes_in_project_directory_paths_without_editing_sources() {
+    for raw in ["./lib", "file:./lib", "file:lib"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({"name":"root","dependencies":{"lib":raw},"devDependencies":{}});
+        manifest(root, app.clone());
+        let source = json!({"name":"lib","version":"1.0.1"});
+        manifest(&root.join("lib"), source.clone());
+        run(root, &["update", "lib", "--package-lock-only"], true);
+        assert_eq!(read(root, "package.json"), app);
+        let flags = ["update", "lib", "--save", "--package-lock-only"];
+        run(root, &flags, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(pkg["dependencies"]["lib"], "file:lib");
+        assert!(pkg.get("devDependencies").is_none());
+        assert_eq!(lock["packages"][""]["dependencies"]["lib"], "file:lib");
+        assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "lib");
+        assert_eq!(read(root, "lib/package.json"), source);
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes uses the same file: spelling for
+// local tarballs as for directories, preserving the verified archive pin.
+#[test]
+fn update_save_preserves_the_archive_digest_when_normalizing_its_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(&root.join("lib"), json!({"name":"lib","version":"1.0.1"}));
+    run(root, &["pack", "./lib", "--ignore-scripts"], true);
+    let archive = root.join("lib-1.0.1.tgz");
+    let bytes = fs::read(&archive).unwrap();
+    let digest = modpkg_ssri::from_data(&bytes, "sha512")
+        .unwrap()
+        .to_string();
+    let saved = "file:lib-1.0.1.tgz";
+    for raw in ["./lib-1.0.1.tgz", "file:./lib-1.0.1.tgz"] {
+        manifest(root, json!({"name":"root","dependencies":{"lib":raw}}));
+        let flags = ["update", "lib", "--save", "--package-lock-only"];
+        run(root, &flags, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(pkg["dependencies"]["lib"], saved);
+        assert_eq!(lock["packages"][""]["dependencies"]["lib"], saved);
+        assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], saved);
+        assert_eq!(lock["packages"]["node_modules/lib"]["integrity"], digest);
+        assert_eq!(fs::read(&archive).unwrap(), bytes);
+        assert!(!root.join("node_modules").exists());
+    }
+}

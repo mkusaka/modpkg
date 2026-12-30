@@ -1543,3 +1543,90 @@ fn equivalent_sibling_ranges_stay_together_with_a_direct_pin() {
         }
     }
 }
+
+// npm/cli 7acc3775 #loadPeerSet. A broad peer follows a compatible
+// narrow sibling even when that sibling sorts after it. Only the
+// owner's incompatible direct request requires a second provider.
+#[test]
+fn a_broad_sibling_can_follow_the_narrow_peer_to_the_root() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for name in ["j", "zz"] {
+        for demand in ["*", "2"] {
+            for specs in [["1", "*"], [">=1", "1"], ["1 || 2", "1"]] {
+                for strict in [false, true] {
+                    let arb = Arborist::new(".").with_strict_peer_deps(strict);
+                    let result = arb.build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                        let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                        match edge.name.as_str() {
+                            "a" => pkg["dependencies"] = json!({"w":"1","x":"1",(name):demand}),
+                            "w" => pkg["peerDependencies"] = json!({(name):specs[0]}),
+                            "x" => pkg["peerDependencies"] = json!({(name):specs[1]}),
+                            _ if edge.spec != "1" => pkg["version"] = json!("2.0.0"),
+                            _ => {}
+                        }
+                        Ok(pkg)
+                    });
+                    if strict && demand == "2" {
+                        assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                        continue;
+                    }
+                    let tree = result.unwrap();
+                    let outer = format!("node_modules/{name}");
+                    let private = format!("node_modules/a/node_modules/{name}");
+                    assert_eq!(tree.inventory.get(&outer).unwrap().version(), "1.0.0");
+                    assert_eq!(tree.inventory.get(&private).is_some(), demand == "2");
+                    for child in ["node_modules/w", "node_modules/x"] {
+                        let peer = &tree.inventory.get(child).unwrap().edges_out[name];
+                        assert_eq!(peer.to.as_deref(), Some(outer.as_str()));
+                        assert!(tree.edge_valid(peer));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #325 and #8726. A third consumer accepting both
+// versions keeps the displaced optional provider reachable.
+#[test]
+fn flexible_sibling_shares_the_displaced_optional_version() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for (advisory, flexible, range) in [
+        ("w", "x", "*"),
+        ("w", "y", "1 || 2"),
+        ("x", "w", ">=1"),
+        ("y", "x", "*"),
+    ] {
+        let tree = Arborist::new(".")
+            .with_strict_peer_deps(true)
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                if edge.name == "a" {
+                    pkg["dependencies"] = json!({"w":"1","x":"1","y":"1"});
+                } else if edge.name == "j" {
+                    if edge.spec != "1" {
+                        pkg["version"] = json!("2.0.0");
+                    }
+                } else if edge.name == advisory {
+                    pkg["peerDependencies"] = json!({"j":"1"});
+                    pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+                } else if edge.name == flexible {
+                    pkg["peerDependencies"] = json!({"j":range});
+                } else {
+                    pkg["peerDependencies"] = json!({"j":"2"});
+                }
+                Ok(pkg)
+            })
+            .unwrap();
+        let flags = tree.calc_dep_flags(Default::default());
+        let top = "node_modules/j";
+        let nested = "node_modules/a/node_modules/j";
+        assert_eq!(tree.inventory.get(top).unwrap().version(), "1.0.0");
+        assert_eq!(tree.inventory.get(nested).unwrap().version(), "2.0.0");
+        assert!(!flags[top].extraneous && !flags[top].optional);
+        let location = format!("node_modules/{flexible}");
+        let peer = &tree.inventory.get(&location).unwrap().edges_out["j"];
+        assert_eq!(peer.to.as_deref(), Some(top));
+        assert_eq!(tree.peer_overrides().count(), 0);
+    }
+}

@@ -285,17 +285,23 @@ fn save_dep_with_raw(
     root[section].as_object_mut().unwrap().sort_keys();
 }
 
-// A workspace link follows its current release. Other directory links
-// retain their explicit file: source and are not registry providers.
+// A workspace link follows its current release. A validated in-project
+// directory link can also have its file: declaration normalized.
 fn update_provider<'a>(
     tree: &'a modpkg_arborist::Tree,
     node: &'a modpkg_arborist::Node,
 ) -> Option<&'a modpkg_arborist::Node> {
-    match node.target.as_deref() {
-        Some(target) if tree.is_workspace(node) => tree.inventory.get(target),
-        Some(_) => None,
-        None => Some(node),
+    let Some(target) = node.target.as_deref() else {
+        return Some(node);
+    };
+    if target.is_empty()
+        || !Path::new(target)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
     }
+    tree.inventory.get(target)
 }
 
 // npm update defaults to saving only the lock. Explicit --save also
@@ -317,7 +323,10 @@ fn updated_providers(
             continue;
         };
         let Some(version) = provider.version.as_deref().filter(|v| !v.is_empty()) else {
-            if node.target.is_some() {
+            let file = provider.package["resolved"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("file:") && modpkg_pacote::file::archive_suffix(s));
+            if node.target.is_some() || file {
                 providers.insert(loc.to_owned());
             }
             continue;
@@ -387,6 +396,8 @@ fn save_updates(
         let Some(child) = edge.to.as_deref().and_then(|to| tree.inventory.get(to)) else {
             continue;
         };
+        let directory = child.target.is_some() && !tree.is_workspace(child);
+        let target = child.target.as_deref();
         let Some(child) = update_provider(tree, child) else {
             continue;
         };
@@ -397,6 +408,7 @@ fn save_updates(
             EdgeType::Peer | EdgeType::PeerOptional => Some("peerDependencies"),
             EdgeType::Workspace => None,
         };
+        let mut local = section.is_none();
         let range = if let Some(section) = section {
             let Some(spec) = pkg.content[section][&edge.name].as_str() else {
                 continue;
@@ -405,12 +417,29 @@ fn save_updates(
             else {
                 continue;
             };
-            // updated_providers already excludes pinned incoming edges.
-            // Retain npm: only when the installed name differs from its slot.
-            if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Alias) {
-                continue;
+            if directory || arg.kind == Kind::File {
+                // Never change the destination or rebase a workspace's
+                // relative request against the project root.
+                let Some(saved) = arg.save_spec else {
+                    continue;
+                };
+                let matches = match arg.kind {
+                    Kind::Directory => saved.strip_prefix("file:") == target,
+                    Kind::File => !directory && child.package["resolved"] == saved,
+                    _ => false,
+                };
+                if !location.is_empty() || !matches {
+                    continue;
+                }
+                local = true;
+                saved
+            } else {
+                // Retain npm: only when the installed name differs from its slot.
+                if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Alias) {
+                    continue;
+                }
+                Arborist::saved_spec(&edge.name, &arg, &child.package, prefix)
             }
-            Arborist::saved_spec(&edge.name, &arg, &child.package, prefix)
         } else {
             // Even an undeclared, automatic workspace edge marks its
             // owner for normalization. Only explicit save types add keys.
@@ -448,7 +477,7 @@ fn save_updates(
                     continue;
                 };
                 if dev
-                    && section.is_some()
+                    && !local
                     && matches!(field, "peerDependencies" | "optionalDependencies")
                     && !matches!(modpkg_node_semver::intersects(&range, old), Ok(false))
                 {

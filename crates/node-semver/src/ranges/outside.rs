@@ -34,6 +34,13 @@ pub fn outside_input<'a>(
     if range.test(&version) {
         return Ok(false);
     }
+    let compare = |a: &SemVer, b: &SemVer| {
+        if direction == ">" {
+            a.compare_npm(b)
+        } else {
+            b.compare_npm(a)
+        }
+    };
     let any = Comparator::parse_with(">=0.0.0", o)?;
     for set in &range.set {
         let mut iter = set
@@ -42,15 +49,14 @@ pub fn outside_input<'a>(
         let mut high = iter.next().ok_or(Error::InvalidRange)?;
         let mut low = high;
         for c in iter {
-            if c.semver > high.semver {
+            let current = c.semver.as_ref().ok_or(Error::InvalidRange)?;
+            let upper = high.semver.as_ref().ok_or(Error::InvalidRange)?;
+            let lower = low.semver.as_ref().ok_or(Error::InvalidRange)?;
+            if compare(current, upper).is_gt() {
                 high = c;
-            }
-            if c.semver < low.semver {
+            } else if compare(current, lower).is_lt() {
                 low = c;
             }
-        }
-        if direction == "<" {
-            std::mem::swap(&mut low, &mut high);
         }
         if high.operator == direction || high.operator == inclusive {
             return Ok(false);
@@ -63,11 +69,7 @@ pub fn outside_input<'a>(
         let edge = low.semver.as_ref().ok_or(Error::InvalidRange)?;
         let version = SemVer::from_version(&version, Options::default())?;
         let edge = SemVer::from_version(edge, Options::default())?;
-        let ord = if direction == ">" {
-            version.cmp(&edge)
-        } else {
-            edge.cmp(&version)
-        };
+        let ord = compare(&version, &edge);
         if ((low.operator.is_empty() || low.operator == direction) && !ord.is_gt())
             || (low.operator == inclusive && ord.is_lt())
         {
@@ -75,6 +77,22 @@ pub fn outside_input<'a>(
         }
     }
     Ok(true)
+}
+
+// npm/node-semver 10745038 ranges/outside.js retains the first
+// comparator as both edges if gtfn and ltfn see a numeric tie.
+#[test]
+fn outside_keeps_the_first_operator_on_a_rounded_prerelease_tie() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    for value in [a, b] {
+        let first = format!(">{a} <{b}");
+        assert_eq!(gtr(value, &first), Ok(false));
+        assert_eq!(ltr(value, &first), Ok(true));
+        let second = format!("<{a} >{b}");
+        assert_eq!(gtr(value, &second), Ok(true));
+        assert_eq!(ltr(value, &second), Ok(false));
+    }
 }
 
 // npm/node-semver 10745038 test/ranges/outside.js, "gtr tests", "ltr tests"

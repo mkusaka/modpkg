@@ -22,25 +22,43 @@ pub fn min_version_with<'a>(
             };
             // npm constructs a strict SemVer from comparator.semver.version
             // before checking the operator, including for upper bounds.
-            let mut v = SemVer::from_version(bound, Default::default())?.into_owned();
+            let parsed = SemVer::from_version(bound, Default::default())?;
+            if matches!(c.operator, "<" | "<=") {
+                continue;
+            }
+            let mut v = parsed.into_owned();
             v.build.clear();
             match c.operator {
                 ">" if v.prerelease.is_empty() => v.patch += 1,
                 ">" => v.prerelease.push("0".into()),
-                "<" | "<=" => continue,
                 _ => {}
             }
-            if lower.as_ref().is_none_or(|current| v > *current) {
+            if lower.as_ref().is_none_or(|c| v.compare_npm(c).is_gt()) {
                 lower = Some(v);
             }
         }
         if let Some(v) = lower
-            && min.as_ref().is_none_or(|current| v < *current)
+            && min.as_ref().is_none_or(|c| v.compare_npm(c).is_lt())
         {
             min = Some(v);
         }
     }
     Ok(min.filter(|v| r.test(v)))
+}
+
+// npm/node-semver 10745038 ranges/min-version.js uses gt within a
+// conjunction and lt between alternatives. Equal bounds keep their order.
+#[test]
+fn minimum_keeps_the_first_bound_when_prerelease_numbers_round_equal() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    for (first, second) in [(a, b), (b, a)] {
+        for join in [" ", " || "] {
+            let raw = format!(">={first}{join}>={second}");
+            let minimum = min_version(raw.as_str()).unwrap().unwrap();
+            assert_eq!(minimum.to_string(), first);
+        }
+    }
 }
 
 // npm/node-semver 10745038 ranges/min-version.js clones bounds before

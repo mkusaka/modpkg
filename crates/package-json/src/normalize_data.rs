@@ -157,44 +157,48 @@ fn bugs(
     from_repo: Option<String>,
     mut changes: Option<&mut Vec<String>>,
 ) -> Result<(), String> {
-    let Some(input) = data.get("bugs").filter(|v| present(v)) else {
+    let Some(input) = data.get_mut("bugs").filter(|v| present(v)) else {
         if let Some(url) = from_repo {
             data.insert("bugs".into(), json!({"url":url}));
         }
         return Ok(());
     };
+    // fixBugsField replaces the old object before URL.canParse coerces
+    // its fields. Preserve that state if coercion throws and move retained
+    // values into the new record instead of cloning nested URLs.
+    let input = std::mem::replace(input, json!({}));
     let mut result = Fields::new();
-    if let Some(s) = input.as_str() {
-        if email(s) {
-            result.insert("email".into(), input.clone());
-        } else if Url::parse(s).is_ok() {
-            result.insert("url".into(), input.clone());
+    if let Value::String(s) = input {
+        if email(&s) {
+            result.insert("email".into(), Value::String(s));
+        } else if Url::parse(&s).is_ok() {
+            result.insert("url".into(), Value::String(s));
         } else {
             change!(
                 changes,
                 "Bug string field must be url, email, or {{email,url}}"
             );
         }
-    } else if let Some(map) = input.as_object() {
-        let mut url = map.get("url");
-        for (key, value) in map {
+    } else if let Value::Object(mut map) = input {
+        let mut url = "url";
+        for key in map.keys() {
             if matches!(key.as_str(), "web" | "name") {
                 change!(changes, "bugs['{key}'] should probably be bugs['url'].");
-                url = Some(value);
+                url = if key == "web" { "web" } else { "name" };
             }
         }
-        if let Some(value) = url.filter(|v| present(v)) {
+        if let Some(value) = map.remove(url).filter(present) {
             // URL.canParse coerces the input, but npm retains the original
             // JSON value. The email check below explicitly requires a string.
-            if Url::parse(&super::field_label(value)?).is_ok() {
-                result.insert("url".into(), value.clone());
+            if Url::parse(&super::field_label(&value)?).is_ok() {
+                result.insert("url".into(), value);
             } else {
                 change!(changes, "bugs.url field must be a string url. Deleted.");
             }
         }
-        if let Some(value) = map.get("email").filter(|v| present(v)) {
+        if let Some(value) = map.remove("email").filter(present) {
             if value.as_str().is_some_and(email) {
-                result.insert("email".into(), value.clone());
+                result.insert("email".into(), value);
             } else {
                 change!(changes, "bugs.email field must be a string email. Deleted.");
             }
@@ -212,30 +216,29 @@ fn bugs(
     Ok(())
 }
 
-fn keywords(raw: &str) -> Vec<String> {
+fn keywords(raw: &str) -> Vec<Value> {
     // npm splits only on a comma followed by whitespace.
     let mut result = vec![];
     let mut last = 0;
     for (index, _) in raw.match_indices(',') {
         let tail = &raw[index + 1..];
         if tail.starts_with(js_space) {
-            result.push(raw[last..index].to_string());
+            result.push(Value::from(&raw[last..index]));
             last = raw.len() - tail.trim_start_matches(js_space).len();
         }
     }
-    result.push(raw[last..].into());
+    result.push(Value::from(&raw[last..]));
     result
 }
 
 // normalize-data.js uses hasOwnProperty even on a legacy string or
 // array dependency list. String indices count UTF-16 code units.
-fn has_dependency(deps: &Value, name: &str) -> bool {
-    let length = match deps {
-        Value::Array(items) => items.len(),
-        Value::String(text) if !text.is_empty() => text.encode_utf16().count(),
-        _ => return deps.get(name).is_some(),
-    };
-    name == "length" || (super::object_key_index(name) as usize) < length
+fn indexed_length(deps: &Value) -> Option<usize> {
+    match deps {
+        Value::Array(items) => Some(items.len()),
+        Value::String(text) if !text.is_empty() => Some(text.encode_utf16().count()),
+        _ => None,
+    }
 }
 
 fn normalize_list(
@@ -256,26 +259,31 @@ fn normalize_list(
         change!(changes, "{message}");
         return Ok(());
     };
+    // Resolve the dependency container once per list. In particular, a
+    // legacy string must not be scanned anew for every bundled name.
+    let bundle = key == "bundleDependencies";
+    let existing = if bundle {
+        data.get("dependencies")
+    } else {
+        None
+    };
+    let length = existing.and_then(indexed_length);
+    let has_dependency = |name: &str| match length {
+        Some(len) => name == "length" || (super::object_key_index(name) as usize) < len,
+        None => existing.is_some_and(|d| d.get(name).is_some()),
+    };
+    let writable = existing.is_none_or(|d| !present(d) || d.is_object() || d.is_array());
     let mut valid = 0;
     let mut deps = Fields::new();
     for item in items {
         if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
             valid += 1;
-            if key == "bundleDependencies"
-                && !data
-                    .get("dependencies")
-                    .is_some_and(|d| has_dependency(d, name))
-                && !deps.contains_key(name)
-            {
+            if bundle && !has_dependency(name) && !deps.contains_key(name) {
                 change!(changes, "Non-dependency in bundleDependencies: {name}");
                 // Assignment on a string or other truthy primitive cannot
                 // create a property. Nor does assigning "*" to __proto__
                 // on a plain JS object create an own property.
-                if name != "__proto__"
-                    && data
-                        .get("dependencies")
-                        .is_none_or(|d| !present(d) || d.is_object() || d.is_array())
-                {
+                if name != "__proto__" && writable {
                     deps.insert(name.to_owned(), "*".into());
                 }
             }
@@ -297,7 +305,7 @@ fn normalize_list(
         }
     }
     let filtered = valid != items.len();
-    if key == "bundleDependencies" && valid > 0 {
+    if bundle && valid > 0 {
         // npm initializes a missing or falsy dependencies field only when
         // the first valid bundled name needs to be declared.
         let dependencies = data.entry("dependencies").or_insert(Value::Null);
@@ -328,7 +336,7 @@ pub(crate) fn normalize_keywords(
     changes: Option<&mut Vec<String>>,
 ) -> Result<(), String> {
     if let Some(raw) = data.get("keywords").and_then(Value::as_str) {
-        data.insert("keywords".into(), json!(keywords(raw)));
+        data.insert("keywords".into(), Value::Array(keywords(raw)));
     }
     normalize_list(data, "keywords", changes)
 }
@@ -375,17 +383,22 @@ pub(super) fn normalize_data(
     }
     normalize_list(data, "files", changes.as_deref_mut())?;
     if let Some(man) = data.get_mut("man").filter(|v| v.is_string() && present(v)) {
-        *man = json!([man]);
+        *man = Value::Array(vec![man.take()]);
     }
+    // fixBugsField and fixHomepageField only inspect a repository for
+    // missing values. An invalid explicit field is removed without retrying.
+    let infer_bugs = !data.get("bugs").is_some_and(present);
+    let infer_home = !data.get("homepage").is_some_and(present);
     let hosted = data
         .get("repository")
+        .filter(|_| infer_bugs || infer_home)
         .and_then(|repo| repo["url"].as_str())
         .and_then(from_url);
-    bugs(
-        data,
-        hosted.as_ref().and_then(|host| host.bugs()),
-        changes.as_deref_mut(),
-    )?;
+    let issues = hosted
+        .as_ref()
+        .filter(|_| infer_bugs)
+        .and_then(|h| h.bugs());
+    bugs(data, issues, changes.as_deref_mut())?;
     normalize_keywords(data, changes.as_deref_mut())?;
     if !data.get("bundleDependencies").is_some_and(present)
         && data.get("bundledDependencies").is_some_and(present)
@@ -394,9 +407,7 @@ pub(super) fn normalize_data(
         data.insert("bundleDependencies".into(), items);
     }
     normalize_list(data, "bundleDependencies", changes.as_deref_mut())?;
-    if !data.get("homepage").is_some_and(present)
-        && let Some(host) = hosted
-    {
+    if infer_home && let Some(host) = hosted {
         data.insert("homepage".into(), host.docs().into());
     }
     if let Some(value) = data.get_mut("homepage").filter(|v| present(v)) {
@@ -413,27 +424,56 @@ pub(super) fn normalize_data(
         data.insert("readme".into(), MISSING.into());
         change!(changes, "No README data");
     }
-    match ["license", "licence"]
-        .iter()
-        .filter_map(|k| data.get(*k))
-        .find(|v| present(v))
-    {
-        None => {
-            change!(changes, "No license field.");
+    // SPDX validation and typo lookups only produce change messages.
+    // Keep the license diagnostics before any errors from fixPeople.
+    if let Some(log) = changes.as_deref_mut() {
+        match ["license", "licence"]
+            .iter()
+            .filter_map(|k| data.get(*k))
+            .find(|v| present(v))
+        {
+            None => log.push("No license field.".into()),
+            Some(v) if !v.as_str().is_some_and(crate::PackageJson::valid_license) => {
+                log.push("license should be a valid SPDX license expression".into());
+            }
+            _ => (),
         }
-        Some(v) if !v.as_str().is_some_and(crate::PackageJson::valid_license) => {
-            change!(changes, "license should be a valid SPDX license expression");
-        }
-        _ => (),
     }
     normalize_people(data)?;
-    for (key, suggestion) in TYPOS {
-        if data.contains_key(*key) {
-            change!(changes, "{key} should probably be {suggestion}.");
+    if let Some(log) = changes {
+        for (key, suggestion) in TYPOS {
+            if data.contains_key(*key) {
+                log.push(format!("{key} should probably be {suggestion}."));
+            }
         }
     }
     Ok(())
 }
+// npm/package-json v8.0.0 normalize-data.js fixLicenseField, fixPeople
+// and fixTypos run in that order and only fixPeople changes the manifest.
+#[test]
+fn optional_diagnostics_do_not_change_normalization_or_error_order() {
+    let mut input = json!({
+        "description":"sample","readme":"sample","author":"Ada",
+        "license":"not a license","depends":{}
+    });
+    let mut silent = input.clone();
+    let mut logged = input.clone();
+    let mut changes = Vec::new();
+    normalize_data(silent.as_object_mut().unwrap(), None).unwrap();
+    normalize_data(logged.as_object_mut().unwrap(), Some(&mut changes)).unwrap();
+    assert_eq!(silent, logged);
+    assert_eq!(silent["author"], json!({"name":"Ada"}));
+    let license = "license should be a valid SPDX license expression";
+    assert_eq!(changes, [license, "depends should probably be dependencies."]);
+
+    changes.clear();
+    input["contributors"] = json!([null]);
+    let fields = input.as_object_mut().unwrap();
+    assert!(normalize_data(fields, Some(&mut changes)).is_err());
+    assert_eq!(changes, [license]);
+}
+
 const TYPOS: &[(&str, &str)] = &[
     ("dependancies", "dependencies"),
     ("dependecies", "dependencies"),
@@ -482,6 +522,24 @@ fn readme_must_be_text_only_when_deriving_a_description() {
     }
 }
 
+// npm/package-json v8.0.0 normalize-data.js fixBugsField and
+// fixHomepageField consider the original fields before validating them.
+#[test]
+fn invalid_explicit_contact_fields_do_not_retry_repository_defaults() {
+    let mut data = json!({
+        "repository":{"url":"github:org/project"},
+        "bugs":"not a URL",
+        "homepage":true
+    });
+    normalize_data(data.as_object_mut().unwrap(), None).unwrap();
+    assert!(data.get("bugs").is_none());
+    assert!(data.get("homepage").is_none());
+    normalize_data(data.as_object_mut().unwrap(), None).unwrap();
+    let url = "https://github.com/org/project/issues";
+    assert_eq!(data["bugs"]["url"], url);
+    assert_eq!(data["homepage"], "https://github.com/org/project#readme");
+}
+
 // npm/package-json v8.0.0 test/normalize-data.js fixBugsField,
 // "bugsTypos" and "object valid url", extended to URL.canParse coercion.
 #[test]
@@ -515,6 +573,13 @@ fn bugs_url_coercion_keeps_the_original_field_value() {
     .unwrap();
     let error = pkg.normalize_steps(&["normalizeData"], None).unwrap_err();
     assert_eq!(error, "Cannot convert object to primitive value");
+    assert_eq!(pkg.content["bugs"], json!({}));
+
+    let mut data = json!({"bugs":{"web":["https://a.test"],"name":["https://b.test"]}});
+    let storage = data["bugs"]["name"][0].as_str().unwrap().as_ptr();
+    bugs(data.as_object_mut().unwrap(), None, None).unwrap();
+    assert_eq!(data["bugs"], json!({"url":["https://b.test"]}));
+    assert_eq!(data["bugs"]["url"][0].as_str().unwrap().as_ptr(), storage);
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField,
@@ -549,6 +614,24 @@ fn bundle_diagnostics_use_own_properties_of_the_dependency_container() {
     let message = "Non-dependency in bundleDependencies: __proto__";
     assert_eq!(changes, [message, message]);
     assert_eq!(fields["dependencies"], json!({}));
+}
+
+// npm/package-json v8.0.0 normalize-data.js checks UTF-16 indices for
+// each member, even when the dependency string contains astral letters.
+#[test]
+fn bundle_indices_stop_at_the_utf16_boundary() {
+    let text = "a😀".repeat(1000);
+    let mut data = json!({
+        "dependencies":text,
+        "bundleDependencies":["2999", "3000", "030", "length", "3000"]
+    });
+    let fields = data.as_object_mut().unwrap();
+    let mut changes = Vec::new();
+    normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
+    let prefix = "Non-dependency in bundleDependencies: ";
+    let expected = ["3000", "030", "3000"].map(|key| format!("{prefix}{key}"));
+    assert_eq!(changes, expected);
+    assert_eq!(fields["dependencies"], text);
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField
@@ -689,6 +772,18 @@ fn readme_and_keywords_match_javascript_whitespace() {
     assert_eq!(description(next), "\u{85}Lead\u{85}");
     let tags = keywords("one,\u{feff}two,\u{85}three, \tfour");
     assert_eq!(tags, ["one", "two,\u{85}three", "four"]);
+}
+
+// npm/package-json v8.0.0 normalize-data.js fixManField and
+// fixKeywordsField wrap a man string and filter empty keyword tokens.
+#[test]
+fn normalized_lists_keep_the_original_manual_and_split_keywords_once() {
+    let mut data = json!({"man":"docs/tool.1","keywords":"one, , two,three, "});
+    let original = data["man"].as_str().unwrap().as_ptr();
+    normalize_data(data.as_object_mut().unwrap(), None).unwrap();
+    assert_eq!(data["man"], json!(["docs/tool.1"]));
+    assert_eq!(data["man"][0].as_str().unwrap().as_ptr(), original);
+    assert_eq!(data["keywords"], json!(["one","two,three"]));
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixPeople,

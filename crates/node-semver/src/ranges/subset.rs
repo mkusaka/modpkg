@@ -51,7 +51,10 @@ pub fn subset_with<'a>(
 }
 
 fn tighter(curr: &Comparator, other: &Comparator, lower: bool) -> bool {
-    let cmp = other.semver.cmp(&curr.semver);
+    let cmp = match (&other.semver, &curr.semver) {
+        (Some(a), Some(b)) => a.compare_npm(b),
+        _ => other.semver.cmp(&curr.semver),
+    };
     if cmp.is_eq() {
         other.operator.len() < curr.operator.len()
     } else {
@@ -89,8 +92,9 @@ fn simple_subset(
     }
     let mut same = false;
     if let (Some(g), Some(l)) = (gt, lt) {
-        same = g.semver == l.semver;
-        if g.semver > l.semver || (same && (g.operator != ">=" || l.operator != "<=")) {
+        let order = g.semver.as_ref()?.compare_npm(l.semver.as_ref()?);
+        same = order.is_eq();
+        if order.is_gt() || (same && (g.operator != ">=" || l.operator != "<=")) {
             return None;
         }
     }
@@ -139,6 +143,24 @@ fn simple_subset(
         }
     }
     Some(true)
+}
+
+// npm/node-semver 10745038 ranges/subset.js uses compare for both
+// tighter bounds and the empty interval check in simpleSubset.
+#[test]
+fn rounded_prerelease_numbers_use_operator_ties_for_subsets() {
+    let a = "1.0.0-9007199254740992.a";
+    let b = "1.0.0-9007199254740993.b";
+    for (sub, dom, expected) in [
+        (format!(">={a}"), format!(">={b}"), true),
+        (format!(">{a}"), format!(">={b}"), true),
+        (format!(">={a}"), format!(">{b}"), false),
+        (format!("<={b}"), format!("<={a}"), true),
+        (format!(">{a} <{b}"), "2.x".to_owned(), true),
+        (format!(">={a} <={b}"), a.to_owned(), true),
+    ] {
+        assert_eq!(subset(sub.as_str(), dom.as_str()), Ok(expected));
+    }
 }
 
 // npm/node-semver 10745038 ranges/subset.js, needDomGTPre and
