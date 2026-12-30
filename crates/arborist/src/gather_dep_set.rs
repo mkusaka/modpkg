@@ -11,8 +11,8 @@ impl Tree {
         let mut cursor = 0;
         while cursor < deps.len() {
             let node = &self.inventory.nodes[&deps[cursor]];
-            for edge in node.edges_out.values().filter(|edge| filter(edge)) {
-                if let Some(to) = &edge.to {
+            for edge in node.edges_out.values() {
+                if let Some(to) = edge.to.as_ref().filter(|_| filter(edge)) {
                     deps.insert(to.clone());
                 }
             }
@@ -68,8 +68,8 @@ mod tests {
         let mut cursor = 0;
         while cursor < deps.len() {
             let node = &tree.inventory.nodes[&deps[cursor]];
-            for edge in node.edges_out.values().filter(|edge| filter(edge)) {
-                if let Some(to) = &edge.to {
+            for edge in node.edges_out.values() {
+                if let Some(to) = edge.to.as_ref().filter(|_| filter(edge)) {
                     deps.insert(to.clone());
                 }
             }
@@ -94,6 +94,31 @@ mod tests {
                 return (deps.into_iter().collect(), visits);
             }
         }
+    }
+
+    // npm/cli 7acc3775 test/gather-dep-set.js "set with c only".
+    // The unmet dependency of t is not passed to edgeFilter.
+    #[test]
+    fn missing_edges_do_not_reach_the_dependency_filter() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"dependencies":{"c":"*"}},
+                "node_modules/c":{"version":"1.0.0","dependencies":{"r":"*","s":"*"}},
+                "node_modules/r":{"version":"1.0.0","dependencies":{"s":"*","t":"*"}},
+                "node_modules/s":{"version":"1.0.0","dependencies":{"t":"*"}},
+                "node_modules/t":{"version":"1.0.0","dependencies":{"missing":"*"}}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let roots = indexmap::IndexSet::from(["node_modules/c".to_owned()]);
+        let actual = tree.gather_dep_set(roots, |edge| {
+            assert!(edge.to.is_some(), "{}", edge.name);
+            !edge.from.is_empty()
+        });
+        let expected = ["c", "r", "s", "t"].map(|name| format!("node_modules/{name}"));
+        assert_eq!(actual.into_iter().collect::<Vec<_>>(), expected);
     }
 
     #[test]

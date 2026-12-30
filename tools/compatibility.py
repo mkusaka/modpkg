@@ -3336,6 +3336,31 @@ def all_alias_depth(root):
     print("Matched npm list depth for six all shorthand variants", flush=True)
 
 
+def install_folder_completion(root):
+    """npm/cli 7acc3775 install.js folder provider through completion.js wrap."""
+    package = root / "vendor/arborist"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text("{}")
+    for line, wanted in (
+        ("npm install foo vendor/ar", b"vendor/arborist\n"),
+        ("npm install foo -- vendor/ar", b"vendor/arborist\n"),
+        ("npm i -- --offline vendor/ar", b"vendor/arborist\n"),
+        ("npm install ./vendor/ar", b""),
+        ("npm install -- ./vendor/ar", b""),
+        ("npm install foo vendor/missing", b""),
+    ):
+        words = line.split()
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   COMP_LINE=line, COMP_CWORD=str(len(words) - 1), COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, wanted, b""), (line, proc)
+    assert not (root / "node_modules").exists()
+    assert not (root / "package-lock.json").exists()
+
+
 def completion_unknown_actions(root):
     """Shell completion catches invalid local provider actions without diagnostics."""
     root.mkdir()
@@ -3509,6 +3534,7 @@ with tempfile.TemporaryDirectory() as alias_root:
     command_aliases(Path(alias_root))
     all_alias_depth(Path(alias_root) / "depth")
     version_boundaries(Path(alias_root) / "version")
+    install_folder_completion(Path(alias_root) / "install-folders")
     completion_unknown_actions(Path(alias_root) / "unknown-actions")
     config_completion_order(Path(alias_root) / "config-completion")
     script_alias_completion(Path(alias_root))

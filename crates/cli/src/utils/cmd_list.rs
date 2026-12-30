@@ -1031,7 +1031,8 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bo
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
-        let nullable = nullable_install_boolean(flag);
+        let nullable = nullable_install_boolean(flag)
+            || (install && matches!(flag.as_str(), "--yes" | "--no-yes" | "-y" | "-n" | "--no"));
         let color = (run || inspect || install || command == "pkg" || registry)
             && matches!(flag.as_str(), "--color" | "--no-color");
         let boolean = (install
@@ -1361,6 +1362,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         // Keep yes/no aliases and boolean operands together while
         // looking for the command. Retain the previous boundary elsewhere.
         if let Some(("yes", _, width)) = exec_switch(&args[i..]) {
+            // Leave the original tokens for the selected command's parser.
+            if width == 1
+                && !args[i].contains('=')
+                && args.get(i + 1).is_some_and(|value| value == "null")
+            {
+                i += 2;
+                continue;
+            }
             match args[i].as_str() {
                 "--yes" | "-y" if width == 2 => {
                     leading_yes.get_or_insert(i + 1);

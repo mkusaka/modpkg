@@ -171,6 +171,15 @@ fn normalize_bin_field(data: &mut Value, mut changes: Option<&mut Vec<String>>) 
     }
 }
 
+fn dependency_keys(value: &Value) -> Option<Vec<String>> {
+    match value {
+        Value::Object(m) => Some(m.keys().cloned().collect()),
+        // Both normalization steps run before fixDependencies converts legacy arrays.
+        Value::Array(a) => Some((0..a.len()).map(|i| i.to_string()).collect()),
+        _ => None,
+    }
+}
+
 fn bundles(
     data: &mut Map<String, Value>,
     delete_false: bool,
@@ -205,12 +214,10 @@ fn bundles(
     }
     let mut deps: Vec<String> = match bundle {
         Value::Bool(false) if !delete_false => vec![],
-        Value::Bool(true) => match data.get("dependencies") {
-            Some(Value::Object(m)) => m.keys().cloned().collect(),
-            // Object.keys runs before fixDependencies converts legacy arrays.
-            Some(Value::Array(a)) => (0..a.len()).map(|i| i.to_string()).collect(),
-            _ => vec![],
-        },
+        Value::Bool(true) => data
+            .get("dependencies")
+            .and_then(dependency_keys)
+            .unwrap_or_default(),
         Value::Object(m) => m.keys().cloned().collect(),
         Value::Array(_) => return,
         _ => {
@@ -223,6 +230,7 @@ fn bundles(
 }
 
 fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Vec<String>>) {
+    let report = changes.is_some();
     let mut clean = |key: &str, v: &mut Value| {
         let Some(s) = v.as_str() else {
             change!(changes, r#"Invalid scripts."{key}" was removed"#);
@@ -250,7 +258,19 @@ fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Ve
     };
     match data.get_mut("scripts") {
         None | Some(Value::Null) => {}
-        Some(Value::Object(map)) => map.retain(|key, value| clean(key, value)),
+        Some(Value::Object(map)) => {
+            if report && map.keys().any(|key| object_key_index(key) != u32::MAX) {
+                // Enumerate in JS order for diagnostics without reordering the manifest.
+                let mut entries = map.iter_mut().collect::<Vec<_>>();
+                entries.sort_by_key(|(key, _)| object_key_index(key));
+                for (key, value) in entries {
+                    clean(key, value);
+                }
+                map.retain(|_, value| value.is_string());
+            } else {
+                map.retain(|key, value| clean(key, value));
+            }
+        }
         Some(Value::Array(items)) => {
             // normalize.js deletes invalid array properties. JSON.stringify
             // represents the resulting holes as null without shifting indices.
@@ -566,9 +586,8 @@ impl PackageJson {
             data.shift_remove("overrides");
         }
         if has("optionalDedupe")
-            && let Some(optional) = data.get("optionalDependencies").and_then(Value::as_object)
+            && let Some(mut names) = data.get("optionalDependencies").and_then(dependency_keys)
         {
-            let mut names = optional.keys().cloned().collect::<Vec<_>>();
             if let Some(deps) = data.get_mut("dependencies").and_then(Value::as_object_mut) {
                 if changes.is_some() {
                     names.sort_by_key(|name| object_key_index(name));
@@ -776,5 +795,49 @@ fn legacy_dependency_tokens_follow_javascript_separators() {
     assert_eq!(
         pkg.content["devDependencies"],
         json!({"alpha":">=1","beta":"@latest","x\u{85}y":"3"})
+    );
+}
+
+// npm/package-json v8.0.0 test/normalize.js, "dedupe optional deps out of regular deps".
+#[test]
+fn legacy_optional_arrays_dedupe_numeric_keys_only() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": {"0":"zero", "1":"one", "a":"1"},
+        "optionalDependencies": ["a", "b"]
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["optionalDedupe"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["dependencies"], json!({"a":"1"}));
+    assert_eq!(pkg.content["optionalDependencies"], json!(["a", "b"]));
+    assert_eq!(
+        changes,
+        [
+            r#"optionalDependencies."0" was removed"#,
+            r#"optionalDependencies."1" was removed"#,
+        ]
+    );
+}
+
+// npm/package-json v8.0.0 test/normalize.js, "delete non-string script targets".
+#[test]
+fn script_changes_follow_javascript_property_order() {
+    let mut pkg = PackageJson::from_content(json!({
+        "scripts": {"z":false, "10":{}, "2":"node_modules/.bin/tool", "01":false}
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["scripts", "scriptpath"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["scripts"], json!({"2":"tool"}));
+    assert_eq!(
+        changes,
+        [
+            r#"scripts entry "2" was fixed to remove node_modules/.bin reference"#,
+            r#"Invalid scripts."10" was removed"#,
+            r#"Invalid scripts."z" was removed"#,
+            r#"Invalid scripts."01" was removed"#,
+        ]
     );
 }

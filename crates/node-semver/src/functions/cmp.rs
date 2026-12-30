@@ -1,11 +1,11 @@
-use crate::{Error, Options, SemVer, compare};
+use crate::{Error, Options, SemVer, compare_with};
 use std::cmp::Ordering;
 pub fn cmp(a: &str, op: &str, b: &str) -> Result<bool, Error> {
     cmp_with(a, op, b, Options::default())
 }
 pub fn cmp_with(a: &str, op: &str, b: &str, o: Options) -> Result<bool, Error> {
     // Dispatch before parsing operands so an unknown operator wins.
-    let order = || crate::compare_with(a, b, o);
+    let order = || compare_with(a, b, o);
     Ok(match op {
         "===" => a == b,
         "!==" => a != b,
@@ -23,13 +23,21 @@ pub fn compare_loose(a: &str, b: &str) -> Result<Ordering, Error> {
         loose: true,
         include_prerelease: false,
     };
-    Ok(SemVer::parse_with(a, o)?.cmp(&SemVer::parse_with(b, o)?))
+    compare_with(a, b, o)
 }
 pub fn compare_build(a: &str, b: &str) -> Result<Ordering, Error> {
-    Ok(SemVer::parse(a)?.compare_build(&SemVer::parse(b)?))
+    compare_build_with(a, b, Options::default())
+}
+pub fn compare_build_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
+    let left = SemVer::parse_with(a, options)?;
+    let right = SemVer::parse_with(b, options)?;
+    Ok(left.compare_build(&right))
 }
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
-    compare(b, a)
+    rcompare_with(a, b, Options::default())
+}
+pub fn rcompare_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
+    compare_with(b, a, options)
 }
 fn sorted<'a>(list: &[&'a str], reverse: bool, options: Options) -> Result<Vec<&'a str>, Error> {
     // Array.sort never calls the comparator for a singleton.
@@ -106,4 +114,19 @@ fn invalid_operator_precedes_operand_errors() {
     }
     assert!(cmp("bad", "===", "bad").unwrap());
     assert!(cmp("bad", "==", "bad").is_err());
+}
+
+// npm/node-semver 10745038 test/functions/compare-build.js and rcompare.js.
+#[test]
+fn loose_comparisons_distinguish_build_order_from_version_order() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let a = "01.2.3+10";
+    let b = "1.2.3+2";
+    assert!(compare_build(a, b).is_err());
+    assert_eq!(compare_build_with(a, b, loose).unwrap(), Ordering::Greater);
+    assert_eq!(rcompare_with(a, b, loose).unwrap(), Ordering::Equal);
+    assert_eq!(rcompare_with(a, "1.2.4", loose).unwrap(), Ordering::Greater);
 }

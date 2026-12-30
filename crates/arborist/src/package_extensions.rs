@@ -238,14 +238,18 @@ impl PackageExtensions {
             let Some(entries) = selector.extension[field].as_object() else {
                 continue;
             };
-            if !next[field].is_null() && !next[field].is_object() {
+            // Normal dependency maps are created on the first addition;
+            // peer maps are initialized even for an empty extension.
+            if entries.is_empty() && !field.starts_with("peer") {
+                continue;
+            }
+            if !crate::node::truthy(&next[field]) {
+                next[field] = json!({});
+            } else if !next[field].is_object() {
                 return Err(Error::new(
                     "EEXTENSIONVALUE",
                     format!("Invalid {field} on {name}"),
                 ));
-            }
-            if next[field].is_null() && (!entries.is_empty() || field.starts_with("peer")) {
-                next[field] = json!({});
             }
             for (dep, val) in entries {
                 if FIELDS[..2].contains(&field) {

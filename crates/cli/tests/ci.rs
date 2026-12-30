@@ -3346,6 +3346,13 @@ fn install_switches_do_not_become_package_operands_or_override_ignore_scripts() 
         &["--yes", "false", "install", "--no-progress", "--no-unicode"][..],
         &["--no", "false", "install", "--no-progress"][..],
         &["install", "-n", "--progress=true", "--unicode=false"][..],
+        // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js:
+        // yes is nullable. Its null operand is not a request for a package.
+        &["install", "--yes", "null"][..],
+        &["install", "-n", "null"][..],
+        &["install", "--no-yes=null"][..],
+        &["--yes", "null", "install"][..],
+        &["-n", "null", "install"][..],
     ] {
         let result = invoke(root, args);
         assert_eq!(result["added"], 0);

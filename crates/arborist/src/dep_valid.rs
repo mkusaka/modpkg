@@ -98,6 +98,13 @@ impl Node {
         accept: Option<&str>,
         errors: &mut Vec<serde_json::Value>,
     ) -> bool {
+        // lib/dep-valid.js validates the alternate request independently,
+        // including its own diagnostics, only after the primary fails.
+        let fallback = |errors: &mut Vec<serde_json::Value>| {
+            accept.is_some_and(|raw| {
+                self.dep_valid_request(&serde_json::Value::from(raw), None, errors)
+            })
+        };
         let invalid = |message: &str| {
             serde_json::json!({
                 "message": message,
@@ -127,14 +134,14 @@ impl Node {
             Ok(spec) => spec,
             Err(error) => {
                 errors.push(invalid(&error.message));
-                return false;
+                return requested.is_string() && fallback(errors);
             }
         };
         if kind.is_some_and(|value| serde_json::json!(parsed.kind) != value) {
             errors.push(invalid("Inconsistent dependency type"));
             return false;
         }
-        self.valid_spec(&parsed) || accept.is_some_and(|s| self.dep_valid(s))
+        self.valid_spec(&parsed) || fallback(errors)
     }
 
     /// Directory dependencies under install-links must be copies. Workspace

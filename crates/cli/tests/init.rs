@@ -279,7 +279,11 @@ fn local_initializer_only() {
     )
     .unwrap();
     let bin = modules.join(".bin/create-app");
-    fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments\n").unwrap();
+    fs::write(
+        &bin,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments\nprintf '%s' \"$npm_config_node_gyp\" > configured-gyp\n",
+    )
+    .unwrap();
     fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
     init(
         root,
@@ -306,6 +310,16 @@ fn local_initializer_only() {
         fs::read_to_string(root.join("arguments")).unwrap(),
         "--token\nopaque-marker\n"
     );
+    // npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" through
+    // lib/commands/init.js execCreate and config/lib/set-envs.js.
+    let binary = root.join("custom node-gyp.js");
+    init(
+        root,
+        &["@demo/app@1", "--node-gyp", binary.to_str().unwrap()],
+        true,
+    );
+    let configured = fs::read_to_string(root.join("configured-gyp")).unwrap();
+    assert_eq!(std::path::Path::new(&configured), binary);
     // npm/cli 7acc3775 test/lib/commands/init.js "npm init @scope/name@spec".
     // execCreate passes the default shell when nopt resets script-shell to null.
     fs::write(root.join(".npmrc"), "script-shell=missing-init-shell\n").unwrap();
@@ -640,6 +654,82 @@ fn workspace_init_resets_the_configured_lockfile_version() {
         let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
         assert_eq!(data["lockfileVersion"], expected, "{args:?}");
     }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "no args -- yes" and
+// lib/utils/update-workspaces.js pass flatOptions to Arborist. The install-links
+// definition packs file dependencies but leaves workspace links intact.
+#[test]
+fn workspace_init_applies_install_links_only_to_file_dependencies() {
+    for (args, packed, installed) in [
+        (&["--install-links"][..], true, true),
+        (&["--no-install-links"], false, true),
+        (&["--install-links", "false"], false, true),
+        (&["--install-links", "--package-lock-only"], true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","dependencies":{"vendor":"file:vendor"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".npmrc"), format!("install-links={}\n", !packed)).unwrap();
+        let source = root.join("vendor");
+        fs::create_dir(&source).unwrap();
+        fs::write(
+            source.join("package.json"),
+            r#"{"name":"vendor","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut flags = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        let packages = &data["packages"];
+        assert_eq!(packages["node_modules/member"]["link"], true, "{args:?}");
+        let vendor = &packages["node_modules/vendor"];
+        assert!(vendor.is_object(), "{args:?} {packages}");
+        assert_eq!(vendor["link"] == true, !packed, "{args:?}");
+        let dest = root.join("node_modules/vendor");
+        assert_eq!(dest.exists(), installed, "{args:?}");
+        if installed {
+            assert_eq!(
+                dest.canonicalize().unwrap() == source.canonicalize().unwrap(),
+                !packed,
+                "{args:?}"
+            );
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js skips reify when disabled.
+#[test]
+fn workspace_init_can_skip_install_links_without_resolving_a_missing_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","dependencies":{"vendor":"file:missing"}}"#,
+    )
+    .unwrap();
+    init(
+        root,
+        &[
+            "-y",
+            "-w",
+            "member",
+            "--offline",
+            "--install-links",
+            "--no-workspaces-update",
+        ],
+        true,
+    );
+    assert_eq!(read(root)["workspaces"], serde_json::json!(["member"]));
+    assert!(root.join("member/package.json").is_file());
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
 }
 
 #[test]

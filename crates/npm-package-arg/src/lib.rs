@@ -400,6 +400,8 @@ fn from_file_with(
         )
     })?);
     let source = res.raw_spec.strip_prefix("file:").unwrap_or(&res.raw_spec);
+    #[cfg(unix)]
+    let original = source;
     let trimmed = source.trim_start_matches('/');
     // npm only rewrites one to three URL slashes before a relative segment.
     // Four or more keep a rooted POSIX path, including a literal /~/ directory.
@@ -446,10 +448,35 @@ fn from_file_with(
     #[cfg(windows)]
     let source = unc.as_deref().unwrap_or(source);
     let path = Path::new(source);
-    let (fetch, save) = if let Ok(tail) = path.strip_prefix("~") {
+    // npm checks for a home marker on the standalone URL after dot removal.
+    // Resolve ordinary paths against the base separately, preserving leading ..
+    // and the root of an absolute URL whose tilde was cancelled.
+    #[cfg(unix)]
+    let normalized;
+    #[cfg(unix)]
+    let (path, home_path) = if source.split('/').any(|s| s == "~")
+        && source.split('/').any(|s| matches!(s, "." | ".."))
+    {
+        normalized = if source.starts_with("////") {
+            normalize(path)
+        } else {
+            normalize(Path::new(trimmed))
+        };
+        let ordinary = if path.starts_with("~") {
+            Path::new(original)
+        } else {
+            path
+        };
+        (ordinary, normalized.as_path())
+    } else {
+        (path, path)
+    };
+    #[cfg(not(unix))]
+    let home_path = path;
+    let (fetch, save) = if let Ok(tail) = home_path.strip_prefix("~") {
         let home =
             std::env::home_dir().ok_or_else(|| error("EINVALIDFILE", "Missing home directory"))?;
-        (normalize(&home.join(tail)), home_save(path, source))
+        (normalize(&home.join(tail)), home_save(home_path, source))
     } else {
         let resolved = normalize(&base.join(path));
         let save = if path.has_root() {
@@ -509,6 +536,34 @@ mod tests {
             let spec = npa(raw, base).unwrap();
             assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
             assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 test/basic.js file:~/ and file:/~/ variants.
+    #[cfg(unix)]
+    #[test]
+    fn dot_segments_are_removed_before_expanding_home() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:~/../lib", "/test/a/b/lib", "file:lib"),
+            ("file:~/../..", "/test/a", "file:.."),
+            ("file:~/sub/../../pkg", "/test/a/b/pkg", "file:pkg"),
+            ("file:/~/../pkg", "/pkg", "file:/pkg"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+        let plain = npa("file:~/pkg", base).unwrap();
+        for raw in [
+            "file:../~/pkg",
+            "file:foo/../~/pkg",
+            "file:~/../~/pkg",
+            "file:/tmp/../~/pkg",
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec, plain.fetch_spec, "{raw}");
+            assert_eq!(spec.save_spec, plain.save_spec, "{raw}");
         }
     }
 

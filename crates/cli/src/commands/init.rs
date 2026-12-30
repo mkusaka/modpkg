@@ -182,6 +182,7 @@ pub fn init(
                 | "audit"
                 | "fund"
                 | "bin-links"
+                | "install-links"
                 | "package-lock"
                 | "package-lock-only"
                 | "ignore-scripts"
@@ -232,6 +233,7 @@ pub fn init(
             | "--loglevel"
             | "--lockfile-version"
             | "--script-shell"
+            | "--node-gyp"
             | "--registry"
             | "--cache"
             | "--allow-git"
@@ -351,6 +353,7 @@ pub fn init(
         for key in [
             "offline",
             "bin-links",
+            "install-links",
             "package-lock",
             "package-lock-only",
             "lockfile-version",
@@ -363,11 +366,14 @@ pub fn init(
             "cache",
             "allow-git",
             "script-shell",
+            "node-gyp",
         ] {
             if let Some(value) = values.get(key) {
                 // Config paths were resolved from the invocation directory.
                 let value = match key {
-                    "userconfig" | "globalconfig" | "cache" => cfg.get(key).unwrap_or(value),
+                    "userconfig" | "globalconfig" | "cache" | "node-gyp" => {
+                        cfg.get(key).unwrap_or(value)
+                    }
                     _ => value,
                 };
                 flags.push(format!("--{key}={value}"));

@@ -292,3 +292,28 @@ fn conflict_lists_all_matching_selectors() {
          \"foo@^1\", \"foo\", \"foo@1.2\". Narrow or remove one of the overlapping rules."
     );
 }
+
+// npm/cli 7acc3775 test/package-extensions.js "apply: add missing
+// dependencies and optionalDependencies" and applyExtension's || {} fallback.
+#[test]
+fn extension_initializes_falsy_maps_only_when_needed() {
+    let ext = rules(json!({"foo":{
+        "dependencies":{"bar":"1"},
+        "optionalDependencies":{},
+        "peerDependencies":{"host":"2"},
+        "peerDependenciesMeta":{"host":{"optional":true}}
+    }}));
+    for value in [json!(false), json!(0), json!(""), Value::Null] {
+        let input = json!({
+            "name":"foo","version":"1.0.0",
+            "dependencies":value,"optionalDependencies":value,
+            "peerDependencies":value,"peerDependenciesMeta":value
+        });
+        let result = ext.apply(&input).unwrap().unwrap();
+        assert_eq!(result.pkg["dependencies"]["bar"], "1");
+        assert_eq!(result.pkg["optionalDependencies"], value);
+        assert_eq!(result.pkg["peerDependencies"]["host"], "2");
+        assert_eq!(result.pkg["peerDependenciesMeta"]["host"]["optional"], true);
+        assert_eq!(input["dependencies"], value);
+    }
+}

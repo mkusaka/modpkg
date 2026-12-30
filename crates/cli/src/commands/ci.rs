@@ -193,7 +193,7 @@ pub(super) fn config_from_flags(
                     | "fund"
                     | "audit"
             ) {
-                if value == Some("null") && matches!(positive, "production" | "optional") {
+                if value == Some("null") && matches!(positive, "production" | "optional" | "yes") {
                     cli.insert(positive.into(), "null".into());
                     continue;
                 }

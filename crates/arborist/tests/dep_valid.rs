@@ -152,3 +152,21 @@ fn relative_tarball_request_matches_its_absolute_fetch_path() {
         assert_eq!(node.satisfies_spec(&spec), expected);
     }
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "invalid tag name" and "range that
+// is acceptable": both attempts report to the requestor, in evaluation order.
+#[test]
+fn alternate_requests_record_errors_only_when_evaluated() {
+    let kid = Node::new("node_modules/kid", json!({"version":"1.2.3"})).unwrap();
+    let invalid = "!!@#$%!#@$!";
+    let mut errors = Vec::new();
+    assert!(kid.dep_valid_request(&json!("1.x"), Some(invalid), &mut errors));
+    assert!(errors.is_empty());
+    assert!(!kid.dep_valid_request(&json!("2.x"), Some(invalid), &mut errors));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["requested"], invalid);
+    assert_eq!(errors[0]["dependency"], "kid");
+    assert!(kid.dep_valid_request(&json!(invalid), Some("1.x"), &mut errors));
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0], errors[1]);
+}

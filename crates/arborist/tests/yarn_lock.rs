@@ -155,3 +155,19 @@ fn tree_normalizes_hosted_git_and_omits_empty_metadata() {
     );
     assert!(!entry.fields.contains_key("integrity"));
 }
+
+// npm/cli 7acc3775 lib/yarn-lock.js splitQuoted and test/yarn-lock.js
+// quoted metadata parsing. Arborist keeps the escapes in the parsed field.
+#[test]
+fn even_backslashes_do_not_escape_the_closing_quote() {
+    let input = r#"a@1:
+  one "folder\\"
+  two "my folder\\"
+  three "my folder\" name"
+"#;
+    let lock = YarnLock::parse(input).unwrap();
+    let fields = &lock.get("a@1").unwrap().fields;
+    assert_eq!(fields["one"], r"folder\\");
+    assert_eq!(fields["two"], r"myfolder\\");
+    assert_eq!(fields["three"], r#"myfolder\"name"#);
+}

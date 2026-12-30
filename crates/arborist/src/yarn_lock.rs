@@ -116,12 +116,24 @@ fn tokens(line: &str, delimiter: char) -> Option<Vec<String>> {
     while let Some(chunk) = chunks.next() {
         let chunk = chunk.trim_matches(js_space);
         if let Some(first) = chunk.strip_prefix('"') {
-            let mut word = first.to_owned();
-            // Arborist's splitQuoted joins chunks without the separator.
-            while !word.ends_with('"') || word.ends_with("\\\"") {
-                word.push_str(chunks.next()?);
+            if let Some(word) = first.strip_suffix('"') {
+                result.push(word.to_owned());
+                continue;
             }
-            word.pop();
+            let mut word = first.to_owned();
+            // splitQuoted joins chunks without the separator. In a later
+            // chunk a quote after an even run of backslashes closes the value.
+            loop {
+                let next = chunks.next()?;
+                if let Some(body) = next.strip_suffix('"') {
+                    let prefix = body.trim_end_matches('\\');
+                    if !prefix.is_empty() && (body.len() - prefix.len()).is_multiple_of(2) {
+                        word.push_str(body);
+                        break;
+                    }
+                }
+                word.push_str(next);
+            }
             result.push(word);
         } else if chunk.is_empty() {
             return None;
