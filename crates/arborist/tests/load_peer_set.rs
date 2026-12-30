@@ -1259,3 +1259,89 @@ fn optional_peer_only_alias_can_reuse_the_owners_registry_pin() {
         }
     }
 }
+
+// npm/cli 7acc3775 place-dep.js pruneDedupable. With overlapping
+// ranges npm 11.21.3 keeps a newer private copy unless preferDedupe.
+#[test]
+fn promoted_peer_deduplication_obeys_version_and_preference() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for reverse in [false, true] {
+        for prefer in [false, true] {
+            let root = json!({"name":"root","dependencies":{"b":"1","c":"1","plugin":"1"}});
+            let mut packages = json!({
+                "":root,
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":">=2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"}
+            });
+            let mut branches = [("b", "2.0.0"), ("c", "3.0.0")];
+            if reverse {
+                branches.reverse();
+            }
+            for (owner, version) in branches {
+                packages[format!("node_modules/{owner}")] = json!({
+                    "version":"1.0.0","dependencies":{"util":"2 || 3"}
+                });
+                packages[format!("node_modules/{owner}/node_modules/util")] =
+                    json!({"version":version});
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let current = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let arb = Arborist::new(".").with_prefer_dedupe(prefer);
+            let tree = arb
+                .build_ideal_tree_at(root, Some(&current), &[], |edge| {
+                    panic!("unexpected request for {}@{}", edge.name, edge.spec)
+                })
+                .unwrap();
+            let provider = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(provider.version(), branches[0].1);
+            let shared = reverse || prefer;
+            assert_eq!(provider.edges_in.len(), if shared { 3 } else { 2 });
+            let nested = "node_modules/c/node_modules/util";
+            assert_eq!(tree.inventory.get(nested).is_none(), shared);
+        }
+    }
+}
+
+// npm/cli 7acc3775 skipExistingShortcut (#9249). In npm 11.21.3
+// updating "other" fetches other@1 and reuses the existing util@2.
+#[test]
+fn unrelated_update_keeps_the_optional_peer_promotion() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for field in ["dependencies", "optionalDependencies"] {
+        let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1","other":"1"}});
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                "node_modules/b":{"version":"1.0.0",(field):{"util":"2"}},
+                "node_modules/other":{"version":"1.0.0"},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"},
+                "node_modules/b/node_modules/util":{"version":"2.0.0"}
+            }
+        }))
+        .unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let arb = Arborist::new(".").with_named_update(true);
+        let mut requests = Vec::new();
+        let tree = arb
+            .build_ideal_tree_at(root, Some(&current), &["other".into()], |edge| {
+                requests.push(format!("{}@{}", edge.name, edge.spec));
+                Ok(json!({"name":"other","version":"1.1.0"}))
+            })
+            .unwrap();
+        assert_eq!(requests, ["other@1"]);
+        let other = tree.inventory.get("node_modules/other").unwrap();
+        assert_eq!(other.version(), "1.1.0");
+        let util = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(util.version(), "2.0.0");
+        assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+    }
+}

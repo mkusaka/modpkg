@@ -3,12 +3,29 @@ use std::cmp::Ordering;
 
 // Match the identifier prefix shared by COERCEFULL and BUILDSTRIPRE.
 pub(crate) fn identifier_len(s: &str, prerelease: bool) -> usize {
+    identifier_prefix(s, prerelease, usize::MAX)
+}
+
+// Only COERCEFULL and COERCERTLFULL use the bounded build token.
+// Range's BUILDSTRIPRE is compiled from the original, unbounded source.
+pub(crate) fn coerce_build_len(s: &str) -> usize {
+    identifier_prefix(s, false, crate::MAX_SAFE_BUILD_LENGTH)
+}
+
+fn identifier_prefix(s: &str, prerelease: bool, limit: usize) -> usize {
     let mut len = 0;
     for part in s.split('.') {
-        let n = part
+        let mut n = part
             .bytes()
+            .take(limit)
             .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
             .count();
+        // Coercion requires a non-digit or end of input after the match.
+        // If the bounded capture stops before a digit, back up to the
+        // nearest matching terminator or drop this component entirely.
+        while n > 0 && part.as_bytes().get(n).is_some_and(u8::is_ascii_digit) {
+            n -= 1;
+        }
         if n == 0 {
             break;
         }

@@ -277,7 +277,6 @@ impl Changes {
         compact: bool,
         version: Option<u64>,
     ) -> Result<(), String> {
-        use io::Write;
         let invalid = || format!("EINVALIDLOCK: {}", path.display());
         let before = match path.symlink_metadata() {
             Ok(meta) if meta.is_file() => Some(fs::read_to_string(&path).map_err(error)?),
@@ -308,8 +307,23 @@ impl Changes {
         if previous == written {
             return Ok(());
         }
+        self.publish_file(path, before, written)
+    }
+
+    pub(super) fn create_manifest(&mut self, pkg: PackageJson) -> Result<(), String> {
+        let written = pkg.render()?;
+        self.publish_file(pkg.filename, None, written)
+    }
+
+    fn publish_file(
+        &mut self,
+        path: PathBuf,
+        before: Option<String>,
+        written: String,
+    ) -> Result<(), String> {
+        use io::Write;
         let mut builder = tempfile::Builder::new();
-        builder.prefix(".link-lock-");
+        builder.prefix(".link-save-");
         #[cfg(unix)]
         if before.is_none() {
             use std::os::unix::fs::PermissionsExt;
@@ -317,10 +331,10 @@ impl Changes {
         }
         let mut temp = builder.tempfile_in(path.parent().unwrap()).map_err(error)?;
         temp.write_all(written.as_bytes()).map_err(error)?;
-        if before.is_some() {
+        if let Some(previous) = before.as_deref() {
             let meta = path.symlink_metadata().map_err(error)?;
             if !meta.is_file() || fs::read_to_string(&path).map_err(error)? != previous {
-                return Err(invalid());
+                return Err(format!("EINVALIDLOCK: {}", path.display()));
             }
             temp.as_file()
                 .set_permissions(meta.permissions())
@@ -346,14 +360,15 @@ impl Changes {
         save: bool,
     ) -> Result<(), String> {
         let path = project.join("package.json");
-        if !save && !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
-            return Ok(());
-        }
-        if path.is_symlink() {
-            return Err("Refusing symlinked package.json".into());
-        }
-        let manifest = fs::read(path).map_err(error)?;
-        let root = PackageJson::load(project)?.content;
+        let (manifest, root) = match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => (
+                fs::read(path).map_err(error)?,
+                PackageJson::load(project)?.content,
+            ),
+            Err(err) if !save && err.kind() == io::ErrorKind::NotFound => (vec![], json!({})),
+            Ok(_) => return Err("Refusing non-file package.json".into()),
+            Err(err) => return Err(error(err)),
+        };
         let only = cfg.get("package-lock-only") == Some("true");
         let enabled = only || cfg.get("package-lock") != Some("false");
         let public = save && enabled;
@@ -432,7 +447,16 @@ impl Changes {
             }
             record_link(&mut lock, project, source, flags)?;
             if input.omitted {
-                omitted.push(format!("node_modules/{name}"));
+                let slot = format!("node_modules/{name}");
+                // Shrinkwrap.commit drops an inert link without a version.
+                // The source itself was resolved and stays in the table.
+                if !only
+                    && cfg.get("install-strategy") != Some("linked")
+                    && pkg.content["version"].as_str().is_none_or(str::is_empty)
+                {
+                    lock["packages"][&slot] = Value::Null;
+                }
+                omitted.push(slot);
             }
         }
         if public {

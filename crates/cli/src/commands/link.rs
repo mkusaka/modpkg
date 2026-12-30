@@ -385,8 +385,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let registration = specs.is_empty();
     let modules = if registration { &global } else { &local };
     let mut linked = BTreeMap::new();
-    let mut record = |name: String, added: bool, dir: Option<&Path>| {
-        let package = dir.and_then(|path| PackageJson::load(path).ok());
+    let mut record = |name: String, added: bool, dir: &Path| {
+        let package = PackageJson::load(dir).ok();
         let version = package
             .as_ref()
             .and_then(|p| p.content["version"].as_str())
@@ -410,18 +410,29 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         batch::transaction(|changes| {
             for (_, dir) in &selected.targets {
                 let (name, added) = place_tracked(dir, &global, true, bins, dry, changes)?;
-                record(name, added, Some(dir));
+                record(name, added, dir);
             }
             Ok(())
         })?;
     } else {
+        let omit = cfg.omitted_dependencies();
+        let fresh = project
+            .join("package.json")
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         let mut edits = vec![];
         for (_, dir) in &selected.targets {
-            if save {
+            // A temporary file: request can still inherit the declaration
+            // type from its owner when the manifest won't be persisted.
+            if save || !omit.is_empty() {
                 if dir.join("package.json").is_symlink() {
                     return Err("Refusing symlinked package.json".into());
                 }
-                let pkg = PackageJson::load(dir)?;
+                let pkg = if fresh && dir == project {
+                    PackageJson::create(dir)
+                } else {
+                    PackageJson::load(dir)?
+                };
                 for key in [
                     "dependencies",
                     "devDependencies",
@@ -522,18 +533,6 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             return Err(disabled.into());
         }
 
-        // Link.linkInstall reifies the global prefix first. A dry run
-        // never creates that registration. The local file: request still
-        // resolves through the global path, not the original directory.
-        if dry && !lock_only {
-            for (name, _, is_path) in &plan {
-                if *is_path && !global.join(name).try_exists().map_err(|e| e.to_string())? {
-                    let file = global.join(name).join("package.json");
-                    return Err(crate::utils::error_message::missing_manifest(&file));
-                }
-            }
-        }
-
         // Arborist #add queues named ranges and versions synchronously.
         // Directory manifests finish later and replace that request before
         // reification. Tags also require a manifest, so their order is unknown.
@@ -547,6 +546,25 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         }
         plan.retain(|(name, _, is_path)| *is_path || !directories.contains_key(name));
         requests.retain(|name, _| !directories.contains_key(name));
+
+        // Link.linkInstall resolves the global requests first. A dry run
+        // never creates those registrations, but the local file: requests
+        // still look for them under globalTop. Preserve resolution errors
+        // from any global request before reporting the missing manifest.
+        if dry && !lock_only {
+            for (name, _, _) in &plan {
+                if let Some(Some(request)) = requests.get(name) {
+                    super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
+                }
+            }
+            for (name, _, _) in &plan {
+                let dir = global.join(name);
+                if !dir.try_exists().map_err(|e| e.to_string())? {
+                    let file = dir.join("package.json");
+                    return Err(crate::utils::error_message::missing_manifest(&file));
+                }
+            }
+        }
 
         // Resolve all existing inputs and check save targets before allowing
         // a missing registry name to publish anything under the prefix.
@@ -563,14 +581,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             .collect::<Vec<_>>();
         batch::install(&cfg, project, &prefix, missing, |changes| {
             let mut sources = Vec::new();
-            let omit = cfg.omitted_dependencies();
             for (name, source, is_path) in plan {
-                if !is_path && let Some(Some(request)) = requests.get(&name) {
-                    if dry {
-                        super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
-                        record(name, true, None);
-                        continue;
-                    }
+                if !is_path && requests.get(&name).is_some_and(Option::is_some) {
                     review.check(&source, false)?;
                     if place(&source, &local, false, bins, true)? != name {
                         return Err("Package name mismatch".into());
@@ -582,7 +594,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                         &name,
                         file_spec(dir, &source)?.into(),
                         section,
-                        cfg.get("save-bundle") == Some("true"),
+                        &cfg,
                     );
                 }
                 // Omission is local. Register the global package and save
@@ -611,7 +623,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             for (_, dir) in &selected.targets {
                 if dir != project {
                     let (name, added) = place_tracked(dir, &local, false, bins, dry, changes)?;
-                    record(name, added, Some(dir));
+                    record(name, added, dir);
                 }
             }
             for input in &sources {
@@ -623,11 +635,17 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     continue;
                 }
                 let (name, added) = place_tracked(source, &local, false, bins, dry, changes)?;
-                record(name, added, Some(source));
+                record(name, added, source);
             }
             if write {
-                for (_, pkg) in edits {
-                    changes.save(pkg)?;
+                if save {
+                    for (dir, pkg) in edits {
+                        if fresh && dir == project {
+                            changes.create_manifest(pkg)?;
+                        } else {
+                            changes.save(pkg)?;
+                        }
+                    }
                 }
                 let owners = selected
                     .targets

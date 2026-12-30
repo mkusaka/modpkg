@@ -681,7 +681,7 @@ fn directory_policy_applies_to_both_link_phases() {
     let manifest = r#"{"name":"app","version":"1.0.0"}"#;
     fs::write(app.join("package.json"), manifest).unwrap();
     fs::write(lib.join("package.json"), r#"{"name":"lib"}"#).unwrap();
-    let link = |args: &[&str]| {
+    let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(&app)
             .env("HOME", home)
@@ -690,10 +690,28 @@ fn directory_policy_applies_to_both_link_phases() {
             .env("npm_config_prefix", &prefix)
             .env("npm_config_cache", home.join("cache"))
             .env("npm_config_registry", "https://registry.invalid/")
-            .args(["link", "--offline", "--ignore-scripts"])
             .args(args)
             .output()
             .unwrap()
+    };
+    // nopt also binds these settings before the link alias. Neither
+    // option operand is a command or a registry request.
+    let out = run(&[
+        "--color",
+        "always",
+        "--allow-directory",
+        "none",
+        "ln",
+        "--offline",
+        "../lib",
+    ]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EALLOWDIRECTORY"));
+    assert!(!prefix.exists());
+    let link = |args: &[&str]| {
+        let mut argv = vec!["link", "--offline", "--ignore-scripts"];
+        argv.extend_from_slice(args);
+        run(&argv)
     };
     for args in [
         &["--allow-directory=none"][..],
@@ -1099,6 +1117,20 @@ fn link_reports_the_local_addition_once_and_an_empty_diff_on_replay() {
                 assert_eq!(duration.lines().count(), 1);
             }
         }
+        // npm/cli 7acc3775 add-rm-pkg-deps.js emits an idealTree
+        // warning when a saved dependency changes sections on replay.
+        if json {
+            link.arg("--loglevel=error");
+        }
+        let moved = link.arg("--save-dev").output().unwrap();
+        assert!(moved.status.success(), "{moved:?}");
+        let stderr = String::from_utf8_lossy(&moved.stderr);
+        let warning = "idealTree Removing dependencies.lib in favor of devDependencies.lib";
+        assert_eq!(stderr.contains(warning), !json, "{stderr}");
+        let bytes = fs::read(app.join("package-lock.json")).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(lock["packages"][""].get("dependencies").is_none());
+        assert_eq!(lock["packages"]["../lib"]["dev"], true);
         let silent = link.arg("--silent").output().unwrap();
         assert!(silent.status.success(), "{silent:?}");
         assert!(silent.stdout.is_empty(), "{silent:?}");
@@ -1229,16 +1261,26 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
     let home = tmp.path();
     let source = home.join("lib");
     fs::create_dir(&source).unwrap();
-    fs::write(
-        source.join("package.json"),
-        r#"{"name":"lib","version":"1.0.0"}"#,
-    )
-    .unwrap();
-    for class in ["dev", "optional", "peer"] {
-        let app = home.join(class);
-        let prefix = home.join(format!("global-{class}"));
+    let cases = [
+        ("dev", true),
+        ("optional", true),
+        ("peer", true),
+        ("dev", false),
+    ];
+    for (class, versioned) in cases {
+        let manifest = if versioned {
+            r#"{"name":"lib","version":"1.0.0"}"#
+        } else {
+            r#"{"name":"lib"}"#
+        };
+        fs::write(source.join("package.json"), manifest).unwrap();
+        let app = home.join(format!("{class}-{versioned}"));
+        let prefix = home.join(format!("global-{class}-{versioned}"));
         fs::create_dir(&app).unwrap();
-        fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let mut owner = serde_json::json!({"name":"app"});
+        owner[format!("{class}Dependencies")] = serde_json::json!({"lib":"^1"});
+        let original = owner.to_string();
+        fs::write(app.join("package.json"), &original).unwrap();
         let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
         link.current_dir(&app)
             .env("HOME", home)
@@ -1246,9 +1288,14 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
             .env_remove("NPM_CONFIG_PREFIX")
             .env("npm_config_prefix", &prefix)
             .args(["link", "--offline", "--ignore-scripts", "--json"])
-            .arg(format!("--save-{class}"))
             .args(["--omit", class, "../lib"]);
-        let out = link.output().unwrap();
+        let unsaved = link.output().unwrap();
+        assert!(unsaved.status.success(), "{class} {unsaved:?}");
+        assert!(!app.join("node_modules").exists());
+        assert!(!app.join("package-lock.json").exists());
+        let unchanged = fs::read_to_string(app.join("package.json")).unwrap();
+        assert_eq!(unchanged, original);
+        let out = link.arg(format!("--save-{class}")).output().unwrap();
         assert!(out.status.success(), "{class} {out:?}");
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["added"], 0, "{class} {report}");
@@ -1263,13 +1310,73 @@ fn omitted_links_still_register_globally_and_save_the_public_edge() {
         let public = fs::read(app.join("package-lock.json")).unwrap();
         let lock: serde_json::Value = serde_json::from_slice(&public).unwrap();
         assert_eq!(lock["packages"]["../lib"][class], true);
-        assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "../lib");
+        if versioned {
+            assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "../lib");
+        } else {
+            assert!(lock["packages"].get("node_modules/lib").is_none());
+        }
         let out = link.arg(format!("--include={class}")).output().unwrap();
         assert!(out.status.success(), "{class} {out:?}");
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["added"], 1);
+        assert_eq!(report["add"][0].get("version").is_some(), versioned);
         let local = app.join("node_modules/lib");
         assert_eq!(local.canonicalize().unwrap(), target);
         assert!(app.join("node_modules/.package-lock.json").is_file());
+    }
+}
+
+// npm/cli 7acc3775 Link.linkInstall passes save to Arborist. An existing
+// node_modules can identify the project even before package.json exists.
+#[test]
+fn link_creates_an_absent_owner_only_on_save_and_reverts_it_on_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    for save in [true, false] {
+        let app = home.join(if save { "saved" } else { "unsaved" });
+        let modules = app.join("node_modules");
+        let hidden = modules.join(".package-lock.json");
+        let owner = app.join("package.json");
+        let public = app.join("package-lock.json");
+        fs::create_dir_all(&modules).unwrap();
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join(format!("prefix-{save}")))
+            .args(["link", "--offline", "--ignore-scripts", "../lib"]);
+        if save {
+            link.arg("--save");
+            fs::create_dir(&hidden).unwrap();
+            let out = link.output().unwrap();
+            assert!(!out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("EINVALIDLOCK"));
+            assert!(!owner.exists());
+            assert!(!public.exists());
+            assert!(modules.join("lib").symlink_metadata().is_err());
+            fs::remove_dir(&hidden).unwrap();
+        }
+        let out = link.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(owner.is_file(), save);
+        assert_eq!(public.is_file(), save);
+        assert!(hidden.is_file());
+        if save {
+            let pkg: serde_json::Value =
+                serde_json::from_slice(&fs::read(owner).unwrap()).unwrap();
+            let expected = serde_json::json!({"dependencies":{"lib":"file:../lib"}});
+            assert_eq!(pkg, expected);
+            let lock: serde_json::Value =
+                serde_json::from_slice(&fs::read(public).unwrap()).unwrap();
+            assert_eq!(lock["name"], "saved");
+            assert_eq!(lock["packages"][""], pkg);
+        }
     }
 }

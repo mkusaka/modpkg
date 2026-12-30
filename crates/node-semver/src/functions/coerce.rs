@@ -33,7 +33,11 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
         if o.include_prerelease {
             for sign in ['-', '+'] {
                 if let Some(rest) = text[end..].strip_prefix(sign) {
-                    let n = crate::internal::identifiers::identifier_len(rest, sign == '-');
+                    let n = if sign == '+' {
+                        crate::internal::identifiers::coerce_build_len(rest)
+                    } else {
+                        crate::internal::identifiers::identifier_len(rest, true)
+                    };
                     if n > 0 {
                         end += 1 + n;
                     }
@@ -103,6 +107,31 @@ pub fn coerce_input(
         }
         _ => None,
     }
+}
+
+// npm/node-semver 10745038 functions/coerce.js and internal/re.js
+// COERCEFULL bound the build capture before SemVer validates total length.
+#[test]
+fn coerce_bounds_build_components_before_checking_the_terminator() {
+    let options = Options {
+        include_prerelease: true,
+        ..Options::default()
+    };
+    let build = "a".repeat(crate::MAX_SAFE_BUILD_LENGTH);
+    let text = format!("1.2.3+{build}extra");
+    for rtl in [false, true] {
+        let version = coerce_with(&text, options, rtl).unwrap();
+        assert_eq!(version.build, [build.as_str()]);
+    }
+    let text = format!("1.2.3+{build}1");
+    let first = coerce_with(&text, options, false).unwrap();
+    assert_eq!(first.build, [&build[..249]]);
+    let last = coerce_with(&text, options, true).unwrap();
+    assert_eq!(last.to_string(), "1.0.0");
+    assert!(last.build.is_empty());
+    let text = format!("1.2.3+{}", "1".repeat(251));
+    assert!(coerce_with(&text, options, false).unwrap().build.is_empty());
+    assert_eq!(crate::valid_range(&text).as_deref(), Some("1.2.3"));
 }
 
 // npm/node-semver 10745038 functions/coerce.js, String(version) for numbers.

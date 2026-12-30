@@ -32,7 +32,11 @@ fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
             return Ok(group.clone());
         }
         let group: Group = parse_range(raw, options)?.into();
-        cache.set(key, Some(group.clone()));
+        // Range.parseRange returns an unsatisfiable comparator before
+        // memoization. An empty list from loose filtering is still cached.
+        if !group.first().is_some_and(null_set) {
+            cache.set(key, Some(group.clone()));
+        }
         Ok(group)
     })
 }
@@ -122,6 +126,12 @@ impl Range {
             formatted: Default::default(),
         })
     }
+    /// Parse one conjunction with this range's options, without splitting
+    /// at "||" or discarding an empty list from loose comparator filtering.
+    pub fn parse_range(&self, group: &str) -> Result<Arc<[Comparator]>, Error> {
+        parsed_group(group, self.options)
+    }
+
     /// Parse a string with the range's options. An invalid version never
     /// matches, even when the range contains an ANY comparator.
     pub fn test_str(&self, raw: &str) -> bool {
@@ -800,6 +810,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    // npm/node-semver@10745038 test/classes/range.js "cache" and
+    // classes/range.js parseRange's early return on the null set.
+    #[test]
+    fn parse_range_shares_ordinary_groups_but_not_the_null_set() {
+        let range = Range::parse("1.2.3").unwrap();
+        let group = range.parse_range("1.2.3+build").unwrap();
+        assert!(Arc::ptr_eq(&range.set[0], &group));
+        assert!(range.parse_range("1 || 2").is_err());
+        for raw in ["<0.0.0-0", "<0.0.0-0 1.2.3"] {
+            let first = range.parse_range(raw).unwrap();
+            let second = range.parse_range(raw).unwrap();
+            assert_eq!(first.len(), 1);
+            assert_eq!(first[0].to_string(), "<0.0.0-0");
+            assert!(!Arc::ptr_eq(&first, &second));
+        }
+        let options = Options {
+            loose: true,
+            ..Options::default()
+        };
+        let loose = Range::parse_with("*", options).unwrap();
+        assert!(loose.parse_range("garbage").unwrap().is_empty());
+        assert_eq!(loose.parse_range("01.2.3").unwrap()[0].to_string(), "1.2.3");
     }
 
     #[test]

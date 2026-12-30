@@ -1951,6 +1951,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     if let Some(index) = leading_source
         && !install
         && !matches!(family, Some("init" | "exec"))
+        && !(family == Some("link") && args[index] == "--allow-directory")
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -1971,7 +1972,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = inspect_tree || family == Some("outdated");
     if let Some(index) = leading_color
-        && !matches!(family, Some("exec" | "init"))
+        && !matches!(family, Some("exec" | "init" | "link"))
         && !install
         && !read
         && !inspect

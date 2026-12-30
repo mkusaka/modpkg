@@ -1,4 +1,5 @@
 //! Optional source-preserving representation of npm's SemVer class.
+use super::semver::IncState;
 use crate::{Error, Options, SemVer};
 use std::fmt;
 
@@ -9,7 +10,7 @@ pub struct RawSemVer {
     parsed: SemVer,
     version: String,
     raw: String,
-    grouped_parts: usize,
+    state: IncState,
 }
 
 impl RawSemVer {
@@ -23,7 +24,7 @@ impl RawSemVer {
             version: parsed.to_string(),
             parsed,
             raw: input.to_owned(),
-            grouped_parts: 0,
+            state: IncState::default(),
         })
     }
 
@@ -46,12 +47,12 @@ impl RawSemVer {
         let mut next = self.parsed.clone();
         // Preserve the class identifier boundary separately from the
         // parsed fields so comparison and formatting stay canonical.
-        let mut grouped = self.grouped_parts;
-        next.inc_inner(release, id, base, self.parsed.options, Some(&mut grouped))?;
-        self.grouped_parts = if next.prerelease.is_empty() {
-            0
+        let mut state = self.state;
+        next.inc_inner(release, id, base, self.parsed.options, Some(&mut state))?;
+        self.state = if next.prerelease.is_empty() {
+            IncState::default()
         } else {
-            grouped
+            state
         };
         self.version = next.to_string();
         self.raw.clone_from(&self.version);
@@ -74,6 +75,43 @@ impl fmt::Display for RawSemVer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.version())
     }
+}
+
+// npm/node-semver@10745038 test/classes/semver.js "incrementing",
+// extended to successive calls around Number.MAX_SAFE_INTEGER.
+#[test]
+fn repeated_core_increments_follow_javascript_number_precision() {
+    for (release, input, expected) in [
+        ("major", "9007199254740991.0.0", "9007199254740992.0.0"),
+        ("minor", "0.9007199254740991.0", "0.9007199254740992.0"),
+        ("patch", "0.0.9007199254740991", "0.0.9007199254740992"),
+    ] {
+        let mut version = RawSemVer::parse(input).unwrap();
+        for _ in 0..3 {
+            version.inc(release, "", Some(false)).unwrap();
+            assert_eq!(version.version(), expected);
+            assert_eq!(version.raw(), expected);
+        }
+        assert!(RawSemVer::parse(expected).is_err());
+    }
+}
+
+// npm/node-semver@10745038 classes/semver.js parses large identifiers
+// as strings but keeps an incremented number numeric on the same instance.
+#[test]
+fn successive_prereleases_preserve_the_numeric_identifier_type() {
+    let mut version = RawSemVer::parse("1.0.0-rc.9007199254740990").unwrap();
+    version.inc("pre", "", Some(false)).unwrap();
+    assert_eq!(version.version(), "1.0.0-rc.9007199254740991");
+    let mut reparsed = RawSemVer::parse(version.version()).unwrap();
+    reparsed.inc("pre", "", Some(false)).unwrap();
+    assert_eq!(reparsed.version(), "1.0.0-rc.9007199254740991.0");
+    for _ in 0..2 {
+        version.inc("pre", "", Some(false)).unwrap();
+        assert_eq!(version.version(), "1.0.0-rc.9007199254740992");
+    }
+    version.inc("pre", "beta", Some(false)).unwrap();
+    assert_eq!(version.version(), "1.0.0-beta.0");
 }
 
 // npm/node-semver@10745038 classes/semver.js "pre" checks typeof before

@@ -183,6 +183,23 @@ impl Ord for SemVer {
 // SemVer.inc uses global isNaN on the part following a matching identifier.
 // This is Number coercion of a validated prerelease part, distinct from
 // deciding which safe integer to increment.
+// The JS class distinguishes newly assigned string identifiers from
+// numbers, even after an increment exceeds the constructor's numeric limit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct IncState {
+    grouped_parts: usize,
+    numeric: Option<usize>,
+}
+
+// A class instance can outlive the constructor's safe-integer limit.
+// In binary64, 2^53 + 1 rounds back to 2^53 on the next increment.
+fn increment_number(value: u64) -> Result<u64, Error> {
+    if value == MAX_SAFE_INTEGER + 1 {
+        return Ok(value);
+    }
+    value.checked_add(1).ok_or(InvalidVersion)
+}
+
 fn numeric_base(s: &str) -> bool {
     let radix = match s.as_bytes() {
         [b'0', b'x' | b'X', ..] => 16,
@@ -214,7 +231,7 @@ impl SemVer {
         id: &str,
         base: Option<bool>,
         options: Options,
-        group_id: Option<&mut usize>,
+        class_state: Option<&mut IncState>,
     ) -> Result<(), Error> {
         if release.starts_with("pre") {
             if id.is_empty() && base.is_none() {
@@ -228,29 +245,29 @@ impl SemVer {
             "premajor" | "preminor" | "prepatch" => {
                 self.prerelease.clear();
                 self.inc(&release[3..], id, base, options)?;
-                self.inc_inner("pre", id, base, options, group_id)?;
+                self.inc_inner("pre", id, base, options, class_state)?;
             }
             "prerelease" => {
                 if self.prerelease.is_empty() {
                     self.inc("patch", id, base, options)?;
                 }
-                self.inc_inner("pre", id, base, options, group_id)?;
+                self.inc_inner("pre", id, base, options, class_state)?;
             }
             "release" if !self.prerelease.is_empty() => self.prerelease.clear(),
             "major" | "minor" | "patch" => {
                 if release == "major" {
                     if self.minor != 0 || self.patch != 0 || self.prerelease.is_empty() {
-                        self.major = self.major.checked_add(1).ok_or(InvalidVersion)?;
+                        self.major = increment_number(self.major)?;
                     }
                     self.minor = 0;
                     self.patch = 0;
                 } else if release == "minor" {
                     if self.patch != 0 || self.prerelease.is_empty() {
-                        self.minor = self.minor.checked_add(1).ok_or(InvalidVersion)?;
+                        self.minor = increment_number(self.minor)?;
                     }
                     self.patch = 0;
                 } else if self.prerelease.is_empty() {
-                    self.patch = self.patch.checked_add(1).ok_or(InvalidVersion)?;
+                    self.patch = increment_number(self.patch)?;
                 }
                 self.prerelease.clear();
             }
@@ -259,26 +276,29 @@ impl SemVer {
                 let pre = &mut self.prerelease;
                 // An identifier just assigned by SemVer.inc is one string,
                 // even if numeric or dotted. Only bump subsequent numbers.
-                let skip = if pre.is_empty() {
-                    0
+                let mut state = if pre.is_empty() {
+                    IncState::default()
                 } else {
-                    group_id.as_deref().copied().unwrap_or_default()
+                    class_state.as_deref().copied().unwrap_or_default()
                 };
-                let mut suffix = pre.iter_mut().skip(skip).rev();
-                if let Some((item, value)) = suffix.find_map(|s| {
-                    number(s, true)
-                        .ok()
-                        .filter(|n| *n < MAX_SAFE_INTEGER)
-                        .map(|v| (s, v))
+                let skip = state.grouped_parts;
+                let mut suffix = pre.iter_mut().enumerate().skip(skip).rev();
+                if let Some((index, item, value)) = suffix.find_map(|(i, s)| {
+                    let value = if state.numeric == Some(i) {
+                        s.parse::<u64>().ok()?
+                    } else {
+                        number(s, true).ok().filter(|n| *n < MAX_SAFE_INTEGER)?
+                    };
+                    Some((i, s, value))
                 }) {
-                    *item = (value + 1).to_string();
+                    *item = increment_number(value)?.to_string();
+                    state.numeric = Some(index);
                 } else {
                     if base.is_none() && pre.join(".") == id {
                         return Err(InvalidVersion);
                     }
                     pre.push(start.into());
                 }
-                let mut grouped = skip;
                 if !id.is_empty() {
                     let parts: Vec<String> = id.split('.').map(String::from).collect();
                     // node-semver's isPrereleaseIdentifier compares each
@@ -289,15 +309,16 @@ impl SemVer {
                         .is_some_and(|prefix| cmp_ids(prefix, &parts).is_eq());
                     let numeric = pre.get(parts.len()).is_some_and(|s| numeric_base(s));
                     if skip > 1 || !matches || !numeric {
-                        grouped = parts.len();
+                        state.grouped_parts = parts.len();
+                        state.numeric = None;
                         *pre = parts;
                         if base.is_some() {
                             pre.push(start.into());
                         }
                     }
                 }
-                if let Some(count) = group_id {
-                    *count = grouped;
+                if let Some(saved) = class_state {
+                    *saved = state;
                 }
             }
             _ => return Err(InvalidVersion),

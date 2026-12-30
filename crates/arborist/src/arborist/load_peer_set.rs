@@ -973,7 +973,11 @@ impl Tree {
     // A stale optional root peer can have no non-peer incoming edges
     // until promotion. Before pruning, only consider one nested pin
     // anchored by a valid direct dependency, never an orphaned package.
-    pub(super) fn promote_root_peer_pins(&mut self, force: bool) -> Result<bool, Error> {
+    pub(super) fn promote_root_peer_pins(
+        &mut self,
+        policy: crate::CanPlaceDep,
+        updates: &[String],
+    ) -> Result<bool, Error> {
         let Some(root) = self.root() else {
             return Ok(false);
         };
@@ -992,24 +996,55 @@ impl Tree {
             .collect();
         let mut moved = false;
         for slot in slots {
-            let Some((peer, blocked)) = self.root_peer_conflict(&slot) else {
+            let Some((peer, blocked)) = self.root_peer_conflict(&slot, updates) else {
                 continue;
             };
             if blocked {
-                if !force {
+                if !policy.force_peer_deps {
                     return Err(Error::new("ERESOLVE", "could not resolve"));
                 }
                 continue;
             }
-            moved |= self.promote_optional_peer(&peer).is_some();
+            if self.promote_optional_peer(&peer).is_some() {
+                moved = true;
+                self.prune_promoted_duplicate(&slot, policy);
+            }
         }
         Ok(moved)
     }
 
-    fn root_peer_conflict(&self, slot: &str) -> Option<(Edge, bool)> {
+    // place-dep.js pruneDedupable. Only inspect the second leaf already
+    // validated by root_peer_conflict, never an unrelated nested copy.
+    fn prune_promoted_duplicate(&mut self, slot: &str, policy: crate::CanPlaceDep) {
+        let winner = &self.inventory.nodes[slot];
+        let duplicate = self
+            .inventory
+            .query("name", Some(&winner.name))
+            .find(|node| node.location != slot);
+        let Some(node) = duplicate else {
+            return;
+        };
+        if !self.can_prune_placed(node, winner, policy) {
+            return;
+        }
+        let location = node.location.clone();
+        let prefix = format!("{location}/");
+        if self.inventory.iter().any(|(path, other)| {
+            path.starts_with(&prefix) || other.target.as_deref() == Some(location.as_str())
+        }) {
+            return;
+        }
+        self.inventory.delete(&location);
+        self.resolve_edges();
+    }
+
+    fn root_peer_conflict(&self, slot: &str, updates: &[String]) -> Option<(Edge, bool)> {
         let root = self.root()?;
+        // #findHoistableNode is still allowed on unrelated updates.
+        // Leave selected providers, plugins and owners to the resolver.
         let usable = |node: &Node| {
             node.target.is_none()
+                && !updates.contains(&node.name)
                 && !node.inert()
                 && node.errors.is_empty()
                 && node.package["inBundle"] != true
@@ -1048,8 +1083,7 @@ impl Tree {
         let first = nested(candidate)?;
         if let Some(second) = others.next() {
             // Two independent branches can offer different releases.
-            // Keep both when neither can reuse the other's version.
-            // Overlapping ranges need a separate deduplication pass.
+            // Both must be ordinary leaves before considering dedupe.
             let other = nested(second)?;
             if others.next().is_some()
                 || current.edges_in.len() != 1
@@ -1057,8 +1091,10 @@ impl Tree {
                 || !second.edges_out.is_empty()
                 || candidate.edges_in.len() != 1
                 || second.edges_in.len() != 1
-                || self.satisfied_by(first, second)
-                || self.satisfied_by(other, candidate)
+                || candidate.package_name() != name
+                || second.package_name() != name
+                || !promotion_range(first, name)
+                || !promotion_range(other, name)
             {
                 return None;
             }

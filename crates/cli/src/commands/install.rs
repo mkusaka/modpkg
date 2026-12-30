@@ -220,12 +220,14 @@ pub(super) fn save_dep(
     name: &str,
     value: Value,
     requested: Option<&str>,
-    bundle: bool,
+    cfg: &modpkg_config::Config,
 ) {
     // Link edits the manifest directly. Install keeps Arborist's updated
     // metadata in the tree and preserves the original via update_manifest.
     let meta = root.get("peerDependenciesMeta").cloned();
-    save_dep_with_raw(root, name, value, requested, bundle, None, false);
+    let bundle = cfg.get("save-bundle") == Some("true");
+    let warn = !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    save_dep_with_raw(root, name, value, requested, bundle, None, warn);
     if let Some(meta) = meta {
         root["peerDependenciesMeta"] = meta;
     }

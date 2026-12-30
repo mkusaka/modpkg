@@ -22,11 +22,14 @@ struct Selection {
     // Each nested :missing constructs fresh objects. Track generation rather
     // than cloning the graph so :not can subtract by identity.
     targetless: Set,
+    // typePseudo returns edge.to. All matched missing requests point
+    // at the same null value, distinct from synthetic missing nodes.
+    null: bool,
 }
 
 impl Selection {
     fn is_empty(&self) -> bool {
-        self.targetless.is_empty() && self.nodes.is_empty()
+        !self.null && self.targetless.is_empty() && self.nodes.is_empty()
     }
 }
 
@@ -35,6 +38,14 @@ enum Scope {
     Node(usize),
     Selector,
     Placeholder,
+    Null,
+}
+
+fn null_property(key: &str) -> Error {
+    Error::new(
+        "EQUERYTARGET",
+        format!("Cannot read properties of null (reading '{key}')"),
+    )
 }
 
 fn undefined_property(key: &str) -> Error {
@@ -368,7 +379,7 @@ impl<'a> QueryView<'a> {
         // Synthetic missing nodes are not members of the initial inventory.
         let all = Selection {
             nodes: (0..inventory_len).collect(),
-            targetless: Set::new(),
+            ..Selection::default()
         };
         let q = Query {
             inventory_len,
@@ -395,6 +406,15 @@ impl<'a> QueryView<'a> {
             &mut outdated,
             &mut advisories,
         )?;
+        if selected.null {
+            // Sorting mixed results accesses location before the CLI
+            // projects the target of a single result.
+            return Err(null_property(if selected.nodes.is_empty() {
+                "target"
+            } else {
+                "location"
+            }));
+        }
         if !selected.targetless.is_empty() {
             return Err(Error::new(
                 "EQUERYTARGET",
@@ -489,7 +509,15 @@ impl Query<'_> {
         for branch in branches {
             let mut current = initial.nodes.clone();
             let mut targetless = initial.targetless.clone();
+            let mut null = initial.null;
             for (op, step) in steps(branch)? {
+                if null && op != '=' {
+                    match op {
+                        '~' => return Err(null_property("edgesIn")),
+                        '>' | ' ' => return Err(null_property("isLink")),
+                        _ => null = false,
+                    }
+                }
                 current = self.expand(op, &current);
                 if op != '=' {
                     targetless.clear();
@@ -519,6 +547,10 @@ impl Query<'_> {
                             current = (self.inventory_len..self.items.len()).collect();
                         }
                         targetless.clear();
+                        null = false;
+                        if scope == Scope::Null && !current.is_empty() {
+                            return Err(null_property("constructor"));
+                        }
                         if !matches!(scope, Scope::Node(_)) && !current.is_empty() {
                             targetless
                                 .insert(initial.targetless.last().copied().unwrap_or_default() + 1);
@@ -537,6 +569,7 @@ impl Query<'_> {
                             ":has" | ":is" => {
                                 current.clear();
                                 targetless.clear();
+                                null = false;
                                 continue;
                             }
                             ":not" => continue,
@@ -552,6 +585,7 @@ impl Query<'_> {
                         let input = Selection {
                             nodes: current,
                             targetless,
+                            null,
                         };
                         let inner = self.select(
                             args,
@@ -565,7 +599,9 @@ impl Query<'_> {
                             // A nested combinator can select nodes outside the input.
                             current = inner.nodes;
                             targetless = inner.targetless;
+                            null = inner.null;
                         } else {
+                            null = input.null && !inner.null;
                             targetless = input.targetless;
                             targetless.retain(|id| !inner.targetless.contains(id));
                             current = input.nodes;
@@ -574,6 +610,9 @@ impl Query<'_> {
                         continue;
                     }
                     if key == ":vuln" {
+                        if null {
+                            return Err(null_property("isProjectRoot"));
+                        }
                         advisories.filter(self, &mut current, args)?;
                         continue;
                     }
@@ -585,6 +624,9 @@ impl Query<'_> {
                             split(args)?[0]
                         };
                         if !args.is_empty() {
+                            if null {
+                                return Err(null_property("realpath"));
+                            }
                             if !targetless.is_empty() {
                                 return Err(undefined_property("replace"));
                             }
@@ -631,6 +673,48 @@ impl Query<'_> {
                         args
                     };
                     let predicate = Predicate::parse(key, args, token)?;
+                    if null {
+                        null = match &predicate {
+                            Predicate::Any => true,
+                            Predicate::Root if scope == Scope::Null => {
+                                return Err(null_property("root"));
+                            }
+                            Predicate::Root => false,
+                            Predicate::Scope => scope == Scope::Null,
+                            Predicate::Has => {
+                                let input = Selection {
+                                    null: true,
+                                    ..Selection::default()
+                                };
+                                !self
+                                    .select(
+                                        args,
+                                        &input,
+                                        Scope::Null,
+                                        manifest,
+                                        outdated,
+                                        advisories,
+                                    )?
+                                    .is_empty()
+                            }
+                            Predicate::Empty => return Err(null_property("edgesOut")),
+                            Predicate::Invalid
+                            | Predicate::Registry
+                            | Predicate::Type(_)
+                            | Predicate::UnknownType => return Err(null_property("edgesIn")),
+                            Predicate::Extraneous => return Err(null_property("extraneous")),
+                            Predicate::Link => return Err(null_property("isLink")),
+                            Predicate::Deduped => return Err(null_property("target")),
+                            Predicate::Overridden => return Err(null_property("overridden")),
+                            Predicate::Workspace => return Err(null_property("isWorkspace")),
+                            Predicate::Bundled => return Err(null_property("inBundle")),
+                            Predicate::Prod => return Err(null_property("dev")),
+                            Predicate::EdgeType => return Err(null_property(&key[1..])),
+                            Predicate::Outdated => return Err(null_property("isProjectRoot")),
+                            Predicate::Id(_) => return Err(null_property("name")),
+                            _ => return Err(null_property("package")),
+                        };
+                    }
                     if !targetless.is_empty() {
                         let keep = match &predicate {
                             Predicate::Any | Predicate::Prod => true,
@@ -639,6 +723,7 @@ impl Query<'_> {
                                 let input = Selection {
                                     nodes: Set::new(),
                                     targetless: targetless.clone(),
+                                    null: false,
                                 };
                                 !self
                                     .select(
@@ -676,6 +761,13 @@ impl Query<'_> {
                                 // The root Link has its own empty package. CLI
                                 // projection later expands its physical target.
                                 return Ok(Cow::Borrowed(&n.package));
+                            }
+                            // loadVirtual refreshes a link target after
+                            // constructing the Link. Attribute predicates
+                            // read that Link's own earlier package, even
+                            // though the CLI later projects the target.
+                            if self.tree.inventory.virtual_inspection {
+                                return manifest(n);
                             }
                             let target = n
                                 .target
@@ -725,7 +817,7 @@ impl Query<'_> {
                             Predicate::Has => {
                                 let initial = Selection {
                                     nodes: Set::from([i]),
-                                    targetless: Set::new(),
+                                    ..Selection::default()
                                 };
                                 let inner = self.select(
                                     args,
@@ -773,6 +865,10 @@ impl Query<'_> {
                                         _ => false,
                                     };
                                 }
+                                if found && item.missing {
+                                    null = true;
+                                    continue;
+                                }
                                 found
                             }
                             Predicate::Id(id) => {
@@ -791,6 +887,7 @@ impl Query<'_> {
             }
             result.nodes.extend(current);
             result.targetless.extend(targetless);
+            result.null |= null;
         }
         Ok(result)
     }
@@ -1027,5 +1124,89 @@ fn virtual_store_parent_changes_link_and_direct_child_queries() {
             assert_eq!(matched.contains(slot), present && selector == ":link");
             assert_eq!(matched.contains(target), !present || selector == ":root *");
         }
+    }
+}
+
+// npm/cli 7acc3775 query-selector-all.js typePseudo projects edge.to,
+// including null. npm 11.21.3 query --package-lock-only distinguishes
+// the final target lookup from property access by a subsequent filter.
+#[cfg(test)]
+#[test]
+fn typed_missing_edges_project_a_single_null_result() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"lib":"1","a":"file:local","tag":"latest"}}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for (suffix, property) in [
+        (":type(range)", "target"),
+        (":type(registry)", "target"),
+        (":type(range),:root", "location"),
+        (":type(range):empty", "edgesOut"),
+        (":type(range):invalid", "edgesIn"),
+        (":type(range):not(:root)", "target"),
+        (":type(range):has(:scope)", "target"),
+    ] {
+        let selector = format!(":missing{suffix}");
+        let Err(error) = tree.query_selector_all(&selector, "") else {
+            panic!("expected a null result for {selector}");
+        };
+        assert_eq!(error.code, "EQUERYTARGET");
+        let expected = format!("Cannot read properties of null (reading '{property}')");
+        assert_eq!(error.message, expected, "{selector}");
+    }
+    for suffix in [":type(git)", ":type(range):root", ":type(range):not(*)"] {
+        let selector = format!(":missing{suffix}");
+        assert!(tree.query_selector_all(&selector, "").unwrap().is_empty());
+    }
+    assert_eq!(tree.query_selector_all(":missing", "").unwrap().len(), 3);
+}
+
+// npm/cli 7acc3775 load-virtual.js #resolveLinks and query-selector-all.js
+// attributeType. npm 11.21.3 tests the original Link snapshot independently
+// from a renamed workspace, even though Link.version follows the target.
+#[cfg(test)]
+#[test]
+fn refreshed_workspace_attributes_match_the_links_own_snapshot() {
+    use crate::{Arborist, Shrinkwrap};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = json!({"name":"root","workspaces":["packages/*"]});
+    let target = "packages/member";
+    let link = "node_modules/member";
+    let dir = tmp.path().join(target);
+    fs::create_dir_all(&dir).unwrap();
+    let live = json!({"name":"other","version":"2.0.0","license":"NEW"});
+    fs::write(dir.join("package.json"), live.to_string()).unwrap();
+    fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":root,
+            (target):{"name":"member","version":"1.0.0","license":"OLD"},
+            (link):{"link":true,"resolved":target}
+        }
+    }))
+    .unwrap();
+    let arb = Arborist::new(tmp.path());
+    let tree = arb.load_inspection_tree(lock, Some(root)).unwrap();
+    for (selector, expected) in [
+        ("[license=OLD]", link),
+        ("[license=NEW]", target),
+        ("[name=member]", link),
+        ("[name=other]", target),
+        (r#"[version="1.0.0"]"#, link),
+        (r#"[version="2.0.0"]"#, target),
+        (":semver(1)", link),
+        (":semver(2)", target),
+    ] {
+        let result = tree.query_selector_all(selector, "").unwrap();
+        assert_eq!(result.len(), 1, "{selector}");
+        assert_eq!(result[0].node.location, expected, "{selector}");
+        assert_eq!(result[0].node.version(), "2.0.0");
     }
 }

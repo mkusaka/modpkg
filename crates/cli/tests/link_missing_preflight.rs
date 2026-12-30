@@ -386,3 +386,47 @@ fn missing_registry_links_roll_back_on_a_local_bin_conflict_then_retry() {
         assert!(local.join("probe").is_file());
     }
 }
+
+// npm/cli 7acc3775 lib/commands/link.js resolves missing names in the
+// global Arborist, then passes file: requests to the local Arborist.
+#[test]
+fn dry_run_resolves_the_registry_before_reporting_a_missing_global_manifest() {
+    let graph = serde_json::json!({"registry":[{"name":"tool","version":"1.0.0"}]});
+    let server = isolated_registry::Registry::start(&graph, false);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let prefix = root.join("global");
+    let original = r#"{"name":"app","version":"1.0.0"}"#;
+    manifest(&app, original);
+    manifest(&root.join("lib"), r#"{"name":"lib","version":"1.0.0"}"#);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NO_PROXY", "*")
+            .args(["link", "--dry-run", "--save", "--ignore-scripts", "--prefix"])
+            .arg(&prefix)
+            .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
+            .arg(root.join("cache"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["tool"]);
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    assert!(err.contains("ENOENT"), "{err}");
+    assert!(err.contains("node_modules/tool/package.json"), "{err}");
+    let out = run(&["--offline", "../lib", "uncached"]);
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ENOTCACHED"), "{err}");
+    let saved = fs::read_to_string(app.join("package.json")).unwrap();
+    assert_eq!(saved, original);
+    absent(&app.join("node_modules"));
+    absent(&app.join("package-lock.json"));
+    absent(&prefix.join("node_modules"));
+    absent(&prefix.join("lib/node_modules"));
+}
