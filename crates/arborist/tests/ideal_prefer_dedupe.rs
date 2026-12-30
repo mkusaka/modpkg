@@ -274,7 +274,10 @@ fn duplicate_plugins_keep_a_shared_or_absent_optional_peer() {
             let peer = &winner.edges_out["host"];
             assert_eq!(peer.to.as_deref(), provider.map(|_| "node_modules/host"));
             assert!(tree.edge_valid(peer));
-            assert_eq!(tree.inventory.get("node_modules/host").is_some(), provider.is_some());
+            assert_eq!(
+                tree.inventory.get("node_modules/host").is_some(),
+                provider.is_some()
+            );
         }
     }
 }

@@ -271,12 +271,12 @@ impl Tree {
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
                         parent.is_empty() && peer.blocked_at_root
-                            || self
-                                .placement_child(parent, &peer.edge.name)
-                                .is_some_and(|provider| {
+                            || self.placement_child(parent, &peer.edge.name).is_some_and(
+                                |provider| {
                                     !peer.satisfied_by(provider)
                                         && !allow_override(&peer.edge, provider)
-                                })
+                                },
+                            )
                     })
                 {
                     break;

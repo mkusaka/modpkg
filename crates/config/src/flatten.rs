@@ -155,7 +155,9 @@ fn search(flat: &mut Options, key: &str, value: &Value) {
         *search = json!({"limit":20});
     }
     let field = key.strip_prefix("search").unwrap_or(key);
-    if field == "exclude" && let Some(text) = value.as_str() {
+    if field == "exclude"
+        && let Some(text) = value.as_str()
+    {
         search[field] = text.to_lowercase().into();
         return;
     }

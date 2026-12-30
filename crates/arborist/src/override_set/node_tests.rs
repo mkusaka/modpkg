@@ -381,5 +381,8 @@ fn empty_override_metadata_does_not_change_peer_placement() {
     .unwrap();
     let plugin = tree.inventory.get("node_modules/j").unwrap();
     assert_eq!(plugin.edges_out["k"].to.as_deref(), Some("node_modules/k"));
-    assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+    assert_eq!(
+        tree.inventory.get("node_modules/k").unwrap().version(),
+        "2.0.0"
+    );
 }

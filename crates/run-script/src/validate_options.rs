@@ -100,7 +100,12 @@ fn append_text(value: &Value, text: &mut String) -> Result<(), TypeError> {
 #[test]
 fn nested_spawn_values_preserve_scalar_and_join_conversion() {
     let values = serde_json::json!([
-        "", [-0.0, 1e21, 1e-7, 9007199254740993_u64], true, null, {}, [false, []]
+        "",
+        [-0.0, 1e21, 1e-7, 9007199254740993_u64],
+        true,
+        null,
+        {},
+        [false, []]
     ]);
     let expected = ",0,1e+21,1e-7,9007199254740992,true,,[object Object],false,";
     assert_eq!(js_text(&values).unwrap(), expected);

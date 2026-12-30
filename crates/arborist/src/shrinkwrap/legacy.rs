@@ -812,7 +812,8 @@ impl Tree {
         if version < 3 {
             // A legacy entry may need the original URL as its version,
             // even if the modern table omits that same resolution.
-            let deps = self.legacy_dependencies(&lock["packages"], omit_registry_resolved, &flags)?;
+            let deps =
+                self.legacy_dependencies(&lock["packages"], omit_registry_resolved, &flags)?;
             if !deps.is_empty() {
                 lock["dependencies"] = Value::Object(deps);
             }
@@ -1940,7 +1941,10 @@ mod tests {
             for version in [1, 2] {
                 let lock = tree.lockfile_with_version(Some(version)).unwrap();
                 let deps = &lock["dependencies"];
-                assert_eq!(deps[removed], json!({"version":"file:lib","extraneous":true}));
+                assert_eq!(
+                    deps[removed],
+                    json!({"version":"file:lib","extraneous":true})
+                );
                 assert_eq!(deps[kept], json!({"version":"file:lib"}));
                 if version == 2 {
                     let table = &lock["packages"];

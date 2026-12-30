@@ -361,7 +361,10 @@ impl LockfileEditor {
         if let Some(table) = legacy.get_mut("dependencies") {
             self.data["dependencies"] = table.take();
         } else {
-            self.data.as_object_mut().unwrap().shift_remove("dependencies");
+            self.data
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("dependencies");
         }
         Ok(())
     }
@@ -374,7 +377,10 @@ impl LockfileEditor {
             let Some(meta) = self.data["packages"].get_mut(loc) else {
                 continue;
             };
-            let Some(url) = meta.as_object_mut().and_then(|m| m.shift_remove("resolved")) else {
+            let Some(url) = meta
+                .as_object_mut()
+                .and_then(|m| m.shift_remove("resolved"))
+            else {
                 continue;
             };
             changed = true;

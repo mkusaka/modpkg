@@ -151,7 +151,8 @@ impl Edge {
         if self.workspace() {
             return None;
         }
-        let raw = dependency_metadata(&source.package["acceptDependencies"], &self.name)?.as_str()?;
+        let raw =
+            dependency_metadata(&source.package["acceptDependencies"], &self.name)?.as_str()?;
         Some(if raw.is_empty() { "*" } else { raw })
     }
 

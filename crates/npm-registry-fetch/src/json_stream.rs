@@ -460,7 +460,7 @@ fn fixed_array_indices_keep_exact_spelling_and_numeric_callback_paths() {
             |row| rows.push(row),
         )
         .unwrap();
-        let expected = serde_json::json!([[[0,1],1],[[1,1],4],[[0,1],7]]);
+        let expected = serde_json::json!([[[0, 1], 1], [[1, 1], 4], [[0, 1], 7]]);
         assert_eq!(Value::Array(rows), expected);
     }
     let path = [Selector::Any, Selector::Key("01")];

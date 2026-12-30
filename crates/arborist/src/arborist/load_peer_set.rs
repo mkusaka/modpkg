@@ -209,7 +209,10 @@ impl Tree {
         edge.kind == crate::EdgeType::PeerOptional
             && self.original.is_none()
             && !self.trust_optional_peers
-            && source.edges_in.first().is_some_and(|(from, _)| from.is_empty())
+            && source
+                .edges_in
+                .first()
+                .is_some_and(|(from, _)| from.is_empty())
     }
 
     // A required peer group can constrain a broad selection before its
@@ -701,7 +704,10 @@ impl Tree {
     pub(super) fn accepted_peer_override(&self, edge: &Edge) -> bool {
         self.overridden_peer(edge)
             || edge.peer()
-                && edge.to.as_deref().is_some_and(|to| to.contains("/node_modules/"))
+                && edge
+                    .to
+                    .as_deref()
+                    .is_some_and(|to| to.contains("/node_modules/"))
                 && self.peer_replacements.contains(edge)
     }
 

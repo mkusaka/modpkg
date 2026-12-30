@@ -218,7 +218,9 @@ impl Tree {
                     && child.override_key.is_none()
                     && self.edge_valid(child)
                     && modpkg_node_semver::intersects(&child.spec, &edge.spec) == Ok(false)
-                    && self.project_parent(plugin).is_some_and(|owner| owner.location == edge.from)
+                    && self
+                        .project_parent(plugin)
+                        .is_some_and(|owner| owner.location == edge.from)
             })
     }
 
@@ -786,9 +788,9 @@ impl Tree {
                 && !source.bundles(name)
                 && host.edges_out.values().all(pending_child);
         if !movable
-            || group.iter().any(|edge| {
-                edge.to != request.to || !owners.insert(edge.from.as_str())
-            })
+            || group
+                .iter()
+                .any(|edge| edge.to != request.to || !owners.insert(edge.from.as_str()))
             || host.edges_in.len() != group.len() + 1
         {
             return Ok(());
@@ -823,8 +825,7 @@ impl Tree {
                 && group[split..].iter().all(|edge| {
                     same_range(&edge.spec, &second.spec)
                         || self.inventory.nodes[&edge.from].edges_out.len() == 1
-                            && modpkg_node_semver::intersects(&edge.spec, &second.spec)
-                                == Ok(false)
+                            && modpkg_node_semver::intersects(&edge.spec, &second.spec) == Ok(false)
                 })
                 && group.iter().all(covers)
                 && modpkg_node_semver::intersects(&first.spec, &second.spec) == Ok(false)
@@ -837,9 +838,8 @@ impl Tree {
                     // Keep a later, incompatible sibling away from the
                     // private slot until its anchor can replace the initial
                     // selection. Otherwise the stale binding gets a vote.
-                    let defer = index > split
-                        && !second_matches
-                        && !same_range(&edge.spec, &second.spec);
+                    let defer =
+                        index > split && !second_matches && !same_range(&edge.spec, &second.spec);
                     if defer {
                         let anchor = &self.inventory.nodes[&second.from];
                         plan.deferred
@@ -1013,9 +1013,7 @@ impl Tree {
             // checkCanPlaceNoCurrent never needs to ignore a valid edge.
             if moves.keys().all(|from| {
                 self.inventory.get(from).is_some_and(|node| {
-                    node.edges_in.len() == 1
-                        && node.edges_out.len() == 1
-                        && peers.contains(from)
+                    node.edges_in.len() == 1 && node.edges_out.len() == 1 && peers.contains(from)
                 })
             }) {
                 return Ok(self.relocate_peer_set(moves, peers, pending));
@@ -1061,7 +1059,9 @@ impl Tree {
                     let index = if anchor == start { outer } else { anchor };
                     peers.swap(start + 1, index);
                     if !deferred.is_empty() {
-                        group.after_provider.insert(peers[start + 1].clone(), deferred);
+                        group
+                            .after_provider
+                            .insert(peers[start + 1].clone(), deferred);
                     }
                 }
             }

@@ -35,8 +35,8 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 continue;
             }
             "production" | "optional" if value == Some("null") => (key, "null"),
-            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "user-agent" | "userconfig"
-            | "globalconfig" => (
+            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "user-agent"
+            | "userconfig" | "globalconfig" => (
                 key,
                 value
                     .or_else(|| iter.next().map(String::as_str))
@@ -172,7 +172,12 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
             ) {
                 if matches!(
                     arg.as_str(),
-                    "--only" | "--also" | "--omit" | "--include" | "--userconfig" | "--globalconfig"
+                    "--only"
+                        | "--also"
+                        | "--omit"
+                        | "--include"
+                        | "--userconfig"
+                        | "--globalconfig"
                 ) && iter.peek().is_some_and(|next| next.starts_with('-'))
                 {
                     return Err("EUSAGE: missing option value".into());

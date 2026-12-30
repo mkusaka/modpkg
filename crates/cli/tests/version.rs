@@ -1124,7 +1124,13 @@ fs.writeFileSync(e.npm_lifecycle_event + '.json', JSON.stringify(values))
         for file in ["preversion.json", "version.json", "postversion.json"] {
             assert_eq!(
                 read(&target, file),
-                json!(["version", "1.0.0", "2.0.0", format!("scope/{selected}"), true])
+                json!([
+                    "version",
+                    "1.0.0",
+                    "2.0.0",
+                    format!("scope/{selected}"),
+                    true
+                ])
             );
         }
     }

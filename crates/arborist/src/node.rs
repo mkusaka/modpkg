@@ -62,7 +62,11 @@ pub(crate) fn inspected_package(package: Value, live: bool) -> Result<Value, Err
             "bin",
         ]
     } else {
-        &["bundledDependencies", "bundleDependencies", "optionalDedupe"]
+        &[
+            "bundledDependencies",
+            "bundleDependencies",
+            "optionalDedupe",
+        ]
     };
     pkg.normalize_steps(steps, None)
         .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;

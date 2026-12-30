@@ -1429,9 +1429,10 @@ impl Tree {
             && edge.raw_spec == edge.spec
             && to == crate::can_place_dep::child_location(parent, &edge.name)
             && self.placement_child("", &edge.name).is_none()
-            && lock.packages.get(&edge.from).is_some_and(|pkg| {
-                pkg["peerDependencies"][&edge.name] == edge.spec
-            })
+            && lock
+                .packages
+                .get(&edge.from)
+                .is_some_and(|pkg| pkg["peerDependencies"][&edge.name] == edge.spec)
             && lock.packages.contains_key(to)
             && self.overridden_peer(edge)
     }

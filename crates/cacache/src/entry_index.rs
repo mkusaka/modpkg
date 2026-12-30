@@ -353,7 +353,10 @@ mod test {
         let expected = r#"{"metadata":null,"size":3,"integrity":"sri"}"#;
         assert_eq!(copy.to_string(), expected);
         let raw = json!({"time":123,"integrity":"sri","path":"unused"});
-        assert_eq!(public_fields(raw, keys).to_string(), r#"{"integrity":"sri"}"#);
+        assert_eq!(
+            public_fields(raw, keys).to_string(),
+            r#"{"integrity":"sri"}"#
+        );
     }
 
     // npm/cli 7acc3775 cacache/lib/entry-index.js lsStream reduces

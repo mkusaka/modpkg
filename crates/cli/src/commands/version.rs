@@ -44,7 +44,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         .as_deref()
         .unwrap_or(&selection.targets[0].1);
     let mut cli_flags = config_files(&selection.args)?;
-    let cfg = modpkg_config::Config::load_with_cli(prefix, &cli_flags).map_err(|e| e.to_string())?;
+    let cfg =
+        modpkg_config::Config::load_with_cli(prefix, &cli_flags).map_err(|e| e.to_string())?;
     let selection = selection
         .configured_targets(args, &cfg)?
         .unwrap_or(selection);
