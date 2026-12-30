@@ -320,7 +320,9 @@ fn plain_tar(prefix: &[u8], checkout: bool) -> bool {
     let Some(block) = prefix.get(..512) else {
         return false;
     };
-    if checkout || block[0] == 0 || block[257..].iter().any(|&byte| byte != 0) {
+    // An unnamed first header can still establish the format. Leave
+    // member validity to visit_entries, as for a gzip-wrapped V7 archive.
+    if checkout || block[257..].iter().any(|&byte| byte != 0) {
         return false;
     }
     let sum = block[..148]
@@ -625,8 +627,17 @@ fn package_mode(header: &tar::Header) -> io::Result<u32> {
     header.mode().or_else(|error| {
         // Fall back only when an ASCII field has no possible octal
         // prefix. Do not grant execute bits from a malformed numeral.
-        let first = field.iter().copied().find(|b| !b.is_ascii_whitespace());
-        if field.is_ascii() && !matches!(first, Some(b'0'..=b'7' | b'+' | b'-')) {
+        // parseInt consumes at most one sign, with no space before
+        // the first digit. Vertical tab is JS whitespace as well.
+        let mut bytes = field
+            .iter()
+            .copied()
+            .skip_while(|b| b.is_ascii_whitespace() || *b == 11);
+        let first = match bytes.next() {
+            Some(b'+' | b'-') => bytes.next(),
+            byte => byte,
+        };
+        if field.is_ascii() && !matches!(first, Some(b'0'..=b'7')) {
             Ok(0)
         } else {
             Err(error)
@@ -672,6 +683,12 @@ fn visit_entries(
             None
         };
         let kind = entry.header().entry_type();
+        let flag = kind.as_byte();
+        // Unknown flags need not be printable. NUL is a legacy regular
+        // file, and standard metadata and sparse flags retain their policy.
+        let reserved = matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x');
+        let ordinary = matches!(flag, 0 | b'0'..=b'7');
+        let vendor = !ordinary && !reserved;
         // node-tar parse.js warns about an empty path and continues. Drain
         // the declared body rather than looking for headers inside the data.
         let empty_name = entry.header().as_bytes()[0] == 0 && entry.path_bytes().is_empty();
@@ -679,10 +696,9 @@ fn visit_entries(
             // The same check precedes type dispatch for links, devices,
             // directories and legacy metadata. Keep sparse records and
             // oversized metadata subject to their normal rejection paths.
-            let flag = kind.as_byte();
-            let ordinary = matches!(flag, 0 | b'0'..=b'7');
-            let legacy = matches!(flag, b'N' | b'X') && size <= 1024 * 1024;
-            if (ordinary || legacy) && pending.path.is_none() && pending.size.is_none() {
+            let meta = matches!(flag, b'N' | b'X' | b'g') && size <= 1024 * 1024;
+            let unnamed = pending.path.is_none() && pending.size.is_none();
+            if unnamed && (ordinary || vendor || meta) {
                 charge_member(&mut remaining, size)?;
                 drain_filtered(entry, size)?;
                 continue;
@@ -747,7 +763,7 @@ fn visit_entries(
         }
         // node-tar rejects an explicitly empty extended path before
         // clearing EX. Drain each physical body until metadata replaces it.
-        if pending.path.as_deref() == Some("") && matches!(kind.as_byte(), 0 | b'0'..=b'7') {
+        if pending.path.as_deref() == Some("") && (ordinary || vendor) {
             charge_member(&mut remaining, size)?;
             drain_filtered(entry, size)?;
             continue;
@@ -778,11 +794,6 @@ fn visit_entries(
         // npm/cli 7acc3775 node-tar read-entry.js ignores unknown vendor
         // records. Pacote also filters GNU dump directories. Keep long
         // names, sparse files and extended headers on their own paths.
-        let flag = kind.as_byte();
-        // Unknown flags need not be printable. NUL is a legacy regular
-        // file, and standard metadata and sparse flags retain their policy.
-        let reserved = matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x');
-        let vendor = !matches!(flag, 0 | b'0'..=b'7') && !reserved;
         let metadata = vendor && !mode.is_checkout();
         let directory = kind.is_dir() || metadata;
         if !directory && !kind.is_file() && !kind.is_contiguous() {
@@ -1159,6 +1170,34 @@ mod tests {
             assert_eq!(error.to_string(), "unpacked size limit exceeded");
             assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
         }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js "path is required" skips
+    // unnamed headers even when the raw stream starts with an old V7 entry.
+    #[test]
+    fn unnamed_v7_prefix_still_requires_a_valid_checksum_and_named_entry() {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut blank = tar::Header::new_old();
+        blank.set_size(513);
+        blank.set_mode(0o644);
+        blank.set_cksum();
+        tar.append(&blank, &[0; 513][..]).unwrap();
+        let mut header = tar::Header::new_old();
+        header.set_size(4);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/file", &b"keep"[..])
+            .unwrap();
+        let mut bytes = tar.into_inner().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let err = extract(&bytes[..1536], root.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        extract(&bytes, root.path()).unwrap();
+        assert_eq!(fs::read(root.path().join("file")).unwrap(), b"keep");
+        bytes[101] ^= 1;
+        let clean = tempfile::tempdir().unwrap();
+        let err = extract(&bytes, clean.path()).unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        assert_eq!(fs::read_dir(clean.path()).unwrap().count(), 0);
     }
 
     #[test]

@@ -537,13 +537,18 @@ impl Arborist {
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
         let edited = !same_field(root, &pkg, "dependencies")
             || !same_field(root, &pkg, "devDependencies")
-            || !same_field(root, &pkg, "peerDependenciesMeta");
+            || !self.legacy_peer_deps && !same_field(root, &pkg, "peerDependenciesMeta");
         for key in [
             "workspaces",
             "optionalDependencies",
             "peerDependencies",
             "peerDependenciesMeta",
         ] {
+            // npm ci compares the resolved inventory. Legacy mode creates
+            // no peer edges, so peer-only edits cannot change that inventory.
+            if self.legacy_peer_deps && matches!(key, "peerDependencies" | "peerDependenciesMeta") {
+                continue;
+            }
             if !(same_field(root, &pkg, key)
                 || key == "peerDependenciesMeta" && saved_optional_peer(root, &pkg))
             {
@@ -666,12 +671,13 @@ impl Arborist {
         preview: bool,
     ) -> Result<(Vec<String>, Vec<Node>), Error> {
         let mut paths = std::collections::HashSet::new();
-        let mut root = Node::new(
+        let mut root = Node::for_install(
             "",
             lock.packages
                 .get("")
                 .ok_or_else(|| Error::new("EUSAGE", "Missing lockfile root"))?
                 .clone(),
+            self.legacy_peer_deps,
         )?;
         // The public lock omits root overrides. Only the actual manifest
         // can authorize a workspace to redirect a local directory request.
@@ -844,7 +850,9 @@ impl Arborist {
                         edge.raw_spec == edge.spec
                             && edge.raw_spec.starts_with("git+file:///")
                             && candidate
-                                .get_or_init(|| Node::new(location, meta.clone()))
+                                .get_or_init(|| {
+                                    Node::for_install(location, meta.clone(), self.legacy_peer_deps)
+                                })
                                 .as_ref()
                                 .is_ok_and(|node| node.dep_valid(&edge.raw_spec))
                     };

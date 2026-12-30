@@ -484,6 +484,111 @@ fn init_infers_metadata_without_copying_readme_or_disk_format_into_preview() {
     }
 }
 
+// npm/cli 7acc3775 lib/npm.js and lib/commands/init.js execWorkspaces
+// select workspace filters from the highest-priority configuration layer.
+#[test]
+fn workspace_init_uses_configured_filters_without_merging_lower_layers() {
+    for (env, cli, expected) in [
+        (None, None, &["pkg/one", "pkg/two"][..]),
+        (Some("pkg/env"), None, &["pkg/env"]),
+        (Some("pkg/env"), Some("pkg/cli"), &["pkg/cli"]),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let config = "workspace[]=pkg/one\nworkspace[]=pkg/two\n";
+        fs::write(root.join(".npmrc"), config).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_workspace")
+            .env_remove("NPM_CONFIG_WORKSPACE")
+            .args(["init", "-y", "--offline", "--no-workspaces-update"]);
+        if let Some(filter) = env {
+            cmd.env("npm_config_workspace", filter);
+        }
+        if let Some(filter) = cli {
+            cmd.args(["-w", filter]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(read(root)["workspaces"], serde_json::json!(expected));
+        for path in ["pkg/one", "pkg/two", "pkg/env", "pkg/cli"] {
+            let manifest = root.join(path).join("package.json");
+            assert_eq!(manifest.exists(), expected.contains(&path), "{path}");
+        }
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+#[test]
+fn disabled_or_outside_workspace_filters_do_not_write_any_members() {
+    for (filter, flag) in [
+        ("pkg/two", "--no-workspaces"),
+        ("../other", "--no-workspaces-update"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let original = r#"{"name":"root"}"#;
+        fs::write(root.join("package.json"), original).unwrap();
+        let config = format!("workspace[]=pkg/one\nworkspace[]={filter}\n");
+        fs::write(root.join(".npmrc"), config).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .env("HOME", &root)
+            .env("USERPROFILE", &root)
+            .env_remove("npm_config_workspace")
+            .env_remove("NPM_CONFIG_WORKSPACE")
+            .args(["init", "-y", "--offline", flag])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(!root.join("pkg").exists());
+        assert!(!tmp.path().join("other").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("package.json")).unwrap(),
+            original
+        );
+    }
+}
+
+// npm/cli 7acc3775 lib/npm.js rejects global workspace execution
+// before dispatching either the root or workspace initializer.
+#[test]
+fn init_global_scope_rejects_workspaces_before_writing_files() {
+    for (args, allowed) in [
+        (&["init", "-g"][..], false),
+        (&["--location", "global", "init"], false),
+        (&["init", "--location=global", "--no-global"], false),
+        (&["-g", "init", "--no-global"], true),
+        (&["--local", "init"], true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        let original = r#"{"name":"root"}"#;
+        fs::write(&file, original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .args(["-y", "-w", "member", "--include-workspace-root"])
+            .args(["--offline", "--no-workspaces-update"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), allowed, "{out:?}");
+        assert_eq!(root.join("member/package.json").is_file(), allowed);
+        if !allowed {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("Workspaces not supported for global packages"));
+            assert_eq!(fs::read_to_string(file).unwrap(), original);
+        }
+    }
+}
+
 #[test]
 fn init_workspaces_and_glob_matches() {
     let tmp = tempfile::tempdir().unwrap();
@@ -573,6 +678,37 @@ fn absolute_workspace_init_accepts_only_in_project_targets() {
     run(&root.join("link/../bad"), false);
     assert!(!outside.exists());
     assert!(!root.join("bad").exists());
+}
+
+// npm/cli 7acc3775 init.js setWorkspace uses @npmcli/map-workspaces
+// getPatterns. Invalid declarations must not be replaced with an array.
+#[test]
+fn workspace_configuration_errors_preserve_the_owner() {
+    for (declaration, diagnostic) in [
+        ("null", "Cannot read properties of null"),
+        ("false", "EWORKSPACESCONFIG"),
+        ("{}", "EWORKSPACESCONFIG"),
+        (r#"{"packages":[]}"#, "is not iterable"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        let original = format!(r#"{{"name":"root","workspaces":{declaration}}}"#);
+        fs::write(&file, &original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["init", "-y", "-w", "member", "--no-workspaces-update"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(diagnostic), "{stderr}");
+        assert_eq!(read(&root.join("member"))["name"], "member");
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        assert!(!root.join("package-lock.json").exists());
+    }
 }
 
 // npm/cli 7acc3775 init.js: no args, existing folder, with object patterns.
@@ -908,13 +1044,13 @@ printf '%s\n' "$npm_config_tag" "$npm_config_save_prefix" "$npm_config_user_agen
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .args(args)
-            .args(["--offline", "--user-agent", "demo-test"])
+            .args(["--offline", "--user-agent", "demo-{workspaces}"])
             .args(["--", "--tag", "child"])
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
         let values = fs::read_to_string(root.join("options")).unwrap();
-        assert_eq!(values, "beta\n~\ndemo-test\n--tag\nchild\n");
+        assert_eq!(values, "beta\n~\ndemo-false\n--tag\nchild\n");
     }
     // An explicit false is still an initializer option. The child receives
     // an empty env value only when it resets a non-default inherited value.
@@ -1044,20 +1180,30 @@ fn scoped_initializer_workspace_uses_root_bin() {
     fs::write(
         &bin,
         r#"#!/bin/sh
-printf '%s\n' "$npm_command" "$npm_config_init_private" "$@" > arguments
+printf '%s\n' "$npm_command" "$npm_config_init_private" "$npm_config_user_agent" "$@" > arguments
 printf '{"name":"example"}' > package.json
 "#,
     )
     .unwrap();
     fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    // npm/cli 7acc3775 definitions.js expands the workspace token
+    // for an explicit selection even when the root bin is reused.
     init(
         root,
-        &["@demo@1", "-w", "pkg/one", "--init-private", "--", "--json"],
+        &[
+            "@demo@1",
+            "-w",
+            "pkg/one",
+            "--init-private",
+            "--user-agent=sample-{workspaces}",
+            "--",
+            "--json",
+        ],
         true,
     );
     assert_eq!(
         fs::read_to_string(root.join("pkg/one/arguments")).unwrap(),
-        "init\ntrue\n--json\n"
+        "init\ntrue\nsample-true\n--json\n"
     );
     assert_eq!(read(root)["workspaces"], serde_json::json!(["pkg/one"]));
 }
@@ -1337,11 +1483,13 @@ fn workspace_init_rejects_strict_policy_before_initializing_either_manifest() {
     }
 }
 
-// npm/cli 7acc3775 test/lib/commands/install.js "allow-remote=none still
-// blocks a user-supplied remote URL" and config's allow-file definition.
+// npm/cli 7acc3775 test/lib/commands/install.js "allow-git=none",
+// "allow-remote=none still blocks a user-supplied remote URL" and
+// config's allow-file definition, via update-workspaces.js.
 #[test]
-fn workspace_init_checks_source_policies_before_fetching_archives() {
+fn workspace_init_checks_source_policies_before_fetching_dependencies() {
     for (flag, spec, code) in [
+        ("--allow-git", "github:npm/npm", "EALLOWGIT"),
         ("--allow-file", "file:missing.tgz", "EALLOWFILE"),
         (
             "--allow-remote",
@@ -1846,6 +1994,30 @@ fn init_from_member_adds_workspace_to_owning_project() {
         fs::read_to_string(member.join("package.json")).unwrap(),
         original
     );
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "bad package.json when
+// setting workspace": parse errors precede creation, unlike invalid patterns.
+#[test]
+fn invalid_owner_json_does_not_create_a_workspace_or_warn_of_a_missing_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("package.json");
+    fs::write(&file, "{{{{").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["init", "-y", "--offline", "-w", "packages/a"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("EJSONPARSE"), "{stderr}");
+    assert!(!stderr.contains("Missing package.json"), "{stderr}");
+    assert_eq!(fs::read_to_string(file).unwrap(), "{{{{");
+    assert!(!root.join("packages").exists());
     assert!(!root.join("package-lock.json").exists());
 }
 

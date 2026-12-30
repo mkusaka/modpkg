@@ -182,7 +182,7 @@ impl Arborist {
             && self.install_strategy == crate::InstallStrategy::Shallow
             && lock.is_none();
         let mut inventory = Inventory::default();
-        let mut root_node = Node::new("", root)?;
+        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
         super::rebuild::expand_bin_directory(&self.path, &mut root_node.package)?;
         // npm uses the project folder name only in the outer lock header.
         // A caller replaying an in-memory lock without a local project
@@ -403,7 +403,8 @@ impl Arborist {
                 .filter(|edge| !peer_only || edge.peer())
                 .map(|edge| edge.name.clone())
                 .collect();
-            names.sort();
+            // build-ideal-tree.js places sibling tasks in English name order.
+            names.sort_by(|a, b| super::deps_queue::compare_paths(a, b));
             let first_peer = peer_queue.len();
             for name in names {
                 let edge = tree.inventory.nodes[&from].edges_out[&name].clone();
@@ -599,14 +600,12 @@ impl Arborist {
                     }
                     other => other?,
                 };
-                let mut dep = Node::new(&format!("node_modules/{name}"), manifest)?;
+                let location = format!("node_modules/{name}");
+                let mut dep = Node::for_install(&location, manifest, self.legacy_peer_deps)?;
                 dep.override_context = tree.inventory.nodes[&from]
                     .override_context
                     .as_ref()
                     .map(|context| context.child(&edge));
-                if self.legacy_peer_deps {
-                    dep.ignore_peers();
-                }
                 if !dep.dep_valid(&edge.spec) {
                     return Err(Error::new(
                         "ETARGET",

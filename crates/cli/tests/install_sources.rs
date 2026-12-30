@@ -36,6 +36,45 @@ fn git_shorthand_requires_permission() {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/install.js "allow-git=none" and
+// "allow-remote=none still blocks a user-supplied remote URL". Bind the
+// option before the command, including values that look like commands.
+#[test]
+fn source_policies_precede_the_install_alias_and_any_dependency_reads() {
+    for (flag, value, spec, code) in [
+        ("--allow-git", "none", "npm/npm", "EALLOWGIT"),
+        ("--allow-file", "none", "./missing.tgz", "EALLOWFILE"),
+        ("--allow-directory", "none", "./vendor", "EALLOWDIRECTORY"),
+        (
+            "--allow-remote",
+            "none",
+            "https://registry.invalid/example.tgz",
+            "EALLOWREMOTE",
+        ),
+        ("--allow-scripts", "run", "./missing.tgz", "EALLOWSCRIPTS"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        let original = r#"{"name":"root"}"#;
+        fs::write(&file, original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args([flag, value, "i", spec])
+            .args(["--offline", "--ignore-scripts", "--no-audit"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(code), "{flag}: {stderr}");
+        assert_eq!(fs::read_to_string(file).unwrap(), original);
+        assert!(!root.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
 #[test]
 fn git_root_only_on_directory_dependency() {
     for optional in [false, true] {

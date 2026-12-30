@@ -34,17 +34,29 @@ impl PeerSet {
         if source.is_empty() || !tree.inventory.nodes[""].package["overrides"].is_null() {
             return Ok(peers);
         }
-        let mut queue: VecDeque<_> = PeerConstraint::for_node(entry).collect();
-        if queue.is_empty() {
+        // #loadPeerSet finishes a peer's own group before visiting the
+        // next sibling. Reverse only the new batch for the LIFO walk.
+        let push_peers = |node: &Node, stack: &mut Vec<PeerConstraint>| {
+            let start = stack.len();
+            stack.extend(PeerConstraint::for_node(node));
+            let batch = &mut stack[start..];
+            batch.sort_by(|a, b| super::deps_queue::compare_paths(&a.edge.name, &b.edge.name));
+            batch.reverse();
+        };
+        let mut stack = Vec::new();
+        push_peers(entry, &mut stack);
+        if stack.is_empty() {
             return Ok(peers);
         }
         let mut seen = HashSet::from([entry.name.clone()]);
-        while let Some(request) = queue.pop_front() {
+        while let Some(request) = stack.pop() {
             let peer = &request.edge;
             peer.check_remote(false)?;
-            if seen.insert(peer.name.clone())
-                && !peer.optional()
+            // Skipping a missing optional peer must not suppress a later
+            // required request for the same name.
+            if !peer.optional()
                 && Range::parse(&peer.spec).is_ok()
+                && seen.insert(peer.name.clone())
             {
                 let existing = tree
                     .resolve(source, &peer.name)
@@ -67,7 +79,7 @@ impl PeerSet {
                     };
                     let candidate =
                         Node::new(&format!("node_modules/{}", peer.name), manifest.clone())?;
-                    queue.extend(PeerConstraint::for_node(&candidate));
+                    push_peers(&candidate, &mut stack);
                 }
             }
             peers.push(request);
@@ -924,7 +936,7 @@ impl Tree {
         use crate::EdgeType::Prod;
         let root = self.root()?;
         let slot = format!("node_modules/{}", peer.name);
-        let top = |loc: &str| loc.starts_with("node_modules/") && !loc.contains("/node_modules/");
+        let top = |loc: &str| crate::node::package_parent(loc) == Some("");
         if peer.to.as_deref() != Some(slot.as_str())
             || !top(&peer.from)
             || root.edges_out.contains_key(&peer.name)
@@ -951,6 +963,8 @@ impl Tree {
         if !leaf(old) || !plain(self.inventory.get(&peer.from)?) {
             return None;
         }
+        // A single indexed provider leaves no candidate to promote.
+        self.inventory.query("name", Some(&peer.name)).nth(1)?;
         let mut owner = None;
         for (from, name) in &old.edges_in {
             if from == &peer.from {
@@ -972,16 +986,11 @@ impl Tree {
         }
         let owner = owner?;
         let dest = format!("{}/{slot}", owner.from);
-        if self.inventory.get(&dest).is_some() {
+        if self.placement_child(&owner.from, &peer.name).is_some() {
             return None;
         }
-        // #findHoistableNode walks children breadth first. For the leaf
-        // providers supported here the parent order breaks ties, even if
-        // the lock lists their children in the opposite order.
-        let nested = self.inventory.iter().find_map(|(from, source)| {
-            if source.in_node_modules() != Some("") || !plain(source) {
-                return None;
-            }
+        let candidate = |source: &Node| {
+            let from = source.location.as_str();
             let request = source.edges_out.get(&peer.name)?;
             let node = self.inventory.get(request.to.as_deref()?)?;
             let [(origin, name)] = node.edges_in.as_slice() else {
@@ -1003,7 +1012,45 @@ impl Tree {
                 return None;
             }
             Some(node.location.as_str())
-        })?;
+        };
+        // #findHoistableNode visits children breadth first. Keep the
+        // common two-level lookup free of an additional child index.
+        let nested = self
+            .inventory
+            .iter()
+            .filter(|(loc, node)| top(loc) && plain(node))
+            .find_map(|(_, node)| candidate(node))
+            .or_else(|| {
+                let mut children: HashMap<&str, Vec<&Node>> = HashMap::new();
+                for (_, node) in self.inventory.iter() {
+                    if let Some(parent) = node.in_node_modules() {
+                        children.entry(parent).or_default().push(node);
+                    }
+                }
+                let mut pending = VecDeque::from(children.remove("")?);
+                while let Some(source) = pending.pop_front() {
+                    if !plain(source) {
+                        continue;
+                    }
+                    if !top(&source.location) {
+                        if let Some(found) = candidate(source) {
+                            return Some(found);
+                        }
+                    }
+                    // After promotion the requesting branch must still see
+                    // the root slot. A private provider or the displaced
+                    // owner's new child would shadow it.
+                    if source.location == owner.from
+                        || self.placement_child(&source.location, &peer.name).is_some()
+                    {
+                        continue;
+                    }
+                    if let Some(next) = children.remove(source.location.as_str()) {
+                        pending.extend(next);
+                    }
+                }
+                None
+            })?;
         for loc in [slot.as_str(), nested, dest.as_str()] {
             let prefix = format!("{loc}/node_modules/");
             for (path, node) in self.inventory.iter() {
@@ -1119,10 +1166,138 @@ fn optional_peer_promotion_follows_parent_order_and_excludes_bundles() {
     }
 }
 
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode, npm/cli#9249.
+// Reverse child insertion order relative to their top-level parents.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_finds_deeper_leaves_in_breadth_first_order() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for shallow in [false, true] {
+        for bundled in [false, true] {
+            let mut packages = json!({
+                "":{"dependencies":{"a":"1","b":"1","c":"1","plugin":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"box":"1"}},
+                "node_modules/c":{"version":"1.0.0","dependencies":{"box":"1"}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"}
+            });
+            let left = "node_modules/b/node_modules/box";
+            let right = if shallow {
+                "node_modules/c"
+            } else {
+                "node_modules/c/node_modules/box"
+            };
+            for (path, version) in [(right, "2.1.0"), (left, "2.0.0")] {
+                packages[path] = json!({"version":"1.0.0","dependencies":{"util":"2"}});
+                packages[format!("{path}/node_modules/util")] = json!({"version":version});
+            }
+            if bundled {
+                packages["node_modules/b"]["bundleDependencies"] = json!(["box"]);
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            tree.promote_optional_peer(&peer).unwrap();
+            let provider = tree.inventory.get("node_modules/util").unwrap();
+            let expected = if shallow || bundled { "2.1.0" } else { "2.0.0" };
+            assert_eq!(provider.version(), expected);
+            for path in ["node_modules/a", "node_modules/plugin", left, right] {
+                let source = tree.inventory.get(path).unwrap();
+                assert!(tree.edge_valid(&source.edges_out["util"]));
+            }
+        }
+    }
+}
+
+// A successful #findHoistableNode search alone does not prove that
+// moving the old root provider preserves every consumer's resolution.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_rejects_a_shadowed_return_path() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"dependencies":{"a":"1","plugin":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"box":"1","util":"1"}},
+            "node_modules/a/node_modules/box":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/a/node_modules/box/node_modules/util":{"version":"2.0.0"},
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"}
+        }
+    }))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+    let peer = plugin.edges_out["util"].clone();
+    assert!(tree.promote_optional_peer(&peer).is_none());
+    for path in ["node_modules/a", "node_modules/a/node_modules/box"] {
+        let source = tree.inventory.get(path).unwrap();
+        assert!(tree.edge_valid(&source.edges_out["util"]));
+    }
+    let displaced = "node_modules/a/node_modules/util";
+    assert!(tree.inventory.get(displaced).is_none());
+}
+
 #[cfg(test)]
 mod refinement_tests {
     use super::*;
     use serde_json::json;
+
+    // npm/cli 7acc3775 lib/arborist/build-ideal-tree.js placeDeps and
+    // #loadPeerSet. English collation puts the underscore before the hyphen.
+    #[test]
+    fn sibling_placement_and_recursive_peer_request_order() {
+        let root = json!({
+            "name":"root","dependencies":{"a-b":"1","a_b":"1","a.b":"1","a0":"1"}
+        });
+        let tree = crate::Arborist::build_ideal_tree(root, |edge| {
+            Ok(json!({"name":edge.name,"version":"1.0.0"}))
+        })
+        .unwrap();
+        let children: Vec<_> = tree
+            .inventory
+            .iter()
+            .filter(|(loc, _)| !loc.is_empty())
+            .map(|(_, node)| node.name.as_str())
+            .collect();
+        assert_eq!(children, ["a_b", "a-b", "a.b", "a0"]);
+
+        let pkg = json!({
+            "version":"1.0.0",
+            "peerDependencies":{"a-opt":"1","x-b":"1","x_b":"1","x.b":"1"},
+            "peerDependenciesMeta":{"a-opt":{"optional":true}}
+        });
+        let entry = Node::new("node_modules/entry", pkg).unwrap();
+        let mut calls = Vec::new();
+        let mut fetch = |edge: &Edge| {
+            calls.push(edge.name.clone());
+            let mut pkg = json!({"version":"1.0.0"});
+            match edge.name.as_str() {
+                "x_b" => pkg["peerDependencies"] = json!({"z-child":"1"}),
+                "z-child" => pkg["peerDependencies"] = json!({"x_b":"1","a-opt":"1"}),
+                _ => {}
+            }
+            Ok(pkg)
+        };
+        let mut peers = PeerSet::default();
+        peers
+            .load(&tree, "node_modules/a_b", &entry, &mut fetch)
+            .unwrap();
+        assert_eq!(calls, ["x_b", "z-child", "a-opt", "x-b", "x.b"]);
+    }
 
     #[test]
     fn ordinary_children_must_survive_peer_refinement() {

@@ -108,35 +108,58 @@ impl Tree {
     }
 
     // A local file: package supplies its own bundled dependencies. Keep
-    // missing bundle edges visible in the graph (npm/cli reify.js), without
-    // asking the registry to repair the author's local development tree.
+    // missing or shadowed bundle edges visible in the graph (npm/cli
+    // #problemEdges), without repairing the author's local development tree.
     pub(super) fn local_bundle_edge(&self, edge: &crate::Edge) -> bool {
-        if edge.to.is_some()
-            || edge.kind != EdgeType::Prod
-            || edge.from.is_empty()
+        use EdgeType::{Dev, Optional, Prod};
+        if edge.from.is_empty()
+            || edge.from.starts_with("node_modules/")
+            || !matches!(edge.kind, Prod | Optional)
             || edge.raw_spec != edge.spec
-            || modpkg_node_semver::Range::parse(&edge.spec).is_err()
         {
             return false;
         }
         let Some(owner) = self.inventory.get(&edge.from) else {
             return false;
         };
-        owner.is_top()
-            && owner.bundles(&edge.name)
-            && !self.is_workspace(owner)
-            && self.root().is_some_and(|root| {
-                root.edges_out.values().any(|request| {
-                    request.kind == EdgeType::Prod
-                        && directory_request("", &request.spec).as_ref() == Some(&edge.from)
-                        && request
-                            .to
-                            .as_deref()
-                            .and_then(|loc| self.inventory.get(loc))
-                            .and_then(|link| link.target.as_ref())
-                            == Some(&edge.from)
+        if !owner.is_top()
+            || !owner.bundles(&edge.name)
+            || self.is_workspace(owner)
+            || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+        {
+            return false;
+        }
+        let Some(root) = self.root() else {
+            return false;
+        };
+        // Only accept an existing fallback when it is an ordinary,
+        // independently valid project dependency, never a link or a
+        // nested package inside the directory owner's private tree.
+        if let Some(to) = edge.to.as_deref() {
+            let Some(direct) = root.edges_out.get(&edge.name) else {
+                return false;
+            };
+            if direct.kind != Prod
+                || direct.to.as_deref() != Some(to)
+                || modpkg_node_semver::Range::parse(&direct.spec).is_err()
+                || !self.edge_valid(direct)
+                || !self.inventory.get(to).is_some_and(|provider| {
+                    provider.target.is_none() && provider.in_node_modules() == Some("")
                 })
-            })
+            {
+                return false;
+            }
+        }
+        root.edges_out.values().any(|request| {
+            matches!(request.kind, Prod | Dev | Optional)
+                && directory_request("", &request.spec).as_ref() == Some(&edge.from)
+                && request
+                    .to
+                    .as_deref()
+                    .and_then(|loc| self.inventory.get(loc))
+                    .and_then(|link| link.target.as_ref())
+                    == Some(&edge.from)
+        })
     }
 
     /// npm update --save narrows dependency ranges after building the ideal
@@ -482,11 +505,14 @@ impl Arborist {
                 locals.add(self.directory_copy(&location, &target, pkg)?);
                 continue;
             }
-            let mut link = Node::new(&location, pkg.clone())?;
-            link.target = Some(target.clone());
-            link.edges_out.clear();
+            let link = Node::with_target_mode(
+                &location,
+                pkg.clone(),
+                Some(target.clone()),
+                self.legacy_peer_deps,
+            )?;
             let unnamed = pkg["name"].as_str().is_none_or(str::is_empty);
-            let mut member = Node::new(&target, pkg)?;
+            let mut member = Node::for_install(&target, pkg, self.legacy_peer_deps)?;
             if let Some(folder) = self.external_name(&target) {
                 member.name = member.package["name"]
                     .as_str()
@@ -529,9 +555,12 @@ impl Arborist {
                 ));
             }
             super::reify::validate_parents(&location, |key| key == location)?;
-            let mut link = Node::new(&location, root.package.clone())?;
-            link.target = Some(String::new());
-            link.edges_out.clear();
+            let link = Node::with_target_mode(
+                &location,
+                root.package.clone(),
+                Some(String::new()),
+                self.legacy_peer_deps,
+            )?;
             locals.add(link);
         }
         if applied.len() != overlays.len() {
@@ -570,11 +599,7 @@ impl Arborist {
             fields.remove(key);
         }
         pkg["resolved"] = format!("file:{target}").into();
-        let mut copy = Node::new(location, pkg)?;
-        if self.legacy_peer_deps {
-            copy.ignore_peers();
-        }
-        Ok(copy)
+        Node::for_install(location, pkg, self.legacy_peer_deps)
     }
 
     // Follow only sibling requests from explicitly authorized copies.
@@ -674,7 +699,7 @@ impl Arborist {
                         && locals.get(&target).is_none()
                     {
                         let (_, pkg) = self.local_package(&target)?;
-                        let mut leaf = Node::new(&target, pkg)?;
+                        let mut leaf = Node::for_install(&target, pkg, self.legacy_peer_deps)?;
                         if leaf.package_name() == edge.name
                             && existing.package_name() == edge.name
                             && leaf.version.is_some()
@@ -709,9 +734,12 @@ impl Arborist {
                         && !self.directory_blocked(&edge, root)
                     {
                         let nested = format!("{from}/{loc}");
-                        let mut link = Node::new(&nested, owner.package.clone())?;
-                        link.target = Some(from.clone());
-                        link.edges_out.clear();
+                        let link = Node::with_target_mode(
+                            &nested,
+                            owner.package.clone(),
+                            Some(from.clone()),
+                            self.legacy_peer_deps,
+                        )?;
                         locals.add(link);
                         continue;
                     }
@@ -728,12 +756,15 @@ impl Arborist {
                 }
                 if locals.get(&target).is_none() {
                     let (_, pkg) = self.local_package(&target)?;
-                    locals.add(Node::new(&target, pkg)?);
+                    locals.add(Node::for_install(&target, pkg, self.legacy_peer_deps)?);
                     pending.push(target.clone());
                 }
-                let mut link = Node::new(&loc, locals.nodes[&target].package.clone())?;
-                link.target = Some(target);
-                link.edges_out.clear();
+                let link = Node::with_target_mode(
+                    &loc,
+                    locals.nodes[&target].package.clone(),
+                    Some(target),
+                    self.legacy_peer_deps,
+                )?;
                 locals.add(link);
             }
         }

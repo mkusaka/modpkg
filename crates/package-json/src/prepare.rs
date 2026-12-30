@@ -34,6 +34,19 @@ fn local(root: &Path, path: &Path) -> Option<PathBuf> {
     Some(current)
 }
 
+// fs.readFile(..., 'utf8') replaces malformed bytes in documentation.
+// Keep Git references and fallback manifest comments strict.
+fn read_doc(root: &Path, path: &str) -> Option<String> {
+    let path = local(root, Path::new(path))?;
+    if !path.is_file() {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    Some(text)
+}
+
 fn read(root: &Path, path: &str) -> Option<String> {
     let path = local(root, Path::new(path))?;
     if !path.is_file() {
@@ -111,7 +124,7 @@ fn head(root: &Path, boundary: &Path) -> Option<String> {
 
 fn manual_pages(root: &Path, data: &mut Value) {
     let mut pages = Vec::new();
-    if let Some(value) = data.get("man") {
+    if let Some(value) = data.get("man").filter(|v| crate::normalize::present(v)) {
         for name in value
             .as_array()
             .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
@@ -165,8 +178,19 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
         _ => return Err(r#"The "main" attribute must be of type string."#.into()),
     };
     if data.get("types").is_none() && data.get("typings").is_none() {
-        let path = Path::new(main).with_extension("d.ts");
-        if local(root, &path).is_some_and(|p| p.is_file()) {
+        // Node joins dirname and basename before checking the sidecar.
+        // Cancel local dot segments lexically, without following any link
+        // or permitting an absolute path or an escape above the package.
+        let mut path = PathBuf::new();
+        for part in Path::new(main).components() {
+            match part {
+                Component::CurDir => continue,
+                Component::Normal(name) => path.push(name),
+                Component::ParentDir if path.pop() => continue,
+                _ => return Ok(()),
+            }
+        }
+        if path.set_extension("d.ts") && local(root, &path).is_some_and(|p| p.is_file()) {
             data["types"] = format!("./{}", relative(&path.to_string_lossy())).into();
         }
     }
@@ -192,9 +216,13 @@ fn infer_gypfile(data: &mut Value, files: &[String]) {
             .iter()
             .any(|name| !name.starts_with('.') && name.ends_with(".gyp"))
     {
-        // A named property on a JS array is absent from its JSON output.
-        if !data["scripts"].is_array() {
-            data["scripts"]["install"] = "node-gyp rebuild".into();
+        // asyncSteps uses data.scripts || {}. Named properties on
+        // arrays or truthy primitives are absent from their JSON output.
+        if !crate::normalize::present(&data["scripts"]) {
+            data["scripts"] = json!({});
+        }
+        if let Some(scripts) = data["scripts"].as_object_mut() {
+            scripts.insert("install".into(), "node-gyp rebuild".into());
         }
         data["gypfile"] = true.into();
     }
@@ -251,7 +279,7 @@ impl PackageJson {
         if data["description"].as_str().is_none_or(str::is_empty) {
             let readme = match data["readme"].as_str().filter(|s| !s.is_empty()) {
                 Some(text) => Some(text.to_owned()),
-                None => readme_file(&files).and_then(|name| read(root, name)),
+                None => readme_file(&files).and_then(|name| read_doc(root, name)),
             };
             if let Some(text) = readme.filter(|s| s != "ERROR: No README data found!") {
                 data["description"] = crate::normalize::description(&text).into();
@@ -324,14 +352,18 @@ impl PackageJson {
         // contributor lines as strings.
         let files = package_files(&root)?;
         let data = &mut pkg.content;
+        // Inspect the original install hooks before script cleanup.
+        if enabled("gypfile") {
+            infer_gypfile(data, &files);
+        }
         if enabled("authors")
             && !crate::normalize::present(&data["contributors"])
-            && let Some(authors) = read(&root, "AUTHORS")
+            && let Some(authors) = read_doc(&root, "AUTHORS")
         {
             data["contributors"] = Value::Array(
                 authors
                     .lines()
-                    .map(str::trim)
+                    .map(|line| line.trim_matches(crate::normalize::js_space))
                     .filter(|line| !line.is_empty() && !line.starts_with('#'))
                     .map(Value::from)
                     .collect(),
@@ -339,7 +371,7 @@ impl PackageJson {
         }
         if enabled("readme") && !crate::normalize::present(&data["readme"]) {
             if let Some(name) = readme_file(&files)
-                && let Some(text) = read(&root, name)
+                && let Some(text) = read_doc(&root, name)
             {
                 data["readme"] = text.into();
                 data["readmeFilename"] = name.clone().into();
@@ -363,19 +395,18 @@ impl PackageJson {
             pkg.normalize_steps(SYNC, None)?;
         }
         let data = &mut pkg.content;
-        if enabled("gypfile") {
-            infer_gypfile(data, &files);
-        }
         if enabled("mans") {
             manual_pages(&root, data);
         }
-        if enabled("binDir") {
-            // PackageJson::prepare accepts paths rebased to the package directory.
-            crate::normalize::normalize_bin(data, Some(&root), None)?;
+        if enabled("binDir") || enabled("bin") || enabled("binRefs") {
+            // Only binDir enables directory expansion. binRefs also
+            // normalizes declared targets before checking for missing files.
+            let directory = enabled("binDir").then_some(root.as_path());
+            crate::normalize::normalize_bin(data, directory, None)?;
         }
         let data = &mut pkg.content;
         if enabled("gitHead")
-            && data["gitHead"].is_null()
+            && !crate::normalize::present(&data["gitHead"])
             && let Some(sha) = head(&root, &boundary).filter(|s| !s.is_empty())
         {
             data["gitHead"] = sha.into();

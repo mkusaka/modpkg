@@ -126,6 +126,28 @@ fn missing_ci_prefix_checks_cli_patch_options_before_the_lock() {
     assert!(!root.join("absent").exists());
 }
 
+// npm/cli 7acc3775 lib/commands/ci.js resolves allow-scripts after
+// the global and patch checks, but before reading the virtual tree.
+#[test]
+fn ci_rejects_cli_script_policy_before_a_missing_lock() {
+    let tmp = fixture();
+    let root = tmp.path();
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    for extra in [&[][..], &["--prefix", "absent"]] {
+        let mut flags = vec!["--allow-scripts", "native"];
+        flags.extend_from_slice(extra);
+        failure(root, &flags, "EALLOWSCRIPTS");
+        flags.push("--ignore-patch-failures");
+        failure(root, &flags, "ECIPATCHFLAG");
+    }
+    failure(
+        root,
+        &["--prefix", "absent", "--", "--allow-scripts=native"],
+        "The `mod ci` command can only install with an existing",
+    );
+    assert!(!root.join("absent").exists());
+}
+
 // npm/cli 7acc3775 test/lib/commands/ci.js "reifies, but doesn't remove
 // node_modules because --dry-run". Config path operands use the caller's cwd
 // (workspaces/config/lib/parse-field.js), even with a different --prefix.

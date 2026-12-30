@@ -95,11 +95,12 @@ fn create(
     dir: &Path,
     cfg: &Config,
     args: &[String],
+    workspace: bool,
     notice: &mut dyn FnMut(&str),
 ) -> Result<bool, String> {
     let args = initializer_args(dir, args)?;
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
-    opts.env = super::script_env::script_env(cfg, root, "init");
+    opts.env = super::script_env::script_env_for_selection(cfg, root, "init", workspace);
     opts.script_shell = cfg.script_shell().map(Into::into);
     // Keep the logical bin selected by libnpmexec, not the local shim path.
     let mut command = String::new();
@@ -215,6 +216,7 @@ pub fn init(
         let key = match flag {
             "-y" | "--no" | "-n" => "yes",
             "-f" => "force",
+            "-g" | "--local" => "global",
             "-l" => "long",
             "-p" => "parseable",
             "-S" => "save",
@@ -235,6 +237,7 @@ pub fn init(
             key,
             "yes"
                 | "force"
+                | "global"
                 | "production"
                 | "optional"
                 | "dev"
@@ -295,7 +298,7 @@ pub fn init(
                 values.insert(key.into(), value.into());
                 continue;
             }
-            let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
+            let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n" | "--local");
             let enabled = match operand {
                 None | Some("true") => !negative,
                 Some("false") => negative,
@@ -332,6 +335,7 @@ pub fn init(
             "--userconfig"
             | "--globalconfig"
             | "--loglevel"
+            | "--location"
             | "--script-shell"
             | "--node-gyp"
             | "--registry"
@@ -413,6 +417,7 @@ pub fn init(
                             | "init-author-url"
                             | "init.author.url"
                             | "before"
+                            | "location"
                             | "depth"
                             | "min-release-age"
                     ) {
@@ -447,6 +452,11 @@ pub fn init(
     exit.silent = cfg.get("loglevel") == Some("silent");
     super::config::report_deprecated(&cfg, &cli_order);
     crate::base_cmd::warn_force(&cfg);
+    // init.js execWorkspaces uses the selected config layer's complete
+    // list. A CLI filter replaces the environment or npmrc list.
+    if workspaces.is_empty() && cfg.source("workspace") != Some(modpkg_config::Source::Default) {
+        workspaces.extend(cfg.get_all("workspace").iter().map(String::as_str));
+    }
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());
     }
@@ -469,6 +479,10 @@ pub fn init(
         workspaces.push(relative);
     }
     let workspace_mode = !workspaces.is_empty() || cfg.get("workspaces") == Some("true");
+    let global = cfg.get("global") == Some("true") || cfg.get("location") == Some("global");
+    if workspace_mode && global {
+        return Err("Workspaces not supported for global packages".into());
+    }
     let workspaces = workspaces
         .into_iter()
         .map(|raw| workspace_path(project, raw))
@@ -491,7 +505,7 @@ pub fn init(
     let mut banner = (!initializer.is_empty()).then(|| super::exec::npx_notices(project, &cfg));
     let initialize = |dir: &Path| {
         if let Some(notice) = banner.as_mut() {
-            create(project, dir, &cfg, &initializer, notice)
+            create(project, dir, &cfg, &initializer, workspace_mode, notice)
         } else {
             match template(dir, &cfg, yes) {
                 Err(e) if e == "Canceled" => {
@@ -631,7 +645,7 @@ fn initialize_packages(
         }
         super::pkg::load_manifest(project, false)
     };
-    let root = load_root().inspect_err(|e| {
+    load_root().inspect_err(|e| {
         if e.starts_with("ENOENT") && !quiet {
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
@@ -641,25 +655,25 @@ fn initialize_packages(
     if workspaces.is_empty() {
         return Ok(false);
     }
-    if root
-        .content
-        .get("workspaces")
-        .is_some_and(|w| !w.is_array() && !w["packages"].is_array())
-    {
-        return Err("Expected workspace array".into());
-    }
     let mut initialized = false;
     for path in workspaces {
         fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-        if !initialize(&path)? || !path.join("package.json").is_file() {
+        if !initialize(&path)? {
+            continue;
+        }
+        // init.js setWorkspace validates workspace patterns after the
+        // template runs. A malformed root JSON document still fails above.
+        // Reload to retain initializer edits and recheck the write target.
+        let mut root = load_root()?;
+        if root.content.get("workspaces") == Some(&serde_json::Value::Null) {
+            return Err("Cannot read properties of null (reading 'packages')".into());
+        }
+        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
+            .map_err(|e| format!("{}: {}", e.code, e))?;
+        if !path.join("package.json").is_file() {
             continue;
         }
         initialized = true;
-        // init.js setWorkspace loads the owner again after execCreate.
-        // Preserve edits made by the initializer and recheck the write target.
-        let mut root = load_root()?;
-        let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
-            .map_err(|e| e.to_string())?;
         if existing.values().any(|p| p == &path) {
             continue;
         }
@@ -673,10 +687,10 @@ fn initialize_packages(
         }
         root.content["workspaces"]
             .as_array_mut()
-            .ok_or("Expected workspace array")?
+            .ok_or("(pkgJson.content.workspaces || []) is not iterable")?
             .push(rel.into());
         modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{}: {}", e.code, e))?;
         root.save().map_err(|e| e.to_string())?;
     }
     Ok(initialized)
@@ -758,6 +772,37 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("EJSONPARSE"), "{error}");
         assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
+    }
+
+    // npm/cli 7acc3775 test/lib/commands/init.js "using args - no package.json"
+    // and "init template - bad package.json": skip missing outputs, not siblings.
+    #[test]
+    fn workspace_init_registers_only_generated_manifests() {
+        for create_last in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let original = r#"{"name":"root","workspaces":["b"]}"#;
+            let file = root.join("package.json");
+            fs::write(&file, original).unwrap();
+            fs::create_dir(root.join("b")).unwrap();
+            fs::write(root.join("b/package.json"), r#"{"name":"b"}"#).unwrap();
+            let members = vec![root.join("a"), root.join("c")];
+            let initialize = |path: &Path| {
+                if create_last && path.ends_with("c") {
+                    fs::write(path.join("package.json"), r#"{"name":"c"}"#).unwrap();
+                }
+                Ok(true)
+            };
+            let result = initialize_packages(root, root, members, true, false, false, initialize);
+            assert_eq!(result.unwrap(), create_last);
+            assert!(!root.join("a/package.json").exists());
+            if create_last {
+                let owner = PackageJson::load(root).unwrap().content;
+                assert_eq!(owner["workspaces"], serde_json::json!(["b", "c"]));
+            } else {
+                assert_eq!(fs::read_to_string(file).unwrap(), original);
+            }
+        }
     }
 
     #[test]

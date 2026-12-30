@@ -149,6 +149,17 @@ fn load_env(input: Environment<'_>) -> Env {
     }
     map
 }
+
+/// Validate the version advertised by the JS launcher, independent of npmrc.
+pub fn valid_launcher_node(version: &str) -> bool {
+    version.len() <= 64
+        && version.starts_with('v')
+        && version.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+}
+
 fn node_bin(path: &std::ffi::OsStr) -> Option<PathBuf> {
     let node = if cfg!(windows) { "node.exe" } else { "node" };
     env::split_paths(path).find(|dir| dir.is_absolute() && dir.join(node).is_file())
@@ -254,13 +265,7 @@ impl Config {
         self.node_bin = node_bin;
         self.launcher_node = env
             .get("MODPKG_LAUNCHER_NODE_VERSION")
-            .filter(|v| {
-                v.len() <= 64
-                    && v.starts_with('v')
-                    && v.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
-                    && v.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-            })
+            .filter(|v| valid_launcher_node(v))
             .cloned();
         let defaults = Layer::from([
             ("registry".into(), vec![REGISTRY.into()]),

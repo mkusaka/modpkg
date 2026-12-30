@@ -1228,6 +1228,19 @@ These whole-process measurements include startup with scripts disabled.
 Three pairs per condition on shared runners provide limited evidence about
 variation. The comparison cannot attribute a difference to one optimization.
 
+On macOS arm64, the [paired cache check at 95080106](https://github.com/mkusaka/modpkg/actions/runs/52725160521/job/163180511831)
+checked the executable digest, project revision, npm version and tree summary
+across cache states before emitting either report. Both states matched npm
+12.2.3 and each other for all 818 lowdb and 16,741 checkout entries, including
+both locks. Each cell below gives the median of three paired differences
+for seeded offline / empty cache. This release job measured the staging
+commit. It does not establish Windows write volume or a cross-platform gain.
+
+| Project | Paired elapsed change (ms) | Paired peak memory change (KiB) |
+| --- | ---: | ---: |
+| lowdb | −467.16 / −1,145.95 | −189,680 / −154,336 |
+| checkout | −2,546.54 / −3,010.11 | −463,632 / −408,608 |
+
 #### Variation across individual install pairs
 
 [Run 52389394559 at d5076d81](https://github.com/mkusaka/modpkg/actions/runs/52389394559)

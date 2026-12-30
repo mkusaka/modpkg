@@ -296,7 +296,7 @@ impl Tree {
                     .ok_or_else(|| Error::new("EMISSINGTARGET", target))?;
                 crate::link::link_node(&location, source)?
             } else {
-                Node::new(&location, dep.package.clone())?
+                Node::for_install(&location, dep.package.clone(), self.legacy_peer_deps)?
             };
             next.errors.clone_from(&dep.errors);
             if self.legacy_peer_deps {

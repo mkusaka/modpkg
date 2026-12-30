@@ -1,4 +1,5 @@
 //! @npmcli/package-json/lib/normalize-data.js and license.js.
+use super::js_space;
 use modpkg_hosted_git_info::from_url;
 use serde_json::{Map, Value, json};
 use url::Url;
@@ -14,38 +15,50 @@ pub(crate) fn present(value: &Value) -> bool {
 }
 
 pub(crate) fn description(readme: &str) -> String {
+    // extractDescription splits on LF only. CR remains part of an
+    // internal line when joining a paragraph that used Windows endings.
     readme
-        .trim()
-        .lines()
-        .skip_while(|line| line.trim().is_empty() || line.trim().starts_with('#'))
-        .take_while(|line| !line.trim().is_empty())
+        .trim_matches(js_space)
+        .split('\n')
+        .skip_while(|line| {
+            let text = line.trim_matches(js_space);
+            text.is_empty() || text.starts_with('#')
+        })
+        .take_while(|line| !line.trim_matches(js_space).is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-        .trim()
+        .trim_matches(js_space)
         .into()
 }
 
 fn person(value: &Value) -> Value {
     let raw = value.as_str().map(str::to_owned).unwrap_or_else(|| {
         let mut text = value["name"].as_str().unwrap_or_default().to_owned();
-        if let Some(email) = value["email"].as_str().or_else(|| value["mail"].as_str()) {
+        let field = |key: &str| value[key].as_str().filter(|s| !s.is_empty());
+        if let Some(email) = field("email").or_else(|| field("mail")) {
             text.push_str(&format!(" <{email}>"));
         }
-        if let Some(url) = value["url"].as_str().or_else(|| value["web"].as_str()) {
+        if let Some(url) = field("url").or_else(|| field("web")) {
             text.push_str(&format!(" ({url})"));
         }
         text
     });
     let mut parsed = json!({});
-    let name = raw.split(['(', '<']).next().unwrap_or_default().trim();
+    let name = raw
+        .split(['(', '<'])
+        .next()
+        .unwrap_or_default()
+        .trim_matches(js_space);
     if !name.is_empty() {
         parsed["name"] = name.into();
     }
     for (key, open, close) in [("email", '<', '>'), ("url", '(', ')')] {
-        if let Some((_, after)) = raw.split_once(open)
-            && let Some((value, _)) = after.split_once(close)
-            && !value.is_empty()
-        {
+        // npm's first nonempty match cannot contain another delimiter.
+        let found = raw.split(open).skip(1).find_map(|part| {
+            let (value, _) = part.split_once(close)?;
+            (!value.is_empty()).then_some(value)
+        });
+        if let Some(value) = found {
             parsed[key] = value.into();
         }
     }
@@ -132,9 +145,9 @@ fn keywords(raw: &str) -> Vec<String> {
     let mut last = 0;
     for (index, _) in raw.match_indices(',') {
         let tail = &raw[index + 1..];
-        if tail.starts_with(char::is_whitespace) {
+        if tail.starts_with(js_space) {
             result.push(raw[last..index].to_string());
-            last = raw.len() - tail.trim_start().len();
+            last = raw.len() - tail.trim_start_matches(js_space).len();
         }
     }
     result.push(raw[last..].into());
@@ -326,3 +339,30 @@ const TYPOS: &[(&str, &str)] = &[
     ("publicationConfig", "publishConfig"),
     ("script", "scripts"),
 ];
+
+// npm/package-json v8.0.0 test/normalize-data.js "summarizes readme"
+// and "splits string" with ECMAScript whitespace and CRLF inputs.
+#[test]
+fn readme_and_keywords_match_javascript_whitespace() {
+    let windows = "# h\r\n\r\nOne\r\nTwo\r\n\r\nother";
+    let bom = "\u{feff}# h\n\u{feff}\nText\u{feff}";
+    let next = "\u{85}Lead\u{85}\n\nmore";
+    assert_eq!(description(windows), "One\r Two");
+    assert_eq!(description(bom), "Text");
+    assert_eq!(description(next), "\u{85}Lead\u{85}");
+    let tags = keywords("one,\u{feff}two,\u{85}three, \tfour");
+    assert_eq!(tags, ["one", "two,\u{85}three", "four"]);
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixPeople,
+// "name url and email" and "web and mail".
+#[test]
+fn people_use_the_first_complete_token_and_nonempty_aliases() {
+    let raw = json!("Name <> <abc> () (url)");
+    let expected = json!({"name":"Name","email":"abc","url":"url"});
+    assert_eq!(person(&raw), expected);
+    let nested = json!("\u{feff}Name\u{feff} <<abc>> ((url))");
+    assert_eq!(person(&nested), expected);
+    let aliases = json!({"name":"Name","email":"","mail":"abc","url":"","web":"url"});
+    assert_eq!(person(&aliases), expected);
+}

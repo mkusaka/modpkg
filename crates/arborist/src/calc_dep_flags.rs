@@ -127,14 +127,12 @@ impl Tree {
                         .inventory
                         .get(to)
                         .is_some_and(|n| n.requested_optional_peer)
-                        || to.rsplit_once("/node_modules/").is_some_and(|(parent, _)| {
-                            let ancestor = parent
-                                .rsplit_once("/node_modules/")
-                                .map_or("", |(prefix, _)| prefix);
-                            self.resolve(ancestor, &edge.name)
-                                .and_then(|key| self.inventory.get(&key))
-                                .is_some_and(|other| !other.dep_valid(&edge.spec))
-                        }));
+                        || self
+                            .parent_of(to)
+                            .and_then(|parent| self.resolve_parent_location(parent))
+                            .and_then(|ancestor| self.resolve(ancestor, &edge.name))
+                            .and_then(|key| self.inventory.get(&key))
+                            .is_some_and(|other| !self.satisfied_by(edge, other)));
                 let Some((slot, _, child_flags)) = flags.get_full_mut(to) else {
                     continue;
                 };
@@ -165,6 +163,45 @@ mod tests {
     use super::Flags;
     use crate::{Arborist, Shrinkwrap};
     use serde_json::json;
+
+    // npm/cli 7acc3775 lib/node.js canDedupe and lib/calc-dep-flags.js.
+    // The next provider is in the enclosing workspace, not at the root.
+    #[test]
+    fn optional_peer_fallback_uses_the_nearest_workspace_and_accept_range() {
+        let local = "packages/a/inner/node_modules/peer";
+        for (outer, root) in [("1.0.0", "2.0.0"), ("2.0.0", "1.0.0")] {
+            for accept in [false, true] {
+                let mut consumer = json!({
+                    "version":"1.0.0","peerDependencies":{"peer":"1"},
+                    "peerDependenciesMeta":{"peer":{"optional":true}}
+                });
+                if accept {
+                    consumer["acceptDependencies"] = json!({"peer":"2"});
+                }
+                let packages = json!({
+                    "":{"name":"root","workspaces":["packages/a","packages/a/inner"],
+                        "dependencies":{"peer":root}},
+                    "node_modules/peer":{"version":root},
+                    "node_modules/a":{"link":true,"resolved":"packages/a"},
+                    "node_modules/inner":{"link":true,"resolved":"packages/a/inner"},
+                    "packages/a":{"name":"a","version":"1.0.0","dependencies":{"peer":outer}},
+                    "packages/a/node_modules/peer":{"version":outer},
+                    "packages/a/inner":{"name":"inner","version":"1.0.0",
+                        "dependencies":{"consumer":"1"}},
+                    "packages/a/inner/node_modules/consumer":consumer,
+                    (local):{"version":"1.0.0"}
+                });
+                let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+                let tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+                let removable = outer == "1.0.0" || accept;
+                assert_eq!(tree.can_dedupe(local, true, false), removable);
+                assert!(tree.calc_dep_flags(Flags::default())[local].extraneous);
+                let flags = tree.flags_for_install(Flags::default(), true);
+                assert_eq!(flags[local].extraneous, removable);
+                assert!(flags[local].peer && flags[local].optional);
+            }
+        }
+    }
 
     // npm/cli 7acc3775 test/calc-dep-flags.js "no reset" and "multiple
     // links to one target keep the most permissive flags". Add a cycle

@@ -478,6 +478,9 @@ pub(super) fn ci_with_config(
             ));
         }
     }
+    // CI.exec resolves the project policy before constructing Arborist,
+    // even for an absent prefix or when --ignore-scripts is in effect.
+    crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     lockfile_version(&cfg)?;
     if missing.is_some() {
         return Err(missing_lock_error());
@@ -1540,7 +1543,7 @@ pub fn options(
             npm_version: super::script_env::NPM_VERSION,
             strict: cfg.get("engine-strict") == Some("true"),
             force: cfg.get("force") == Some("true"),
-            warn: if cfg.get("loglevel") == Some("silent") {
+            warn: if matches!(cfg.get("loglevel"), Some("silent" | "error")) {
                 None
             } else {
                 Some(|err| eprintln!("mod warn {err}"))

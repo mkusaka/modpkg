@@ -159,6 +159,36 @@ fn patched_dependencies() {
     }
 }
 
+// npm/pacote v22.0.1 lib/dir.js #tarOptions runs after packlist.
+// Extend test/dir-patched-dependencies.js to changes during enumeration.
+#[test]
+fn strip_uses_the_manifest_present_after_listing() {
+    let plain = r#"{"name":"plain"}"#;
+    let patched = r#"{"name":"patched","patchedDependencies":{"x":"patches/x.patch"}}"#;
+    for (before, after, expected) in [
+        (plain, patched, r#"{"name":"patched"}"#),
+        (patched, plain, plain),
+    ] {
+        let tmp = package(before);
+        let list = |root: &Path, pkg: &Value, _: Option<&Path>| {
+            assert_eq!(pkg.to_string(), before);
+            fs::write(root.join("package.json"), after)?;
+            Ok(vec![String::from("package.json")])
+        };
+        let options = Options {
+            packlist: Some(&list),
+            ..opts()
+        };
+        let source = DirFetcher::open(tmp.path(), "file:pkg", options).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        source.extract(out.path()).unwrap();
+        let packed = fs::read_to_string(out.path().join("package.json")).unwrap();
+        assert_eq!(packed, expected);
+        let original = fs::read_to_string(tmp.path().join("package.json")).unwrap();
+        assert_eq!(original, after);
+    }
+}
+
 // npm/pacote v22.0.1 test/dir-patched-dependencies.js
 // "strips patchedDependencies from the packed package.json, preserving formatting".
 #[test]

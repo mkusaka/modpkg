@@ -87,6 +87,27 @@ fn read_manifest(root: &Path) -> io::Result<PackageJson> {
     PackageJson::load(root).map_err(Error::other)
 }
 
+// Match node-tar write-entry.js: stream regular files and reject a
+// changed length. tar::Builder does not check the declared size for us.
+// Sizes are capped by the caller, so a one-byte lookahead is bounded.
+fn append_source(
+    tar: &mut Builder<impl io::Write>,
+    header: &mut Header,
+    entry: &str,
+    source: impl io::Read,
+) -> io::Result<()> {
+    let mut input = source.take(header.size()? + 1);
+    tar.append_data(header, entry, &mut input)?;
+    match input.limit() {
+        1 => Ok(()),
+        0 => Err(Error::other("did not encounter expected EOF")),
+        _ => Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "encountered unexpected EOF",
+        )),
+    }
+}
+
 impl<'a> DirFetcher<'a> {
     pub const TYPES: [&'static str; 1] = ["directory"];
     pub fn tar_create_options(root: &Path) -> TarCreateOptions<'_> {
@@ -153,8 +174,15 @@ impl<'a> DirFetcher<'a> {
             )?;
         }
         // prepare can modify package.json or create new files.
+        let files = list(
+            &self.root,
+            &read_manifest(&self.root)?.content,
+            opts.global_ignore_file,
+        )?;
+        // pacote/lib/dir.js builds tar options after packlist resolves.
+        // Strip the on-disk manifest selected for packing, even if the
+        // caller updated it while enumerating files.
         let mut current = read_manifest(&self.root)?;
-        let files = list(&self.root, &current.content, opts.global_ignore_file)?;
         let strip = current
             .content
             .as_object_mut()
@@ -180,15 +208,16 @@ impl<'a> DirFetcher<'a> {
                     "invalid packlist source",
                 ));
             }
+            let rewritten = if path == "package.json" && strip {
+                Some(current.render().map_err(Error::other)?)
+            } else {
+                None
+            };
+            let size = rewritten.as_ref().map_or(meta.len(), |s| s.len() as u64);
             total = total
-                .checked_add(meta.len())
+                .checked_add(size.max(meta.len()))
                 .filter(|n| *n <= 1024 * 1024 * 1024)
                 .ok_or_else(|| Error::other("unpacked size limit exceeded"))?;
-            let data = if path == "package.json" && strip {
-                current.render().map_err(Error::other)?.into_bytes()
-            } else {
-                fs::read(source)?
-            };
             // node-tar mode-fix.js portable mode requires owner read/write
             // and removes group/other writes. Never add read access for
             // those classes or carry special mode bits into the archive.
@@ -206,8 +235,12 @@ impl<'a> DirFetcher<'a> {
             let mut header = Header::new_ustar();
             header.set_mode(mode);
             header.set_mtime(tar_options.mtime);
-            header.set_size(data.len() as u64);
-            tar.append_data(&mut header, entry, data.as_slice())?;
+            header.set_size(size);
+            if let Some(text) = rewritten {
+                tar.append_data(&mut header, entry, text.as_bytes())?;
+            } else {
+                append_source(&mut tar, &mut header, &entry, fs::File::open(source)?)?;
+            }
         }
         let bytes = tar.into_inner()?.finish()?;
         if let Some(sri) = opts.integrity {
@@ -227,4 +260,20 @@ impl<'a> DirFetcher<'a> {
             "from":self.package["_from"]
         }))
     }
+}
+
+// npm/cli 7acc3775 node-tar write-entry.js checks for early and late
+// EOF. Use a fixed stream to simulate changes between stat and read.
+#[test]
+fn packed_source_must_match_its_header() {
+    let pack = |bytes: &[u8]| {
+        let mut tar = Builder::new(Vec::new());
+        let mut header = Header::new_ustar();
+        header.set_size(3);
+        append_source(&mut tar, &mut header, "package/sample", bytes)
+    };
+    pack(b"abc").unwrap();
+    assert_eq!(pack(b"ab").unwrap_err().kind(), ErrorKind::UnexpectedEof);
+    let err = pack(b"abcd").unwrap_err();
+    assert_eq!(err.to_string(), "did not encounter expected EOF");
 }

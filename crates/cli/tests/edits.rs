@@ -338,13 +338,13 @@ fn update_completion_lists_installed_packages() {
 fn registry(root: &Path, name: &str) {
     seed_registry(root, name, None);
 }
-fn seed_registry(root: &Path, name: &str, engine: Option<&str>) {
+fn seed_registry(root: &Path, name: &str, engines: Option<serde_json::Value>) {
     let mut packument = json!({"name":name,"dist-tags":{"latest":"1.1.0"},"versions":{}});
     for version in ["1.0.0", "1.1.0"] {
         let src = root.join("src").join(name).join(version);
         let mut pkg = json!({"name":name,"version":version});
-        if let Some(range) = engine {
-            pkg["engines"] = json!({"node":range});
+        if let Some(required) = &engines {
+            pkg["engines"] = required.clone();
         }
         if name == "canvas" {
             pkg["scripts"] = json!({"postinstall":"node hook.js"});
@@ -602,6 +602,112 @@ fn local_engine_precedence() {
     check("warn EBADDEVENGINES", "EBADENGINE");
 }
 
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// checkEngineAndPlatform: force bypasses Node, never the npm version.
+#[test]
+fn engine_policy_uses_the_launcher_and_filters_only_warnings() {
+    let node = json!({"node":"0.0.1"});
+    let npm = json!({"npm":"0.0.1"});
+    let compatible = json!({"node":"22.1.0"});
+    let strict = &["--force", "--engine-strict"][..];
+    for (engines, args, ok, warning) in [
+        (&node, &["--loglevel=error"][..], true, false),
+        (&node, strict, true, false),
+        (&npm, &["--force"], true, true),
+        (&npm, strict, false, false),
+        (&compatible, &["--engine-strict"], true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        manifest(root, json!({"name":"alpha","engines":engines}));
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MODPKG_LAUNCHER_NODE_VERSION", "v22.1.0")
+            .args(["install", "--offline", "--ignore-scripts", "--no-audit"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("warn EBADENGINE"), warning, "{stderr}");
+        if !ok {
+            assert!(stderr.contains("EBADENGINE"), "{stderr}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/npm.js flat.nodeVersion and Arborist's
+// #checkEngineAndPlatform apply the launching runtime to dependencies.
+#[test]
+fn dependency_engine_checks_use_the_launching_runtime() {
+    for (version, level, strict, ok, warning) in [
+        ("v22.1.0", "warn", true, true, false),
+        ("v21.0.0", "warn", false, true, true),
+        ("v21.0.0", "error", false, true, false),
+        ("v21.0.0", "error", true, false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({"name":"app","dependencies":{"alpha":"1.1.0"}});
+        manifest(root, app);
+        seed_registry(root, "alpha", Some(json!({"node":"22.1.0"})));
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("MODPKG_LAUNCHER_NODE_VERSION", version)
+            .env("npm_config_cache", root.join("cache"))
+            .env("npm_config_registry", "https://registry.invalid/")
+            .env("npm_config_engine_strict", strict.to_string())
+            .args(["install", "--offline", "--ignore-scripts", "--no-audit"])
+            .args(["--loglevel", level])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), ok, "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("EBADENGINE"), !ok || warning, "{stderr}");
+        assert_eq!(root.join("node_modules/alpha/package.json").is_file(), ok);
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #checkEngineAndPlatform checks
+// the entire request before linking any directories into the prefix.
+#[test]
+fn forced_strict_global_batch_checks_npm_before_linking() {
+    for (engine, ok) in [("node", true), ("npm", false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let alpha = json!({"name":"alpha","version":"1.0.0"});
+        manifest(&root.join("alpha"), alpha);
+        let mut beta = json!({"name":"beta","version":"1.0.0"});
+        beta["engines"][engine] = json!("0.0.1");
+        manifest(&root.join("beta"), beta);
+        let out = run(
+            root,
+            &[
+                "install",
+                "-g",
+                "--force",
+                "--engine-strict",
+                "--ignore-scripts",
+                "--prefix",
+                prefix.to_str().unwrap(),
+                "./alpha",
+                "./beta",
+            ],
+            ok,
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(stderr.contains("EBADENGINE"), !ok, "{stderr}");
+        for name in ["alpha", "beta"] {
+            assert_eq!(global_modules(&prefix).join(name).exists(), ok);
+        }
+    }
+}
+
 #[test]
 fn global_directory_ignores_dev_engines() {
     for has_engines in [false, true] {
@@ -638,27 +744,35 @@ fn global_directory_ignores_dev_engines() {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/install.js
+// "npm i -g npm engines check failure forced override" and lib/commands/install.js.
 #[test]
 fn global_npm_engine_check() {
-    for (range, force, ok) in [
-        (">1", false, true),
-        ("~1", false, false),
-        ("~1", true, true),
+    for (engines, force, quiet, ok) in [
+        (json!({"node":">1"}), false, false, true),
+        (json!({"node":"~1"}), false, false, false),
+        (json!({"node":"~1"}), true, false, true),
+        (json!({"node":"~1"}), true, true, true),
+        (json!({"npm":"1.1.0"}), false, false, true),
+        (json!({"npm":">=12"}), false, false, false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let prefix = root.join("global");
-        seed_registry(root, "npm", Some(range));
+        seed_registry(root, "npm", Some(engines));
         let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap(), "npm"];
         if force {
             args.push("--force");
         }
+        if quiet {
+            args.push("--loglevel=error");
+        }
         let out = run(root, &args, ok);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let warning = "Forcing global npm install with incompatible version 1.1.0 into node v";
+        assert_eq!(stderr.contains(warning), force && !quiet, "{stderr}");
         if !ok {
-            assert!(
-                String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"),
-                "{out:?}"
-            );
+            assert!(stderr.contains("EBADENGINE"), "{out:?}");
         }
         assert_eq!(
             global_modules(&prefix).join("npm/package.json").exists(),

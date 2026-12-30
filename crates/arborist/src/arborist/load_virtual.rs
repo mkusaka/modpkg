@@ -127,7 +127,7 @@ impl Arborist {
         let root = manifest
             .or_else(|| lock.packages.get("").cloned())
             .unwrap_or_else(|| json!({}));
-        let mut root_node = Node::new("", root)?;
+        let mut root_node = Node::for_install("", root, self.legacy_peer_deps)?;
         if !root_node.package["workspaces"].is_null() {
             let base = std::path::Path::new("");
             // An explicit manifest replaces a lock root in its original slot.
@@ -164,7 +164,7 @@ impl Arborist {
             if meta["link"] == true {
                 links.push((location, meta));
             } else {
-                let mut node = Node::new(location, meta.clone())?;
+                let mut node = Node::for_install(location, meta.clone(), self.legacy_peer_deps)?;
                 node.locked_git = node.package["resolved"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("git+"));
@@ -179,10 +179,11 @@ impl Arborist {
             let target = normalized.as_ref();
             let target_node = inventory.get(target).ok_or_else(|| Error::new("EMISSINGTARGET",
                 format!("Missing target in lock file: \"{target}\" is referenced by \"{location}\" but does not exist.\nTo fix:\n1. rm package-lock.json\n2. npm install")))?;
-            let link = Node::with_target(
+            let link = Node::with_target_mode(
                 location,
                 target_node.package.clone(),
                 Some(target.to_owned()),
+                self.legacy_peer_deps,
             )?;
             inventory.add(link);
         }
@@ -238,7 +239,7 @@ impl Tree {
                         .is_some_and(|v| !v.is_string())
                 {
                     // Reuse the original validation order for malformed locks.
-                    Node::new("", pkg.clone())?;
+                    Node::for_install("", pkg.clone(), self.legacy_peer_deps)?;
                     return Ok(true);
                 }
                 if kind == Prod && pkg["optionalDependencies"].get(name).is_some() {
@@ -424,6 +425,37 @@ impl Tree {
 #[cfg(test)]
 mod borrowed_lock {
     use super::*;
+
+    // npm/cli 7acc3775 lib/node.js _loadDeps and lib/arborist/load-virtual.js.
+    // legacyPeerDeps bypasses invalid peer declarations before making edges.
+    #[test]
+    fn legacy_virtual_peers_skip_validation_on_roots_children_and_link_targets() {
+        for path in ["", "node_modules/pkg", "local"] {
+            for invalid in [json!(null), json!(31)] {
+                let mut packages = json!({
+                    "":{"name":"root","dependencies":{"pkg":"1","local":"file:local"}},
+                    "node_modules/pkg":{"version":"1.0.0"},
+                    "node_modules/local":{"link":true,"resolved":"local"},
+                    "local":{"name":"local","version":"1.0.0"}
+                });
+                packages[path]["peerDependencies"] = json!({"peer":invalid});
+                let data = json!({"lockfileVersion":3,"packages":packages});
+                let read = |legacy| {
+                    let lock = Shrinkwrap::from_json(data.clone()).unwrap();
+                    Arborist::new(".")
+                        .with_legacy_peer_deps(legacy)
+                        .read_virtual(lock, None)
+                };
+                assert_eq!(read(false).unwrap_err().code, "EINVALIDSPEC");
+                let tree = read(true).unwrap();
+                let node = tree.inventory.get(path).unwrap();
+                assert_eq!(node.package["peerDependencies"]["peer"], invalid);
+                assert!(!node.edges_out.contains_key("peer"));
+                assert_eq!(tree.root().unwrap().edges_out.len(), 2);
+                assert_eq!(tree.flags_suspect(true).unwrap(), path.is_empty());
+            }
+        }
+    }
 
     // npm/cli 7acc3775 lib/node.js resolve() and resolveParent, exercised
     // through loadVirtual with and without a parent package record.

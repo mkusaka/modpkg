@@ -115,6 +115,13 @@ pub fn copy(cache: &Path, key: &str, dest: &Path) -> Result<Value> {
     Ok(item)
 }
 
+/// npm/cacache get.copy returns basic metadata only. Use entry_index::copy
+/// for the full index view including the derived cache path.
+pub fn copy_by_key(cache: &Path, key: &str, dest: &Path) -> Result<Value> {
+    let entry = copy(cache, key, dest)?;
+    Ok(public_fields(entry, ["metadata", "size", "integrity"]))
+}
+
 pub fn read_entry(cache: &Path, item: &Value) -> Result<Vec<u8>> {
     read_entry_with_size(cache, item, None)
 }
@@ -206,13 +213,8 @@ pub fn record(cache: &Path, url: &str, integrity: &Integrity, size: usize) -> Re
 /// for I/O: read_entry independently validates the SRI and derives its path.
 fn format_entry(cache: &Path, mut entry: Value) -> Value {
     use modpkg_ssri::metadata::Entry;
-    // formatEntry exposes only public fields and derives path from integrity.
-    entry.as_object_mut().unwrap().retain(|key, _| {
-        matches!(
-            key.as_str(),
-            "key" | "integrity" | "size" | "time" | "metadata"
-        )
-    });
+    // Never return a path supplied by the index. Derive it from integrity.
+    entry.as_object_mut().unwrap().swap_remove("path");
     if let Some(sri) = entry["integrity"]
         .as_str()
         .and_then(|s| Integrity::parse(s).ok())
@@ -241,7 +243,19 @@ fn format_entry(cache: &Path, mut entry: Value) -> Value {
             .join(&hex[4..]);
         entry["path"] = path.to_string_lossy().into_owned().into();
     }
-    entry
+    // formatEntry constructs a new object in this order even if a
+    // compacted bucket was written by a different client.
+    let keys = ["key", "integrity", "path", "size", "time", "metadata"];
+    public_fields(entry, keys)
+}
+
+fn public_fields<const N: usize>(mut entry: Value, keys: [&str; N]) -> Value {
+    let fields = entry.as_object_mut().unwrap();
+    let ordered = keys
+        .into_iter()
+        .filter_map(|key| fields.swap_remove_entry(key))
+        .collect();
+    Value::Object(ordered)
 }
 
 /// npm's get.info view of a cache entry. find() retains the raw metadata
@@ -259,6 +273,37 @@ pub fn listing(cache: &Path) -> Result<impl Iterator<Item = Value> + use<'_>> {
 #[cfg(test)]
 mod test {
     use super::*;
+    // npm/cacache v21.0.1 test/entry-index.js "compact" and
+    // lib/entry-index.js formatEntry, including public property order.
+    #[test]
+    fn public_entry_views_rebuild_fields_in_npm_order() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path();
+        let pin = from_data(b"content", "sha512").unwrap().to_string();
+        let options = EntryOptions {
+            size: Some(7),
+            time: Some(123),
+            metadata: Some(json!({"rev":1})),
+        };
+        let item = insert(cache, "k", Some(&pin), options).unwrap().unwrap();
+        let mut kept = compact(cache, "k", |_, _| true, None).unwrap();
+        for view in [
+            item,
+            kept.pop().unwrap(),
+            info(cache, "k").unwrap().unwrap(),
+            listing(cache).unwrap().next().unwrap(),
+        ] {
+            let fields = view.as_object().unwrap();
+            let keys = fields.keys().map(String::as_str).collect::<Vec<_>>();
+            let expected = ["key", "integrity", "path", "size", "time", "metadata"];
+            assert_eq!(keys, expected);
+            assert_eq!(view["metadata"]["rev"], 1);
+        }
+        let raw = json!({"metadata":null,"key":"k","path":"ignored","private":0});
+        let clean = format_entry(cache, raw);
+        assert_eq!(clean.to_string(), r#"{"key":"k","metadata":null}"#);
+    }
+
     #[test]
     fn listing_file_errors() {
         let cache = tempfile::tempdir().unwrap();

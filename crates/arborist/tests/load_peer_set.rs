@@ -231,3 +231,80 @@ fn install_prunes_new_nested_optional_provider_from_existing_lock() {
         .shift_remove("peerDependenciesMeta");
     assert_eq!(build(&lock, unavailable).unwrap_err().code, "EFETCH");
 }
+
+// npm/cli 7acc3775 lib/node.js _loadDeps and build-ideal-tree.js
+// #nodeFromSpec. Invalid peers are ignored only in legacy mode.
+#[test]
+fn legacy_ideal_skips_invalid_peers_before_placement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("owner");
+    fs::create_dir(&dir).unwrap();
+    let package = json!({
+        "name":"owner","version":"1.0.0","dependencies":{"leaf":"1"},
+        "peerDependencies":{"bad":31},"peerDependenciesMeta":{"bad":{"optional":true}}
+    });
+    fs::write(dir.join("package.json"), package.to_string()).unwrap();
+    for (spec, path) in [("1", "node_modules/owner"), ("file:owner", "owner")] {
+        let root = json!({"name":"root","dependencies":{"owner":spec}});
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        let build = |legacy| {
+            let fetch = |edge: &modpkg_arborist::Edge| match edge.name.as_str() {
+                "owner" => Ok(package.clone()),
+                "leaf" => Ok(json!({"name":"leaf","version":"1.0.0"})),
+                other => panic!("unexpected request for {other}"),
+            };
+            Arborist::new(tmp.path())
+                .with_legacy_peer_deps(legacy)
+                .build_ideal_tree_at(root.clone(), None, &[], fetch)
+        };
+        assert_eq!(build(false).unwrap_err().code, "EINVALIDSPEC");
+        let tree = build(true).unwrap();
+        let owner = tree.inventory.get(path).unwrap();
+        assert_eq!(owner.package["peerDependencies"]["bad"], 31);
+        assert!(!owner.edges_out.contains_key("bad"));
+        assert!(tree.edge_valid(&owner.edges_out["leaf"]));
+    }
+
+    let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+    let invalid = json!({"peerDependencies":{"bad":31},"dependencies":{"bad":null}});
+    let err = arb
+        .build_ideal_tree_at(invalid, None, &[], |_| panic!("unexpected fetch"))
+        .unwrap_err();
+    assert_eq!(err.code, "EINVALIDSPEC");
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js validates inventories, and
+// lib/node.js _loadDeps excludes all peer edges under --legacy-peer-deps.
+#[test]
+fn frozen_legacy_peer_edits_do_not_invalidate_ordinary_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+    let root = json!({"name":"root","version":"1.0.0"});
+    let mut before = root.clone();
+    before["peerDependencies"] = json!({"peer":"1"});
+    let mut after = root.clone();
+    after["peerDependencies"] = json!({"peer":"2"});
+    let mut optional = before.clone();
+    optional["peerDependenciesMeta"] = json!({"peer":{"optional":true}});
+    let mut malformed = root.clone();
+    malformed["peerDependencies"] = json!({"peer":31});
+    for (original, edited) in [
+        (&before, &after),
+        (&root, &after),
+        (&before, &optional),
+        (&malformed, &malformed),
+    ] {
+        let lock = json!({"lockfileVersion":3,"packages":{"":original}});
+        fs::write(tmp.path().join("package-lock.json"), lock.to_string()).unwrap();
+        fs::write(tmp.path().join("package.json"), edited.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        let current = tree.root().unwrap();
+        assert!(current.edges_out.is_empty());
+        assert_eq!(current.package["peerDependencies"], edited["peerDependencies"]);
+    }
+    let mut changed = malformed;
+    changed["optionalDependencies"] = json!({"peer":"1"});
+    fs::write(tmp.path().join("package.json"), changed.to_string()).unwrap();
+    assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+    assert!(!tmp.path().join("node_modules").exists());
+}

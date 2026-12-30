@@ -123,14 +123,15 @@ impl Check<'_> {
         if !dep.errors.is_empty() {
             return simple(if current.is_some() { Replace } else { Ok });
         }
+        let direct = walk.path.is_empty();
         if let Some(declared) = target.placement_edge(&edge.name) {
             if declared.peer() && !self.tree.is_top_for_peers(target) {
                 return simple(Conflict);
             }
-            if current.is_none()
-                && !std::ptr::eq(declared, edge)
-                && !self.tree.satisfied_by(declared, dep)
-            {
+            // The caller may own a copy of the installed request. Virtual
+            // peers belong to a different graph even when their fields match.
+            let same_request = std::ptr::eq(declared, edge) || direct && declared == edge;
+            if current.is_none() && !same_request && !self.tree.satisfied_by(declared, dep) {
                 return simple(Conflict);
             }
         }
@@ -144,7 +145,6 @@ impl Check<'_> {
             }
             return self.peers(target, dep, deepest, walk, Ok);
         };
-        let direct = walk.path.is_empty();
         let source = if direct { self.tree } else { self.group };
         let explicit = direct && self.policy.explicit_request;
         let prefer = self.policy.prefer_dedupe || edge.peer();
@@ -232,7 +232,7 @@ impl Check<'_> {
 
     fn displaceable(&self, current: &Node, target: &Node, edge: &Edge) -> bool {
         for (entry, peers) in self.tree.peer_entry_sets(&current.location) {
-            if std::ptr::eq(entry, edge) || std::ptr::eq(entry, self.entry) {
+            if std::ptr::eq(entry, edge) || entry == self.entry {
                 continue;
             }
             let Some(node) = entry

@@ -56,12 +56,13 @@ fn dynamic_counts(bytes: &[u8]) -> io::Result<usize> {
     Ok(4 + usize::from((bytes[1] >> 5) | ((bytes[2] & 1) << 3)))
 }
 
-fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
+fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<(usize, bool)> {
     // RFC 1951 section 3.2.7. Every non-empty code-length alphabet
     // must fill the table of 128 seven-bit prefixes exactly once.
     let repeat = usize::from((bytes[2] >> 1) & 7);
     let mut lower = 0;
     let mut used = 0;
+    let mut zero_only = true;
     for index in 0..count {
         let bit = 17 + index * 3;
         let byte = bit / 8;
@@ -71,6 +72,7 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
         }
         let width = usize::from((bits >> (bit % 8)) & 7);
         if width != 0 {
+            zero_only &= index < 4;
             let slots = 128 >> width;
             used += slots;
             // The alphabet order is 16, 17, 18, then symbols below 16.
@@ -85,7 +87,8 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
     if used == 0 {
         let literals = 257 + usize::from(bytes[0] >> 3);
         let distances = 1 + usize::from(bytes[1] & 31);
-        return Ok((17 + count * 3 + literals + distances).div_ceil(8));
+        let needed = (17 + count * 3 + literals + distances).div_ceil(8);
+        return Ok((needed, false));
     }
     if used != 128 {
         return Err(invalid("invalid code lengths set"));
@@ -94,7 +97,7 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
     // its two extra bits before diagnosing that error.
     let start = 17 + count * 3;
     if repeat == 0 {
-        return Ok(start.div_ceil(8));
+        return Ok((start.div_ceil(8), zero_only));
     }
     let need = (start + repeat + 2).div_ceil(8);
     if bytes.len() >= need {
@@ -106,14 +109,14 @@ fn check_alphabet(bytes: &[u8], count: usize) -> io::Result<usize> {
             return Err(invalid("invalid bit length repeat"));
         }
     }
-    Ok(need)
+    Ok((need, zero_only))
 }
 
-// With HCLEN=0 the only symbols are 0, 16, 17 and 18. None can
+// When only symbols 0, 16, 17 and 18 have nonzero widths, none can
 // introduce a nonzero width, so there is no possible end-of-block code.
 // RFC 1951 section 3.2.7: consume at most 316 widths to distinguish
 // truncation or a bad repeat before reporting the missing end code.
-fn zero_run_error(mut source: impl Read) -> io::Result<&'static str> {
+fn zero_run_error(mut source: impl Read, count: usize) -> io::Result<&'static str> {
     let mut header = [0; 4];
     source.read_exact(&mut header)?;
     let total = 258 + usize::from(header[0] >> 3) + usize::from(header[1] & 31);
@@ -134,6 +137,10 @@ fn zero_run_error(mut source: impl Read) -> io::Result<&'static str> {
         available -= count;
         Ok(usize::from(value))
     };
+    // HCLEN may explicitly include unused symbols after the first four.
+    for _ in 4..count {
+        take(3)?;
+    }
     let mut filled = 0;
     while filled < total {
         let mut code = 0;
@@ -195,7 +202,8 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
             prefix.set_position(9);
         }
         2 => {
-            let (need, consumed, count) = if let Some(bytes) = source.fill_buf()?.get(..11) {
+            let window = source.fill_buf()?.get(..11);
+            let ((need, zero_only), consumed, count) = if let Some(bytes) = window {
                 let count = dynamic_counts(bytes)?;
                 (check_alphabet(bytes, count)?, 0, count)
             } else {
@@ -221,8 +229,8 @@ fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
                 bytes.copy_within(..need, 11 - need);
                 prefix.set_position((11 - need) as u64);
             }
-            if count == 4 {
-                return Err(invalid(zero_run_error(prefix.chain(source))?));
+            if zero_only {
+                return Err(invalid(zero_run_error(prefix.chain(source), count)?));
             }
         }
         3 => return Err(invalid("invalid block type")),
@@ -523,6 +531,38 @@ mod tests {
                 let err = decoder.read_to_end(&mut bytes).unwrap_err();
                 assert_eq!(bytes, b"first");
                 assert_eq!(err.to_string(), reason);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js + Node zlib. Padding the
+    // code-length alphabet with unused symbols changes the bit offset,
+    // not the result of the zero runs.
+    #[test]
+    fn zero_runs_allow_explicit_unused_widths() {
+        for (last, reason) in [
+            (157, "invalid code -- missing end-of-block"),
+            (189, "invalid bit length repeat"),
+        ] {
+            let raw = u64::from_le_bytes([5, 0, 180, 229, 255, 189, last, 11]);
+            let bits = u128::from(raw);
+            let header = bits & ((1 << 29) - 1);
+            let body = bits >> 29;
+            for extra in 0_u128..=15 {
+                let start = 29 + 3 * extra;
+                let word = header | (extra << 13) | (body << start);
+                let length = (128 - word.leading_zeros()).div_ceil(8) as usize;
+                let mut bytes = PLAIN.to_vec();
+                bytes.extend_from_slice(&word.to_le_bytes()[..length]);
+                for capacity in [1, 4, 64] {
+                    let decode = |len| {
+                        let reader = BufReader::with_capacity(capacity, &bytes[..len]);
+                        ArchiveDecoder::new(reader).err().unwrap()
+                    };
+                    let short = decode(bytes.len() - 1);
+                    assert_eq!(archive_error_code(&short), "Z_BUF_ERROR");
+                    assert_eq!(decode(bytes.len()).to_string(), reason);
+                }
             }
         }
     }

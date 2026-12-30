@@ -1647,9 +1647,10 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 i += 2;
             }
             s if init_operand(s) => i += 2,
-            "--allow-directory" | "--allow-file" | "--allow-remote" => {
+            "--allow-directory" | "--allow-file" | "--allow-git" | "--allow-remote"
+            | "--allow-scripts" => {
                 leading_source.get_or_insert(i);
-                exec_source &= args[i] == "--allow-directory";
+                exec_source &= !matches!(a.as_str(), "--allow-file" | "--allow-remote");
                 i += 2;
             }
             "--viewer" => {
@@ -1856,6 +1857,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let local_only = matches!(family, Some("dedupe" | "find-dupes" | "fund" | "link"));
     let path_command = install
         || run
+        || family == Some("init")
         || local_only
         || matches!(
             family,
@@ -2828,6 +2830,8 @@ fn leading_install_options_bind_before_alias_resolution() {
             ("--os", "--os", "linux"),
             ("--allow-directory", "--allow-directory", "none"),
             ("--allow-file", "--allow-file", "none"),
+            ("--allow-git", "--allow-git", "none"),
+            ("--allow-scripts", "--allow-scripts", "run"),
             ("--allow-remote", "--allow-remote", "none"),
             ("--cpu", "--cpu", "arm64"),
             ("--libc", "--libc", "musl"),

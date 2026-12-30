@@ -75,6 +75,7 @@ pub struct Node {
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
     workspace_map_set: bool,
+    legacy_peer_deps: bool,
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,
@@ -143,10 +144,27 @@ impl Node {
         Self::with_target(location, package, None)
     }
 
+    pub(crate) fn for_install(
+        location: &str,
+        package: Value,
+        legacy_peer_deps: bool,
+    ) -> Result<Self, Error> {
+        Self::with_target_mode(location, package, None, legacy_peer_deps)
+    }
+
     pub(crate) fn with_target(
+        location: &str,
+        package: Value,
+        target: Option<String>,
+    ) -> Result<Self, Error> {
+        Self::with_target_mode(location, package, target, false)
+    }
+
+    pub(crate) fn with_target_mode(
         location: &str,
         mut package: Value,
         target: Option<String>,
+        legacy_peer_deps: bool,
     ) -> Result<Self, Error> {
         if !package.is_object() {
             return Err(Error::new("EINVALIDPACKAGEDATA", location));
@@ -177,6 +195,7 @@ impl Node {
             requested_optional_peer: false,
             failed_optional: false,
             workspace_map_set: false,
+            legacy_peer_deps,
             override_context: None,
             unnamed_local: false,
             manifest_name: ManifestName::Declared,
@@ -188,6 +207,7 @@ impl Node {
     }
 
     pub(crate) fn ignore_peers(&mut self) {
+        self.legacy_peer_deps = true;
         self.edges_out.retain(|_, edge| !edge.peer());
     }
 
@@ -233,6 +253,11 @@ impl Node {
             ("optionalDependencies", Optional),
             ("devDependencies", Dev),
         ] {
+            // Node._loadDeps skips the whole peer group in legacy mode,
+            // including spec and accept validation. Keep the manifest intact.
+            if self.legacy_peer_deps && matches!(kind, Peer | PeerOptional) {
+                continue;
+            }
             if kind == PeerOptional && peer_meta.is_none_or(serde_json::Map::is_empty) {
                 continue;
             }

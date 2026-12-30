@@ -103,7 +103,8 @@ impl DetachedNode {
         if !path.starts_with(parent_path) || tree.inventory.get(&location).is_some() {
             return Err(invalid());
         }
-        let mut next = Node::new(&location, self.node().package.clone())?;
+        let legacy = self.node().legacy_peer_deps || tree.legacy_peer_deps;
+        let mut next = Node::for_install(&location, self.node().package.clone(), legacy)?;
         next.errors.clone_from(&self.node().errors);
         tree.inventory.add(next);
         if tree
@@ -237,9 +238,12 @@ impl Tree {
         {
             return Err(invalid());
         }
-        let mut link = Node::new(location, provider.package.clone())?;
-        link.target = Some(target.to_owned());
-        link.edges_out.clear();
+        let link = Node::with_target_mode(
+            location,
+            provider.package.clone(),
+            Some(target.to_owned()),
+            provider.legacy_peer_deps || self.legacy_peer_deps,
+        )?;
         let mut next = self.inventory.empty_sibling();
         let mut removed = Inventory::default();
         for (path, node) in self.inventory.iter() {

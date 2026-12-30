@@ -45,6 +45,48 @@ fn strict_documents_override_default_ignores_only_at_the_root() {
     assert_eq!(files, ["package.json", "COPYING.txt.orig", "README.orig"]);
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js defaults: ".*.swp"
+// requires two distinct dots, even when the star matches no characters.
+#[test]
+fn swap_pattern_keeps_the_bare_dotfile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":"{}",
+            ".swp":"",
+            "..swp":"",
+            ".a.swp":"",
+            "nested":{".swp":"", ".a.swp":""}
+        }),
+    );
+    let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    assert_eq!(files, [".swp", "nested/.swp", "package.json"]);
+}
+
+// npm/cli 7acc3775 npm-packlist's ignore-walk v9.0.0
+// lib/index.js onReadIgnoreFile enables nocase even on Linux.
+#[test]
+fn ignore_file_matches_and_negations_ignore_case() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({});
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":"{}",
+                "Sample.txt":"",
+                "nested":{"report.LOG":"", "Public.Log":""}
+            }),
+        );
+        let rules = "sample.TXT\n*.log\n!PUBLIC.log\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        assert_eq!(files, ["package.json", "nested/Public.Log"]);
+    }
+}
+
 fn fixtures(select: impl Fn(&str) -> bool) {
     let rows: Vec<Value> = serde_json::from_str(include_str!("fixtures/packlist.json")).unwrap();
     let mut failures = Vec::new();
@@ -288,6 +330,27 @@ fn patch_warnings_follow_positive_rules_in_declaration_order() {
             assert!(text.starts_with(&format!("excluding \"src/{name}.patch\"")));
         }
     }
+}
+
+// npm-packlist v11.3.0 processPackage injects patch paths as strict
+// ignore-walk rules. The exclusion is case-insensitive, unlike warnings.
+#[test]
+fn strict_patch_exclusions_ignore_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "files":["patches/one.PATCH","patches/two.patch"],
+        "patchedDependencies":{"a@1":"patches/One.patch"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "patches":{"one.PATCH":"", "two.patch":""}
+        }),
+    );
+    let report = packlist_report(tmp.path(), &pkg, None, None, &[]).unwrap();
+    assert_eq!(report.files, ["package.json", "patches/two.patch"]);
+    assert!(report.warnings.is_empty());
 }
 
 #[test]

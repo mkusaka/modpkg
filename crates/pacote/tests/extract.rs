@@ -96,7 +96,8 @@ fn unnamed_files_do_not_hide_named_members() {
 // whether a member is metadata, a directory, a link or a filtered device.
 #[test]
 fn unnamed_non_files_do_not_establish_or_interrupt_an_archive() {
-    for flag in b"1234567NX" {
+    // Include global PAX and both printable and binary vendor flags.
+    for flag in b"1234567NXg8ADZ\x01\x09\x20\x7f\x82\xff" {
         let blank = ("", EntryType::new(*flag), 0o644, &b"package/unwanted"[..]);
         let root = tempfile::tempdir().unwrap();
         let err = extract(&archive(&[blank]), root.path()).unwrap_err();
@@ -813,6 +814,11 @@ fn absent_and_binary_modes_use_pacote_file_defaults() {
         (*b"abc     ", false),
         (*b"abcdefgh", false),
         (*b"88888888", false),
+        (*b"+       ", false),
+        (*b"-       ", false),
+        (*b"++755   ", false),
+        (*b"-8888   ", false),
+        (*b"- 755   ", false),
         (*b"  x0755 ", false),
         (*b"\0unknown", false),
         ([0x80, 0, 0, 0, 0, 0, 1, 0xed], true),
@@ -843,7 +849,14 @@ fn absent_and_binary_modes_use_pacote_file_defaults() {
 fn malformed_octal_mode_cannot_replace_an_existing_member() {
     use std::os::unix::fs::PermissionsExt;
 
-    for field in [b"0755junk", b"0755 7  ", b"0755_644"] {
+    for field in [
+        b"0755junk",
+        b"0755 7  ",
+        b"0755_644",
+        b"+755junk",
+        b"-755junk",
+        b"\x0b755junk",
+    ] {
         let mut tar = Builder::new(Vec::new());
         let mut header = Header::new_ustar();
         header.set_mode(0o644);

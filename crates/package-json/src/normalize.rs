@@ -304,7 +304,15 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
-    if let Some(first) = data["repositories"].as_array().and_then(|v| v.first()) {
+    if present(&data["repositories"]) {
+        // normalize.js reads repositories[0] even when the collection
+        // is empty. Undefined is omitted when the manifest is serialized.
+        let first = match &data["repositories"] {
+            Value::Array(list) => list.first().cloned(),
+            Value::Object(map) => map.get("0").cloned(),
+            Value::String(s) => s.chars().next().map(|c| Value::String(c.to_string())),
+            _ => None,
+        };
         let previous = if data["repository"].is_object() {
             "[object Object]"
         } else {
@@ -314,7 +322,11 @@ fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) {
             changes,
             r#""repository" was set to the first entry in "repositories" ({previous})"#
         );
-        data["repository"] = first.clone()
+        if let Some(value) = first {
+            data["repository"] = value;
+        } else {
+            data.as_object_mut().unwrap().shift_remove("repository");
+        }
     }
     if let Some(url) = data["repository"].as_str().filter(|v| !v.is_empty()) {
         change!(
@@ -426,7 +438,8 @@ fn fix_name(
         _ => return Err("name field must be a string.".into()),
     };
     if !valid_name(name) || (strict && !allow_legacy_case && name != name.to_lowercase()) {
-        return Err(format!("Invalid name: {name:?}"));
+        // normalize.js quotes the invalid name with JSON.stringify.
+        return Err(format!("Invalid name: {}", json!(name)));
     }
     if !strict && next["name"].as_str().is_none_or(str::is_empty) {
         change!(
@@ -689,6 +702,52 @@ impl PackageJson {
         normalize_bin(&mut next, None, changes)?;
         self.content = next;
         Ok(())
+    }
+}
+
+// npm/package-json v8.0.0 test/fix.js "repositories array" and
+// lib/normalize.js fixRepositoryField. Null and absent first entries differ.
+#[test]
+fn repositories_replace_the_previous_field_even_when_empty() {
+    for repositories in [json!([]), json!({}), json!({"1":"other"})] {
+        let mut pkg = PackageJson::from_content(json!({
+            "repository":{"type":"git","url":"old"},
+            "repositories":repositories
+        }))
+        .unwrap();
+        pkg.normalize_steps(&["fixRepositoryField"], None).unwrap();
+        assert!(pkg.content.get("repository").is_none());
+    }
+    for (repositories, expected) in [
+        (json!([null]), Value::Null),
+        (json!({"0":"next"}), json!({"type":"git","url":"next"})),
+        (json!("first"), json!({"type":"git","url":"f"})),
+        (json!(false), json!({"type":"git","url":"old"})),
+    ] {
+        let mut pkg = PackageJson::from_content(json!({
+            "repository":"old", "repositories":repositories
+        }))
+        .unwrap();
+        pkg.normalize_steps(&["fixRepositoryField"], None).unwrap();
+        assert_eq!(pkg.content.get("repository"), Some(&expected));
+    }
+}
+
+// npm/package-json v8.0.0 test/fix.js "should reject invalid package name"
+// with characters whose JSON escapes differ from Rust Debug output.
+#[test]
+fn invalid_package_names_are_quoted_as_json() {
+    for (name, quoted) in [
+        ("a\0b", r#""a\u0000b""#),
+        ("a\u{1f}b", r#""a\u001fb""#),
+        ("a\u{08}b", r#""a\bb""#),
+        ("a\u{0c}b", r#""a\fb""#),
+    ] {
+        for step in ["fixName", "fixNameField", "normalizeData"] {
+            let mut pkg = PackageJson::from_content(json!({"name":name})).unwrap();
+            let err = pkg.normalize_steps(&[step], None).unwrap_err();
+            assert_eq!(err, format!("Invalid name: {quoted}"));
+        }
     }
 }
 

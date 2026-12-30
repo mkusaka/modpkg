@@ -5,7 +5,7 @@ use globset::{GlobBuilder, GlobMatcher};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
 };
@@ -101,7 +101,7 @@ fn excluded(key: &str, kind: Kind) -> bool {
         matches!(s, "npm-debug.log" | ".ds_store")
             || s.starts_with("._")
             || s.ends_with(".orig")
-            || s.starts_with('.') && s.ends_with(".swp")
+            || s != ".swp" && s.starts_with('.') && s.ends_with(".swp")
     })
 }
 
@@ -133,6 +133,9 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
     if !path.is_file() {
         return Err(io::Error::other("expected a regular ignore file"));
     }
+    // ignore-walk applies nocase to every ignore file on all platforms,
+    // independently of the glob expansion used by package.json files[].
+    builder.case_insensitive(true).map_err(io::Error::other)?;
     for raw in std::fs::read_to_string(path)?.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -304,6 +307,9 @@ fn walk(
         .filter(|s| !s.split('/').any(|part| part == ".."))
         .collect();
     let mut explicit: HashMap<_, _> = patches.iter().map(|p| (p.as_str(), false)).collect();
+    // Keep warning lookups case-sensitive (Array.includes), but match
+    // strict patch exclusions with the same nocase policy as ignore-walk.
+    let folded: HashSet<_> = patches.iter().map(|p| p.to_lowercase()).collect();
     let whitelist = pkg["files"].as_array();
     if kind == Kind::Root
         && whitelist.is_none()
@@ -388,6 +394,9 @@ fn walk(
             });
             continue;
         }
+        if !folded.is_empty() && folded.contains(&key.to_lowercase()) {
+            continue;
+        }
         let ignore_file = matches!(
             entry.file_name().to_str(),
             Some(".npmignore" | ".gitignore")
@@ -447,17 +456,14 @@ fn sort_paths(paths: &mut [String]) {
     let mut keys: Vec<_> = paths
         .iter_mut()
         .map(|key| {
-            let path = Path::new(key);
-            let extension = path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_lowercase();
-            let name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default()
-                .to_lowercase();
+            // node:path.extname includes the separator. In particular,
+            // a trailing dot sorts after names without any extension.
+            let base = key.rsplit('/').next().unwrap_or_default();
+            let extension = match base.rfind('.') {
+                Some(index) if index > 0 => base[index..].to_lowercase(),
+                _ => String::new(),
+            };
+            let name = base.to_lowercase();
             (extension, name, std::mem::take(key))
         })
         .collect();
@@ -484,6 +490,14 @@ mod tests {
             assert!(!super::mandatory(&format!("{stem}.md$")));
             assert!(!super::mandatory(&format!("sub/{stem}.md")));
         }
+    }
+
+    // npm/npm-packlist v11.3.0 lib/index.js PackWalker.sort.
+    #[test]
+    fn trailing_dot_is_a_distinct_extension() {
+        let mut paths = ["a.", "z", ".x.", "b.js", ".hidden"].map(str::to_owned);
+        super::sort_paths(&mut paths);
+        assert_eq!(paths, [".hidden", "z", ".x.", "a.", "b.js"]);
     }
 
     #[test]

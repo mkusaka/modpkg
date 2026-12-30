@@ -297,7 +297,12 @@ fn install_tree(
         )
         .map_err(|e| e.to_string())?;
     if let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}")) {
-        super::run_script::engines::check(&pkg.package, cfg, false, name == "npm")?;
+        // npm/cli lib/commands/install.js matches the user's explicit
+        // registry request, not a tarball name or a global update.
+        let updating_npm = matches!(refresh, Refresh::None)
+            && report.is_some()
+            && (spec == "npm" || spec.starts_with("npm@"));
+        super::run_script::engines::check(&pkg.package, cfg, false, updating_npm)?;
     }
     let options = super::ci::options(cfg, false);
     if matches!(refresh, Refresh::Standalone) {
@@ -1650,7 +1655,6 @@ fn preflight_local(
     if engine_error.is_none()
         && cfg.get("dry-run") != Some("true")
         && cfg.get("engine-strict") == Some("true")
-        && cfg.get("force") != Some("true")
     {
         *engine_error = super::run_script::engines::check(&manifest, cfg, false, false).err();
     }
