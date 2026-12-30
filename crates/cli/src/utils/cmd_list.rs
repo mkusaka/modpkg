@@ -219,7 +219,13 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 pub(crate) fn exec_config_value(flag: &str) -> bool {
     matches!(
         flag,
-        "--tag" | "--scope" | "--user-agent" | "--audit-level" | "--install-strategy"
+        "--tag"
+            | "--scope"
+            | "--user-agent"
+            | "--node-gyp"
+            | "--audit-level"
+            | "--lockfile-version"
+            | "--install-strategy"
     )
 }
 
@@ -231,6 +237,8 @@ fn exec_takes_value(arg: &str) -> bool {
         arg,
         "--registry"
             | "--reg"
+            | "--userconfig"
+            | "--globalconfig"
             | "--cache"
             | "--logs-dir"
             | "--logs-max"
@@ -276,6 +284,10 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         "-n" | "--no" => ("yes", true),
         "-E" => ("save-exact", false),
         "-S" => ("save", false),
+        "-D" => ("save-dev", false),
+        "-P" => ("save-prod", false),
+        "-O" => ("save-optional", false),
+        "-B" => ("save-bundle", false),
         _ => {
             let key = key.strip_prefix("--")?;
             (
@@ -288,26 +300,10 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
         && !matches!(
             key,
             "yes"
-                | "audit"
-                | "fund"
-                | "foreground-scripts"
-                | "if-present"
-                | "global-style"
                 | "color"
-                | "legacy-bundling"
-                | "workspaces-update"
-                | "production"
-                | "dev"
-                | "optional"
-                | "update-notifier"
                 | "json"
                 | "parseable"
-                | "save"
-                | "save-exact"
-                | "package-lock-only"
-                | "dry-run"
                 | "offline"
-                | "ignore-scripts"
                 | "prefer-offline"
                 | "strict-allow-scripts"
         )
@@ -329,6 +325,24 @@ fn exec_config_switch(key: &str) -> bool {
     matches!(
         key,
         "progress"
+            | "foreground-scripts"
+            | "if-present"
+            | "init-private"
+            | "global-style"
+            | "legacy-bundling"
+            | "workspaces-update"
+            | "include-workspace-root"
+            | "production"
+            | "dev"
+            | "optional"
+            | "audit"
+            | "fund"
+            | "update-notifier"
+            | "save"
+            | "save-exact"
+            | "package-lock-only"
+            | "dry-run"
+            | "ignore-scripts"
             | "force"
             | "unicode"
             | "prefer-online"
@@ -359,10 +373,44 @@ pub(crate) fn dependency_choice(arg: &str) -> bool {
     )
 }
 
+pub(crate) fn install_choice(arg: &str) -> bool {
+    arg == "--lockfile-version" || dependency_choice(arg)
+}
+
+pub(crate) fn reset_install_choice(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--no-only" | "--no-also" | "--no-audit-level" | "--no-lockfile-version"
+    )
+}
+
 // A missing choice is validated as true by nopt. Never consume -- as
 // the value or interpret the following child arguments as npm switches.
 pub(crate) fn exec_missing_choice(arg: &str, tail: &[String]) -> bool {
-    dependency_choice(arg) && tail.first().is_none_or(|next| next == "--")
+    install_choice(arg) && tail.first().is_none_or(|next| next == "--")
+}
+
+// nopt scalar String options do not consume the next switch as data.
+fn bare_script_string(arg: &str, next: Option<&String>) -> bool {
+    matches!(arg, "--tag" | "--scope" | "--user-agent")
+        && next.is_none_or(|value| value.starts_with('-') && value != "-")
+}
+
+// A literal null resets a nullable dependency option even in negated form.
+fn exec_null_dependency(args: &[String]) -> Option<(&str, usize)> {
+    let arg = args.first()?.as_str();
+    let (flag, width) = if let Some(flag) = arg.strip_suffix("=null") {
+        (flag, 1)
+    } else if args.get(1).is_some_and(|value| value == "null") {
+        (arg, 2)
+    } else {
+        return None;
+    };
+    match flag {
+        "--production" | "--no-production" => Some(("--production=null", width)),
+        "--optional" | "--no-optional" => Some(("--optional=null", width)),
+        _ => None,
+    }
 }
 
 fn exec_option_width(args: &[String]) -> Option<usize> {
@@ -383,9 +431,9 @@ fn exec_option_width(args: &[String]) -> Option<usize> {
 // npm x parses display and offline settings up to --, even after the
 // executable. The npx adapter already inserts -- before that executable.
 // Workspace options before the delimiter select npm's execution targets.
-fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
+fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, String> {
     if !args[start + 1..].iter().any(|arg| arg.starts_with('-')) {
-        return start;
+        return Ok(start);
     }
     let mut tail = args.split_off(start).into_iter();
     let mut child = Vec::with_capacity(tail.len());
@@ -394,7 +442,29 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             child.extend(tail.skip(1));
             break;
         }
-        if let Some(level) = log_shorthand(arg) {
+        if let Some((flag, width)) = exec_null_dependency(tail.as_slice()) {
+            args.push(flag.into());
+            let _ = tail.nth(width - 1);
+            continue;
+        }
+        if bare_script_string(arg, tail.as_slice().get(1)) {
+            args.push(format!("{arg}="));
+            tail.next();
+            continue;
+        }
+        if project_path_option(arg) {
+            let width = exec_option_width(tail.as_slice()).unwrap_or(1);
+            let index = args.len();
+            args.extend(tail.by_ref().take(width));
+            bind_exec_path(args, index)?;
+            continue;
+        }
+        let level = match arg.as_str() {
+            "-s" | "--silent" => Some("silent"),
+            "-q" | "--quiet" => Some("warn"),
+            _ => log_shorthand(arg),
+        };
+        if let Some(level) = level {
             args.push(format!("--loglevel={level}"));
             let _ = tail.next();
             continue;
@@ -425,6 +495,14 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             let _ = tail.nth(width - 1);
             continue;
         }
+        // A trailing choice has no operand. Keep a separator when lifting
+        // it ahead of the binary so the binary cannot become its value.
+        if exec_missing_choice(arg, &tail.as_slice()[1..]) {
+            args.push(arg.clone());
+            args.push("--".into());
+            child.extend(tail.skip(2));
+            break;
+        }
         let width = exec_option_width(tail.as_slice()).unwrap_or(1);
         if matches!(arg.as_str(), "--workspace" | "-w")
             && tail.as_slice().get(1).is_none_or(|v| v == "--")
@@ -433,14 +511,17 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             tail.next();
             continue;
         }
-        if matches!(arg.as_str(), "--workspaces" | "--no-workspaces")
-            && tail
-                .as_slice()
-                .get(1)
-                .is_some_and(|v| matches!(v.as_str(), "true" | "false" | "null"))
-        {
+        if matches!(
+            arg.split('=').next(),
+            Some("--workspaces" | "--no-workspaces")
+        ) {
             let index = args.len();
-            args.extend(tail.by_ref().take(2));
+            let separate = !arg.contains('=')
+                && tail
+                    .as_slice()
+                    .get(1)
+                    .is_some_and(|v| matches!(v.as_str(), "true" | "false" | "null"));
+            args.extend(tail.by_ref().take(1 + usize::from(separate)));
             bind_workspace_switch(args, index);
             continue;
         }
@@ -448,24 +529,19 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
             tail.next();
             continue;
         }
-        let scope = matches!(
-            arg.as_str(),
-            "--workspace"
-                | "-w"
-                | "--workspaces"
-                | "-ws"
-                | "--no-workspaces"
-                | "--workspaces=true"
-                | "--workspaces=false"
-                | "--workspaces=null"
-        ) || arg.starts_with("--workspace=")
+        let scope = matches!(arg.as_str(), "--workspace" | "-w" | "-ws")
+            || arg.starts_with("--workspace=")
             || arg.starts_with("-w=")
             || matches!(arg.as_str(), "--global" | "-g" | "--location=global");
+        let key = arg.split('=').next().unwrap();
         if scope
-            || exec_config_value(arg.split('=').next().unwrap())
-            || (matches!(arg.as_str(), "--call" | "-c" | "--loglevel")
+            || dependency_choice(key)
+            || reset_install_choice(arg)
+            || exec_config_value(key)
+            || (matches!(arg.as_str(), "--package" | "--call" | "-c" | "--loglevel")
                 && width == 2
                 && !tail.as_slice()[1].starts_with('-'))
+            || arg.starts_with("--package=")
             || arg.starts_with("--call=")
             || arg.starts_with("-c=")
             || arg.starts_with("--loglevel=")
@@ -477,14 +553,33 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> usize {
     }
     let end = args.len();
     args.extend(child);
-    end
+    Ok(end)
+}
+
+fn project_path_option(arg: &str) -> bool {
+    matches!(
+        arg.split('=').next(),
+        Some("--userconfig" | "--globalconfig" | "--cache" | "--node-gyp")
+    )
+}
+
+fn bind_exec_path(args: &mut Vec<String>, index: usize) -> Result<(), String> {
+    if !args[index].contains('=')
+        && args.get(index + 1).is_some_and(|next| next.starts_with('-'))
+    {
+        return Err(format!("EUSAGE: Missing value for {}", args[index]));
+    }
+    bind_local_option(args, index, false)
 }
 
 fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<(), String> {
     let (flag, inline) = args[index]
         .split_once('=')
         .map_or((args[index].as_str(), None), |(key, v)| (key, Some(v)));
-    let path_option = matches!(flag, "--userconfig" | "--globalconfig" | "--cache");
+    let path_option = matches!(
+        flag,
+        "--userconfig" | "--globalconfig" | "--cache" | "--node-gyp"
+    );
     if !path_option && flag != "--registry" {
         return Ok(());
     }
@@ -508,7 +603,8 @@ fn bind_local_option(args: &mut Vec<String>, index: usize, run: bool) -> Result<
     {
         value.to_owned()
     } else {
-        std::path::absolute(value)
+        // nopt's validatePath resolves an explicit empty operand to cwd.
+        std::path::absolute(if value.is_empty() { "." } else { value })
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .into_owned()
@@ -614,6 +710,11 @@ fn init_operand(arg: &str) -> bool {
     matches!(
         arg,
         "--scope"
+            | "--init.author.name"
+            | "--init.author.email"
+            | "--init.author.url"
+            | "--init.license"
+            | "--init.version"
             | "--init-version"
             | "--init-author-name"
             | "--init-author-email"
@@ -627,6 +728,9 @@ fn install_operand(arg: &str) -> bool {
     matches!(
         arg,
         "--install-strategy"
+            | "--os"
+            | "--cpu"
+            | "--libc"
             | "--before"
             | "--depth"
             | "--min-release-age"
@@ -846,6 +950,7 @@ fn project_boolean(flag: &str) -> bool {
                     | "workspaces"
                     | "include-workspace-root"
                     | "if-present"
+                    | "init-private"
                     | "ignore-scripts"
                     | "foreground-scripts"
                     | "workspaces-update"
@@ -872,6 +977,7 @@ fn project_boolean(flag: &str) -> bool {
                     | "dangerously-allow-all-scripts"
                     | "allow-unused-patches"
                     | "ignore-patch-failures"
+                    | "format-package-lock"
                     | "omit-lockfile-registry-resolved"
                     | "dev"
                     | "production"
@@ -1031,7 +1137,8 @@ fn project_options(args: &mut Vec<String>, run: bool, inspect: bool, install: bo
         if !opaque && flag.starts_with("-f=") {
             flag.replace_range(..2, "--force");
         }
-        let nullable = nullable_install_boolean(flag);
+        let nullable = nullable_install_boolean(flag)
+            || (install && matches!(flag.as_str(), "--yes" | "--no-yes" | "-y" | "-n" | "--no"));
         let color = (run || inspect || install || command == "pkg" || registry)
             && matches!(flag.as_str(), "--color" | "--no-color");
         let boolean = (install
@@ -1361,6 +1468,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         // Keep yes/no aliases and boolean operands together while
         // looking for the command. Retain the previous boundary elsewhere.
         if let Some(("yes", _, width)) = exec_switch(&args[i..]) {
+            // Leave the original tokens for the selected command's parser.
+            if width == 1
+                && !args[i].contains('=')
+                && args.get(i + 1).is_some_and(|value| value == "null")
+            {
+                i += 2;
+                continue;
+            }
             match args[i].as_str() {
                 "--yes" | "-y" if width == 2 => {
                     leading_yes.get_or_insert(i + 1);
@@ -1508,7 +1623,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     });
                 i += 2;
             }
-            "--no-only" | "--no-also" => i += 1,
+            arg if reset_install_choice(arg) => i += 1,
             "--location" => {
                 leading_location.get_or_insert(i);
                 i += 2;
@@ -1529,7 +1644,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             "--prefix" => {
                 let value = args
                     .get(i + 1)
-                    .filter(|arg| !arg.is_empty() && *arg != "--")
+                    .filter(|arg| *arg != "--")
                     .ok_or("Missing prefix")?;
                 prefixes.push((i..i + 2, value.clone()));
                 i += 2;
@@ -1746,6 +1861,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     }
     if let Some(index) = leading_install
         && !(run && args[index] == "--install-strategy")
+        && !(family == Some("init")
+            && matches!(
+                args[index].as_str(),
+                "--install-strategy" | "--os" | "--cpu" | "--libc"
+            ))
         && (!read || args[index] != "--before")
         && family != Some("outdated")
         && !install
@@ -1760,7 +1880,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && family.is_some_and(|cmd| requests_usage(args, i, cmd));
     let inspect = inspect_tree || family == Some("outdated");
     if let Some(index) = leading_color
-        && family != Some("exec")
+        && !matches!(family, Some("exec" | "init"))
         && !install
         && !read
         && !inspect
@@ -1843,11 +1963,8 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             expand_group(args, end);
             // A bare String option releases the next flag before scanning
             // operands. In particular, never take --ignore-scripts as a tag.
-            if ((run || install) && matches!(args[end].as_str(), "--scope" | "--tag")
-                || ((run || install || command == "exec") && args[end] == "--user-agent"))
-                && args
-                    .get(end + 1)
-                    .is_none_or(|next| next.starts_with('-') && next != "-")
+            if (run || install || command == "exec")
+                && bare_script_string(&args[end], args.get(end + 1))
             {
                 args[end].push('=');
             }
@@ -1855,16 +1972,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if install {
+            if run || install || matches!(command.as_str(), "exec" | "init") {
                 normalize_lockfile_choice(&mut args[end..]);
             }
-            if (run || install || matches!(family, Some("ls" | "ll" | "exec")))
+            if (run || install || matches!(family, Some("ls" | "ll" | "exec" | "init")))
                 && let Some(level) = log_shorthand(&args[end])
             {
                 args[end] = format!("--loglevel={level}");
             }
-            if run || install || command == "exec" {
+            if run || install || matches!(command.as_str(), "exec" | "init") {
                 bind_negated_shell(args, end);
+            }
+            if run || install || command == "exec" {
                 // For Number options nopt converts a missing operand to
                 // Number(true), but an explicit empty string to Number("").
                 // Never consume a child separator or an option-shaped value.
@@ -1879,7 +1998,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args[end].push('0');
                 }
             }
-            if local_config || run {
+            if command == "exec" && project_path_option(&args[end]) {
+                bind_exec_path(args, end)?;
+            } else if local_config || run || (install && project_path_option(&args[end])) {
                 bind_local_option(args, end, run)?;
             }
             // A package spec named "set" or "delete" must not become
@@ -1906,12 +2027,19 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
-                if nullable_install_boolean(&args[end])
-                    && args.get(end + 1).is_some_and(|value| value == "null")
+                if matches!(
+                    args[end].as_str(),
+                    "--yes" | "--no-yes" | "-y" | "--no" | "-n"
+                ) && args.get(end + 1).is_some_and(|value| value == "null")
                 {
-                    let flag = args[end].replace("--no-", "--");
-                    args[end] = format!("{flag}=null");
+                    args[end] = "--yes=null".into();
                     args.remove(end + 1);
+                }
+                if let Some((flag, width)) = exec_null_dependency(&args[end..]) {
+                    args[end] = flag.into();
+                    if width == 2 {
+                        args.remove(end + 1);
+                    }
                 }
                 if matches!(args[end].as_str(), "--color" | "--no-color")
                     && args.get(end + 1).is_some_and(|value| value == "always")
@@ -1924,7 +2052,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args.remove(end + 1);
                 }
                 let Some(width) = exec_option_width(&args[end..]) else {
-                    end = collect_exec_options(args, end);
+                    end = collect_exec_options(args, end)?;
                     break;
                 };
                 end += width;
@@ -1995,7 +2123,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 } else if args[i] == "--prefix" {
                     let path = args
                         .get(i + 1)
-                        .filter(|p| !p.is_empty() && *p != "--")
+                        .filter(|p| *p != "--")
                         .ok_or("Missing prefix")?;
                     prefixes.push((i..i + 2, path.clone()));
                     i += 2;
@@ -2018,17 +2146,34 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 if run && global_requested(&args[..end]) {
                     validate_global_script_prefix(&args[..end])?;
                 }
-                match change_directory(path) {
+                let install_target = matches!(
+                    command.as_str(),
+                    "install" | "install-test" | "update" | "uninstall"
+                );
+                // Config parses prefix with path.resolve, before chdir or
+                // mkdir. Canceled segments need not exist on disk.
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                // nopt validates path options before npm selects the project.
+                let home_path = path
+                    .strip_prefix("~/")
+                    .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)));
+                let prefix = if let Some(relative) = home_path {
+                    let home = std::env::home_dir().unwrap_or(cwd);
+                    crate::commands::workspaces::resolved_filter(&home, relative)
+                } else {
+                    crate::commands::workspaces::resolved_filter(&cwd, path)
+                };
+                match change_directory(&prefix) {
                     Err(e)
                         if (run
+                            || install_target
                             || matches!(
                                 command.as_str(),
-                                "install" | "exec" | "pkg" | "ci" | "install-ci-test"
+                                "exec" | "pkg" | "ci" | "install-ci-test"
                             ))
                             && e.kind() == std::io::ErrorKind::NotFound =>
                     {
-                        let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
-                        if command == "install" {
+                        if install_target {
                             let _ = MISSING_INSTALL_PREFIX.set(prefix);
                         } else {
                             let _ = MISSING_PROJECT_PREFIX.set(prefix);
@@ -2635,7 +2780,11 @@ fn leading_boolean_operands_stay_with_their_command_family() {
     );
     assert_eq!(
         parse(&["x", "tool", "--production", "false"]),
-        ["exec", "tool", "--production", "false"]
+        ["exec", "--production=false", "tool"]
+    );
+    assert_eq!(
+        parse(&["x", "--", "tool", "--production", "false"]),
+        ["exec", "--", "tool", "--production", "false"]
     );
 }
 
@@ -2652,6 +2801,9 @@ fn leading_install_options_bind_before_alias_resolution() {
     ] {
         for (flag, normalized, value) in [
             ("--install-strategy", "--install-strategy", "nested"),
+            ("--os", "--os", "linux"),
+            ("--cpu", "--cpu", "arm64"),
+            ("--libc", "--libc", "musl"),
             ("--enjoy-by", "--before", "2025-01-01"),
             ("--min-release-age", "--min-release-age", "30"),
             (
@@ -2810,9 +2962,9 @@ fn leading_log_levels_do_not_become_command_names() {
 
 #[cfg(test)]
 #[test]
-fn install_commands_expand_log_levels_before_the_separator() {
+fn init_and_install_commands_expand_log_levels_before_the_separator() {
     // npm/cli 7acc3775 workspaces/config/lib/{definitions/index,index}.js.
-    for command in ["install", "ci", "update"] {
+    for command in ["install", "ci", "update", "init"] {
         for (arg, level) in [
             ("-d", "info"),
             ("--d", "info"),
@@ -2825,6 +2977,8 @@ fn install_commands_expand_log_levels_before_the_separator() {
             let option = format!("--loglevel={level}");
             assert_eq!(args, [command, &option, "--", arg]);
         }
+    }
+    for command in ["install", "ci", "update"] {
         let mut invalid = Vec::from([command, "-dd"].map(String::from));
         let error = normalize(&mut invalid).unwrap_err();
         assert!(error.contains("EUNKNOWNCONFIG"));

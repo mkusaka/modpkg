@@ -142,6 +142,8 @@ jobs:
           for version in 2 3; do
             /usr/bin/time -f "lock_profile_v=$version peak_kib=%M" \
               target/release/examples/lock-profile "$version"
+            /usr/bin/time -f "sparse_lock_profile_v=$version peak_kib=%M" \
+              target/release/examples/lock-profile "$version" 16
           done
       - name: Measure changed and unchanged npm lock rendering
         run: target/release/examples/inventory-alloc --render

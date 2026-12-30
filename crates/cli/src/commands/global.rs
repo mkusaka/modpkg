@@ -1727,7 +1727,6 @@ pub(super) fn run_with_config(
     let mut flags = Vec::new();
     let mut scope = std::collections::BTreeMap::new();
     let mut prefix = None;
-    let mut lock_only = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -1741,8 +1740,6 @@ pub(super) fn run_with_config(
             "--location=global" => {
                 scope.insert("location".into(), "global".into());
             }
-            "--package-lock-only" | "--package-lock-only=true" => lock_only = Some(true),
-            "--no-package-lock-only" | "--package-lock-only=false" => lock_only = Some(false),
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
             s if s.starts_with("--prefix=") => prefix = Some(&s[9..]),
             flag if super::ci::takes_value(flag) => {
@@ -1753,12 +1750,10 @@ pub(super) fn run_with_config(
             _ => specs.push(arg),
         }
     }
-    let cfg = if composite {
-        super::ci::global_test_config(&flags, prefix, scope)?
-    } else {
-        super::ci::config(&flags)?
-    };
-    if lock_only.unwrap_or_else(|| cfg.get("package-lock-only") == Some("true")) {
+    // Load the global scope before reading config files. A CLI prefix
+    // selects its etc/npmrc, while the caller's project npmrc is ignored.
+    let cfg = super::ci::global_config(&flags, prefix, scope)?;
+    if cfg.get("package-lock-only") == Some("true") {
         return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
     }
     // npm filters the destination before inferring "." for a bare global install.
@@ -1786,7 +1781,17 @@ pub(super) fn run_with_config(
         inferred = ".".to_owned();
         specs.push(&inferred);
     } else if specs.is_empty() && cmd == "uninstall" {
-        let root = super::prefix::local_prefix()?;
+        // npm's loadLocalPrefix honors a CLI --prefix even in global
+        // mode. An inherited prefix only selects the global store.
+        let root = if let Some(path) = prefix {
+            let path = Path::new(path);
+            if !path.is_absolute() || path.is_symlink() {
+                return Err("Expected an absolute global prefix without symlinks".into());
+            }
+            path.to_owned()
+        } else {
+            super::prefix::local_prefix()?
+        };
         if root
             .join("package.json")
             .symlink_metadata()

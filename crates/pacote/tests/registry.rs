@@ -16,6 +16,10 @@ const SCOPED: &str = "@isaacs/namespace-test";
 const ABBREV: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
 
 fn archive(name: &str, version: &str) -> Vec<u8> {
+    archive_with_files(name, version, &[])
+}
+
+fn archive_with_files(name: &str, version: &str, files: &[(&str, &str)]) -> Vec<u8> {
     use flate2::{Compression, write::GzEncoder};
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
     let manifest = json!({"name":name,"version":version}).to_string();
@@ -24,6 +28,10 @@ fn archive(name: &str, version: &str) -> Vec<u8> {
     header.set_size(manifest.len() as u64);
     tar.append_data(&mut header, "package/package.json", manifest.as_bytes())
         .unwrap();
+    for &(path, text) in files {
+        header.set_size(text.len() as u64);
+        tar.append_data(&mut header, path, text.as_bytes()).unwrap();
+    }
     tar.into_inner().unwrap().finish().unwrap()
 }
 
@@ -119,6 +127,16 @@ fn unqualified_registry_package() {
         let pkg = fetcher.manifest().unwrap();
         assert_eq!(pkg["version"], version);
         assert_eq!(pkg["_id"], format!("{name}@{version}"));
+        assert_eq!(pkg["_from"], format!("{name}@*"));
+        let keys: Vec<_> = pkg
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|key| matches!(*key, "_resolved" | "_from" | "_integrity"))
+            .collect();
+        assert_eq!(keys, ["_resolved", "_from", "_integrity"]);
+        assert!(pkg.get("_time").is_none());
         let ptr = std::ptr::from_ref(pkg);
         assert_eq!(ptr, std::ptr::from_ref(fetcher.manifest().unwrap()));
         let dest = tempfile::tempdir().unwrap();
@@ -133,6 +151,173 @@ fn unqualified_registry_package() {
             json!({"resolved":f.resolved,"integrity":sri,"from":format!("{name}@*")})
         );
         assert!(dest.path().join("package.json").is_file());
+        f.server.join().unwrap();
+    }
+}
+
+// npm/pacote v22.0.1 test/registry.js "scoped, no tag or version"
+// and lib/registry.js manifest() with @npmcli/package-json normalization.
+#[test]
+fn registry_manifest_normalizes_a_copy_after_identity_checks() {
+    let f = fixture(SCOPED, "1.2.3", ABBREV, false, &[], |pack| {
+        let record = &mut pack["versions"]["1.2.3"];
+        record["dependencies"] = json!({"bar":"1","opt":"2"});
+        record["optionalDependencies"] = json!({"opt":"3"});
+        record["bundledDependencies"] = true.into();
+        record["funding"] = "https://example.test".into();
+        record["scripts"] = json!({"test":"ok","bad":123});
+        record["bin"] = "./cli.js".into();
+    });
+    let mut source = RegistryFetcher::new(&f.config, SCOPED, "", None).unwrap();
+    let pkg = source.manifest().unwrap();
+    assert_eq!(pkg["_id"], format!("{SCOPED}@1.2.3"));
+    assert_eq!(pkg["_test"], true);
+    assert_eq!(pkg["bundleDependencies"], json!(["bar", "opt"]));
+    assert!(pkg.get("bundledDependencies").is_none());
+    assert_eq!(pkg["dependencies"], json!({"bar":"1"}));
+    assert_eq!(pkg["optionalDependencies"], json!({"opt":"3"}));
+    assert_eq!(pkg["funding"], json!({"url":"https://example.test"}));
+    assert_eq!(pkg["scripts"], json!({"test":"ok"}));
+    assert_eq!(pkg["bin"], json!({"namespace-test":"cli.js"}));
+    let raw = &source.packument().unwrap()["versions"]["1.2.3"];
+    assert_eq!(raw["dependencies"]["opt"], "2");
+    assert_eq!(raw["funding"], "https://example.test");
+    assert_eq!(raw["scripts"]["bad"], 123);
+    f.server.join().unwrap();
+}
+
+// npm/pacote v22.0.1 lib/registry.js manifest() checks the original
+// value's truthiness even when Date.parse coerced it during selection.
+#[test]
+fn publication_time_keeps_the_selected_json_value() {
+    for (time, present) in [
+        (json!(2021), true),
+        (json!(["2021-01-01"]), true),
+        (json!(0), false),
+        (json!(""), false),
+    ] {
+        let f = fixture("demo", "1.2.3", ABBREV, false, &[], |pack| {
+            pack["time"] = json!({"1.2.3":time});
+        });
+        let mut fetcher = RegistryFetcher::new(&f.config, "demo", "1.2.3", None)
+            .unwrap()
+            .with_full_metadata();
+        let record = fetcher.manifest().unwrap();
+        assert_eq!(record.get("_time"), present.then_some(&time));
+        f.server.join().unwrap();
+    }
+}
+
+// npm/pacote v22.0.1 test/registry.js "underscore, no tag or version"
+// and lib/registry.js manifest() with the full packument's time map.
+#[test]
+fn publication_time_uses_selected_version_and_from_uses_requested_range() {
+    let published = "2022-03-01T00:00:00.000Z";
+    let f = fixture("foo", "1.2.3", ABBREV, false, &[], |pack| {
+        pack["time"] = json!({"1.2.3":published,"1.0.0":"2020-01-01T00:00:00.000Z"});
+        pack["versions"]["1.2.3"]["_from"] = "old".into();
+        pack["versions"]["1.2.3"]["_time"] = "old".into();
+    });
+    let mut fetcher = RegistryFetcher::new(&f.config, "foo", "^1", None)
+        .unwrap()
+        .with_full_metadata();
+    let manifest = fetcher.manifest().unwrap();
+    assert_eq!(manifest["_time"], published);
+    assert_eq!(manifest["_from"], "foo@^1");
+    let source = &fetcher.packument().unwrap()["versions"]["1.2.3"];
+    assert_eq!(source["_time"], "old");
+    assert_eq!(source["_from"], "old");
+    f.server.join().unwrap();
+}
+
+// npm/pacote v22.0.1 bin/index.js parseArg and lib/fetcher.js allowGitIgnore.
+#[test]
+fn registry_extract_respects_the_pacote_ignore_option() {
+    use modpkg_pacote::bin::{Command, fetch, parse};
+
+    let data = archive_with_files("sample", "1.2.3", &[("package/.gitignore", "git")]);
+    for (option, expected, absent) in [
+        ("--allow-git-ignore", ".gitignore", ".npmignore"),
+        ("--no-allow-git-ignore", ".npmignore", ".gitignore"),
+    ] {
+        let f = fixture("sample", "1.2.3", &data, true, &[], |_| {});
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut conf = parse(&[option.into()], root.to_str().unwrap());
+        conf["cache"] = json!(root.join("cache"));
+        conf["registry"] = f.config.registry_for("sample").into();
+        let mut stdout = Vec::new();
+        let info = fetch(
+            root,
+            &conf,
+            &BTreeMap::new(),
+            Command::Extract("dest"),
+            "sample@1.2.3",
+            &mut stdout,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(info["integrity"], f.sri);
+        assert!(stdout.is_empty());
+        let dest = root.join("dest");
+        assert_eq!(std::fs::read(dest.join(expected)).unwrap(), b"git");
+        assert!(!dest.join(absent).exists());
+        f.server.join().unwrap();
+    }
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "make bins executable": the
+// preloaded manifest supplies the bin list before tar extraction starts.
+#[cfg(unix)]
+#[test]
+fn preloaded_registry_bins_apply_to_exact_archive_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let files = [
+        ("package/bin/tool.js", "command"),
+        ("package/tool.js", "ordinary"),
+        ("package/.gitignore", "git"),
+    ];
+    let data = archive_with_files("sample", "1.2.3", &files);
+    let f = fixture("sample", "1.2.3", &data, true, &[], |pack| {
+        pack["versions"]["1.2.3"]["bin"] = json!({"command":"./bin/tool.js"});
+    });
+    let dest = tempfile::tempdir().unwrap();
+    let mut fetcher = RegistryFetcher::new(&f.config, "sample", "1.2.3", None)
+        .unwrap()
+        .with_git_ignore(true);
+    fetcher.manifest().unwrap();
+    fetcher.extract(dest.path()).unwrap();
+    let mode = |file: &str| {
+        dest.path()
+            .join(file)
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode()
+    };
+    assert_ne!(mode("bin/tool.js") & 0o100, 0);
+    assert_eq!(mode("tool.js") & 0o111, 0);
+    assert_eq!(mode(".gitignore") & 0o111, 0);
+    f.server.join().unwrap();
+}
+
+// npm/pacote v22.0.1 lib/fetcher.js #extract forwards node-tar's
+// decoder failure even when dist.integrity verifies the downloaded bytes.
+#[test]
+fn verified_registry_bytes_can_still_fail_gzip_validation() {
+    let mut data = archive("sample", "1.2.3");
+    let size = data.len();
+    data[size - 8] ^= 1;
+    for (bytes, expected) in [
+        (data.as_slice(), "Z_DATA_ERROR: incorrect data check"),
+        (&data[..size - 7], "Z_BUF_ERROR:"),
+    ] {
+        let f = fixture("sample", "1.2.3", bytes, true, &[], |_| {});
+        let mut fetcher = RegistryFetcher::new(&f.config, "sample", "*", None).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let err = fetcher.extract(dest.path()).unwrap_err();
+        assert!(err.starts_with(expected), "{err}");
         f.server.join().unwrap();
     }
 }
@@ -641,6 +826,28 @@ fn before_implies_full_metadata() {
     assert!(f.full_metadata());
 }
 
+// npm/pacote test/registry.js, "fail resolution if no dist.tarball"
+// and "a manifest that lacks integrity" combined for metadata-only dist.
+#[test]
+fn metadata_only_dist_does_not_authorize_a_download() {
+    for dist in [json!({}), json!({"fileCount":3}), json!({"tarball":null})] {
+        let f = fixture("a", "1.0.0", ABBREV, false, &[], |pack| {
+            pack["versions"]["1.0.0"]["dist"] = dist;
+        });
+        let mut source = RegistryFetcher::new(&f.config, "a", "", None)
+            .unwrap()
+            .with_full_metadata();
+        let manifest = source.manifest().unwrap();
+        assert_eq!(manifest["_from"], "a@*");
+        assert_eq!(manifest.get("_resolved"), manifest["dist"].get("tarball"));
+        assert!(manifest.get("_integrity").is_none());
+        assert!(source.resolve().unwrap_err().contains("no `dist.tarball`"));
+        let mut verified = source.with_verification(&[]);
+        assert!(verified.manifest().unwrap_err().starts_with("EINTEGRITY"));
+        f.server.join().unwrap();
+    }
+}
+
 #[test]
 fn unsigned_metadata_without_a_tarball() {
     let f = fixture("no-tarball", "1.2.3", ABBREV, false, &[], |p| {
@@ -661,6 +868,7 @@ fn unsigned_metadata_without_a_tarball() {
         .with_verification(&[]);
     let package = fetcher.manifest().unwrap();
     assert_eq!(package["_id"], "no-tarball@1.2.3");
+    assert!(package.get("_from").is_none());
     for field in [
         "resolved",
         "integrity",
@@ -703,6 +911,38 @@ fn unverified_attestations_have_no_bundles() {
     assert_eq!(package["_integrity"], f.sri);
     assert!(source.resolve().unwrap_err().contains("no `dist.tarball`"));
     f.server.join().unwrap();
+}
+
+// npm/pacote v22.0.1 lib/fetcher.js Fetcher.from and bin/index.js
+// resolve --long use the target's rawSpec, including implicit wildcards.
+#[test]
+fn standalone_manifest_reports_the_requested_registry_selector() {
+    use modpkg_pacote::bin::{Command, fetch, parse};
+    for (spec, expected) in [
+        ("abbrev", "abbrev@*"),
+        ("abbrev@", "abbrev@*"),
+        ("abbrev@ ^1 ", "abbrev@ ^1 "),
+        ("alias@npm:abbrev@^1", "abbrev@^1"),
+    ] {
+        let f = fixture("abbrev", "1.1.1", ABBREV, false, &[], |_| {});
+        let root = f._temp.path();
+        let home = root.display().to_string();
+        let env = BTreeMap::from([
+            ("HOME".to_owned(), home.clone()),
+            ("PREFIX".to_owned(), home.clone()),
+        ]);
+        let registry = format!("--registry={}", f.config.registry_for("abbrev"));
+        let conf = parse(&[registry], &home);
+        let record = fetch(root, &conf, &env, Command::Manifest, spec, &mut Vec::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(record["_from"], expected);
+        assert_eq!(record["_resolved"], f.resolved);
+        assert_eq!(record["_integrity"], f.sri);
+        assert!(record.get("resolved").is_none());
+        assert!(record.get("integrity").is_none());
+        f.server.join().unwrap();
+    }
 }
 
 #[test]

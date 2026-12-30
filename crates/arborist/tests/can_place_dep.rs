@@ -268,6 +268,19 @@ fn failed_candidate_uses_the_normalized_direct_child() {
         let edge = &target.edges_out["a"];
         assert_eq!(edge.to.as_deref(), Some("node_modules/A"));
         assert_eq!(check.check(&tree, target, edge, &dep), expected);
+        for name in ["a", "A", "Ａ"] {
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}}));
+            let mut group = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let path = format!("node_modules/{name}");
+            let mut failed = Node::new(&path, json!({"name":"a","version":"1.2.3"})).unwrap();
+            let error = modpkg_arborist::Error::new("EFETCH", "uh oh");
+            failed.errors.push(error);
+            group.inventory.add(failed);
+            let report = check
+                .check_group(&tree, target, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected, "{name} at {location}");
+        }
     }
 }
 
@@ -297,6 +310,15 @@ fn nested_request_cannot_shadow_a_case_variant_peer() {
         let check = CanPlaceDep::default();
         assert_eq!(check.check(&tree, target, edge, &dep), Placement::Conflict);
         assert_eq!(check.check(&tree, child, edge, &dep), Placement::Ok);
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}}));
+        let mut group = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        group.inventory.add(dep);
+        for (at, expected) in [(target, Placement::Conflict), (child, Placement::Ok)] {
+            let report = check
+                .check_group(&tree, at, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected, "{peer} at {}", at.location);
+        }
     }
 }
 
@@ -314,4 +336,101 @@ fn reject_unsuitable_candidate() {
 fn constructor_requires_dep_target_and_edge() {
     use modpkg_arborist::{Edge, Tree};
     let _: fn(&CanPlaceDep, &Tree, &Node, &Edge, &Node) -> Placement = CanPlaceDep::check;
+}
+
+// npm/cli 7acc3775 test/can-place-dep.js "invalid shadowing" and "totally
+// valid shadowing". Include a filesystem child as well as a package child.
+#[test]
+fn shadowing_uses_the_consumers_resolution_ancestry() {
+    use Placement::*;
+    let graph = |packages| {
+        let value = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(value).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let group = graph(json!({
+        "":{"name":"group","dependencies":{"c":"2"}},
+        "node_modules/c":{"version":"2.0.0"}
+    }));
+    let dep = group.inventory.get("node_modules/c").unwrap();
+    let policy = CanPlaceDep::default();
+    for (location, descendant) in [
+        ("node_modules/x/node_modules/b", true),
+        ("node_modules/x/vendor/b", true),
+        ("node_modules/x-sibling/b", false),
+    ] {
+        for range in ["1", "1||2"] {
+            let tree = graph(json!({
+                "":{"name":"root","dependencies":{"x":"1","c":"1"}},
+                "node_modules/x":{"version":"1.0.0","dependencies":{"a":"1"}},
+                "node_modules/x/node_modules/a":{"version":"1.0.0","dependencies":{"c":"2"}},
+                "node_modules/c":{"version":"1.0.0"},
+                (location):{"name":"b","version":"1.0.0","dependencies":{"c":range}}
+            }));
+            let target = tree.inventory.get("node_modules/x").unwrap();
+            let request = tree.inventory.get("node_modules/x/node_modules/a").unwrap();
+            let edge = &request.edges_out["c"];
+            let sibling = tree.inventory.get(location).unwrap();
+            assert!(tree.edge_valid(&sibling.edges_out["c"]));
+            let expected = if descendant && range == "1" {
+                Conflict
+            } else {
+                Ok
+            };
+            assert_eq!(policy.check(&tree, target, edge, dep), expected);
+            let report = policy
+                .check_group(&tree, target, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected);
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/can-place-dep.js "keep an existing dep that
+// matches", "keep existing dep that matches, does not satisfy, but
+// peerConflicted" and "replace an existing dep that matches, explicit
+// request". A conflicting peer should never be visited on these paths.
+#[test]
+fn matching_identity_precedes_peer_placement_in_both_checks() {
+    let graph = |packages| {
+        let value = json!({"lockfileVersion":3,"packages":packages});
+        let lock = Shrinkwrap::from_json(value).unwrap();
+        Arborist::load_from_shrinkwrap(lock, None).unwrap()
+    };
+    let group = graph(json!({
+        "":{"name":"peer-set"},
+        "node_modules/a":{"version":"1.2.3","peerDependencies":{"b":"2"}},
+        "node_modules/b":{"version":"2.0.0"}
+    }));
+    let dep = group.inventory.get("node_modules/a").unwrap();
+    for spec in ["1", "2"] {
+        let tree = graph(json!({
+            "":{"name":"project","dependencies":{"a":spec,"b":"1"}},
+            "node_modules/a":{"version":"1.2.3"},
+            "node_modules/b":{"version":"1.2.3"}
+        }));
+        let root = tree.inventory.get("").unwrap();
+        let edge = &root.edges_out["a"];
+        for explicit_request in [false, true] {
+            let expected = if explicit_request {
+                Placement::Replace
+            } else {
+                Placement::Keep
+            };
+            for prefer_dedupe in [false, true] {
+                let policy = CanPlaceDep {
+                    explicit_request,
+                    prefer_dedupe,
+                    force_peer_deps: false,
+                };
+                assert_eq!(policy.check(&tree, root, edge, dep), expected);
+                let report = policy
+                    .check_group(&tree, root, edge, &group, |_| false)
+                    .unwrap();
+                assert_eq!(report.placement, expected);
+                assert_eq!(report.own, expected);
+                assert!(report.conflicts.is_empty());
+            }
+        }
+    }
 }

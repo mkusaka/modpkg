@@ -149,6 +149,19 @@ impl<'a> TreeCheck<'a> {
                 relations.entry(to).or_default().push(("linksIn", key));
             }
         }
+        // lib/tree-check.js always checks parents before descendants and
+        // package children before filesystem children. Preserve insertion
+        // order within each group, regardless of lockfile key order.
+        for adjacent in relations.values_mut() {
+            adjacent.sort_by_key(|&(kind, _)| match kind {
+                "parent" => 0,
+                "fsParent" => 1,
+                "target" => 2,
+                "children" => 3,
+                "fsChildren" => 4,
+                _ => 5, // linksIn
+            });
+        }
         Self {
             tree,
             records,
@@ -253,7 +266,7 @@ impl<'a> TreeCheck<'a> {
                 return Err(("not in inventory", json!({})));
             }
         }
-        if !node.is_top() {
+        if self.tree.parent_of(&node.location).is_some() && !self.tree.is_global_top(node) {
             let edges: Vec<_> = node
                 .edges_out
                 .values()

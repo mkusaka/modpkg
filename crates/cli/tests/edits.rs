@@ -113,15 +113,146 @@ fn local_removal_requires_name() {
         "{out:?}"
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args local"
+// follows workspaces/config/test/index.js "exclusive options conflict".
+#[test]
+fn local_uninstall_loads_config_before_reporting_a_missing_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app"}));
+    fs::write(root.join(".npmrc"), "save-peer=false\n").unwrap();
+    let out = run(root, &["uninstall", "--save-dev", "--json"], false);
+    let conflict = "--save-peer cannot be provided when using --save-dev";
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains(conflict), "{err}");
+    assert!(!err.contains("Must provide a package name"), "{err}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+
+    let out = run(root, &["rm", "--lockfile-version=4", "--json"], false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let message = "Must provide a package name to remove";
+    let (warnings, _) = err.split_once(message).unwrap();
+    assert!(warnings.contains("invalid config lockfile-version"), "{err}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report, json!({"error":{"summary":message,"detail":""}}));
+    assert_eq!(read(root, "package.json"), json!({"name":"app"}));
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/index.js rejects
+// unsupported configured versions before constructing the virtual tree.
+#[test]
+fn loaded_lockfile_version_errors_preserve_the_tree_and_json_shape() {
+    for (command, value, rendered) in [("install", "4", "4"), ("ci", "bad", "NaN")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        manifest(root, json!({"name":"app"}));
+        let settings = format!("lockfile-version={value}\n");
+        fs::write(root.join(".npmrc"), settings).unwrap();
+        let marker = root.join("node_modules/installed");
+        fs::create_dir(root.join("node_modules")).unwrap();
+        fs::write(&marker, "retained").unwrap();
+        let args = [command, "--json", "--ignore-scripts"];
+        let out = run(root, &args, false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        let reason = format!("Invalid lockfileVersion config: {rendered}");
+        assert!(err.contains("invalid config lockfile-version"), "{err}");
+        assert!(err.contains(&reason), "{err}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report, json!({"error":{"summary":reason,"detail":""}}));
+        assert_eq!(fs::read_to_string(marker).unwrap(), "retained");
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js loadProjectConfig
+// skips the project layer in global mode. The global file follows prefix.
+#[test]
+fn global_edits_use_the_prefix_config_and_skip_project_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let prefix = tmp.path().join("prefix");
+    manifest(&project, json!({"name":"app","version":"1.0.0"}));
+    fs::create_dir_all(global_modules(&prefix)).unwrap();
+    fs::create_dir_all(prefix.join("etc")).unwrap();
+    let setting = "package-lock-only=true\n";
+    fs::write(project.join(".npmrc"), setting).unwrap();
+    for configured in [false, true] {
+        if configured {
+            fs::write(prefix.join("etc/npmrc"), setting).unwrap();
+        }
+        for args in [
+            &["install", "-g"][..],
+            &["up", "--location=global"],
+            &["uninstall", "-g", "app"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(&project)
+                .env("HOME", tmp.path())
+                .env("USERPROFILE", tmp.path())
+                .args(args)
+                .arg("--prefix")
+                .arg(&prefix)
+                .args(["--offline", "--dry-run", "--ignore-scripts"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), !configured, "{args:?} {out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(stderr.contains("ESHRINKWRAPGLOBAL"), configured, "{stderr}");
+        }
+    }
+    assert!(!global_modules(&prefix).join("app").exists());
+    assert!(!project.join("package-lock.json").exists());
+}
+
 fn global(root: &Path, ok: bool) -> Output {
     let prefix = root.join("global");
     fs::create_dir_all(&prefix).unwrap();
-    run(
-        root,
-        &["uninstall", "-g", "--prefix", prefix.to_str().unwrap()],
-        ok,
-    )
+    // An inherited store keeps localPrefix rooted in the caller's project.
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .env("PREFIX", &prefix)
+        .env_remove("NPM_CONFIG_PREFIX")
+        .env("npm_config_prefix", &prefix)
+        .args(["uninstall", "-g", "--offline", "--ignore-scripts"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.success(), ok, "{out:?}");
+    out
 }
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args global" and
+// "no args global but no package.json", with an explicit CLI localPrefix.
+#[test]
+fn global_uninstall_infers_the_name_from_an_explicit_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    manifest(root, json!({"name":"caller"}));
+    for name in ["caller", "selected"] {
+        let data = json!({"name":name,"version":"1.0.0"});
+        manifest(&modules.join(name), data);
+    }
+    let args = ["uninstall", "-g", "--prefix", prefix.to_str().unwrap()];
+    let missing = run(root, &args, false);
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("mod uninstall"), "{err}");
+    assert!(modules.join("caller/package.json").is_file());
+    assert!(modules.join("selected/package.json").is_file());
+
+    manifest(&prefix, json!({"name":"selected"}));
+    run(root, &args, true);
+    assert!(!modules.join("selected").exists());
+    assert!(modules.join("caller/package.json").is_file());
+    assert_eq!(read(root, "package.json")["name"], "caller");
+    assert_eq!(read(&prefix, "package.json")["name"], "selected");
+}
+
 #[test]
 fn global_removal_infers_local_project() {
     let tmp = tempfile::tempdir().unwrap();

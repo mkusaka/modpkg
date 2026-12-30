@@ -154,9 +154,7 @@ fn attach(
             return Err(Error::new("ERESOLVE", location));
         }
     } else {
-        let mut link = Node::new(&location, inventory.nodes[target].package.clone())?;
-        link.target = Some(target.to_owned());
-        link.edges_out.clear();
+        let link = crate::link::link_node(&location, &inventory.nodes[target])?;
         inventory.add(link);
     }
     let from = edge.from.clone();

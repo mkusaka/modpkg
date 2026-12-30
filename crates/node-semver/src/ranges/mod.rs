@@ -62,9 +62,25 @@ pub fn intersects_with<'a>(
     Ok(Range::from_input(a, o)?.intersects(Range::from_input(b, o)?.as_ref()))
 }
 pub fn to_comparators(s: &str) -> Result<Vec<Vec<String>>, crate::Error> {
-    Ok(Range::parse(s)?
+    to_comparators_with(s, Options::default())
+}
+pub fn to_comparators_with(s: &str, options: Options) -> Result<Vec<Vec<String>>, crate::Error> {
+    Ok(Range::parse_with(s, options)?
         .set
         .iter()
         .map(|g| g.iter().map(ToString::to_string).collect())
         .collect())
+}
+
+// npm/node-semver 10745038 test/ranges/to-comparators.js, "comparators test".
+#[test]
+fn comparator_lists_honor_loose_parsing() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let raw = "01.02.03 || garbage";
+    assert!(to_comparators(raw).is_err());
+    let actual = to_comparators_with(raw, loose).unwrap();
+    assert_eq!(actual, vec![vec!["1.2.3"]]);
 }

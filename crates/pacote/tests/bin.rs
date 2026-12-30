@@ -163,6 +163,38 @@ fn errors() {
     assert_eq!(mock(&["resolve", "fail"]).unwrap_err(), "fail");
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "tarballFile" and #tarballFromCache.
+// A verified cache hit does not run the source stream's extra hashing.
+#[test]
+fn file_tarball_report_preserves_the_cached_pin() {
+    let data = include_bytes!("fixtures/abbrev-1.1.1.tgz");
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("cache");
+    let sri = modpkg_ssri::from_data(data, "sha256").unwrap().to_string();
+    let pin = modpkg_ssri::Integrity::parse(&sri).unwrap();
+    modpkg_cacache::write(&cache, &pin, data).unwrap();
+    fs::write(root.join("pkg.tgz"), b"unused").unwrap();
+    let mut conf = options(&["tarball", "pkg.tgz", "copy.tgz"]);
+    conf["cache"] = json!(cache);
+    conf["integrity"] = json!(sri);
+    conf["offline"] = true.into();
+    let mut output = Vec::new();
+    let result = fetch(
+        root,
+        &conf,
+        &BTreeMap::new(),
+        Command::Tarball(Some("copy.tgz")),
+        "pkg.tgz",
+        &mut output,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(result["integrity"], sri);
+    assert!(output.is_empty());
+    assert_eq!(fs::read(root.join("copy.tgz")).unwrap(), data.as_slice());
+}
+
 #[test]
 fn file_commands() {
     const ARCHIVE: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
@@ -216,7 +248,19 @@ fn file_commands() {
         assert_eq!(call(&args), (Ok(None), ARCHIVE.to_vec()));
     }
     let save = ["tarball", "abbrev.tgz", "copy.tgz"];
-    assert_eq!(call(&save), (Ok(None), vec![]));
+    // npm/pacote v22.0.1 test/bin.js "tarball tar@ball file.tgz" and
+    // test/fetcher.js "tarballFile": named outputs return the source info.
+    let (result, stdout) = call(&save);
+    assert!(stdout.is_empty());
+    let saved = result.unwrap().unwrap();
+    assert_eq!(saved, info);
+    let fields: Vec<_> = saved
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(fields, ["integrity", "resolved", "from"]);
     assert!(call(&save).0.is_err());
     assert_eq!(fs::read(root.join("copy.tgz")).unwrap(), ARCHIVE);
     let extract = ["extract", "abbrev.tgz", "dir"];
@@ -313,5 +357,38 @@ fn verbose_file_events_follow_verified_cache_reads() {
         let mut lines = logs.lines().collect::<Vec<_>>();
         assert!(lines.pop().unwrap().starts_with("EINTEGRITY"));
         assert_eq!(lines, expected);
+    }
+}
+
+// npm/pacote v22.0.1 test/bin.js "parseArg", "run" and "main".
+// Values after '=' are strings, including "false" and "0".
+#[test]
+fn valued_options_follow_pacote_truthiness() {
+    for flag in ["--help=false", "--h=0"] {
+        let result = modpkg_pacote::bin::main(&[flag.into()], "/home", true, response);
+        assert_eq!(result.stdout, Some(json!(USAGE)));
+        assert!(result.stderr.is_empty());
+    }
+    assert_eq!(
+        mock(&["resolve", "foo", "--long=false", "--no-json"]).unwrap(),
+        Some(json!({
+            "resolved": "manifest resolved",
+            "integrity": "manifest integrity",
+            "from": "manifest from",
+        }))
+    );
+    let conf = options(&["resolve", "string", "--json=0"]);
+    let output = run(&conf, true, |cmd, spec| response(&conf, cmd, spec)).unwrap();
+    assert_eq!(output, Some(json!("\"just a string\"")));
+}
+
+#[test]
+fn falsy_fetch_results_do_not_decorate_stdout() {
+    let args = ["tarball".into(), "foo".into(), "--json".into()];
+    for value in [Value::Null, json!(false), json!(0), json!("")] {
+        let result = modpkg_pacote::bin::main(&args, "/home", false, |_, _, _| Ok(Some(value)));
+        assert_eq!(result.stdout, None);
+        assert!(result.stderr.is_empty());
+        assert_eq!(result.exit_code, None);
     }
 }

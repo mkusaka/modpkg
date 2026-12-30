@@ -134,28 +134,26 @@ fn save_conflict(key: &str, previous: &str) -> String {
 
 // npm checks exclusivity in load order, including explicit false values.
 // Only the environment may defer to a different CLI save type.
-fn configured_save_type(
+pub(super) fn validate_save_types(
     cfg: &modpkg_config::Config,
     cli: Option<&'static str>,
-    mut requested: Option<&'static str>,
-) -> Result<Option<&'static str>, String> {
+) -> Result<(), String> {
     use modpkg_config::Source::{Builtin, Environment, Global, Project, User};
 
     let mut selected = cli;
     let mut apply = |source, name: &str| {
-        let Some((key, section)) = SAVE_TYPES.into_iter().find(|(key, _)| *key == name) else {
+        let Some((key, _)) = SAVE_TYPES.into_iter().find(|(key, _)| *key == name) else {
             return Ok(());
         };
-        let Some(value) = cfg.get_all_at(source, key).last() else {
+        if cfg.get_all_at(source, key).is_empty() {
             return Ok(());
-        };
+        }
         if let Some(previous) = selected {
             if key != previous && !(source == Environment && cli.is_some()) {
                 return Err(save_conflict(key, previous));
             }
         } else {
             selected = Some(key);
-            requested = (value == "true").then_some(section);
         }
         Ok(())
     };
@@ -167,7 +165,7 @@ fn configured_save_type(
             apply(source, key)?;
         }
     }
-    Ok(requested)
+    Ok(())
 }
 
 pub(super) fn checked_save_type(
@@ -500,7 +498,7 @@ pub(super) fn install_with_config(
             continue;
         }
         match a.as_str() {
-            flag if crate::utils::cmd_list::dependency_choice(flag)
+            flag if crate::utils::cmd_list::install_choice(flag)
                 && it.peek().is_none_or(|v| *v == "--") =>
             {
                 // Keep a bare choice after any normalized save switches.
@@ -514,9 +512,6 @@ pub(super) fn install_with_config(
             s if s.starts_with('-') => flags.push(a.clone()),
             _ => specs.push(a.clone()),
         }
-    }
-    if cmd == "uninstall" && specs.is_empty() {
-        return Err("Must provide a package name to remove".into());
     }
     // Retain explicit values for lifecycle children and for config
     // flattening alongside a save-prefix supplied by a lower layer.
@@ -532,8 +527,22 @@ pub(super) fn install_with_config(
     flags.extend(missing_choice);
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     super::workspaces::report_ignored_config(&cfg, ignored_config);
-    super::script_env::report_legacy(&cfg, &flags);
-    let requested = configured_save_type(&cfg, save_flag, requested)?;
+    // Workspace init already reported the invoking command's settings.
+    if cmd != "init" {
+        super::script_env::report_legacy(&cfg, &flags);
+    }
+    // npm loads and validates configuration before uninstall checks its
+    // arguments, but a missing operand must still precede any project edit.
+    if cmd == "uninstall" && specs.is_empty() {
+        return Err("Must provide a package name to remove".into());
+    }
+    // An explicit CLI selection (including false) takes precedence over
+    // mutually exclusive environment settings after config validation.
+    if save_flag.is_none() {
+        requested = SAVE_TYPES
+            .into_iter()
+            .find_map(|(key, section)| (cfg.get(key) == Some("true")).then_some(section));
+    }
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
     warn_update_depth(cmd, &cfg);
@@ -542,16 +551,6 @@ pub(super) fn install_with_config(
             check_edit_arg(cmd, spec)?;
         }
     }
-    let lock_version = cfg
-        .get("lockfile-version")
-        .filter(|v| !matches!(*v, "null" | "false"))
-        .map(|v| match v {
-            "1" => Ok(1),
-            "2" => Ok(2),
-            "3" => Ok(3),
-            _ => Err("ELOCKFILEVERSION: expected 1, 2 or 3"),
-        })
-        .transpose()?;
     let persist = save.unwrap_or(cfg.get("save") != Some("false"));
     let save_prefix = cfg.flat_save_prefix();
     let lock_only = cfg.get("package-lock-only") == Some("true");
@@ -566,16 +565,27 @@ pub(super) fn install_with_config(
         specs.retain(|arg| super::workspaces::resolved_filter(base, arg) != prefix);
     }
     let run_root = cmd == "install" && specs.is_empty();
+    let run_hooks = run_root && cfg.get("ignore-scripts") != Some("true");
     if let Some(prefix) = missing {
+        // npm invokes preinstall before Arborist may create the prefix.
+        // run-script normalizes package.json even when no hook is defined.
+        if run_hooks {
+            return Err(crate::utils::error_message::missing_manifest(
+                &prefix.join("package.json"),
+            ));
+        }
         if lock_only || cfg.get("dry-run") == Some("true") {
-            return Err(format!("ENOENT: no such directory, '{}'", prefix.display()));
+            return Err(super::prefix::missing_lstat(prefix));
         }
         fs::create_dir_all(prefix).map_err(|e| e.to_string())?;
         crate::utils::cmd_list::change_directory(prefix).map_err(|e| e.to_string())?;
     }
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
-    let fresh = (matches!(cmd, "install" | "uninstall") && !specs.is_empty()
-        || run_root && missing.is_some())
+    // Arborist can start from an empty root when package.json is
+    // missing. A bare install with enabled owner hooks still needs it.
+    let fresh = (cmd == "update"
+        || matches!(cmd, "install" | "uninstall") && !specs.is_empty()
+        || run_root && !run_hooks)
         && project
             .join("package.json")
             .symlink_metadata()
@@ -583,7 +593,7 @@ pub(super) fn install_with_config(
     let mut project_manifest = if fresh {
         serde_json::json!({})
     } else {
-        modpkg_package_json::PackageJson::load(&project)?.content
+        super::pkg::load_manifest(&project, false)?.content
     };
     super::run_script::engines::check(&project_manifest, &cfg, true, false)?;
     if let Some(configured) = selection.configured_targets(args, &cfg)? {
@@ -600,7 +610,7 @@ pub(super) fn install_with_config(
     // install.js runs preinstall before loading the ideal tree, so the
     // owner can generate local dependencies. The remaining hooks run only
     // after successful reification and publication of any lockfile.
-    let owner_hooks = if run_root && !fresh && cfg.get("ignore-scripts") != Some("true") {
+    let owner_hooks = if run_hooks {
         let scripts = super::ci::script_arborist_with_history(&cfg, script_command, history)?;
         let options = super::ci::options(&cfg, true);
         if project_manifest["scripts"]["preinstall"]
@@ -625,6 +635,7 @@ pub(super) fn install_with_config(
     } else {
         None
     };
+    let lock_version = super::ci::lockfile_version(&cfg)?;
     let members = if project_manifest.get("workspaces").is_some() {
         modpkg_map_workspaces::map_workspaces(&project_manifest, &project, &[])
             .map_err(|e| e.to_string())?
@@ -804,7 +815,27 @@ pub(super) fn install_with_config(
             }
         }
         for spec in specs.iter().cloned() {
-            let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
+            let caller = crate::utils::cmd_list::invocation_directory();
+            let base = caller.unwrap_or(Path::new("."));
+            let mut arg = npa(&spec, base).map_err(|e| e.to_string())?;
+            // Arborist #add resolves CLI paths against the invoking cwd.
+            // Rebase in-project requests before applying the existing local
+            // package and archive validation and saving per-consumer specs.
+            if cmd == "install"
+                && matches!(arg.kind, Kind::Directory | Kind::File)
+                && caller.is_some()
+                && !arg.raw_spec.starts_with("file:../")
+                && let Some(fetch) = arg.fetch_spec.as_deref()
+            {
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                if base != cwd
+                    && let Ok(path) = Path::new(fetch).strip_prefix(&cwd)
+                    && !path.as_os_str().is_empty()
+                {
+                    let path = path.to_str().ok_or("Invalid local dependency path")?;
+                    arg.raw_spec = format!("file:{}", path.replace('\\', "/"));
+                }
+            }
             if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
                 // Arborist #add looks up an unnamed package before buildDeps
                 // places the workspace links. Named requests skip that lookup.
@@ -1060,6 +1091,11 @@ pub(super) fn install_with_config(
         }
         if save_update {
             update_targets.push((location, pkg));
+        } else if fresh && cmd == "uninstall" && location.is_empty() {
+            // Arborist saves the explicit removal target with create:true
+            // even when there was no dependency entry to remove.
+            pkg.replace(root)?;
+            edits.push((dir.join("package.json"), pkg.render()?));
         } else if root != pkg.content || cmd == "install" && !specs.is_empty() {
             let unchanged = root == pkg.content;
             pkg.replace(root)?;
@@ -1187,7 +1223,10 @@ pub(super) fn install_with_config(
             .inert(super::ci::options(&cfg, false))
             .map_err(|err| err.to_string())?;
     }
-    let save_ideal = Arborist::should_save_ideal_tree(persist, cmd == "update");
+    // npm/cli 7acc3775 update-workspaces.js passes the initialized
+    // workspace names as updates even when manifest saving is disabled.
+    let updating = matches!(cmd, "update" | "init");
+    let save_ideal = Arborist::should_save_ideal_tree(persist, updating);
     if !use_lock || !save_ideal {
         ideal.retain_unsaved_header(reference.as_ref());
     }
@@ -1257,12 +1296,35 @@ pub(super) fn install_with_config(
     // A failed reify discards the staged files and still reports preparation.
     let mut saving = (use_lock || !edits.is_empty()).then(modpkg_arborist::timing::Batch::save);
     let preparation = saving.as_mut().map(|batch| batch.interval());
+    // Keep the ideal graph intact for reify and patch recovery. Lock-only
+    // and linked installs do not prune omitted links from the public graph.
+    let omissions = if use_lock {
+        let apply_omit = !lock_only && cfg.get("install-strategy") != Some("linked");
+        ideal
+            .versionless_lock_omissions(super::ci::options(&cfg, false), apply_omit)
+            .map_err(|e| e.to_string())?
+    } else {
+        Default::default()
+    };
     let stage_lock = |mut resolved: Value| {
+        if !omissions.is_empty()
+            && let Some(packages) = resolved.get_mut("packages").and_then(Value::as_object_mut)
+        {
+            packages.retain(|loc, _| !omissions.contains(loc));
+        }
         for name in &deferred {
             resolved["packages"][""]["dependencies"][name] =
                 bundle_root["dependencies"][name].clone();
         }
-        let serialized = if let Some(source) = &reference {
+        let explicit_format = cfg.get("format-package-lock") == Some("true")
+            && cfg.source("format-package-lock") != Some(modpkg_config::Source::Default);
+        let serialized = if cfg.get("format-package-lock") == Some("false") {
+            let text = modpkg_arborist::Shrinkwrap::render_compact(&resolved)
+                .map_err(|e| e.to_string())?;
+            (previous.as_deref() != Some(text.as_bytes())).then_some(text)
+        } else if let Some(source) = &reference
+            && !explicit_format
+        {
             source
                 .render_if_changed(resolved)
                 .map_err(|e| e.to_string())?
@@ -1272,10 +1334,14 @@ pub(super) fn install_with_config(
             } else {
                 &fs::read("package.json").map_err(|e| e.to_string())?
             };
-            Some(
+            let text = if explicit_format {
+                let bytes = previous.as_deref().unwrap_or_default();
+                modpkg_arborist::Shrinkwrap::render_formatted(&resolved, template, bytes)
+            } else {
                 modpkg_arborist::Shrinkwrap::render(&resolved, template)
-                    .map_err(|e| e.to_string())?,
-            )
+            }
+            .map_err(|e| e.to_string())?;
+            (previous.as_deref() != Some(text.as_bytes())).then_some(text)
         };
         serialized
             .map(|text| stage("package-lock.json", &text))

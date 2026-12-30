@@ -333,6 +333,79 @@ fn invalid_dependency_type_warns_without_losing_valid_values_or_exposing_secrets
     assert!(!err.contains("private-value"));
 }
 
+// npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" with
+// node_modules/nopt/lib/type-defs.js validatePath resolving an empty string.
+#[test]
+fn empty_path_operands_use_cwd_and_leave_script_arguments_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "console.log(process.env.npm_config_node_gyp); console.log(process.argv[2])",
+    )
+    .unwrap();
+    for args in [
+        &["--prefix", "", "run", "--node-gyp", ""][..],
+        &["run", "--prefix=", "--node-gyp="],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args(["--silent", "show", "--", "--prefix="])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut lines = stdout.lines();
+        let gyp = std::path::Path::new(lines.next().unwrap());
+        assert!(gyp.is_absolute());
+        assert_eq!(gyp.canonicalize().unwrap(), root.canonicalize().unwrap());
+        assert_eq!(lines.next(), Some("--prefix="));
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" and
+// workspaces/config/lib/parse-field.js path resolution uses the caller cwd.
+#[test]
+fn relative_node_gyp_is_bound_before_run_prefix_and_child_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("show.cjs"),
+        "console.log(process.env.npm_config_node_gyp); console.log(process.argv[2])",
+    )
+    .unwrap();
+    for flags in [&["--node-gyp", "custom.js"][..], &["--node-gyp=custom.js"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--prefix", "app", "run", "--silent"])
+            .args(flags)
+            .args(["show", "--", "--node-gyp=child.js"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let mut lines = stdout.lines();
+        let gyp = std::path::Path::new(lines.next().unwrap());
+        assert_eq!(gyp.file_name().unwrap(), "custom.js");
+        let parent = gyp.parent().unwrap().canonicalize().unwrap();
+        assert_eq!(parent, root.canonicalize().unwrap());
+        assert_eq!(lines.next(), Some("--node-gyp=child.js"));
+    }
+}
+
 #[test]
 fn explicit_run_config_sets_hook_policy_before_changing_directory() {
     let dir = tempfile::tempdir().unwrap();
@@ -727,6 +800,74 @@ console.log(JSON.stringify([e.npm_config_all, e.npm_config_format_package_lock,
     );
 }
 
+// npm/cli 7acc3775 workspaces/config/test/set-envs.js "boolean edition"
+// across owner scripts, direct runs, and exec calls.
+#[test]
+fn explicit_init_private_is_available_to_script_children() {
+    let direct = ["run", "show", "--init-private", "--", "--no-init-private"];
+    for args in [
+        &direct[..],
+        &["exec", "--init-private", "true", "--call=node show.cjs"],
+        &["install", "--offline", "--init-private=true"],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","scripts":{"show":"node show.cjs","preinstall":"node show.cjs"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("show.cjs"),
+            r#"const values = [process.env.npm_config_init_private, ...process.argv.slice(2)]
+require('fs').writeFileSync('observed', JSON.stringify(values))"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let data = fs::read_to_string(root.join("observed")).unwrap();
+        let expected = if args[0] == "run" {
+            r#"["true","--no-init-private"]"#
+        } else {
+            r#"["true"]"#
+        };
+        assert_eq!(data, expected, "{args:?}");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "run silent", with nullable
+// booleans from workspaces/config/lib/definitions/definitions.js.
+#[test]
+fn nullable_run_flags_consume_null_only_before_the_separator() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("package.json"),
+        r#"{"scripts":{"check":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("probe.cjs"),
+        "process.stdout.write(JSON.stringify(process.argv.slice(2)))",
+    )
+    .unwrap();
+    for flag in ["--yes", "--no-yes", "--production", "--optional"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["run", "--silent", flag, "null", "check", "--", flag, "null"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag} {out:?}");
+        let args: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(args, [flag, "null"]);
+    }
+}
+
 #[test]
 fn typed_script_choices_do_not_become_commands_or_forwarded_arguments() {
     let dir = tempfile::tempdir().unwrap();
@@ -978,6 +1119,53 @@ fn native_runtime_probe_omits_node_options_and_only_runs_when_needed() {
     assert!(!path.join("calls").exists());
     invoke(None);
     assert_eq!(fs::read_to_string(path.join("calls")).unwrap(), "probe\n");
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "list scripts" and
+// node_modules/@npmcli/package-json/lib/normalize.js sparse script entries.
+#[test]
+fn array_scripts_keep_indices_for_listing_json_and_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    let original = r#"{"scripts":[false,"echo first",{},"echo third",null]}"#;
+    fs::write(&manifest, original).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .arg("run")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--parseable"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"1:echo first\n3:echo third\n");
+    let out = run(&["--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!([null, "echo first", null, "echo third", null])
+    );
+    let out = run(&["3", "--silent"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "third");
+    assert!(!run(&["2"]).status.success());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+
+    fs::write(&manifest, r#"{"name":"root","workspaces":["member"]}"#).unwrap();
+    fs::create_dir(root.join("member")).unwrap();
+    fs::write(
+        root.join("member/package.json"),
+        r#"{"name":"member","scripts":["echo member",false]}"#,
+    )
+    .unwrap();
+    let out = run(&["--workspaces", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!({"member": ["echo member", null]})
+    );
 }
 
 #[test]
@@ -1611,6 +1799,147 @@ fn implicit_restart_consumes_one_nested_start_separator() {
         );
         pkg["scripts"].as_object_mut().unwrap().remove("restart");
     }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js implicit restart, lib/npm.js COLOR,
+// workspaces/config/lib/definitions/definitions.js color.flatten.
+#[test]
+fn implicit_restart_applies_nested_color_only_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","scripts":{
+            "stop":"node show.cjs","start":"node show.cjs","postrestart":"node show.cjs"
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "console.log([process.env.npm_lifecycle_event, process.env.COLOR,
+          ...process.argv.slice(2)].join(':'))",
+    )
+    .unwrap();
+    for (outer, inner, before, during) in [
+        ("--no-color", &["--color", "always"][..], "0", "1"),
+        ("--color=always", &["--no-color"], "1", "0"),
+        ("--no-color", &["--color=always"], "0", "1"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["restart", "--offline", "--loglevel=notice", outer, "--"])
+            .args(inner)
+            .args(["--", "--color"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        let expected = format!("stop:{before}\nstart:{during}:--color\npostrestart:{before}\n");
+        assert_eq!(text, expected);
+        let log = String::from_utf8(out.stderr).unwrap();
+        let start = log
+            .lines()
+            .find(|s| s.ends_with("demo@1.0.0 start"))
+            .unwrap();
+        assert_eq!(start.contains('\x1b'), during == "1", "{log}");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js implicit restart and
+// workspaces/config/lib/set-envs.js CLI override of inherited settings.
+#[test]
+fn implicit_restart_exports_display_options_only_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"stop":"node show.cjs","start":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_json,
+    e.npm_config_parseable, e.npm_config_long, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for switches in [
+        &["--no-json", "-p", "-l"][..],
+        &["--json=false", "--parseable", "true", "--long"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("npm_config_long")
+            .env_remove("NPM_CONFIG_LONG")
+            .env_remove("npm_config_parseable")
+            .env_remove("NPM_CONFIG_PARSEABLE")
+            .args(["restart", "--silent", "--json", "--"])
+            .args(switches)
+            .args(["--", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let lines = stdout.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                r#"["stop","true",null,null]"#,
+                r#"["start","","true","true","--json"]"#
+            ]
+        );
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js uses a nested npm start, which
+// resets inherited booleans via workspaces/config/lib/set-envs.js.
+#[test]
+fn implicit_restart_keeps_nested_preferences_local_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{
+            "stop":"node show.cjs","start":"node show.cjs","postrestart":"node show.cjs"
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_all, e.npm_config_dry_run,
+  e.npm_config_init_private, e.npm_config_prefer_offline, e.npm_config_prefer_online,
+  ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+    for key in [
+        "npm_config_all",
+        "npm_config_dry_run",
+        "npm_config_init_private",
+        "npm_config_prefer_online",
+    ] {
+        command.env_remove(key).env_remove(key.to_ascii_uppercase());
+    }
+    let out = command
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args(["restart", "--silent", "--prefer-offline", "--"])
+        .args(["-a", "--dry-run=true", "--init-private", "true"])
+        .args(["--no-prefer-offline", "--prefer-online", "--", "--all"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        [
+            r#"["stop",null,null,null,"true",null]"#,
+            r#"["start","true","true","true","","true","--all"]"#,
+            r#"["postrestart",null,null,null,"true",null]"#
+        ]
+    );
 }
 
 // npm/cli@7acc3775 lib/commands/run.js starts a fresh npm start after stop.

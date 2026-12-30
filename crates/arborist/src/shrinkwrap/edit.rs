@@ -454,11 +454,6 @@ impl LockfileEditor {
             if node.target.is_some() {
                 continue;
             }
-            if node.package["bundledDependencies"].is_array()
-                && meta.get("bundleDependencies").is_none()
-            {
-                meta["bundleDependencies"] = node.package["bundledDependencies"].clone();
-            }
             if bundled.contains(location) {
                 meta["inBundle"] = true.into();
             }

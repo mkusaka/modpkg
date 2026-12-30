@@ -201,7 +201,7 @@ pub struct EnginePolicy {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ReifyOptions<'a> {
-    /// The install target can differ from the host running the CLI.
+    /// Optional dependencies can target a different platform from the host.
     pub platform: Option<Environment<'a>>,
     pub dependency_engines: Option<EnginePolicy>,
     pub ignore_scripts: bool,
@@ -265,15 +265,65 @@ impl Tree {
         self.inert_with_flags(options, &self.calc_dep_flags(Flags::default()))
     }
 
+    /// Return failed versionless optional entries before the reify diff.
+    pub fn versionless_optional_failures(
+        &self,
+        options: ReifyOptions,
+    ) -> Result<IndexSet<String>, Error> {
+        self.versionless_lock_omissions(options, false)
+    }
+
+    /// Shrinkwrap.commit skips inert nodes without a package version.
+    /// Lock-only skips the diff and linked installs diff a separate tree.
+    pub fn versionless_lock_omissions(
+        &self,
+        options: ReifyOptions,
+        apply_omit: bool,
+    ) -> Result<IndexSet<String>, Error> {
+        if !self
+            .inventory
+            .iter()
+            .any(|(loc, node)| !loc.is_empty() && node.version().is_empty() && !node.inert())
+        {
+            return Ok(IndexSet::new());
+        }
+        let flags = self.calc_dep_flags(Flags::default());
+        let mut failed = self.checked_inert(options, &flags, true)?;
+        failed.retain(|loc| {
+            flags[loc.as_str()].optional && self.inventory.nodes[loc].version().is_empty()
+        });
+        if apply_omit && (options.omit.dev || options.omit.optional || options.omit.peer) {
+            for (loc, node) in self.inventory.iter() {
+                // Diff visits package slots, not physical filesystem tops.
+                // Omitting a file: link does not mark its target inert.
+                if node.version().is_empty()
+                    && node.in_node_modules().is_some()
+                    && self.should_omit_at(loc, flags[loc], options.omit)
+                {
+                    failed.insert(loc.to_owned());
+                }
+            }
+        }
+        Ok(failed)
+    }
+
     pub(super) fn inert_with_flags(
         &self,
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
     ) -> Result<IndexSet<String>, Error> {
-        let environment = match options.platform {
-            Some(platform) => platform,
-            None => Environment::current(),
-        };
+        self.checked_inert(options, flags, false)
+    }
+
+    fn checked_inert(
+        &self,
+        options: ReifyOptions,
+        flags: &indexmap::IndexMap<&str, Flags>,
+        failures_only: bool,
+    ) -> Result<IndexSet<String>, Error> {
+        // npm checks required dependencies on the running host. Only
+        // optional packages use the requested os, cpu and libc overrides.
+        let host = Environment::current();
         // npm checks optional failures in build-ideal-tree before diff.js
         // marks omitted nodes inert. An omitted consumer still protects its
         // shared descendants during optionalSet, regardless of lock order.
@@ -285,7 +335,10 @@ impl Tree {
                 continue;
             }
             let optional = flags[location].optional;
-            if self.should_omit_at(location, flags[location], options.omit) {
+            if failures_only && !optional {
+                continue;
+            }
+            if !failures_only && self.should_omit_at(location, flags[location], options.omit) {
                 omitted.push(location);
                 if !optional {
                     continue;
@@ -295,9 +348,10 @@ impl Tree {
                 continue;
             }
             if let Some(policy) = options.dependency_engines {
-                // The CLI checks the root before resolving packages. Check
-                // a local dependency once, at the link that carries its flags.
-                if !location.is_empty() && !node.is_top() && node.package["engines"].is_object() {
+                // The CLI checks the project root separately. npm visits
+                // both a local link and its target. Omitting the link does
+                // not exempt a non-workspace physical top from engine checks.
+                if !location.is_empty() && node.package["engines"].is_object() {
                     let version = if node.package["engines"]["node"].is_string() {
                         (policy.node_version)()
                     } else {
@@ -322,7 +376,9 @@ impl Tree {
                                 err.required
                             ),
                         );
-                        if policy.strict && !policy.force {
+                        // check_engine already applies force to engines.node.
+                        // A remaining engines.npm mismatch still obeys strict.
+                        if policy.strict {
                             return Err(error);
                         }
                         if let Some(warn) = policy.warn {
@@ -332,6 +388,11 @@ impl Tree {
                 }
             }
             let force = options.dependency_engines.is_some_and(|p| p.force) && !optional;
+            let environment = if optional {
+                options.platform.unwrap_or(host)
+            } else {
+                host
+            };
             if let Err(err) = check_platform(&node.package, force, environment) {
                 if !optional {
                     return Err(Error::new(
@@ -1529,6 +1590,13 @@ impl Arborist {
         let mut staged = Vec::new();
         let mut payload_peers = Vec::new();
         let old_version = tree.original.as_ref().map(|lock| lock.version);
+        // With both build operations disabled npm skips the queues. Keep
+        // tasks for linked publication and the old-lock peer flag check.
+        // Workspace links below still supply their current hidden metadata.
+        let queue_payloads = !options.ignore_scripts
+            || !options.no_bin_links
+            || self.linked
+            || (mode != InstallMode::Frozen && matches!(old_version, Some(1 | 2)));
 
         let sparse = crate::timing::start("reify:createSparse");
         let stage = workspace::sparse_tree(&self.path, workspace::Filesystem, || {
@@ -1813,14 +1881,16 @@ impl Arborist {
                         fs::remove_dir_all(dest.join("node_modules").join(name))
                             .map_err(io_error)?;
                     }
-                    staged.push(super::rebuild::Task {
-                        location: location.to_owned(),
-                        path: dest,
-                        manifest: pkg,
-                        metadata: node.package.clone(),
-                        flags: flags[location],
-                        link: false,
-                    });
+                    if queue_payloads {
+                        staged.push(super::rebuild::Task {
+                            location: location.to_owned(),
+                            path: dest,
+                            manifest: pkg,
+                            metadata: node.package.clone(),
+                            flags: flags[location],
+                            link: false,
+                        });
+                    }
                 }
             }
         }
@@ -1880,7 +1950,7 @@ impl Arborist {
                     manifest,
                     path: stage.0.join(location),
                     metadata: serde_json::json!({"resolved":format!("file:{target}")}),
-                    flags: flags[location],
+                    flags: super::rebuild::lifecycle_flags(node, &flags),
                     link: true,
                 });
             }
@@ -1900,11 +1970,19 @@ impl Arborist {
         let mut hidden = if payload_peers.is_empty() {
             tree.hidden_lockfile_for(&flags, hidden_inert)?
         } else {
+            let original: Vec<_> = staged
+                .iter()
+                .map(|task| flags[task.location.as_str()])
+                .collect();
             tree.restore_payload_peers(payload_peers)?;
             self.validate_graph(&tree, false)?;
             let updated = tree.calc_dep_flags(Flags::default());
-            for task in &staged {
-                if updated[task.location.as_str()] != task.flags {
+            for (task, own) in staged.iter().zip(original) {
+                let location = task.location.as_str();
+                let node = &tree.inventory.nodes[location];
+                if updated[location] != own
+                    || super::rebuild::lifecycle_flags(node, &updated) != task.flags
+                {
                     return Err(Error::new("EINVALIDPACKAGEDATA", &task.location));
                 }
             }

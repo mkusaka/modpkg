@@ -317,3 +317,53 @@ fn replacing_a_cycle_does_not_retire_the_current_requester() {
     assert!(tree.edge_valid(&current.edges_out["c"]));
     assert_eq!(tree.inventory.nodes["node_modules/a"].version(), "1.1.0");
 }
+
+// npm/cli 7acc3775 test/place-dep.js peer chains and test/node.js
+// "children are unicode-normalizing and case-insensitive". A peer's
+// alternate range cannot make a differently named provider satisfy it.
+#[test]
+fn direct_and_transitive_peers_check_the_same_child_slot() {
+    for name in ["c", "C", "Ｃ"] {
+        let requests = [("1", false, true), ("2", false, false), ("2", true, true)];
+        for (range, accept, compatible) in requests {
+            for transitive in [false, true] {
+                let slot = format!("node_modules/{name}");
+                let mut tree = graph(json!({
+                    "":{"name":"project","dependencies":{"owner":"1",(name):"1"}},
+                    (slot):{"name":name,"version":"1.0.0"},
+                    "node_modules/owner":{"version":"1.0.0","dependencies":{"a":"1"}}
+                }));
+                let mut consumer = json!({"version":"1.0.0","peerDependencies":{"c":range}});
+                if accept {
+                    consumer["acceptDependencies"] = json!({"c":"1"});
+                }
+                let (entry, constraints) = if transitive {
+                    let peer = Node::new("node_modules/b", consumer).unwrap();
+                    let pkg = json!({"version":"1.0.0","peerDependencies":{"b":"1"}});
+                    let peers = PeerConstraint::for_node(&peer).collect::<Vec<_>>();
+                    (pkg, peers)
+                } else {
+                    (consumer, Vec::new())
+                };
+                let dep = Node::new("node_modules/a", entry).unwrap();
+                let edge = tree.inventory.nodes["node_modules/owner"].edges_out["a"].clone();
+                let placed = tree
+                    .place_dep_request(
+                        &edge,
+                        &dep,
+                        CanPlaceDep::default(),
+                        &mut Requests::default(),
+                        &constraints,
+                        InstallStrategy::Hoisted,
+                    )
+                    .unwrap();
+                let expected = if name == "c" && compatible {
+                    "node_modules/a"
+                } else {
+                    "node_modules/owner/node_modules/a"
+                };
+                assert_eq!(placed, expected, "{name} {range} {accept} {transitive}");
+            }
+        }
+    }
+}

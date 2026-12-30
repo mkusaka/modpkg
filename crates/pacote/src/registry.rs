@@ -172,7 +172,8 @@ fn select_manifest(
         for field in ["resolved", "integrity", "_resolved", "_integrity"] {
             selected.as_object_mut().unwrap().shift_remove(field);
         }
-        if !selected["dist"].is_null() {
+        let dist = &selected["dist"];
+        if !dist.is_null() && !unsigned_without_digest(dist) {
             selected["integrity"] = integrity(&selected["dist"])?.into();
         }
         return Ok(selected);
@@ -186,12 +187,7 @@ fn select_manifest(
     // An unsigned archive may predate registry digests. Only a standalone
     // fetcher may compute one on first extraction. Install planning, lock
     // consumers and signature checks still require independent metadata.
-    if !require_archive
-        && dist.get("integrity").is_none()
-        && dist.get("shasum").is_none()
-        && dist.get("signatures").is_none()
-        && dist.get("attestations").is_none()
-    {
+    if !require_archive && unsigned_without_digest(dist) {
         for field in ["integrity", "_integrity"] {
             selected.as_object_mut().unwrap().shift_remove(field);
         }
@@ -200,6 +196,31 @@ fn select_manifest(
     }
     selected["resolved"] = resolved.into();
     Ok(selected)
+}
+
+fn unsigned_without_digest(dist: &Value) -> bool {
+    dist.is_object()
+        && dist.get("integrity").is_none()
+        && dist.get("shasum").is_none()
+        && dist.get("signatures").is_none()
+        && dist.get("attestations").is_none()
+}
+
+// npm/pacote lib/registry.js uses normalizeSteps without _attributes.
+// pick_manifest_with_key already normalized bin, and a registry record
+// has no local directory from which to discover more executables.
+fn normalize_record(record: Value, pack: &Value) -> Result<Value, String> {
+    let mut package = modpkg_package_json::PackageJson::from_content(record)?;
+    package.sync_normalize()?;
+    // Keep the original JSON value after pick-manifest has accepted the
+    // publication date. Verification checks the registry record separately.
+    if let Some(version) = package.content["version"].as_str() {
+        let time = &pack["time"][version];
+        if crate::truthy(time) {
+            package.content["_time"] = time.clone();
+        }
+    }
+    Ok(package.content)
 }
 
 /// In-memory packuments scoped to a single immutable configuration. A
@@ -254,6 +275,7 @@ pub struct RegistryFetcher<'a> {
     config: &'a Config,
     name: String,
     spec: String,
+    from: String,
     url: String,
     expected: Option<Integrity>,
     options: Options,
@@ -265,6 +287,7 @@ pub struct RegistryFetcher<'a> {
     metadata: Option<Arc<Value>>,
     cache: Option<&'a PackumentCache<'a>>,
     full: bool,
+    allow_git_ignore: bool,
     package: Option<Value>,
 }
 
@@ -290,10 +313,16 @@ impl<'a> RegistryFetcher<'a> {
             .ok_or("invalid package name")?;
         let url = modpkg_npm_registry_fetch::endpoint(config.registry_for(name), escaped)?;
         let spec = request.fetch_spec.as_deref().unwrap_or(&request.raw_spec);
+        // Fetcher.from uses rawSpec, while version selection uses fetchSpec.
+        let raw = match request.raw_spec.as_str() {
+            "" => "*",
+            raw => raw,
+        };
         let options = pick_options(config, name)?;
         Ok(Self {
             config,
             name: name.to_owned(),
+            from: format!("{name}@{raw}"),
             spec: if spec.is_empty() {
                 "*".into()
             } else {
@@ -313,6 +342,7 @@ impl<'a> RegistryFetcher<'a> {
             attestation_policy: None,
             attestation_failure: None,
             mismatch: None,
+            allow_git_ignore: false,
             package: None,
         })
     }
@@ -356,6 +386,12 @@ impl<'a> RegistryFetcher<'a> {
         self.options.include_staged = true;
         self.with_full_metadata()
     }
+    /// Preserve .gitignore alongside .npmignore during extraction.
+    pub fn with_git_ignore(mut self, allow: bool) -> Self {
+        self.allow_git_ignore = allow;
+        self
+    }
+
     pub fn with_full_metadata(mut self) -> Self {
         if !self.full {
             self.metadata = None;
@@ -436,7 +472,7 @@ impl<'a> RegistryFetcher<'a> {
         // Verification can inspect metadata without a tarball. It must
         // never rely on a digest computed later from a downloaded archive.
         if (self.verification_keys.is_some() || self.attestation_policy.is_some())
-            && selected.get("resolved").is_some()
+            && !selected["dist"].is_null()
             && !selected["integrity"].is_string()
         {
             return Err("EINTEGRITY: missing package digest".into());
@@ -487,6 +523,9 @@ impl<'a> RegistryFetcher<'a> {
         let name = record["name"].as_str().ok_or_else(|| error.clone())?;
         let version = record["version"].as_str().ok_or(error)?;
         record["_id"] = format!("{name}@{version}").into();
+        if record["dist"].is_object() {
+            record["_from"] = self.from.clone().into();
+        }
         let fields = record.as_object_mut().unwrap();
         for key in [
             "_attestationBundles",
@@ -499,18 +538,23 @@ impl<'a> RegistryFetcher<'a> {
         ] {
             fields.shift_remove(key);
         }
-        Ok(record)
+        normalize_record(record, pack)
     }
 
     pub fn manifest(&mut self) -> Result<&Value, String> {
         if self.package.is_none() {
-            let mut pkg = self.select(false)?;
-            pkg["_id"] = format!("{}@{}", self.name, pkg["version"].as_str().unwrap()).into();
+            // Check the supplied identity before normalization rebuilds _id.
+            let selected = self.select(false)?;
+            let mut pkg = normalize_record(selected, self.metadata.as_ref().unwrap())?;
+            if pkg["dist"].is_object() {
+                // JSON omits undefined tarballs, but keeps explicit null.
+                if pkg["dist"].get("tarball").is_some() {
+                    pkg["_resolved"] = pkg["resolved"].clone();
+                }
+                pkg["_from"] = self.from.clone().into();
+            }
             if pkg["integrity"].is_string() {
                 pkg["_integrity"] = pkg["integrity"].clone();
-            }
-            if pkg["resolved"].is_string() {
-                pkg["_resolved"] = pkg["resolved"].clone();
             }
             // Expose registry metadata without claiming it was verified.
             for key in ["_signatures", "_attestations", "_attestationBundles"] {
@@ -573,31 +617,45 @@ impl<'a> RegistryFetcher<'a> {
     pub fn extract(&mut self, dest: &Path) -> Result<Value, String> {
         let data = self.tarball()?;
         let package = self.package.as_ref().unwrap();
-        let mut all = package["integrity"]
-            .as_str()
-            .map(Integrity::parse)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        let integrity = match all.as_mut() {
-            Some(pin) if pin.preferred().algorithm == "sha512" => pin.to_string(),
-            pin => {
-                let strong = modpkg_ssri::from_data(&data, "sha512")
-                    .map_err(|e| e.to_string())?
-                    .to_string();
-                if let Some(pin) = pin {
-                    pin.merge(&Integrity::parse(&strong).map_err(|e| e.to_string())?)
-                        .map_err(|e| e.to_string())?;
-                    pin.to_string()
-                } else {
-                    strong
-                }
+        let integrity = download_integrity(&data, &package["integrity"])?;
+        let mode = super::ArchiveMode::with_manifest(self.allow_git_ignore, package);
+        super::extract_with_mode(&data, dest, mode).map_err(|error| {
+            match super::archive_error_code(&error) {
+                "ETAR" => error.to_string(),
+                code => format!("{code}: {error}"),
             }
-        };
-        super::extract(&data, dest).map_err(|e| e.to_string())?;
-        Ok(
-            serde_json::json!({"resolved":package["resolved"],"integrity":integrity,"from":format!("{}@{}",self.name,self.spec)}),
-        )
+        })?;
+        Ok(serde_json::json!({
+            "resolved":package["resolved"],
+            "integrity":integrity,
+            "from":self.from
+        }))
     }
+}
+
+// Named tarball writes and extraction report the same verified digest set.
+pub(crate) fn download_integrity(data: &[u8], declared: &Value) -> Result<String, String> {
+    let mut all = declared
+        .as_str()
+        .map(Integrity::parse)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let integrity = match all.as_mut() {
+        Some(pin) if pin.preferred().algorithm == "sha512" => pin.to_string(),
+        pin => {
+            let strong = modpkg_ssri::from_data(data, "sha512")
+                .map_err(|e| e.to_string())?
+                .to_string();
+            if let Some(pin) = pin {
+                pin.merge(&Integrity::parse(&strong).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                pin.to_string()
+            } else {
+                strong
+            }
+        }
+    };
+    Ok(integrity)
 }
 
 #[cfg(test)]

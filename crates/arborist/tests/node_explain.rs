@@ -178,3 +178,63 @@ fn workspace() {
     });
     assert_eq!(*explain.explain("a").unwrap(), expected);
 }
+
+// npm/cli 7acc3775 test/node.js "explain yourself", extended with
+// lib/node.js [_explain] forwarding the requested edge to incoming links.
+#[test]
+fn explain_link_to_an_installed_package_with_and_without_a_requested_edge() {
+    let tree = graph(json!({
+        "":{"dependencies":{"foo":"1","alias":"file:node_modules/foo"}},
+        "node_modules/foo":{"version":"1.0.0"},
+        "node_modules/alias":{"link":true,"resolved":"node_modules/foo"}
+    }));
+    let explain = Explainer::new(&tree, Path::new("/some/path"));
+    let why = explain.command_node("node_modules/foo").unwrap();
+    let link = &why["linksIn"][0];
+    assert_eq!(link["location"], "node_modules/alias");
+    assert_eq!(link["dependents"][0]["name"], "alias");
+
+    let edge = &tree.root().unwrap().edges_out["foo"];
+    let via = explain.explain_via("node_modules/foo", &explain, edge).unwrap();
+    assert_eq!(via["linksIn"][0]["dependents"][0]["name"], "foo");
+}
+
+// npm/cli 7acc3775 lib/node.js isWorkspace uses the case-insensitive
+// edgesOut map even when the installed package changed its spelling.
+#[test]
+fn explain_workspace_after_case_only_manifest_change() {
+    let mut tree = graph(json!({
+        "":{"name":"project","workspaces":["a"]},
+        "a":{"name":"a","version":"1.0.0"},
+        "node_modules/a":{"link":true,"resolved":"a"}
+    }));
+    let mut target = tree.inventory.delete("a").unwrap();
+    target.package["name"] = json!("A");
+    tree.inventory.add(target);
+    let explain = Explainer::new(&tree, Path::new("/some/path"));
+    let why = explain.explain("a").unwrap();
+    assert_eq!(why["name"], "A");
+    assert_eq!(why["isWorkspace"], true);
+    assert_eq!(why["linksIn"][0]["isWorkspace"], true);
+}
+
+// npm/cli 7acc3775 lib/node.js [_explain] + isTop. Keep the installed
+// alias for a regular child but use the manifest name for physical tops.
+#[test]
+fn explain_uses_package_names_for_filesystem_tops_and_orphans() {
+    let mut tree = graph(json!({"":{}}));
+    let cases = [
+        ("node_modules/alias", "real", "alias"),
+        ("node_modules/alias/pkg", "other", "other"),
+        ("node_modules/missing/node_modules/child", "actual", "actual"),
+    ];
+    for (path, name, _) in cases {
+        let package = json!({"name":name,"version":"1.0.0"});
+        tree.inventory.add(Node::new(path, package).unwrap());
+    }
+    let explain = Explainer::new(&tree, Path::new("/some/path"));
+    for (path, _, expected) in cases {
+        assert_eq!(explain.explain(path).unwrap()["name"], expected);
+        assert_eq!(explain.command_node(path).unwrap()["name"], expected);
+    }
+}

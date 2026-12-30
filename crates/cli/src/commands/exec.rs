@@ -7,6 +7,8 @@ fn value_option(flag: &str) -> bool {
         || matches!(
             flag,
             "--loglevel"
+                | "--userconfig"
+                | "--globalconfig"
                 | "--registry"
                 | "--cache"
                 | "--min-release-age"
@@ -152,6 +154,7 @@ pub fn exec(
     while let Some((arg, tail)) = rest.split_first() {
         let original = rest;
         if let Some((key, enabled, width)) = crate::utils::cmd_list::exec_switch(rest) {
+            typed.check_save_type(arg)?;
             rest = &rest[width..];
             // Export the caller's switches to the child. The cache still
             // materializes and saves its own tree regardless of project flags.
@@ -171,7 +174,12 @@ pub fn exec(
                 cli.insert("color".into(), "always".into());
             }
             "--no-install" => yes = Some(false),
-            "--no-only" | "--no-also" | "--no-audit-level" => {
+            "--yes=null" | "--no-yes=null" | "-y=null" | "--no=null" | "-n=null" => {
+                // A nullable answer clears any prior explicit installation consent.
+                yes = None;
+                cli.insert("yes".into(), "null".into());
+            }
+            flag if crate::utils::cmd_list::reset_install_choice(flag) => {
                 typed.record(&arg[5..], Some("null"));
             }
             "--production=null" | "--optional=null" => {
@@ -217,7 +225,7 @@ pub fn exec(
                     (&s[2..], value.as_str())
                 };
                 if modpkg_config::Config::script_number(key)
-                    || matches!(key, "audit-level" | "install-strategy")
+                    || matches!(key, "audit-level" | "install-strategy" | "lockfile-version")
                 {
                     typed.record(key, Some(value.trim()));
                 } else {

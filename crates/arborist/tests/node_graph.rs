@@ -609,3 +609,46 @@ fn nearest_case_variant_shadows_exact_ancestor_and_preserves_parent_spelling() {
         );
     }
 }
+
+// npm/cli 7acc3775 lib/can-place-dep.js checkCanPlaceCurrent and
+// test/node.js matches: only a candidate link requires a linked peer.
+#[test]
+fn ordinary_candidate_matches_an_installed_link_by_its_own_resolution() {
+    use modpkg_arborist::{CanPlaceDep, Placement};
+
+    let installed = graph(json!({
+        "":{"name":"project","dependencies":{"x":"1"}},
+        "node_modules/x":{"link":true,"resolved":"installed/x"},
+        "installed/x":{"name":"x","version":"1.0.0"}
+    }));
+    let root = installed.root().unwrap();
+    let edge = &root.edges_out["x"];
+    for source in [
+        None,
+        Some("file:../installed/x"),
+        Some("https://example.test/x.tgz"),
+    ] {
+        let mut pkg = json!({"version":"1.0.0"});
+        if let Some(url) = source {
+            pkg["resolved"] = json!(url);
+        }
+        let group = graph(json!({"":{"name":"group"},"node_modules/x":pkg}));
+        let dep = group.inventory.get("node_modules/x").unwrap();
+        for explicit_request in [false, true] {
+            let policy = CanPlaceDep {
+                explicit_request,
+                ..Default::default()
+            };
+            let expected = if explicit_request || source == Some("https://example.test/x.tgz") {
+                Placement::Replace
+            } else {
+                Placement::Keep
+            };
+            assert_eq!(policy.check(&installed, root, edge, dep), expected);
+            let report = policy
+                .check_group(&installed, root, edge, &group, |_| false)
+                .unwrap();
+            assert_eq!(report.placement, expected);
+        }
+    }
+}

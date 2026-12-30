@@ -15,17 +15,58 @@ impl Tree {
         let Some(node) = self.inventory.get(location) else {
             return false;
         };
+        // The read-only query supports links. The mutation path keeps its
+        // separate guards for physical targets and incoming edges.
+        if node.package["inBundle"] == true || self.in_dependency_bundle(node) {
+            return false;
+        }
+        // npm walks resolveParent twice, including filesystem parents
+        // of workspace targets. Mutating dedupe still requires an actual
+        // nested package slot and checks its replacement separately.
+        let Some(ancestor) = self.ancestry(location).nth(2) else {
+            return false;
+        };
+        if node.edges_in.is_empty() {
+            return true;
+        }
+        let Some(other) = self.resolve(&ancestor.location, &node.name) else {
+            return false;
+        };
+        let replacement = &self.inventory.nodes[&other];
+        // Node.canDedupe checks identity before canReplace. Identical
+        // archives may disagree about their declared version.
+        replacement.matches_in(self, node, self)
+            || (self.can_replace_with(location, replacement, &[])
+                && self.prefer_replacement(node, replacement, prefer_dedupe, explicit_request))
+    }
+
+    // Placement mutates the tree immediately. Require every incoming edge
+    // to accept the chosen provider even if the archive identity matches.
+    pub(crate) fn can_prune_placed(
+        &self,
+        node: &crate::Node,
+        provider: &crate::Node,
+        policy: crate::CanPlaceDep,
+    ) -> bool {
         if !self.dedupe_candidate(node) {
             return false;
         }
         if node.edges_in.is_empty() {
             return true;
         }
-        let Some(other) = self.dedupe_replacement(node) else {
-            return false;
-        };
-        let replacement = &self.inventory.nodes[&other];
-        if prefer_dedupe || explicit_request {
+        let prefer = policy.prefer_dedupe;
+        self.valid_dedupe(node, provider)
+            && self.prefer_replacement(node, provider, prefer, policy.explicit_request)
+    }
+
+    fn prefer_replacement(
+        &self,
+        node: &crate::Node,
+        replacement: &crate::Node,
+        prefer_dedupe: bool,
+        explicit_request: bool,
+    ) -> bool {
+        if prefer_dedupe || explicit_request || replacement.matches(node) {
             return true;
         }
         let overridden = self.overridden(node);
@@ -50,29 +91,33 @@ impl Tree {
             && !self.in_dependency_bundle(node)
     }
 
-    fn dedupe_replacement(&self, node: &crate::Node) -> Option<String> {
+    fn dedupe_ancestor(&self, node: &crate::Node) -> Option<&crate::Node> {
         let (parent, _) = node.location.rsplit_once("/node_modules/")?;
-        // Node.canDedupe follows resolveParent twice, including physical
-        // ancestors of a workspace below another workspace.
-        let ancestor = self
-            .parent_of(parent)
-            .or_else(|| self.fs_parent_of(parent))?;
+        self.parent_of(parent).or_else(|| self.fs_parent_of(parent))
+    }
+
+    fn dedupe_replacement(&self, node: &crate::Node) -> Option<String> {
+        let ancestor = self.dedupe_ancestor(node)?;
         let other = self.resolve(&ancestor.location, &node.name)?;
-        let replacement = &self.inventory.nodes[&other];
+        self.valid_dedupe(node, &self.inventory.nodes[&other])
+            .then_some(other)
+    }
+
+    fn valid_dedupe(&self, node: &crate::Node, replacement: &crate::Node) -> bool {
         if replacement.target.is_some()
             || node.package_name() != replacement.package_name()
             || replacement.package["inBundle"] == true
         {
-            return None;
+            return false;
         }
         for (from, name) in &node.edges_in {
             let mut edge = self.inventory.nodes[from].edges_out[name].clone();
-            edge.to = Some(other.clone());
+            edge.to = Some(replacement.location.clone());
             if !self.edge_valid(&edge) {
-                return None;
+                return false;
             }
         }
-        Some(other)
+        true
     }
 
     // A frozen lock may contain an obsolete nested copy shadowing an

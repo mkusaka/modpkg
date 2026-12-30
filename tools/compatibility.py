@@ -852,6 +852,82 @@ def workspace_save_booleans(root):
     print("Matched seven workspace save boolean cases and lock entries", flush=True)
 
 
+def compact_project_locks(root):
+    """npm/cli 7acc3775 Shrinkwrap.save: compact public output and formatted hidden lock."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    actions = (["install"], ["install", "--no-format-package-lock"],
+               ["ci", "--no-format-package-lock"], ["update", "--format-package-lock", "false"],
+               ["install", "--format-package-lock=true"],
+               ["install", "--package-lock-only", "--no-format-package-lock"],
+               ["install", "--package-lock-only", "--format-package-lock=true"],
+               ["uninstall", "lib", "--no-format-package-lock"])
+    results = []
+    for label, command in (("npm", oracle), ("mod", [binary])):
+        home = root / label
+        project = home / "app"
+        (project / "lib").mkdir(parents=True)
+        (project / "package.json").write_text(
+            '{"name":"app","version":"1.0.0","dependencies":{"lib":"file:lib"}}\n')
+        (project / "lib/package.json").write_text('{"name":"lib","version":"1.0.0"}')
+        env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                   npm_config_cache=str(home / "cache"), npm_config_update_notifier="false")
+        states = []
+        for index, args in enumerate(actions):
+            result = subprocess.run([*command, *args, "--offline", "--ignore-scripts", "--no-fund", "--no-audit"],
+                                    cwd=project, env=env, timeout=30, capture_output=True)
+            assert result.returncode == 0, (args, result)
+            data = (project / "package-lock.json").read_bytes()
+            compact = index > 0 and "--format-package-lock=true" not in args
+            assert (b"\n" not in data) == compact, (args, data)
+            hidden = (project / "node_modules/.package-lock.json").read_bytes()
+            assert hidden.endswith(b"\n"), (args, hidden)
+            state = snapshot(project)
+            if "--package-lock-only" in args:
+                previous = states[-1]
+                assert previous["package-lock.json"] != state["package-lock.json"], args
+                assert {k for k in previous.keys() | state.keys() if previous.get(k) != state.get(k)} == {
+                    "package-lock.json"
+                }, args
+            states.append(state)
+        results.append(states)
+    for args, expected, actual in zip(actions, *results, strict=True):
+        delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+        assert not delta, (args, delta)
+
+
+def prefixed_directory_requests(root):
+    """npm/cli 7acc3775 build-ideal-tree.js #add resolves the spec at the caller."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    for index, spec in enumerate(("./vendor", "file:./vendor", "alias@file:./vendor")):
+        results = []
+        for label, command in (("npm", oracle), ("mod", [binary])):
+            home = root / str(index) / label
+            project = home / "project"
+            caller = project / "caller"
+            for path, name in ((project / "vendor", "wrong"), (caller / "vendor", "wanted")):
+                path.mkdir(parents=True)
+                (path / "package.json").write_text(json.dumps(dict(name=name, version="1.0.0")))
+            manifest = project / "package.json"
+            manifest.write_text('{"name":"root","version":"1.0.0"}\n')
+            env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home),
+                       npm_config_cache=str(home / "cache"), npm_config_update_notifier="false")
+            result = subprocess.run([*command, "install", "--prefix", "..", "--offline", "--ignore-scripts",
+                                     "--no-audit", "--no-fund", spec], cwd=caller, env=env,
+                                    timeout=30, capture_output=True)
+            assert result.returncode == 0, (spec, result)
+            slot = "alias" if spec.startswith("alias@") else "wanted"
+            assert json.loads(manifest.read_bytes())["dependencies"] == {slot: "file:caller/vendor"}
+            assert (project / "node_modules" / slot).resolve(strict=True) == (caller / "vendor").resolve()
+            assert not (caller / "package-lock.json").exists()
+            assert not (caller / "node_modules").exists()
+            tree = snapshot(project)
+            assert "package-lock.json" in tree and "node_modules/.package-lock.json" in tree
+            results.append(tree)
+        expected, actual = results
+        delta = sorted(k for k in expected.keys() | actual.keys() if expected.get(k) != actual.get(k))
+        assert not delta, (spec, delta)
+
+
 def registry_install_prefixes(root, registry):
     """Verify project saves separately from npm exec's private cache."""
     cases = [
@@ -1657,6 +1733,36 @@ def init_workspace_switches(root):
             results.append((manifest.read_bytes(), out.stdout, out.stderr))
         assert results[0] == results[1], (flags, results)
     print("Matched init workspace switch handling without explicit member paths")
+
+
+def lifecycle_init_and_lock_defaults(root):
+    """npm/cli 7acc3775 config/set-envs.js: absent, inherited and explicitly reset options."""
+    root.mkdir()
+    (root / "package.json").write_text(json.dumps({"name": "demo", "scripts": {"show": "node env.js"}}))
+    (root / "env.js").write_text("""
+        const env = process.env
+        console.log(JSON.stringify([env.npm_config_init_private, env.npm_config_lockfile_version,
+          process.argv.slice(2)]))
+    """)
+    env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+               npm_config_offline="true", npm_config_update_notifier="false")
+    project = "init-private=true\nlockfile-version=3\n"
+    forwarded = ["--init-private", "--lockfile-version=2"]
+    for config, opts, private, version in (
+        ("", [], None, None),
+        ("", ["--init-private", "--lockfile-version=2"], "true", "2"),
+        (project, [], "true", "3"),
+        (project, ["--no-init-private", "--lockfile-version=null"], "", ""),
+        (project, ["--init-private=false", "--lockfile-version", "1"], "", "1"),
+    ):
+        (root / ".npmrc").write_text(config)
+        wanted = json.dumps([private, version, forwarded], separators=(",", ":")).encode() + b"\n"
+        for command in (oracle, [binary]):
+            result = subprocess.run([*command, "run", "show", "--silent", *opts, "--", *forwarded],
+                                    cwd=root, env=env, timeout=20, capture_output=True)
+            assert (result.returncode, result.stdout, result.stderr) == (0, wanted, b""), result
+            assert (root / ".npmrc").read_text() == config
+            assert not (root / "package-lock.json").exists()
 
 
 def lifecycle_default_resets(root):
@@ -3336,6 +3442,59 @@ def all_alias_depth(root):
     print("Matched npm list depth for six all shorthand variants", flush=True)
 
 
+def installed_shallow_completion(root):
+    """npm/cli 7acc3775 test/lib/utils/installed-shallow.js via completion.js."""
+    (root / "node_modules/project").mkdir(parents=True)
+    prefix = root / "global"
+    (prefix / "lib/node_modules/@scope/tool").mkdir(parents=True)
+    combined = b"project\n@scope/tool -g\n"
+    for flags, wanted in (
+        ("", combined),
+        ("--global", b""),
+        ("--global false project", combined),
+        ("-g true project", b"@scope/tool\n"),
+        ("--no-global false", b"@scope/tool\n"),
+        ("--no-global=false", b""),
+        ("--no-global true", combined),
+        ("project other", b""),
+    ):
+        words = ["npm", "explore", *flags.split(), ""]
+        line = " ".join(words)
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   npm_config_prefix=str(prefix), COMP_LINE=line,
+                   COMP_CWORD=str(len(words) - 1), COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, wanted, b""), (line, proc)
+
+
+def install_folder_completion(root):
+    """npm/cli 7acc3775 install.js folder provider through completion.js wrap."""
+    package = root / "vendor/arborist"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text("{}")
+    for line, wanted in (
+        ("npm install foo vendor/ar", b"vendor/arborist\n"),
+        ("npm install foo -- vendor/ar", b"vendor/arborist\n"),
+        ("npm i -- --offline vendor/ar", b"vendor/arborist\n"),
+        ("npm install ./vendor/ar", b""),
+        ("npm install -- ./vendor/ar", b""),
+        ("npm install foo vendor/missing", b""),
+    ):
+        words = line.split()
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_offline="true", npm_config_update_notifier="false",
+                   COMP_LINE=line, COMP_CWORD=str(len(words) - 1), COMP_POINT=str(len(line)))
+        for command in (oracle, [binary]):
+            proc = subprocess.run([*command, "completion", "--", *words], cwd=root, env=env,
+                                  capture_output=True, timeout=20)
+            assert (proc.returncode, proc.stdout, proc.stderr) == (0, wanted, b""), (line, proc)
+    assert not (root / "node_modules").exists()
+    assert not (root / "package-lock.json").exists()
+
+
 def completion_unknown_actions(root):
     """Shell completion catches invalid local provider actions without diagnostics."""
     root.mkdir()
@@ -3497,20 +3656,29 @@ with tempfile.TemporaryDirectory() as alias_root:
         # order inside each case, and collect failures in declaration order.
         failed = []
         workers = int(os.environ.get("MODPKG_CONFIG_JOBS", "1"))
+        start = time.perf_counter()
         with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
             for (check, _), error in zip(cases, pool.map(compare_one, cases), strict=True):
                 if error:
                     print(error, file=sys.stderr, end="")
                     failed.append(check.__name__)
+        elapsed = time.perf_counter() - start
+        print(f"{label}: {len(cases)} projects in {elapsed:.2f}s with {min(workers, 2)} workers", flush=True)
         if failed:
             raise AssertionError(f"{label} comparisons failed: {', '.join(failed)}")
 
     compare_group("Config", alias_root, [(check, check.__name__) for check in checks])
     command_aliases(Path(alias_root))
-    all_alias_depth(Path(alias_root) / "depth")
-    version_boundaries(Path(alias_root) / "version")
-    completion_unknown_actions(Path(alias_root) / "unknown-actions")
-    config_completion_order(Path(alias_root) / "config-completion")
+    # Finish the independent child projects before the script provider
+    # writes to their shared parent directory.
+    compare_group("Shell and aliases", alias_root, (
+        (all_alias_depth, "depth"),
+        (version_boundaries, "version"),
+        (install_folder_completion, "install-folders"),
+        (installed_shallow_completion, "installed-shallow"),
+        (completion_unknown_actions, "unknown-actions"),
+        (config_completion_order, "config-completion"),
+    ))
     script_alias_completion(Path(alias_root))
     # script_alias_completion must finish writing the parent package
     # before any child observes its inherited settings.
@@ -3531,6 +3699,7 @@ with tempfile.TemporaryDirectory() as alias_root:
         (lifecycle_exit_json, "script-failure"),
         (lifecycle_omit_options, "omit-hooks"),
         (lifecycle_default_resets, "reset-hooks"),
+        (lifecycle_init_and_lock_defaults, "init-lock-hooks"),
         (lifecycle_config_paths, "config-hooks"),
     ))
 # Alias completion writes a parent package.json. Keep uninitialized projects
@@ -3976,6 +4145,20 @@ def init_packages(base, command, registry):
     for path in ("package.json", "packages/lib/package.json", "package-lock.json",
                  "node_modules/.package-lock.json"):
         snapshots[path] = (root / path).read_bytes()
+    # npm/cli 7acc3775 update-workspaces.js explicitly updates the member
+    # even when --no-save disables ordinary manifest edits.
+    root = base / "no-save"
+    root.mkdir()
+    (root / "package.json").write_text('{"name":"app","version":"1.0.0"}')
+    subprocess.run(command + ["init", "-y", "-w", "packages/lib", "--no-save", *flags],
+                   cwd=root, env=env, check=True, capture_output=True, timeout=30)
+    member = root / "packages/lib"
+    assert (root / "node_modules/lib").resolve(strict=True) == member.resolve()
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    entries = snapshot(root)
+    assert "package-lock.json" in entries and "node_modules/.package-lock.json" in entries
+    snapshots["no-save-tree"] = entries
+    snapshots["no-save-member"] = (member / "package.json").read_bytes()
     return snapshots
 
 
@@ -4587,21 +4770,36 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
         directory_exec(Path(d) / "exec-dir", oracle, binary)
     command_help(Path(d) / "usage", oracle, binary)
     print("Matched npm command help and verified native support guidance")
-    expected = config_scope(Path(d) / "npm-config-scope", oracle)
-    found = config_scope(Path(d) / "mod-config-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm isolated config and set file selection")
-    config_listing(Path(d) / "npm-listing", oracle)
-    config_listing(Path(d) / "mod-listing", [binary])
-    print("Matched npm config get and list output modes")
-    expected = prefix_paths(Path(d) / "paths", oracle)
-    found = prefix_paths(Path(d) / "paths", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm root and prefix global and location options")
-    expected = local_diffs(Path(d) / "diff-options", oracle)
-    found = local_diffs(Path(d) / "diff-options", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm local diff option parsing and file names")
+    def compare_config_scope(root):
+        expected = config_scope(root / "npm-config-scope", oracle)
+        found = config_scope(root / "mod-config-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm isolated config and set file selection")
+
+    def compare_config_listing(root):
+        root.mkdir()
+        config_listing(root / "npm-listing", oracle)
+        config_listing(root / "mod-listing", [binary])
+        print("Matched npm config get and list output modes")
+
+    def compare_prefix_paths(root):
+        expected = prefix_paths(root, oracle)
+        found = prefix_paths(root, [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm root and prefix global and location options")
+
+    def compare_local_diffs(root):
+        expected = local_diffs(root, oracle)
+        found = local_diffs(root, [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm local diff option parsing and file names")
+
+    compare_group("Local config and paths", d, (
+        (compare_prefix_paths, "paths"),
+        (compare_config_scope, "config-files"),
+        (compare_local_diffs, "diff-options"),
+        (compare_config_listing, "config-listings"),
+    ))
     expected = inherited_inspection(Path(d) / "inspection", oracle)
     found = inherited_inspection(Path(d) / "inspection", [binary])
     for key, report in expected.items():
@@ -4636,22 +4834,40 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for path, wanted in expected.items():
         assert found[path] == wanted, (path, found[path], wanted)
     print("Matched npm init manifest, preview, workspace links and both lockfiles")
-    expected = install_test_scope(Path(d) / "npm-test-scope", oracle)
-    found = install_test_scope(Path(d) / "mod-test-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm install-test aliases, test executions and lockfiles")
-    expected = uninstall_scope(Path(d) / "npm-uninstall-scope", oracle)
-    found = uninstall_scope(Path(d) / "mod-uninstall-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm global and local uninstall scope and manifest retention")
-    expected = rebuild_scope(Path(d) / "npm-rebuild-scope", oracle)
-    found = rebuild_scope(Path(d) / "mod-rebuild-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm global and local rebuild bin placement")
-    expected = offline_rebuild(Path(d) / "npm-rebuild", oracle)
-    found = offline_rebuild(Path(d) / "mod-rebuild", [binary])
-    assert found == expected, (found, expected)
-    print("Matched offline rebuild bin links, approved scripts and stdout")
+    # Keep each pair serial, with separate HOME and prefix directories
+    # for each client. These cases need neither the registry nor its log.
+    def compare_install_scope(root):
+        expected = install_test_scope(root / "npm-test-scope", oracle)
+        found = install_test_scope(root / "mod-test-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm install-test aliases, test executions and lockfiles")
+
+    def compare_uninstall_scope(root):
+        expected = uninstall_scope(root / "npm-uninstall-scope", oracle)
+        found = uninstall_scope(root / "mod-uninstall-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm global and local uninstall scope and manifest retention")
+
+    def compare_rebuild_scope(root):
+        expected = rebuild_scope(root / "npm-rebuild-scope", oracle)
+        found = rebuild_scope(root / "mod-rebuild-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm global and local rebuild bin placement")
+
+    def compare_offline_rebuild(root):
+        expected = offline_rebuild(root / "npm-rebuild", oracle)
+        found = offline_rebuild(root / "mod-rebuild", [binary])
+        assert found == expected, (found, expected)
+        print("Matched offline rebuild bin links, approved scripts and stdout")
+
+    compare_group("Offline installation scopes", d, (
+        (compare_install_scope, "install-test"),
+        (prefixed_directory_requests, "directory-requests"),
+        (compact_project_locks, "lock-format"),
+        (compare_uninstall_scope, "uninstall"),
+        (compare_rebuild_scope, "rebuild-scope"),
+        (compare_offline_rebuild, "offline-rebuild"),
+    ))
     expected = workspace_dedupe(Path(d) / "npm-workspace-dedupe", oracle, registry)
     found = workspace_dedupe(Path(d) / "mod-workspace-dedupe", [binary], registry)
     for action, reference in expected.items():

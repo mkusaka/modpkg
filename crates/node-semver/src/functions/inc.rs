@@ -1,3 +1,4 @@
+use super::VersionInput;
 use crate::{Options, SemVer};
 
 pub fn inc(version: &str, release: &str) -> Option<String> {
@@ -12,7 +13,22 @@ pub fn inc_with(
     id: &str,
     base: Option<bool>,
 ) -> Option<String> {
-    let mut v = SemVer::parse_with(version, options).ok()?;
+    inc_input(version, release, options, id, base)
+}
+
+/// As in node-semver, reparse the normalized version without changing the caller's object.
+pub fn inc_input<'a>(
+    version: impl Into<VersionInput<'a>>,
+    release: &str,
+    options: Options,
+    id: &str,
+    base: Option<bool>,
+) -> Option<String> {
+    let mut v = match version.into() {
+        VersionInput::Text(raw) => SemVer::parse_with(raw, options),
+        VersionInput::Parsed(v) => SemVer::parse_with(&v.to_string(), options),
+    }
+    .ok()?;
     v.inc(release, id, base, options).ok()?;
     Some(v.to_string())
 }
@@ -74,4 +90,14 @@ fn dotted_prerelease_base_uses_javascript_number_coercion() {
     for part in ["gamma", "1e", "0x", "0b2", "-0x1", "inf", "-infinity"] {
         assert_eq!(bump(part), "3.0.0-alpha.beta.0", "{part}");
     }
+}
+
+// npm/node-semver 10745038 test/functions/inc.js, "increment versions test".
+#[test]
+fn increment_does_not_mutate_parsed_input_or_keep_its_build() {
+    let parsed = SemVer::parse("1.0.0-rc.1+build.4").unwrap();
+    let next = inc_input(&parsed, "prerelease", Options::default(), "rc", None);
+    assert_eq!(next.as_deref(), Some("1.0.0-rc.2"));
+    assert_eq!(parsed.to_string(), "1.0.0-rc.1");
+    assert_eq!(parsed.build, ["build", "4"]);
 }

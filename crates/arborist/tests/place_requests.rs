@@ -147,8 +147,12 @@ fn preserve_load_error() {
 
 #[test]
 fn place_link_from_inventory() {
-    let mut tree =
-        graph(json!({"":{"dependencies":{"x":"file:x"}},"x":{"name":"x","version":"1.2.3"}}));
+    // npm/cli 7acc3775 lib/link.js _loadDeps: the placed link must not
+    // duplicate requests belonging to its target.
+    let mut tree = graph(json!({
+        "":{"dependencies":{"x":"file:x"}},
+        "x":{"name":"x","version":"1.2.3","dependencies":{"leaf":"1"}}
+    }));
     let edge = tree.root().unwrap().edges_out["x"].clone();
     let mut dep = Node::new("node_modules/x", json!({"name":"x","version":"1.2.3"})).unwrap();
     dep.target = Some("missing".into());
@@ -161,6 +165,8 @@ fn place_link_from_inventory() {
     let loc = tree.place_dep(&edge, &dep).unwrap();
     let link = tree.inventory.get(&loc).unwrap();
     assert_eq!(link.target.as_deref(), Some("x"));
+    assert_eq!(link.edges_out.capacity(), 0);
+    assert_eq!(tree.inventory.get("x").unwrap().edges_out["leaf"].from, "x");
     assert_eq!(link.version.as_deref(), Some("1.2.3"));
     assert!(tree.edge_valid(&tree.root().unwrap().edges_out["x"]));
 }
@@ -310,4 +316,61 @@ fn nested_peer_placement_from_both_steps() {
         assert_eq!(b.edges_out["y"].to.as_deref(), Some("node_modules/y"));
         assert!(tree.edge_valid(&b.edges_out["y"]));
     }
+}
+
+// npm/cli 7acc3775 test/node.js "children are unicode-normalizing and
+// case-insensitive", exercised through PlaceDep and Node.replace.
+#[test]
+fn replacement_rekeys_the_installed_child_and_its_private_branch() {
+    for spelling in ["A", "Ａ"] {
+        for nested in [false, true] {
+            let old = format!("node_modules/{spelling}");
+            let child = format!("{old}/node_modules/x");
+            let mut packages = json!({
+                "":{"name":"project","dependencies":{"a":"2"}},
+                (old.clone()):{"name":"a","version":"1.0.0"}
+            });
+            let mut candidate = json!({"name":"a","version":"2.0.0"});
+            if nested {
+                packages[&old]["dependencies"] = json!({"x":"1"});
+                packages[&child] = json!({"version":"1.2.3"});
+                candidate["dependencies"] = json!({"x":"1"});
+            }
+            let mut tree = graph(packages);
+            let edge = tree.inventory.get("").unwrap().edges_out["a"].clone();
+            let dep = Node::new("node_modules/a", candidate).unwrap();
+            let placed = tree.place_dep(&edge, &dep).unwrap();
+            assert_eq!(placed, "node_modules/a");
+            assert!(tree.inventory.get(&old).is_none());
+            assert!(tree.inventory.get(&child).is_none());
+            let root = tree.inventory.get("").unwrap();
+            assert!(tree.edge_valid(&root.edges_out["a"]));
+            let current = tree.inventory.get(&placed).unwrap();
+            assert_eq!(current.version(), "2.0.0");
+            if nested {
+                let edge = &current.edges_out["x"];
+                assert_eq!(edge.to.as_deref(), Some("node_modules/a/node_modules/x"));
+                assert!(tree.edge_valid(edge));
+            }
+        }
+    }
+}
+
+// A link referring to the old slot needs its own relocation policy.
+// Reject that graph without publishing a partial rename.
+#[test]
+fn case_variant_replacement_leaves_linked_slot_intact() {
+    let mut tree = graph(json!({
+        "":{"name":"project","dependencies":{"a":"2","alias":"file:node_modules/A"}},
+        "node_modules/A":{"name":"a","version":"1.0.0"},
+        "node_modules/alias":{"link":true,"resolved":"node_modules/A"}
+    }));
+    let edge = tree.inventory.get("").unwrap().edges_out["a"].clone();
+    let dep = Node::new("node_modules/a", json!({"name":"a","version":"2.0.0"})).unwrap();
+    let error = tree.place_dep(&edge, &dep).unwrap_err();
+    assert_eq!(error.code, "EINVALIDREPLACEMENT");
+    assert!(tree.inventory.get("node_modules/a").is_none());
+    let alias = tree.link("node_modules/alias").unwrap();
+    assert_eq!(alias.target().location, "node_modules/A");
+    assert_eq!(alias.target().version(), "1.0.0");
 }

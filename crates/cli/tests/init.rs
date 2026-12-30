@@ -41,6 +41,12 @@ fn init(root: &std::path::Path, args: &[&str], ok: bool) -> String {
         .current_dir(root)
         .env("HOME", root)
         .env("USERPROFILE", root)
+        .env_remove("npm_config_init_private")
+        .env_remove("NPM_CONFIG_INIT_PRIVATE")
+        .env_remove("npm_config_prefer_offline")
+        .env_remove("NPM_CONFIG_PREFER_OFFLINE")
+        .env_remove("npm_config_prefer_online")
+        .env_remove("NPM_CONFIG_PREFER_ONLINE")
         .arg("init")
         .args(args)
         .output()
@@ -52,7 +58,324 @@ fn read(dir: &std::path::Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(dir.join("package.json")).unwrap()).unwrap()
 }
 
+// npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
+// conflict" before test/lib/commands/init.js workspace creation.
+#[test]
+fn init_validates_save_types_before_creating_workspaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for flags in [
+        &["-D", "--save-peer=false"][..],
+        &["--no-save-dev", "--save-peer"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["init", "-y", "-w", "packages/app"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{flags:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let conflict = "--save-peer cannot be provided when using --save-dev";
+        assert!(err.contains(conflict), "{err}");
+        assert!(!root.join("package.json").exists());
+        assert!(!root.join("packages").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+    init(root, &["-y", "-O", "false", "-E", "-B"], true);
+    let pkg = read(root);
+    assert!(pkg.get("optionalDependencies").is_none());
+    assert!(pkg.get("bundleDependencies").is_none());
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "classic npm init -y",
+// node_modules/nopt/lib/nopt-lib.js scalar String lookahead.
+#[test]
+fn bare_template_strings_leave_following_switches_intact() {
+    for (name, email, license) in [
+        ("--init-author-name", "--init-author-email", "--init-license"),
+        ("--init.author.name", "--init.author.email", "--init.license"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init(root, &[name, "-y", "--init-private", license], true);
+        let pkg = read(root);
+        assert_eq!(pkg["private"], true);
+        assert!(pkg.get("license").is_none());
+        assert!(pkg.get("author").is_none());
+
+        fs::remove_file(root.join("package.json")).unwrap();
+        let args = [name, "Alice", email, "--init-license=MIT", "-y"];
+        init(root, &args, true);
+        let pkg = read(root);
+        assert_eq!(pkg["author"], "Alice");
+        assert_eq!(pkg["license"], "MIT");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "workspaces" / "no args -- yes".
+// The template and setWorkspace write before update-workspaces.js passes
+// flatOptions.dryRun to Arborist.
+#[test]
+fn workspace_init_dry_run_only_suppresses_dependency_writes() {
+    for (setting, flag, installed) in [
+        ("false", "--dry-run", false),
+        ("true", "--no-dry-run", true),
+        ("true", "--dry-run=false", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(root.join(".npmrc"), format!("dry-run={setting}\n")).unwrap();
+        let args = ["-y", "-w", "member", "--offline", "--ignore-scripts", flag];
+        init(root, &args, true);
+        assert_eq!(read(root)["workspaces"], serde_json::json!(["member"]));
+        assert_eq!(read(&root.join("member"))["name"], "member");
+        assert_eq!(root.join("node_modules/member").exists(), installed);
+        assert_eq!(root.join("package-lock.json").exists(), installed);
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js passes flatOptions to
+// Arborist. Extend test/lib/commands/init.js "workspaces" / "no args -- yes"
+// with a packed file dependency whose required peer is absent offline.
+#[test]
+fn workspace_init_applies_peer_options_to_the_dependency_tree() {
+    for (flag, legacy) in [
+        ("--legacy-peer-deps", true),
+        ("--no-legacy-peer-deps", false),
+        ("--legacy-peer-deps=false", false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","dependencies":{"vendor":"file:vendor"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(".npmrc"),
+            format!("legacy-peer-deps={}\ncache=./empty-cache\n", !legacy),
+        )
+        .unwrap();
+        let vendor = root.join("vendor");
+        fs::create_dir(&vendor).unwrap();
+        let pkg = serde_json::json!({
+            "name": "vendor",
+            "version": "1.0.0",
+            "peerDependencies": {"missing-init-peer": "1.0.0"}
+        });
+        fs::write(vendor.join("package.json"), pkg.to_string()).unwrap();
+        let args = [
+            "-y",
+            "-w",
+            "member",
+            "--offline",
+            "--ignore-scripts",
+            "--install-links",
+            "--strict-peer-deps",
+            "--prefer-dedupe",
+            flag,
+        ];
+        init(root, &args, legacy);
+        assert_eq!(read(&root.join("member"))["name"], "member");
+        assert_eq!(root.join("package-lock.json").exists(), legacy);
+        assert_eq!(root.join("node_modules/vendor").exists(), legacy);
+        assert!(!root.join("node_modules/missing-init-peer").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "workspaces" / "no args -- yes".
+// lib/utils/update-workspaces.js passes the member names as updates, so
+// Arborist saves the ideal lock even when save is explicitly false.
+#[test]
+fn workspace_init_keeps_lock_updates_separate_from_save() {
+    for (args, lock, installed) in [
+        (&["--no-save"][..], true, true),
+        (&["--save", "false", "--package-lock-only"], true, false),
+        (&["-S", "--no-package-lock"], false, true),
+        (&["--no-save", "--no-workspaces-update"], false, false),
+        (&[][..], true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join(".npmrc"), "save=false\n").unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let mut flags = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let pkg = read(root);
+        assert_eq!(pkg["workspaces"], serde_json::json!(["member"]));
+        assert!(pkg.get("dependencies").is_none());
+        assert_eq!(root.join("node_modules/member").exists(), installed);
+        let path = root.join("package-lock.json");
+        assert_eq!(path.is_file(), lock, "{args:?}");
+        if lock {
+            let bytes = fs::read(path).unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(data["packages"]["node_modules/member"]["link"], true);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js spreads flatOptions
+// into reify, including the public lock formatting choice.
+#[test]
+fn workspace_init_applies_lock_format_before_install() {
+    for flags in [
+        &["--no-format-package-lock"][..],
+        &["--format-package-lock", "false"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let mut args = vec!["-y", "-w", "member", "--offline", "--package-lock-only"];
+        args.extend_from_slice(flags);
+        init(root, &args, true);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        assert!(!lock.contains(&b'\n'), "{flags:?}");
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        assert_eq!(data["packages"]["node_modules/member"]["link"], true);
+        assert!(!root.join("node_modules/member").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js #checkDeprecated and
+// lib/utils/update-workspaces.js share one config load with the template.
+#[test]
+fn init_reports_legacy_settings_once_per_source_before_workspace_update() {
+    for workspace in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(root.join(".npmrc"), "production=false\n").unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command.current_dir(root).args([
+            "init",
+            "-y",
+            "--offline",
+            "--ignore-scripts",
+            "--loglevel=warn",
+            "--global-style",
+            "--init.license=MIT",
+            "--legacy-bundling",
+            "--no-global-style",
+        ]);
+        if workspace {
+            command.args(["-w", "member"]);
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let mut warnings = err.as_str();
+        for key in [
+            "global-style",
+            "init.license",
+            "legacy-bundling",
+            "production",
+        ] {
+            let label = format!("mod warn config {key} ");
+            assert_eq!(err.matches(label.as_str()).count(), 1, "{err}");
+            warnings = warnings.split_once(label.as_str()).unwrap().1;
+        }
+        assert_eq!(root.join("package-lock.json").is_file(), workspace);
+    }
+}
+
 // npm/cli/test/lib/commands/init.js and init-package-json default-input cases.
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// getConfig checks non-default dotted values before dashed values.
+#[test]
+fn dotted_init_defaults_win_and_warn_once_per_key() {
+    for silent in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command
+            .current_dir(tmp.path())
+            .env("npm_config_loglevel", "warn")
+            .args([
+                "--init.author.name",
+                "First",
+                "init",
+                "-y",
+                "--init.author.name=Final",
+                "--init-author-name=Ignored",
+                "--init.author.email=dev@example.invalid",
+                "--init.author.url=https://example.invalid/profile",
+                "--init.license=MIT",
+                "--init-license=ISC",
+                "--init.version",
+                "2.0.0",
+            ]);
+        if silent {
+            command.arg("--silent");
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let pkg = read(tmp.path());
+        assert_eq!(pkg["version"], "2.0.0");
+        assert_eq!(pkg["license"], "MIT");
+        assert_eq!(
+            pkg["author"],
+            "Final <dev@example.invalid> (https://example.invalid/profile)"
+        );
+        let err = String::from_utf8(out.stderr).unwrap();
+        for key in [
+            "init.author.name",
+            "init.author.email",
+            "init.author.url",
+            "init.license",
+            "init.version",
+        ] {
+            let message = format!("mod warn config {key} ");
+            assert_eq!(err.matches(message.as_str()).count(), usize::from(!silent));
+        }
+        assert!(!err.contains("dev@example.invalid"));
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js:
+// init-version uses Semver, init-author-url accepts an empty string or URL.
+#[test]
+fn init_validates_the_last_template_value_before_writing_the_manifest() {
+    for dotted in [false, true] {
+        for corrected in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let (version, url) = if dotted {
+                ("--init.version", "--init.author.url")
+            } else {
+                ("--init-version", "--init-author-url")
+            };
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cmd.current_dir(root)
+                .env("npm_config_loglevel", "warn")
+                .args(["init", "-y", "--init-author-name=Example"])
+                .args([version, "bad-version", url, "bad-url"]);
+            if corrected {
+                cmd.args([version, "2.1.0", url, "https://example.invalid/home"]);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let err = String::from_utf8(out.stderr).unwrap();
+            assert!(!err.contains("bad-version") && !err.contains("bad-url"));
+            let pkg = read(root);
+            if corrected {
+                assert!(!err.contains("invalid config"), "{err}");
+                assert_eq!(pkg["version"], "2.1.0");
+                assert_eq!(pkg["author"], "Example (https://example.invalid/home)");
+            } else {
+                assert!(err.contains("full valid SemVer string"), "{err}");
+                assert!(err.contains("full url"), "{err}");
+                assert_eq!(pkg["version"], "1.0.0");
+                assert_eq!(pkg["author"], "Example");
+            }
+        }
+    }
+}
+
 #[test]
 fn scoped_defaults_and_detected_files() {
     let tmp = tempfile::tempdir().unwrap();
@@ -187,6 +510,63 @@ fn init_workspaces_and_glob_matches() {
     init(root, &["-y", "-w", "../outside"], false);
 }
 
+// npm/cli 7acc3775 test/lib/commands/init.js "no args, existing folder".
+// wPath resolves against the local prefix before mkdir and setWorkspace.
+#[test]
+fn workspace_init_resolves_in_project_paths_before_creating_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir_all(root.join("packages/a")).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    fs::write(
+        root.join("packages/a/package.json"),
+        r#"{"name":"a","version":"2.0.0"}"#,
+    )
+    .unwrap();
+    let run = |path: &str, ok| {
+        init(&root, &["-y", "--no-workspaces-update", "-w", path], ok);
+    };
+    run("packages/unused/../a", true);
+    assert!(!root.join("packages/unused").exists());
+    assert_eq!(read(&root.join("packages/a"))["version"], "2.0.0");
+    assert_eq!(read(&root)["workspaces"], serde_json::json!(["packages/a"]));
+    let manifest = fs::read(root.join("package.json")).unwrap();
+    for path in [
+        "a/..",
+        "a/../../outside",
+        ".git/../bad",
+        "node_modules/../bad",
+    ] {
+        run(path, false);
+    }
+    assert_eq!(fs::read(root.join("package.json")).unwrap(), manifest);
+    assert!(!tmp.path().join("outside").exists());
+    assert!(!root.join("bad").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn absolute_workspace_init_accepts_only_in_project_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let root = base.join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+    let run = |path: &std::path::Path, ok| {
+        let target = path.to_str().unwrap();
+        init(&root, &["-y", "--no-workspaces-update", "-w", target], ok);
+    };
+    run(&root.join("packages/b"), true);
+    assert_eq!(read(&root)["workspaces"], serde_json::json!(["packages/b"]));
+    let outside = base.join("project-other");
+    run(&outside, false);
+    std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+    run(&root.join("link/../bad"), false);
+    assert!(!outside.exists());
+    assert!(!root.join("bad").exists());
+}
+
 // npm/cli 7acc3775 init.js: no args, existing folder, with object patterns.
 #[test]
 fn init_existing_member_preserves_object_workspace_patterns() {
@@ -245,6 +625,25 @@ fn interactive_abort_and_confirmation() {
     assert!(saved.find("\"keywords\"").unwrap() < saved.find("\"main\"").unwrap());
 }
 
+// npm/cli 7acc3775 test/lib/commands/init.js "classic interactive npm init".
+// A nullable yes operand restores prompting instead of selecting create-null.
+#[test]
+fn init_null_yes_restores_the_interactive_template() {
+    for flags in [&["--no-yes", "null"][..], &["--yes=null"]] {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("npm_config_yes", "true")
+            .args(["init", "--offline"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("package name:"));
+        assert!(!tmp.path().join("package.json").exists());
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn local_initializer_only() {
@@ -260,7 +659,11 @@ fn local_initializer_only() {
     )
     .unwrap();
     let bin = modules.join(".bin/create-app");
-    fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments\n").unwrap();
+    fs::write(
+        &bin,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments\nprintf '%s' \"$npm_config_node_gyp\" > configured-gyp\n",
+    )
+    .unwrap();
     fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
     init(
         root,
@@ -287,7 +690,255 @@ fn local_initializer_only() {
         fs::read_to_string(root.join("arguments")).unwrap(),
         "--token\nopaque-marker\n"
     );
+    // npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config" through
+    // lib/commands/init.js execCreate and config/lib/set-envs.js.
+    let binary = root.join("custom node-gyp.js");
+    init(
+        root,
+        &["@demo/app@1", "--node-gyp", binary.to_str().unwrap()],
+        true,
+    );
+    let configured = fs::read_to_string(root.join("configured-gyp")).unwrap();
+    assert_eq!(std::path::Path::new(&configured), binary);
+    // npm/cli 7acc3775 test/lib/commands/init.js "npm init @scope/name@spec".
+    // execCreate passes the default shell when nopt resets script-shell to null.
+    fs::write(root.join(".npmrc"), "script-shell=missing-init-shell\n").unwrap();
+    init(
+        root,
+        &["@demo/app@1", "--script-shell=null", "--", "after-reset"],
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("arguments")).unwrap(),
+        "after-reset\n"
+    );
+    // npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js treats false as
+    // null for [null, String]. It is distinct from a missing operand.
+    for flags in [
+        &["--no-script-shell"][..],
+        &["--script-shell=false"],
+        &["--script-shell", "false"],
+    ] {
+        let mut args = vec!["@demo/app@1"];
+        args.extend_from_slice(flags);
+        init(root, &args, true);
+        let actual = fs::read_to_string(root.join("arguments")).unwrap();
+        assert_eq!(actual, "\n");
+    }
     init(root, &["@demo/app@2"], false);
+    assert!(!root.join("package.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "npm init exec error" and
+// lib/utils/error-message.js propagate the child status from an initializer.
+#[cfg(unix)]
+#[test]
+fn failed_initializer_keeps_status_and_stops_workspace_updates() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = r#"{"name":"project"}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    let package = root.join("node_modules/create-failing");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"create-failing","version":"1.0.0","bin":{"create-failing":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = root.join("node_modules/.bin/create-failing");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(&bin, "#!/bin/sh\nexit 23\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |flags: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["init", "--offline", "failing"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(23), "{out:?}");
+        out
+    };
+    // npm/cli init.js execCreate also passes scriptShell to libnpmexec.
+    // A failed spawn must not be reported as the initializer's own exit.
+    let shell = root.join("absent-shell");
+    for selector in [&[][..], &["-w", "new-member"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["init", "--json", "--silent", "--offline", "failing"])
+            .args(selector)
+            .arg("--script-shell")
+            .arg(&shell)
+            .args(["--", "--token", "private-marker"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(254), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ENOENT");
+        assert_eq!(
+            report["error"]["summary"],
+            format!("spawn {} ENOENT", shell.display())
+        );
+        assert!(!report.to_string().contains("private-marker"));
+    }
+    assert!(!root.join("new-member/package.json").exists());
+    let out = run(&["--loglevel=error"]);
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("mod error code 23"), "{err}");
+    assert!(err.contains("mod error command failed"), "{err}");
+    assert!(err.contains("create-failing"), "{err}");
+    let out = run(&[
+        "--json",
+        "--silent",
+        "-w",
+        "first",
+        "-w",
+        "second",
+        "--",
+        "--token",
+        "private-marker",
+    ]);
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["error"]["code"], 23);
+    assert_eq!(data["error"]["summary"], "command failed");
+    assert!(!data.to_string().contains("private-marker"));
+    assert!(root.join("first").is_dir());
+    assert!(!root.join("second").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        manifest
+    );
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js "color".
+// lib/npm.js exports COLOR to the initializer separately from child switches.
+#[cfg(unix)]
+#[test]
+fn init_sets_color_for_local_initializers_without_consuming_child_options() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let package = root.join("node_modules/create-demo");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"create-demo","version":"1.0.0","bin":{"create-demo":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = root.join("node_modules/.bin/create-demo");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::write(
+        &bin,
+        "#!/bin/sh\nprintf '%s %s' \"$COLOR\" \"$1\" > result\n",
+    )
+    .unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    for (options, expected) in [
+        (&["--color", "always", "init"][..], "1"),
+        (&["init", "--color=always"], "1"),
+        (&["init", "--no-color"], "0"),
+        (&["create", "--color", "false"], "0"),
+        (&["init", "--color=always", "--color=true"], "0"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(options)
+            .args(["--offline", "demo", "--", "--color=always"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{options:?} {out:?}");
+        let result = fs::read_to_string(root.join("result")).unwrap();
+        assert_eq!(result, format!("{expected} --color=always"));
+        fs::remove_file(root.join("result")).unwrap();
+    }
+    // npm/cli 7acc3775 lib/commands/init.js execCreate passes the
+    // flattened config, while post-separator switches belong to the child.
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+printf '%s\n' "$npm_config_long" "$npm_config_parseable" "$@" > display
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["demo", "-l", "-p", "--no-progress"][..],
+        &["--long", "true", "--parseable", "demo", "--unicode"],
+    ] {
+        let mut flags = vec!["--offline", "--no-update-notifier"];
+        flags.extend_from_slice(args);
+        flags.extend(["--", "--no-parseable", "--no-long"]);
+        init(root, &flags, true);
+        let text = fs::read_to_string(root.join("display")).unwrap();
+        assert_eq!(text, "true\ntrue\n--no-parseable\n--no-long\n");
+    }
+    // An explicit false is still an initializer option. The child receives
+    // an empty env value only when it resets a non-default inherited value.
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+printf '%s' "${npm_config_init_private-unset}" > private
+"#,
+    )
+    .unwrap();
+    for (inherited, flag, expected) in [
+        (false, "--init-private", "true"),
+        (false, "--no-init-private", "unset"),
+        (true, "--init-private=false", ""),
+    ] {
+        if inherited {
+            fs::write(root.join(".npmrc"), "init-private=true\n").unwrap();
+        }
+        init(root, &["--offline", "demo", flag], true);
+        let private = fs::read_to_string(root.join("private")).unwrap();
+        assert_eq!(private, expected, "{flag}");
+    }
+    assert!(!root.join("package.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "npm init <arg> -- other-args"
+// and workspaces/config/lib/set-envs.js. Only the tail belongs to create-*.
+#[cfg(unix)]
+#[test]
+fn init_projects_fetch_and_script_preferences_into_the_initializer() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    fs::create_dir_all(modules.join("create-demo")).unwrap();
+    fs::create_dir(modules.join(".bin")).unwrap();
+    fs::write(
+        modules.join("create-demo/package.json"),
+        r#"{"name":"create-demo","version":"1.0.0","bin":{"create-demo":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = modules.join(".bin/create-demo");
+    fs::write(
+        &bin,
+        "#!/bin/sh\nprintf '%s\\n' \"$npm_config_prefer_offline\" \"$npm_config_prefer_online\" \
+         \"$npm_config_foreground_scripts\" \"$@\" > result\n",
+    )
+    .unwrap();
+    fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    for (preference, expected) in [
+        ("--prefer-offline", "true\n\ntrue\n--no-prefer-online\n"),
+        ("--prefer-online", "\ntrue\ntrue\n--no-prefer-online\n"),
+    ] {
+        let args = [
+            "--offline",
+            "demo",
+            preference,
+            "true",
+            "--foreground-scripts=true",
+            "--",
+            "--no-prefer-online",
+        ];
+        init(root, &args, true);
+        assert_eq!(fs::read_to_string(root.join("result")).unwrap(), expected);
+    }
     assert!(!root.join("package.json").exists());
 }
 
@@ -561,6 +1212,7 @@ fn init_workspace_forwards_lock_and_link_settings_to_install() {
         ),
         (["--package-lock-only", "true"], true, false, false),
         (["--lockfile-version", "2"], true, true, true),
+        (["--cpu", "arm64"], true, true, true),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -583,6 +1235,250 @@ fn init_workspace_forwards_lock_and_link_settings_to_install() {
             let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
             assert_eq!(data["lockfileVersion"], 2);
         }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "no args -- yes" and
+// workspaces/config/test/definitions/definitions.js "lockfile version".
+#[test]
+fn workspace_init_resets_the_configured_lockfile_version() {
+    for (args, expected) in [
+        (&["--no-lockfile-version"][..], 3),
+        (&["--no-lockfile-version", "2"], 2),
+        (&["--no-lockfile-version=2"], 2),
+        (&["--lockfile-version=4", "--audit-level=high"], 1),
+        (&["--lockfile-version=", "--no-audit-level"], 1),
+        (&["--omit-lockfile-registry-resolved"], 1),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(root.join(".npmrc"), "lockfile-version=1\n").unwrap();
+        let mut flags = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        assert_eq!(data["lockfileVersion"], expected, "{args:?}");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "no args -- yes" and
+// lib/utils/update-workspaces.js pass flatOptions to Arborist. The install-links
+// definition packs file dependencies but leaves workspace links intact.
+#[test]
+fn workspace_init_applies_install_links_only_to_file_dependencies() {
+    for (args, packed, installed) in [
+        (&["--install-links"][..], true, true),
+        (&["--no-install-links"], false, true),
+        (&["--install-links", "false"], false, true),
+        (&["--install-links", "--package-lock-only"], true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","dependencies":{"vendor":"file:vendor"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".npmrc"), format!("install-links={}\n", !packed)).unwrap();
+        let source = root.join("vendor");
+        fs::create_dir(&source).unwrap();
+        fs::write(
+            source.join("package.json"),
+            r#"{"name":"vendor","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        let mut flags = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        let packages = &data["packages"];
+        assert_eq!(packages["node_modules/member"]["link"], true, "{args:?}");
+        let vendor = &packages["node_modules/vendor"];
+        assert!(vendor.is_object(), "{args:?} {packages}");
+        assert_eq!(vendor["link"] == true, !packed, "{args:?}");
+        let dest = root.join("node_modules/vendor");
+        assert_eq!(dest.exists(), installed, "{args:?}");
+        if installed {
+            assert_eq!(
+                dest.canonicalize().unwrap() == source.canonicalize().unwrap(),
+                !packed,
+                "{args:?}"
+            );
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js skips reify when disabled.
+#[test]
+fn workspace_init_can_skip_install_links_without_resolving_a_missing_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","dependencies":{"vendor":"file:missing"}}"#,
+    )
+    .unwrap();
+    init(
+        root,
+        &[
+            "-y",
+            "-w",
+            "member",
+            "--offline",
+            "--install-links",
+            "--no-workspaces-update",
+        ],
+        true,
+    );
+    assert_eq!(read(root)["workspaces"], serde_json::json!(["member"]));
+    assert!(root.join("member/package.json").is_file());
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js "omit":
+// do not omit what is included. update-workspaces passes those options to reify.
+#[test]
+fn workspace_init_preserves_repeated_omit_and_include_precedence() {
+    for (args, dev, optional) in [
+        (&["--omit=dev", "--omit", "optional"][..], false, false),
+        (
+            &["--include=dev", "--omit=dev", "--omit=optional"],
+            true,
+            false,
+        ),
+        (&["--omit=dev", "--include", "dev"], true, true),
+        // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+        // buildOmitList folds the deprecated selectors into the same lists.
+        (&["--production", "--no-optional"], false, false),
+        (&["--production", "null", "--optional", "false"], true, false),
+        (&["--omit=dev", "--no-production"], true, true),
+        (&["--only=prod", "--also", "development"], true, true),
+        (&["--only=prod", "--no-also"], false, true),
+        (&["--production", "--dev"], true, true),
+        (&["--omit=optional", "--optional"], true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = serde_json::json!({
+            "name": "root",
+            "devDependencies": {"helper": "file:helper"},
+            "optionalDependencies": {"extra": "file:extra"}
+        });
+        fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+        for name in ["helper", "extra"] {
+            let source = root.join(name);
+            fs::create_dir(&source).unwrap();
+            let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+            fs::write(source.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let mut flags = vec![
+            "-y",
+            "-w",
+            "member",
+            "--offline",
+            "--ignore-scripts",
+            "--install-links",
+        ];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let modules = root.join("node_modules");
+        assert!(modules.join("member").exists());
+        assert_eq!(modules.join("helper").exists(), dev, "{args:?}");
+        assert_eq!(modules.join("extra").exists(), optional, "{args:?}");
+        let lock = fs::read(root.join("package-lock.json")).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+        for name in ["helper", "extra"] {
+            assert!(data["packages"][format!("node_modules/{name}")].is_object());
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js and the install-strategy
+// definition. Validate the final scalar and every list entry before reify.
+#[test]
+fn workspace_init_validates_strategy_and_dependency_filters_once() {
+    for (args, warning) in [
+        (&["--install-strategy", "nested"][..], None),
+        (
+            &["--install-strategy=bad", "--install-strategy=hoisted"],
+            None,
+        ),
+        (
+            &["--install-strategy=private-value"],
+            Some("install-strategy"),
+        ),
+        (&["--omit=private-value", "--omit=dev"], Some("omit")),
+        (&["--include=private-value", "--silent"], None),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("npm_config_loglevel", "warn")
+            .args([
+                "init",
+                "-y",
+                "-w",
+                "member",
+                "--offline",
+                "--ignore-scripts",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(!stderr.contains("private-value"), "{stderr}");
+        match warning {
+            Some(key) => {
+                let message = format!("invalid config {key}=(protected)");
+                assert_eq!(stderr.matches(message.as_str()).count(), 1, "{stderr}");
+            }
+            None => assert!(!stderr.contains("invalid config"), "{stderr}"),
+        }
+        assert!(root.join("node_modules/member").exists());
+        assert!(root.join("package-lock.json").is_file());
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js passes engineStrict and
+// force to Arborist's build-ideal-tree.js #checkEngineAndPlatform.
+#[test]
+fn workspace_init_checks_engines_only_when_updating_dependencies() {
+    for (flags, success, installed) in [
+        (&["--engine-strict"][..], false, false),
+        (&["--engine-strict", "--force"], true, true),
+        (&["--no-engine-strict"], true, true),
+        (&["--engine-strict", "--no-workspaces-update"], true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"root","version":"1.0.0","engines":{"node":"<0.0.1"}}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("npm_config_engine_strict", "true")
+            .args(["init", "-y", "-w", "member", "--offline", "--ignore-scripts"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{flags:?} {out:?}");
+        if !success {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+        }
+        // npm saves the workspace before the dependency update starts.
+        assert_eq!(read(root)["workspaces"], serde_json::json!(["member"]));
+        assert!(root.join("member/package.json").is_file());
+        assert_eq!(root.join("node_modules/member").exists(), installed);
+        assert_eq!(root.join("package-lock.json").exists(), installed);
     }
 }
 
@@ -813,6 +1709,40 @@ fn missing_workspace_root_reports_the_uncreated_manifest() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(!err.contains("mod warn init"), "{err}");
     assert!(err.contains("mod error syscall open"), "{err}");
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js loadLocalPrefix uses
+// the path resolved by nopt, even when an explicit path operand was empty.
+#[test]
+fn empty_init_prefix_keeps_workspace_creation_in_the_current_directory() {
+    for options in [
+        &["--prefix", "", "init"][..],
+        &["init", "--prefix="],
+        &["create", "-C", ""],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path();
+        let child = parent.join("child");
+        fs::create_dir(&child).unwrap();
+        let original = r#"{"name":"parent"}"#;
+        fs::write(parent.join("package.json"), original).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&child)
+            .env("HOME", parent)
+            .env("USERPROFILE", parent)
+            .args(options)
+            .args(["-y", "-w", "member", "--include-workspace-root"])
+            .args(["--offline", "--no-workspaces-update"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{options:?} {out:?}");
+        assert_eq!(read(&child)["workspaces"], serde_json::json!(["member"]));
+        assert_eq!(read(&child.join("member"))["name"], "member");
+        let after = fs::read_to_string(parent.join("package.json")).unwrap();
+        assert_eq!(after, original);
+        assert!(!parent.join("member").exists());
+        assert!(!child.join("package-lock.json").exists());
+    }
 }
 
 // npm/cli@7acc3775 lib/commands/init.js uses process.cwd() for template()

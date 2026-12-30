@@ -108,3 +108,50 @@ fn target_libc_mismatch() {
         false,
     );
 }
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #checkEngineAndPlatform
+// and test/arborist/reify.js target platform fixtures. The optional branch
+// uses overrides and ignores force. The required branch uses the host.
+#[test]
+fn required_dependencies_check_the_host_even_with_platform_overrides() {
+    let host = Environment::current();
+    for optional in [false, true] {
+        let field = if optional {
+            "optionalDependencies"
+        } else {
+            "dependencies"
+        };
+        for platform in [host, PLATFORM] {
+            let project = json!({"name":"project",(field):{"pkg":"1"}});
+            let tree = Arborist::build_ideal_tree(project, |edge| {
+                Ok(json!({
+                    "name":edge.name,"version":"1.0.0",
+                    "os":[platform.os],"cpu":[platform.cpu]
+                }))
+            })
+            .unwrap();
+            for force in [false, true] {
+                let options = ReifyOptions {
+                    platform: Some(PLATFORM),
+                    dependency_engines: Some(EnginePolicy {
+                        force,
+                        strict: false,
+                        node_version: || None,
+                        npm_version: "12.2.3",
+                        warn: None,
+                    }),
+                    ..Default::default()
+                };
+                let result = tree.inert(options);
+                if optional {
+                    let inert = result.unwrap();
+                    assert_eq!(inert.contains("node_modules/pkg"), platform.os == host.os);
+                } else if force || platform.os == host.os {
+                    assert!(result.unwrap().is_empty());
+                } else {
+                    assert_eq!(result.unwrap_err().code, "EBADPLATFORM");
+                }
+            }
+        }
+    }
+}

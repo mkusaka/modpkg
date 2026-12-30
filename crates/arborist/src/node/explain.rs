@@ -1,7 +1,7 @@
 //! Node.explain from npm/cli workspaces/arborist/lib/node.js.
 //! Explanations borrow a fixed tree. Dropping the session before editing
 //! the inventory prevents stale cached results after package changes.
-use crate::{Edge, EdgeType, Node, Tree};
+use crate::{Edge, Node, Tree};
 use modpkg_npm_package_arg::{Kind, PackageSpec};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -302,7 +302,9 @@ impl<'a> Explainer<'a> {
             };
         }
         let tree = self.tree;
-        let name = if node.is_top() {
+        // Node.isTop uses the attached parent. A physical package inside
+        // another package or an orphaned child slot may have no parent.
+        let name = if tree.is_top_for_peers(node) {
             node.package_name()
         } else {
             &node.name
@@ -378,20 +380,16 @@ impl<'a> Explainer<'a> {
             return Ok(result);
         }
         result["location"] = json!(node.location);
-        result["isWorkspace"] = match tree
-            .root()
-            .and_then(|root| root.edges_out.get(node.package_name()))
-        {
-            Some(edge) if edge.kind == EdgeType::Workspace => {
-                match edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) {
-                    Some(link) => {
-                        let target = link.target.as_ref() == Some(&node.location);
-                        json!(target || link.location == node.location)
-                    }
-                    None => Value::Null,
+        result["isWorkspace"] = if let Some(edge) = tree.workspace_edge_for(node) {
+            match edge.to.as_deref().and_then(|loc| tree.inventory.get(loc)) {
+                Some(link) => {
+                    let target = link.target.as_ref() == Some(&node.location);
+                    json!(target || link.location == node.location)
                 }
+                None => Value::Null,
             }
-            _ => json!(false),
+        } else {
+            json!(false)
         };
         let mut dependents = Vec::new();
         if let Some((origin, edge)) = via {
@@ -437,18 +435,16 @@ impl<'a> Explainer<'a> {
             }
         }
         result["dependents"] = Value::Array(dependents);
-        if node.is_top() || details {
-            let mut links = vec![];
-            for (_, link) in tree
-                .inventory
-                .iter()
-                .filter(|(_, n)| n.target.as_ref() == Some(&node.location))
-            {
-                links.push(self.visit(link, seen, None, details, Some(node))?);
-            }
-            if !links.is_empty() {
-                result["linksIn"] = Value::Array(links);
-            }
+        let mut links = vec![];
+        for link in tree
+            .inventory
+            .query("realpath", Some(&node.location))
+            .filter(|link| link.target.as_ref() == Some(&node.location))
+        {
+            links.push(self.visit(link, seen, via, details, Some(node))?);
+        }
+        if !links.is_empty() {
+            result["linksIn"] = Value::Array(links);
         }
         seen.remove(&node.location);
         // Node._explain builds linksIn by calling link[_explain] directly,

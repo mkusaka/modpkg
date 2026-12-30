@@ -23,6 +23,28 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/npm-packlist v11.3.0 test/cannot-exclude-readme.js plus the strict
+// document patterns in lib/index.js when a default ignore also matches.
+#[test]
+fn strict_documents_override_default_ignores_only_at_the_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({"files":[]});
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),
+            "README.orig":"",
+            "COPYING.txt.orig":"",
+            "license.txt~":"",
+            "licence.md$":"",
+            "nested":{"README.orig":""},
+            "other.orig":""
+        }),
+    );
+    let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+    assert_eq!(files, ["package.json", "COPYING.txt.orig", "README.orig"]);
+}
+
 fn fixtures(select: impl Fn(&str) -> bool) {
     let rows: Vec<Value> = serde_json::from_str(include_str!("fixtures/packlist.json")).unwrap();
     let mut failures = Vec::new();

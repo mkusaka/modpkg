@@ -5,15 +5,28 @@ use indexmap::IndexSet;
 impl Tree {
     pub(crate) fn gather_dep_set(
         &self,
+        deps: IndexSet<String>,
+        filter: impl Fn(&Edge) -> bool,
+    ) -> IndexSet<String> {
+        self.gather_with_boundary(deps, 0, filter)
+    }
+
+    // The first boundary entries cannot be excluded. They are already in
+    // the discovery set, so following edges back to them never adds work.
+    pub(crate) fn gather_with_boundary(
+        &self,
         mut deps: IndexSet<String>,
+        boundary: usize,
         filter: impl Fn(&Edge) -> bool,
     ) -> IndexSet<String> {
         let mut cursor = 0;
         while cursor < deps.len() {
             let node = &self.inventory.nodes[&deps[cursor]];
-            for edge in node.edges_out.values().filter(|edge| filter(edge)) {
-                if let Some(to) = &edge.to {
-                    deps.insert(to.clone());
+            for edge in node.edges_out.values() {
+                if let Some(to) = edge.to.as_ref().filter(|_| filter(edge)) {
+                    if boundary == 0 || !deps.contains(to) {
+                        deps.insert(to.clone());
+                    }
                 }
             }
             cursor += 1;
@@ -22,7 +35,7 @@ impl Tree {
         // shrinking. Each removal can affect only its outgoing neighbors.
         // Queue their indices and compact once to preserve discovery order.
         let mut queue = Vec::new();
-        for (index, path) in deps.iter().enumerate() {
+        for (index, path) in deps.iter().enumerate().skip(boundary) {
             let node = &self.inventory.nodes[path];
             if node.edges_in.iter().any(|(from, name)| {
                 !deps.contains(from) && filter(&self.inventory.nodes[from].edges_out[name])
@@ -42,7 +55,7 @@ impl Tree {
             for edge in node.edges_out.values() {
                 let target = edge.to.as_ref().and_then(|path| deps.get_index_of(path));
                 let Some(target) = target else { continue };
-                if !excluded[target] && filter(edge) {
+                if target >= boundary && !excluded[target] && filter(edge) {
                     excluded[target] = true;
                     queue.push(target);
                 }
@@ -68,8 +81,8 @@ mod tests {
         let mut cursor = 0;
         while cursor < deps.len() {
             let node = &tree.inventory.nodes[&deps[cursor]];
-            for edge in node.edges_out.values().filter(|edge| filter(edge)) {
-                if let Some(to) = &edge.to {
+            for edge in node.edges_out.values() {
+                if let Some(to) = edge.to.as_ref().filter(|_| filter(edge)) {
                     deps.insert(to.clone());
                 }
             }
@@ -94,6 +107,31 @@ mod tests {
                 return (deps.into_iter().collect(), visits);
             }
         }
+    }
+
+    // npm/cli 7acc3775 test/gather-dep-set.js "set with c only".
+    // The unmet dependency of t is not passed to edgeFilter.
+    #[test]
+    fn missing_edges_do_not_reach_the_dependency_filter() {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"dependencies":{"c":"*"}},
+                "node_modules/c":{"version":"1.0.0","dependencies":{"r":"*","s":"*"}},
+                "node_modules/r":{"version":"1.0.0","dependencies":{"s":"*","t":"*"}},
+                "node_modules/s":{"version":"1.0.0","dependencies":{"t":"*"}},
+                "node_modules/t":{"version":"1.0.0","dependencies":{"missing":"*"}}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let roots = indexmap::IndexSet::from(["node_modules/c".to_owned()]);
+        let actual = tree.gather_dep_set(roots, |edge| {
+            assert!(edge.to.is_some(), "{}", edge.name);
+            !edge.from.is_empty()
+        });
+        let expected = ["c", "r", "s", "t"].map(|name| format!("node_modules/{name}"));
+        assert_eq!(actual.into_iter().collect::<Vec<_>>(), expected);
     }
 
     #[test]

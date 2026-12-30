@@ -94,6 +94,22 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Seed content differs"):
             bench["seed_archives"](self.seed.parent, lock, entries)
 
+    def test_both_modes_require_the_same_binary_tree_and_locks(self):
+        args = self.mod, self.npm, self.project, self.checkout, self.cache, 2
+        compare = bench["paired_cache_reports"]
+        with patch.object(subprocess, "check_output", self.measure):
+            seeded = self.replay()
+        empty = dict(seeded, cache_state="empty", offline=False)
+        with patch.dict(compare.__globals__, replay=lambda *a, **kw: empty if kw.get("cold") else seeded):
+            self.assertEqual(compare(*args), (seeded, empty))
+            for key in ("public_sha256", "hidden_sha256", "tree_sha256"):
+                with self.subTest(key=key), patch.dict(empty, tree={**seeded["tree"], key: "changed"}):
+                    with self.assertRaisesRegex(ValueError, "tree differ"):
+                        compare(*args)
+            with patch.dict(empty, mod_sha256="changed"):
+                with self.assertRaisesRegex(ValueError, "mod_sha256 differ"):
+                    compare(*args)
+
     def test_replay_and_isolation(self):
         with patch("subprocess.check_output", self.measure):
             result = self.replay()

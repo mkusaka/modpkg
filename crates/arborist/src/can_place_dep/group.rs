@@ -1,5 +1,5 @@
 //! Read-only virtual peer placement from npm/cli lib/can-place-dep.js.
-use super::{child_location, CanPlaceDep, Placement};
+use super::{CanPlaceDep, Placement};
 use crate::{Edge, Error, Node, Tree};
 use modpkg_node_semver::compare;
 use std::collections::HashSet;
@@ -36,6 +36,24 @@ impl PlacementReport {
             own: placement,
             conflicts: vec![],
         }
+    }
+}
+
+// CanPlaceDep evaluates peers recursively, but conflictChildren filters
+// allChildren in breadth-first order. Keep sibling order at each depth.
+#[derive(Default)]
+struct PeerWalk {
+    path: HashSet<String>,
+    levels: Vec<Vec<PeerConflict>>,
+}
+
+impl PeerWalk {
+    fn conflict(&mut self, conflict: PeerConflict) {
+        let depth = self.path.len();
+        if self.levels.len() < depth {
+            self.levels.resize_with(depth, Vec::new);
+        }
+        self.levels[depth - 1].push(conflict);
     }
 }
 
@@ -79,13 +97,16 @@ impl CanPlaceDep {
         let deepest = tree
             .deepest_nesting_target(&edge.from, &edge.name)
             .ok_or_else(|| Error::new("ENOENT", &edge.from))?;
-        Ok(check.visit(target, edge, dep, deepest, &mut HashSet::new()))
+        let mut walk = PeerWalk::default();
+        let mut report = check.visit(target, edge, dep, deepest, &mut walk);
+        report.conflicts = walk.levels.into_iter().flatten().collect();
+        Ok(report)
     }
 }
 
 impl Check<'_> {
     fn candidate(&self, name: &str) -> Option<&Node> {
-        self.group.inventory.get(&child_location("", name))
+        self.group.placement_child("", name)
     }
 
     fn visit(
@@ -94,16 +115,15 @@ impl Check<'_> {
         edge: &Edge,
         dep: &Node,
         deepest: &Node,
-        path: &mut HashSet<String>,
+        walk: &mut PeerWalk,
     ) -> PlacementReport {
         use Placement::*;
         let simple = PlacementReport::simple;
-        let location = child_location(&target.location, &edge.name);
-        let current = self.tree.inventory.get(&location);
+        let current = self.tree.placement_child(&target.location, &edge.name);
         if !dep.errors.is_empty() {
             return simple(if current.is_some() { Replace } else { Ok });
         }
-        if let Some(declared) = target.edges_out.get(&edge.name) {
+        if let Some(declared) = target.placement_edge(&edge.name) {
             if declared.peer() && !self.tree.is_top_for_peers(target) {
                 return simple(Conflict);
             }
@@ -122,9 +142,9 @@ impl Check<'_> {
             if action == Conflict {
                 return simple(Conflict);
             }
-            return self.peers(target, dep, deepest, path, Ok);
+            return self.peers(target, dep, deepest, walk, Ok);
         };
-        let direct = path.is_empty();
+        let direct = walk.path.is_empty();
         let source = if direct { self.tree } else { self.group };
         let explicit = direct && self.policy.explicit_request;
         let prefer = self.policy.prefer_dedupe || edge.peer();
@@ -140,10 +160,10 @@ impl Check<'_> {
         let upgrade = compare(dep.version(), current.version()).is_ok_and(|order| {
             order.is_ge() || (self.vulnerable)(current) && !(self.vulnerable)(dep)
         });
-        let can_replace = self.tree.can_replace_with(&location, dep, &[]);
+        let can_replace = self.tree.can_replace_with(&current.location, dep, &[]);
         let keep = satisfied && (!explicit || prefer);
         if upgrade && can_replace {
-            let mut report = self.peers(target, dep, deepest, path, Replace);
+            let mut report = self.peers(target, dep, deepest, walk, Replace);
             if report.placement == Conflict && keep {
                 report.placement = Keep;
             }
@@ -153,18 +173,18 @@ impl Check<'_> {
             return simple(Keep);
         }
         if prefer && !upgrade && can_replace {
-            return self.peers(target, dep, deepest, path, Replace);
+            return self.peers(target, dep, deepest, walk, Replace);
         }
         if target.location != deepest.location {
             return simple(Conflict);
         }
         if !edge.peer() && target.location == edge.from {
-            return self.peers(target, dep, deepest, path, Replace);
+            return self.peers(target, dep, deepest, walk, Replace);
         }
         if (direct && !edge.peer()) || !self.displaceable(current, target, edge) {
             return simple(Conflict);
         }
-        self.peers(target, dep, deepest, path, Replace)
+        self.peers(target, dep, deepest, walk, Replace)
     }
 
     fn peers(
@@ -172,11 +192,11 @@ impl Check<'_> {
         target: &Node,
         dep: &Node,
         deepest: &Node,
-        path: &mut HashSet<String>,
+        walk: &mut PeerWalk,
         action: Placement,
     ) -> PlacementReport {
         let mut result = PlacementReport::simple(action);
-        path.insert(dep.location.clone());
+        walk.path.insert(dep.location.clone());
         for edge in dep.edges_out.values().filter(|e| e.peer()) {
             let Some(peer) = edge
                 .to
@@ -185,7 +205,7 @@ impl Check<'_> {
             else {
                 continue;
             };
-            if path.contains(&peer.location) {
+            if walk.path.contains(&peer.location) {
                 continue;
             }
             let next = self
@@ -196,18 +216,17 @@ impl Check<'_> {
                 .tree
                 .deepest_nesting_target(&deepest.location, &peer.name)
                 .unwrap_or(deepest);
-            let report = self.visit(next, edge, peer, limit, path);
+            let report = self.visit(next, edge, peer, limit, walk);
             if report.placement == Placement::Conflict {
                 result.placement = Placement::Conflict;
-                result.conflicts.push(PeerConflict {
+                walk.conflict(PeerConflict {
                     edge: edge.clone(),
                     version: peer.version().to_owned(),
                     own: report.own,
                 });
             }
-            result.conflicts.extend(report.conflicts);
         }
-        path.remove(&dep.location);
+        walk.path.remove(&dep.location);
         result
     }
 

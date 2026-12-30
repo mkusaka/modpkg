@@ -50,3 +50,47 @@ fn mixed_chunks_preserve_utf8_and_parser_errors() {
         "Unexpected \"o\" at position 1 in state STOP"
     );
 }
+
+// npm/npm-registry-fetch v20.0.1 test/stream.js, "fetch.json.stream() with
+// undefined path", "fetch.json.stream() emitKey in path" and recursive paths.
+#[test]
+fn roots_and_selected_values_use_different_truthiness_rules() {
+    for input in ["null", "false", "0 ", "-0.0 ", r#""""#] {
+        select_chunks([Chunk::Buffer(input.as_bytes())], &[], |_, _| {
+            panic!("unexpected root for {input}")
+        })
+        .unwrap();
+    }
+    for input in ["true", "[]", "{}"] {
+        let mut roots = Vec::new();
+        let chunks = [Chunk::Buffer(input.as_bytes())];
+        select_chunks(chunks, &[], |_, v| roots.push(v)).unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].to_string(), input);
+    }
+    let mut items = Vec::new();
+    let input = [Chunk::Buffer(br#"[false,0,"",null]"#)];
+    select_chunks(input, &[Selector::EmitKey], |_, v| items.push(v)).unwrap();
+    assert_eq!(
+        json!(items).to_string(),
+        r#"[{"value":false,"key":0},{"value":0,"key":1},{"value":"","key":2}]"#
+    );
+}
+
+#[test]
+fn recursive_matches_preserve_the_previous_direct_key_flag() {
+    use Selector::{EmitKey, Key, Recursive};
+
+    let input = br#"{"a":{"x":4},"b":{"inner":{"x":5}},"x":2}"#;
+    let check = |path: &[Selector<'_>], expected: serde_json::Value| {
+        let mut items = Vec::new();
+        select_chunks([Chunk::Buffer(input)], path, |_, v| items.push(v)).unwrap();
+        assert_eq!(json!(items), expected);
+    };
+    check(
+        &[EmitKey, Recursive, Key("x")],
+        json!([{"value":4,"key":"x"},{"value":5,"key":"x"}]),
+    );
+    check(&[Recursive, Recursive, Key("x")], json!([4]));
+    check(&[Recursive, EmitKey], json!([{"x":4},{"inner":{"x":5}},2]));
+}

@@ -213,3 +213,175 @@ fn global_diff_checks_prefix_commands_and_nested_local_shims() {
     shims(&prefix.join(host).join("node_modules/.bin"), "run-child");
     assert!(!changed(nested));
 }
+
+// npm/cli 7acc3775 test/diff.js "filtered diff" and lib/diff.js
+// allChildren. A nested filesystem top is not itself a visited package.
+#[test]
+fn workspace_children_are_visible_through_one_filesystem_level() {
+    let inner = "packages/outer/inner";
+    let a = "packages/outer/inner/node_modules/a";
+    let z = "packages/outer/node_modules/z";
+    let mut packages = json!({
+        "":{"name":"project","workspaces":["packages/*","packages/outer/*"]},
+        (inner):{"name":"inner","version":"1.0.0","dependencies":{"a":"1"}},
+        "node_modules/inner":{"link":true,"resolved":inner},
+        (a):{"version":"1.0.0"}
+    });
+    let direct = tree(packages.clone());
+    packages["packages/outer"] = json!({
+        "name":"outer","version":"1.0.0","dependencies":{"z":"1"}
+    });
+    packages["node_modules/outer"] = json!({"link":true,"resolved":"packages/outer"});
+    packages[z] = json!({"version":"1.0.0"});
+    let nested = tree(packages);
+    let compare = |actual: &Tree, ideal: &Tree| {
+        FilteredDiff::calculate(actual, ideal, &[], Path::new(".")).unwrap()
+    };
+    assert_eq!(compare(&direct, &direct).unchanged, ["node_modules/inner", a]);
+    assert_eq!(
+        compare(&nested, &nested).unchanged,
+        ["node_modules/inner", "node_modules/outer", z]
+    );
+    let forward = compare(&direct, &nested);
+    assert_eq!(forward.removed, [a]);
+    assert_eq!(forward.added, ["node_modules/outer", z]);
+    assert_eq!(forward.unchanged, ["node_modules/inner"]);
+    let reverse = compare(&nested, &direct);
+    assert_eq!(reverse.added, forward.removed);
+    assert_eq!(reverse.removed, forward.added);
+    for (actual, ideal, adding) in [(&direct, &nested, false), (&nested, &direct, true)] {
+        let filters = [ideal.inventory.get(inner).unwrap()];
+        let diff = FilteredDiff::calculate(actual, ideal, &filters, Path::new(".")).unwrap();
+        if adding {
+            assert_eq!(diff.added, [a]);
+            assert!(diff.removed.is_empty());
+        } else {
+            assert_eq!(diff.removed, [a]);
+            assert!(diff.added.is_empty());
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js legacy source fallback and test/diff.js
+// "check versions (even if all other metadata is missing)" and
+// "a removed patch forces a CHANGE even when other metadata matches".
+#[test]
+fn diff_uses_effective_node_metadata_before_comparing_sources() {
+    let url = "https://example.test/a.tgz";
+    let other = "https://example.test/b.tgz";
+    let hash = "sha512-YQ==";
+    let make = |mut pkg: Value| {
+        pkg["version"] = json!("1.0.0");
+        tree(json!({
+            "":{"name":"project","dependencies":{"a":"1"}},
+            "node_modules/a":pkg
+        }))
+    };
+    for (before, after, changes) in [
+        (json!({"_resolved":url}), json!({"resolved":url}), false),
+        (json!({"_resolved":url}), json!({"_resolved":other}), true),
+        (
+            json!({"_resolved":"file:/old/path.tgz","_where":"/old"}),
+            json!({}),
+            false,
+        ),
+        (
+            json!({"resolved":"","_resolved":url}),
+            json!({"resolved":url}),
+            false,
+        ),
+        (
+            json!({"integrity":"","_integrity":hash}),
+            json!({"integrity":hash}),
+            false,
+        ),
+        (json!({"integrity":""}), json!({"integrity":hash}), true),
+        (json!({"patched":{"integrity":""}}), json!({}), false),
+        (json!({"patched":{"integrity":hash}}), json!({}), true),
+        (
+            json!({"integrity":hash}),
+            json!({"integrity":hash,"patchRemoved":true}),
+            true,
+        ),
+    ] {
+        let actual = make(before);
+        let ideal = make(after);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        assert_eq!(!diff.changed.is_empty(), changes);
+        assert_eq!(diff.unchanged.is_empty(), changes);
+    }
+}
+
+// npm/cli 7acc3775 test/diff.js "when a root is a link, traverse the
+// target children" and "filtered diff". Locations here are relative to
+// the link, so the physical project's paths have a project/ prefix.
+#[test]
+fn root_link_filters_follow_only_declared_project_links() {
+    let ideal = tree(json!({"":{"name":"project"}}));
+    let link = "project/node_modules/member";
+    let leaf = "project/member/node_modules/leaf";
+    for declared in [false, true] {
+        let mut packages = json!({
+            "":{"name":"project"},
+            "project":{"name":"project"},
+            "project/node_modules/foo":{"version":"1.2.3"},
+            "project/member":{"name":"member","version":"1.0.0","dependencies":{"leaf":"1"}},
+            (leaf):{"version":"1.0.0"},
+            (link):{"link":true,"resolved":"project/member"}
+        });
+        if declared {
+            packages["project"]["dependencies"] = json!({"member":"file:member"});
+        }
+        let mut actual = tree(packages);
+        let mut root = actual.root().unwrap().clone();
+        root.target = Some("project".into());
+        actual.inventory.add(root);
+        actual.reload_edges().unwrap();
+        let all = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        assert_eq!(all.removed, [leaf, "project/node_modules/foo", link]);
+        for path in ["project/member", link] {
+            let filters = [actual.inventory.get(path).unwrap()];
+            let diff = FilteredDiff::calculate(&actual, &ideal, &filters, Path::new(".")).unwrap();
+            if path == link || declared {
+                assert_eq!(diff.removed, [leaf, link]);
+            } else {
+                assert_eq!(diff.removed, [leaf]);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/diff.js "when a root is a link, traverse the
+// target children": allChildren appends each fsChild's children in turn.
+#[test]
+fn install_order_visits_project_children_before_filesystem_groups() {
+    for linked in [false, true] {
+        let prefix = if linked { "project/" } else { "" };
+        let direct = format!("{prefix}node_modules/foo");
+        let first = format!("{prefix}member/node_modules/leaf");
+        let second = format!("{prefix}second/node_modules/last");
+        let mut packages = json!({"":{"name":"project"}});
+        if linked {
+            packages["project"] = json!({"name":"project"});
+        }
+        for name in ["member", "second"] {
+            packages[format!("{prefix}{name}")] = json!({"name":name});
+        }
+        for location in [&second, &first, &direct] {
+            packages[location] = json!({"version":"1.0.0"});
+        }
+        let mut actual = tree(packages);
+        if linked {
+            let mut root = actual.root().unwrap().clone();
+            root.target = Some("project".into());
+            actual.inventory.add(root);
+            actual.reload_edges().unwrap();
+        }
+        let ideal = tree(json!({"":{"name":"project"}}));
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        let branches = diff.branches_in_install_order(&actual, &ideal);
+        let expected = [direct.as_str(), first.as_str(), second.as_str()];
+        assert_eq!(branches[0].removed, expected);
+        assert_eq!(branches[0].leaves.len(), 3);
+    }
+}

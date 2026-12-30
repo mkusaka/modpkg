@@ -222,8 +222,7 @@ impl Tree {
                 let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
-                        self.inventory
-                            .get(&child_location(parent, &peer.edge.name))
+                        self.placement_child(parent, &peer.edge.name)
                             .is_some_and(|provider| !peer.satisfied_by(provider))
                     })
                 {
@@ -293,16 +292,16 @@ impl Tree {
                     .get(target)
                     .filter(|node| node.target.is_none() && node.location != location)
                     .ok_or_else(|| Error::new("EMISSINGTARGET", target))?;
-                let mut link = Node::new(&location, source.package.clone())?;
-                link.target = Some(target.to_owned());
-                link.edges_out.clear();
-                link
+                crate::link::link_node(&location, source)?
             } else {
                 Node::new(&location, dep.package.clone())?
             };
             next.errors.clone_from(&dep.errors);
             if self.legacy_peer_deps {
                 next.ignore_peers();
+            }
+            if action == Placement::Replace && self.inventory.get(&location).is_none() {
+                self.align_replacement_slot(&next)?;
             }
             requests.add(self, next, &edge.from);
             self.apply_overrides()?;
@@ -349,11 +348,7 @@ impl Tree {
                             &node.package["dependencies"],
                             &provider.package["dependencies"],
                         )))
-                || !self.can_dedupe(
-                    &node.location,
-                    policy.prefer_dedupe,
-                    policy.explicit_request,
-                )
+                || !self.can_prune_placed(node, provider, policy)
             {
                 continue;
             }

@@ -116,3 +116,168 @@ fn serialized_requests_use_the_parsed_source() {
     assert!(!kid.dep_valid_request(&inconsistent, Some("*"), &mut errors));
     assert_eq!(errors[0]["message"], "Inconsistent dependency type");
 }
+
+// npm/cli 7acc3775 test/dep-valid.js: "probably the same-ish, hopefully"
+// and "too uncertain, nope". An empty resolution is also falsy in tarballValid.
+#[test]
+fn legacy_tarball_request_only_fills_a_missing_resolution() {
+    let mut package = json!({"_requested":{"saveSpec":"file:tarball.tgz"}});
+    let valid = |pkg| {
+        Node::new("node_modules/kid", pkg)
+            .unwrap()
+            .dep_valid("./tarball.tgz")
+    };
+    assert!(valid(package.clone()));
+    package["resolved"] = json!("");
+    assert!(valid(package.clone()));
+    package["resolved"] = json!("file:other.tgz");
+    assert!(!valid(package));
+    assert!(!valid(json!({})));
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "same tarball" / "different tarball".
+// Resolve the relative request against its own base, not the process cwd.
+#[test]
+fn relative_tarball_request_matches_its_absolute_fetch_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("tarball.tgz");
+    let node = Node::new(
+        "node_modules/kid",
+        json!({"resolved":format!("file:{}", path.display())}),
+    )
+    .unwrap();
+    let other = tmp.path().join("other");
+    for (base, expected) in [(tmp.path(), true), (other.as_path(), false)] {
+        let spec = modpkg_npm_package_arg::npa("./tarball.tgz", base).unwrap();
+        assert_eq!(node.satisfies_spec(&spec), expected);
+    }
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "invalid tag name" and "range that
+// is acceptable": both attempts report to the requestor, in evaluation order.
+#[test]
+fn alternate_requests_record_errors_only_when_evaluated() {
+    let kid = Node::new("node_modules/kid", json!({"version":"1.2.3"})).unwrap();
+    let invalid = "!!@#$%!#@$!";
+    let mut errors = Vec::new();
+    assert!(kid.dep_valid_request(&json!("1.x"), Some(invalid), &mut errors));
+    assert!(errors.is_empty());
+    assert!(!kid.dep_valid_request(&json!("2.x"), Some(invalid), &mut errors));
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["requested"], invalid);
+    assert_eq!(errors[0]["dependency"], "kid");
+    assert!(kid.dep_valid_request(&json!(invalid), Some("1.x"), &mut errors));
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0], errors[1]);
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "remote url match", tagged
+// registry, and tarball fallback cases after lib/node.js construction.
+#[test]
+fn legacy_resolution_obeys_explicit_source_and_relocation_rules() {
+    let url = "https://registry/abbrev-1.1.1.tgz";
+    let other = "https://registry/other.tgz";
+    let valid = |pkg, spec: &str| Node::new("node_modules/kid", pkg).unwrap().dep_valid(spec);
+    assert!(valid(json!({"_resolved":url}), url));
+    assert!(!valid(json!({"_resolved":url}), other));
+    assert!(valid(json!({"_resolved":url,"resolved":""}), "latest"));
+    assert!(!valid(json!({"_resolved":url,"resolved":other}), url));
+    let git = json!({"_resolved":"npm/repo#main"});
+    assert!(!valid(git.clone(), "latest"));
+    assert!(valid(git, "npm/repo#main"));
+
+    let mut archive = json!({
+        "_resolved":"file:other.tgz",
+        "_requested":{"saveSpec":"file:tarball.tgz"}
+    });
+    assert!(!valid(archive.clone(), "./tarball.tgz"));
+    archive["_where"] = json!("/old");
+    assert!(valid(archive, "./tarball.tgz"));
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "invalid tag name" combined with
+// lib/dep-valid.js's independent acceptDependencies request.
+#[test]
+fn invalid_request_does_not_mask_an_accepted_provider() {
+    for primary in ["invalid tag!", "2", "1"] {
+        for alt in ["1", "3", "bad tag!", ""] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{
+                        "name":"project","dependencies":{"kid":primary},
+                        "acceptDependencies":{"kid":alt}
+                    },
+                    "node_modules/kid":{"version":"1.2.3"}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let kid = tree.inventory.get("node_modules/kid").unwrap();
+            let edge = &tree.inventory.get("").unwrap().edges_out["kid"];
+            let matched = primary == "1" || matches!(alt, "" | "1");
+            assert_eq!(tree.satisfied_by(edge, kid), matched);
+            assert_eq!(tree.edge_valid(edge), matched);
+            if primary == "invalid tag!" {
+                assert!(kid.check_dependency(Some(primary), Some(alt)).is_err());
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "invalid request all together"
+// plus "range that is acceptable". Preserve both diagnostics in order.
+#[test]
+fn absent_spec_records_the_error_before_testing_the_alternate() {
+    let kid = Node::new("node_modules/kid", json!({"version":"1.2.3"})).unwrap();
+    let bad = "!!@#$%!#@$!";
+    for raw in [json!(null), json!(false), json!(0)] {
+        for (alt, valid, count) in [("1", true, 1), ("2", false, 1), (bad, false, 2)] {
+            let mut errors = Vec::new();
+            let accepted = kid.dep_valid_request(&raw, Some(alt), &mut errors);
+            assert_eq!(accepted, valid);
+            assert_eq!(errors.len(), count);
+            assert_eq!(errors[0]["message"], "Invalid dependency specifier");
+            assert_eq!(errors[0]["dependency"], "kid");
+            assert_eq!(errors[0]["requested"], raw);
+            if count == 2 {
+                assert_eq!(errors[1]["requested"], bad);
+            }
+        }
+    }
+    let mut errors = Vec::new();
+    assert!(!kid.dep_valid_request(&json!({"type":"range"}), Some("1"), &mut errors));
+}
+
+// npm/cli 7acc3775 test/dep-valid.js "git tag/branch change detected
+// via lockfile committish" plus a separately evaluated accepted request.
+#[test]
+fn accepted_git_ref_is_compared_with_the_original_lock() {
+    let url = format!("git+ssh://git@github.com/npm/repo.git#{SHA}");
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"dependencies":{"repo":"npm/repo#main"}},
+            "node_modules/repo":{"version":"1.2.3","resolved":url}
+        }
+    }))
+    .unwrap();
+    for primary in ["npm/repo#other", "2"] {
+        for (alt, valid) in [
+            ("npm/repo#main", true),
+            ("npm/repo#other", false),
+            ("1", true),
+            ("2", false),
+        ] {
+            let project = json!({
+                "dependencies":{"repo":primary},
+                "acceptDependencies":{"repo":alt}
+            });
+            let tree = Arborist::load_from_shrinkwrap(lock.clone(), Some(project)).unwrap();
+            let edge = &tree.root().unwrap().edges_out["repo"];
+            let node = tree.inventory.get("node_modules/repo").unwrap();
+            assert_eq!(tree.satisfied_by(edge, node), valid, "{primary} {alt}");
+            assert_eq!(tree.edge_valid(edge), valid, "{primary} {alt}");
+        }
+    }
+}

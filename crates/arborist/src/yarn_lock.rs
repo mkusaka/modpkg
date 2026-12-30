@@ -7,7 +7,7 @@ use crate::{Node, Tree};
 use serde_json::{Map, Value};
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt::{self, Write},
     sync::LazyLock,
 };
@@ -46,6 +46,15 @@ pub struct YarnLockEntry {
     pub fields: Map<String, Value>,
 }
 
+// YarnLockEntry uses JSON.stringify for numbers, including nested values.
+fn write_scalar(out: &mut fmt::Formatter<'_>, value: &Value) -> fmt::Result {
+    if let Some(n) = value.as_f64() {
+        out.write_str(ryu_js::Buffer::new().format_finite(n))
+    } else {
+        write!(out, "{value}")
+    }
+}
+
 impl fmt::Display for YarnLockEntry {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut specs: Vec<_> = self.specs.iter().collect();
@@ -78,17 +87,20 @@ impl fmt::Display for YarnLockEntry {
                 let mut entries: Vec<_> = map.iter().collect();
                 entries.sort_by(|(a, _), (b, _)| compare(a, b));
                 for (k, v) in entries {
-                    write!(
-                        out,
-                        "\n    {} {}",
-                        quote(k),
-                        quote(v.as_str().unwrap_or(""))
-                    )?;
+                    write!(out, "\n    {} ", quote(k))?;
+                    match v {
+                        Value::String(s) => out.write_str(&quote(s))?,
+                        Value::Bool(_) | Value::Number(_) => write_scalar(out, v)?,
+                        _ => out.write_str("\"\"")?,
+                    }
                 }
-            } else if key == "integrity" {
-                write!(out, "\n  integrity {}", value.as_str().unwrap_or(""))?;
             } else if !value.is_null() {
-                write!(out, "\n  {key} {value}")?;
+                write!(out, "\n  {key} ")?;
+                if let ("integrity", Value::String(s)) = (key.as_str(), value) {
+                    out.write_str(s)?;
+                } else {
+                    write_scalar(out, value)?;
+                }
             }
         }
         Ok(())
@@ -116,12 +128,24 @@ fn tokens(line: &str, delimiter: char) -> Option<Vec<String>> {
     while let Some(chunk) = chunks.next() {
         let chunk = chunk.trim_matches(js_space);
         if let Some(first) = chunk.strip_prefix('"') {
-            let mut word = first.to_owned();
-            // Arborist's splitQuoted joins chunks without the separator.
-            while !word.ends_with('"') || word.ends_with("\\\"") {
-                word.push_str(chunks.next()?);
+            if let Some(word) = first.strip_suffix('"') {
+                result.push(word.to_owned());
+                continue;
             }
-            word.pop();
+            let mut word = first.to_owned();
+            // splitQuoted joins chunks without the separator. In a later
+            // chunk a quote after an even run of backslashes closes the value.
+            loop {
+                let next = chunks.next()?;
+                if let Some(body) = next.strip_suffix('"') {
+                    let prefix = body.trim_end_matches('\\');
+                    if !prefix.is_empty() && (body.len() - prefix.len()).is_multiple_of(2) {
+                        word.push_str(body);
+                        break;
+                    }
+                }
+                word.push_str(next);
+            }
             result.push(word);
         } else if chunk.is_empty() {
             return None;
@@ -245,14 +269,31 @@ impl YarnLock {
 
     pub fn from_tree_at(tree: &Tree, root: &std::path::Path) -> Self {
         let mut lock = Self::default();
-        let mut nodes: Vec<_> = tree.inventory.iter().map(|(_, node)| node).collect();
-        nodes.sort_by(|a, b| {
-            let depth = |n: &Node| n.location.matches("node_modules/").count();
-            depth(a)
-                .cmp(&depth(b))
-                .then_with(|| compare(&a.location, &b.location))
-        });
-        for node in nodes {
+        // npm visits physical children breadth-first. A workspace target
+        // is a filesystem child, so its packages are one level below the
+        // root's direct dependencies even with the same node_modules count.
+        let Some(project) = tree.root() else {
+            return lock;
+        };
+        let mut children: BTreeMap<&str, Vec<&Node>> = BTreeMap::new();
+        for (location, node) in tree.inventory.iter() {
+            if let Some(parent) = tree.ancestry(location).nth(1) {
+                children.entry(&parent.location).or_default().push(node);
+            }
+        }
+        let mut queue = VecDeque::from([project]);
+        while let Some(node) = queue.pop_front() {
+            if let Some(mut group) = children.remove(node.location.as_str()) {
+                // Filesystem tops have depth zero. All ordinary children
+                // of this parent have the same depth and sort by name.
+                group.sort_by(|a, b| {
+                    let nested = |child: &Node| child.in_node_modules().is_some();
+                    nested(a)
+                        .cmp(&nested(b))
+                        .then_with(|| compare(&a.name, &b.name))
+                });
+                queue.extend(group);
+            }
             let mut specs = Vec::new();
             for (from, name) in &node.edges_in {
                 if let Some(edge) = tree.inventory.get(from).and_then(|n| n.edges_out.get(name)) {
@@ -263,28 +304,27 @@ impl YarnLock {
                 continue;
             }
             let mut fields = Map::new();
-            for key in [
-                "version",
-                "integrity",
-                "resolved",
-                "dependencies",
-                "optionalDependencies",
-            ] {
-                if let Some(value) = node.package.get(key).filter(|v| !v.is_null()) {
-                    fields.insert(key.into(), value.clone());
+            for key in ["version", "integrity"] {
+                if let Some(value) = node.package[key].as_str().filter(|s| !s.is_empty()) {
+                    fields.insert(key.into(), value.into());
                 }
             }
+            for key in ["dependencies", "optionalDependencies"] {
+                if node.package[key].is_object() {
+                    fields.insert(key.into(), node.package[key].clone());
+                }
+            }
+            // Serialized local resolutions in this inventory are already
+            // relative to the lock root, including those of nested nodes.
             if let Some(target) = &node.target {
                 fields.insert("resolved".into(), format!("file:{target}").into());
-            } else if let Some(file) = fields
-                .get("resolved")
-                .and_then(Value::as_str)
-                .and_then(|s| s.strip_prefix("file:"))
-                .map(std::path::Path::new)
-                .filter(|p| p.is_absolute())
-            {
-                let relative = crate::relpath::relpath(root, file);
-                fields.insert("resolved".into(), format!("file:{relative}").into());
+            } else if let Some(resolved) = crate::consistent_resolve::consistent_resolve(
+                node.package.get("resolved"),
+                root,
+                Some(root),
+                true,
+            ) {
+                fields.insert("resolved".into(), resolved.into());
             }
             lock.add(specs, fields);
         }

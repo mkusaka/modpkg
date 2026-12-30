@@ -2,7 +2,7 @@
 //! and lifecycle runner, avoiding a cycle between Arborist and pacote.
 use flate2::{Compression, write::GzEncoder};
 use modpkg_package_json::PackageJson;
-use modpkg_ssri::{Integrity, from_data};
+use modpkg_ssri::Integrity;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -49,7 +49,8 @@ pub fn is_package_bin(package: &Value, path: &str) -> bool {
         .filter(|(prefix, _)| !prefix.contains('\\'))
         .map_or(path, |(_, rest)| rest);
     match &package["bin"] {
-        Value::String(bin) => bin == relative,
+        Value::String(bin) => !bin.is_empty() && bin == relative,
+        Value::Array(bins) => bins.iter().any(|bin| bin.as_str() == Some(relative)),
         Value::Object(bins) => bins.values().any(|bin| bin.as_str() == Some(relative)),
         _ => false,
     }
@@ -101,12 +102,12 @@ impl<'a> DirFetcher<'a> {
         let mut pkg = read_manifest(&root)?;
         pkg.normalize().map_err(Error::other)?;
         let mut package = pkg.content;
+        package["_integrity"] = options.integrity.into();
         package["_resolved"] = root
             .to_str()
             .ok_or_else(|| Error::other("invalid package path"))?
             .into();
         package["_from"] = from.into();
-        package["_integrity"] = options.integrity.into();
         Ok(Self {
             root: root.canonicalize()?,
             package,
@@ -177,12 +178,16 @@ impl<'a> DirFetcher<'a> {
             } else {
                 fs::read(source)?
             };
-            let mut mode = 0o644;
+            // node-tar mode-fix.js portable mode requires owner read/write
+            // and removes group/other writes. Never add read access for
+            // those classes or carry special mode bits into the archive.
             #[cfg(unix)]
-            {
+            let mut mode = {
                 use std::os::unix::fs::PermissionsExt;
-                mode |= meta.permissions().mode() & 0o111;
-            }
+                (meta.permissions().mode() & 0o755) | 0o600
+            };
+            #[cfg(not(unix))]
+            let mut mode = 0o644;
             let entry = format!("{}{path}", tar_options.prefix);
             if !tar_options.filter(&self.package, &entry, &mut mode) {
                 continue;
@@ -201,10 +206,13 @@ impl<'a> DirFetcher<'a> {
     }
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         let bytes = self.tarball()?;
-        let digest = from_data(&bytes, "sha512")?.to_string();
+        let digest = super::registry::download_integrity(&bytes, &self.package["_integrity"])
+            .map_err(Error::other)?;
         super::extract(&bytes, dest)?;
-        Ok(
-            json!({"integrity":digest,"from":self.package["_from"],"resolved":self.package["_resolved"]}),
-        )
+        Ok(json!({
+            "resolved":self.package["_resolved"],
+            "integrity":digest,
+            "from":self.package["_from"]
+        }))
     }
 }

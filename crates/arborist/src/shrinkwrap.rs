@@ -397,6 +397,25 @@ const PACKAGE_FIELDS: &[&str] = &[
     "workspaces",
 ];
 
+// npm calls PackageJson.syncNormalize before Shrinkwrap.metaFromNode.
+// Keep this projection independent of archive extraction and validation.
+fn bundle_metadata(pkg: &Value) -> Option<Value> {
+    let declaration = pkg
+        .get("bundleDependencies")
+        .unwrap_or(&pkg["bundledDependencies"]);
+    let fields = match declaration {
+        Value::Array(items) if !items.is_empty() => return Some(declaration.clone()),
+        Value::Object(map) => map,
+        Value::Bool(true) => pkg["dependencies"].as_object()?,
+        _ => return None,
+    };
+    if fields.is_empty() {
+        return None;
+    }
+    let names = fields.keys().cloned().map(Value::String).collect();
+    Some(Value::Array(names))
+}
+
 fn meaningful(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -450,6 +469,12 @@ impl Shrinkwrap {
             meta.insert("name".to_owned(), name.into());
         }
         for &key in PACKAGE_FIELDS {
+            if key == "bundleDependencies" {
+                if let Some(bundled) = bundle_metadata(pkg) {
+                    meta.insert(key.into(), bundled);
+                }
+                continue;
+            }
             let value = &pkg[key];
             if key == "license" {
                 // npm uses a truthy type, otherwise it retains the full
@@ -793,6 +818,30 @@ impl crate::Tree {
 #[cfg(test)]
 mod projection {
     use super::*;
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js metaFromNode after normalization.
+    #[test]
+    fn bundle_metadata_uses_canonical_nonempty_arrays() {
+        use serde_json::json;
+
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            for (declaration, expected) in [
+                (json!(true), json!(["a", "b"])),
+                (json!({"a":false,"b":null}), json!(["a", "b"])),
+                (json!(["b"]), json!(["b"])),
+                (json!([]), Value::Null),
+                (json!({}), Value::Null),
+                (json!(false), Value::Null),
+            ] {
+                let package = json!({"dependencies":{"a":"1","b":"1"},(field):declaration});
+                let node = crate::Node::new("", package).unwrap();
+                let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+                assert_eq!(meta.get("bundleDependencies").is_none(), expected.is_null());
+                assert_eq!(meta["bundleDependencies"], expected);
+                assert!(meta.get("bundledDependencies").is_none());
+            }
+        }
+    }
 
     // npm/cli 7acc3775 shrinkwrap.js metaFieldFromPkg.
     #[test]

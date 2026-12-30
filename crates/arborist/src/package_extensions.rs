@@ -16,13 +16,30 @@ const OPTIONS: Options = Options {
 
 pub fn parse_selector(key: &str) -> Result<(&str, Option<&str>), Error> {
     let (name, range) = crate::patched_dependencies::parse_selector(key);
-    if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
-        || range.is_some_and(|s| s.trim().is_empty() || Range::parse_with(s, OPTIONS).is_err())
-    {
-        return Err(Error::new(
-            "EEXTENSIONSELECTOR",
-            format!("Invalid packageExtensions selector: {key:?}"),
-        ));
+    let invalid = |message: String| Error::new("EEXTENSIONSELECTOR", message);
+    if key.is_empty() {
+        let message = "Invalid packageExtensions selector: \"\"";
+        return Err(invalid(message.to_owned()));
+    }
+    if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages {
+        return Err(invalid(format!(
+            "Invalid package name in packageExtensions selector: \"{key}\""
+        )));
+    }
+    if let Some(spec) = range {
+        let blank = |c: char| c.is_whitespace() || c == '\u{feff}';
+        if spec.trim_matches(blank).is_empty() {
+            return Err(invalid(format!(
+                "Invalid packageExtensions selector: \"{key}\". \
+                 Use the name only to match every version."
+            )));
+        }
+        if Range::parse_with(spec, OPTIONS).is_err() {
+            return Err(invalid(format!(
+                "Invalid version range in packageExtensions selector: \"{key}\". \
+                 Selectors accept a package name with an optional semver range only."
+            )));
+        }
     }
     Ok((name, range))
 }
@@ -36,72 +53,102 @@ fn matches_version(range: &Range, version: &str) -> bool {
     SemVer::parse_with(version, OPTIONS).is_ok_and(|version| range.test(&version))
 }
 
-pub fn canonical_stringify(value: &Value) -> String {
+// Append into one buffer so nested peer metadata does not allocate and
+// rejoin a separate string for each array item and object property.
+fn write_canonical(value: &Value, out: &mut Vec<u8>) {
     match value {
-        Value::Array(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(canonical_stringify)
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
+        Value::Array(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i != 0 {
+                    out.push(b',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(b']');
+        }
         Value::Object(map) => {
             let mut entries: Vec<_> = map.iter().collect();
             entries.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-            format!(
-                "{{{}}}",
-                entries
-                    .into_iter()
-                    .map(|(key, val)| format!("{}:{}", json!(key), canonical_stringify(val)))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            )
+            out.push(b'{');
+            for (i, (key, item)) in entries.into_iter().enumerate() {
+                if i != 0 {
+                    out.push(b',');
+                }
+                serde_json::to_writer(&mut *out, key).expect("JSON key");
+                out.push(b':');
+                write_canonical(item, out);
+            }
+            out.push(b'}');
         }
-        Value::Number(n)
-            if n.is_f64()
-                && n.as_f64()
-                    .is_some_and(|n| n.fract() == 0.0 && n.abs() < 1e21) =>
-        {
-            let n = n.as_f64().unwrap();
-            if n == 0.0 {
-                "0".into()
+        Value::Number(n) => {
+            // JSON.parse converts even integer tokens to a JS Number before
+            // JSON.stringify applies its decimal and exponent thresholds.
+            let mut buffer = ryu_js::Buffer::new();
+            if let Some(number) = n.as_f64().filter(|n| n.is_finite()) {
+                out.extend_from_slice(buffer.format_finite(number).as_bytes());
             } else {
-                n.to_string()
+                out.extend_from_slice(b"null");
             }
         }
-        _ => value.to_string(),
+        _ => serde_json::to_writer(out, value).expect("JSON primitive"),
     }
 }
+
+pub fn canonical_stringify(value: &Value) -> String {
+    let mut bytes = Vec::new();
+    write_canonical(value, &mut bytes);
+    String::from_utf8(bytes).expect("UTF-8 JSON")
+}
+
 pub fn canonical_hash(value: &Value) -> Result<String, Error> {
-    modpkg_ssri::from_data(canonical_stringify(value).as_bytes(), "sha512")
+    let mut bytes = Vec::new();
+    write_canonical(value, &mut bytes);
+    modpkg_ssri::from_data(&bytes, "sha512")
         .map(|hash| hash.to_string())
         .map_err(|e| Error::new("EEXTENSIONVALUE", e.to_string()))
 }
 
 fn validate(key: &str, extension: &Value) -> Result<(), Error> {
-    let invalid = || {
+    let invalid = |suffix: &str| {
         Error::new(
             "EEXTENSIONVALUE",
-            format!("Invalid value in packageExtensions[{key:?}]"),
+            format!("packageExtensions[\"{key}\"]{suffix} must be an object"),
         )
     };
-    for (field, value) in extension.as_object().ok_or_else(invalid)? {
+    // Check all field shapes before inspecting entries. npm reports these
+    // errors in declaration order, then checks deletions in field order.
+    for (field, value) in extension.as_object().ok_or_else(|| invalid(""))? {
         if !FIELDS.contains(&field.as_str()) {
             return Err(Error::new(
                 "EEXTENSIONFIELD",
-                format!("packageExtensions[{key:?}] has unsupported field {field:?}"),
+                format!(
+                    "packageExtensions[\"{key}\"] has unsupported field \"{field}\". \
+                     Supported fields: {}.",
+                    FIELDS.join(", ")
+                ),
             ));
         }
-        for (name, entry) in value.as_object().ok_or_else(invalid)? {
+        if !value.is_object() {
+            return Err(invalid(&format!(".{field}")));
+        }
+    }
+    for field in FIELDS {
+        let Some(entries) = extension[field].as_object() else {
+            continue;
+        };
+        for (name, entry) in entries {
             if field == "peerDependenciesMeta" {
                 if !entry.is_object() {
-                    return Err(invalid());
+                    return Err(invalid(&format!(".{field}.{name}")));
                 }
             } else if entry.is_null() || entry == false || entry == "-" {
                 return Err(Error::new(
                     "EEXTENSIONDELETE",
-                    format!("packageExtensions[{key:?}].{field}.{name} attempts deletion"),
+                    format!(
+                        "packageExtensions[\"{key}\"].{field}.{name} attempts deletion, \
+                         which is not supported."
+                    ),
                 ));
             }
         }
@@ -173,10 +220,20 @@ impl PackageExtensions {
     ) -> Result<Option<&'a Selector>, Error> {
         let mut matches = self.matching(name, version);
         let first = matches.next();
-        if matches.next().is_some() {
+        if let Some(second) = matches.next() {
+            let keys = first
+                .into_iter()
+                .chain(std::iter::once(second))
+                .chain(matches)
+                .map(|selector| format!("\"{}\"", selector.key))
+                .collect::<Vec<_>>()
+                .join(", ");
             return Err(Error::new(
                 "EEXTENSIONCONFLICT",
-                format!("Multiple packageExtensions selectors match {name}@{version}"),
+                format!(
+                    "Multiple packageExtensions selectors match {name}@{version}: {keys}. \
+                     Narrow or remove one of the overlapping rules."
+                ),
             ));
         }
         Ok(first)
@@ -194,20 +251,35 @@ impl PackageExtensions {
             let Some(entries) = selector.extension[field].as_object() else {
                 continue;
             };
-            if !next[field].is_null() && !next[field].is_object() {
+            // Normal dependency maps are created on the first addition;
+            // peer maps are initialized even for an empty extension.
+            if entries.is_empty() && !field.starts_with("peer") {
+                continue;
+            }
+            if !crate::node::truthy(&next[field]) {
+                next[field] = json!({});
+            } else if !next[field].is_object() {
                 return Err(Error::new(
                     "EEXTENSIONVALUE",
                     format!("Invalid {field} on {name}"),
                 ));
             }
-            if next[field].is_null() && (!entries.is_empty() || field.starts_with("peer")) {
-                next[field] = json!({});
-            }
             for (dep, val) in entries {
-                if FIELDS[..2].contains(&field)
-                    && FIELDS[..2].iter().any(|k| next[*k].get(dep).is_some())
-                {
-                    return Err(Error::new("EEXTENSIONDUPDEP",format!("packageExtensions[{:?}].{field}.{dep} conflicts with an existing dependency",selector.key)));
+                if FIELDS[..2].contains(&field) {
+                    for &old in &FIELDS[..2] {
+                        if next[old].get(dep).is_some() {
+                            let key = &selector.key;
+                            return Err(Error::new(
+                                "EEXTENSIONDUPDEP",
+                                format!(
+                                    "packageExtensions[\"{key}\"].{field}.{dep} conflicts with \
+                                     the package's existing {old}.{dep}. Use overrides to change \
+                                     a dependency version; packageExtensions only adds missing \
+                                     dependencies."
+                                ),
+                            ));
+                        }
+                    }
                 }
                 if field == "peerDependenciesMeta" {
                     if next["peerDependencies"].get(dep).is_none() {

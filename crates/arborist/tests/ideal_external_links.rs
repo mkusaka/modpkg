@@ -46,6 +46,13 @@ fn links_inside_modules_and_outside_project() {
                 }))
             })
             .unwrap();
+        // npm/cli 7acc3775 lib/link.js _loadDeps: following a directory
+        // visits its target without retaining a second edge table.
+        for (_, node) in preview.inventory.iter() {
+            if node.target.is_some() {
+                assert_eq!(node.edges_out.capacity(), 0, "{title}: {}", node.location);
+            }
+        }
         assert_eq!(fetched.len(), usize::from(!locked), "{title}");
         assert!(fetched.iter().all(|name| name == "abbrev"));
         assert_eq!(

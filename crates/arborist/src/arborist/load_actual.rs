@@ -193,68 +193,81 @@ fn decorate_actual(
 }
 
 fn decorate_packages(root: &Path, tree: &mut Tree, force_actual: bool, lock: &crate::Shrinkwrap) {
-    for (location, meta) in &lock.packages {
-        let Some(node) = tree.inventory.nodes.get_mut(location) else {
-            continue;
-        };
-        if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true
-        {
-            continue;
-        }
-        // Alias entries carry the underlying package name in the lock.
-        // Require a positive identity match before copying provenance.
-        let expected = meta
-            .get("name")
-            .map_or(Some(node.name.as_str()), Value::as_str);
-        if expected.is_none()
-            || node.package["name"].as_str() != expected
-            || node
-                .version
-                .as_deref()
-                .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
-        {
-            continue;
-        }
-        let mut resolved = meta["resolved"].as_str().map(str::to_owned);
-        if let Some(path) = resolved.as_deref().and_then(|s| s.strip_prefix("file:")) {
-            resolved = Some(format!("file:{}", root.join(path).display()));
-        }
-        let integrity = meta["integrity"].as_str();
-        let installed = node.package["resolved"]
-            .as_str()
-            .or_else(|| node.legacy_resolved());
-        let digest = node.package["integrity"]
-            .as_str()
-            .or_else(|| node.package["_integrity"].as_str());
-        let same_url = installed
-            .zip(resolved.as_deref())
-            .is_none_or(|(a, b)| a == b);
-        if !same_url || digest.zip(integrity).is_some_and(|(a, b)| a != b) {
-            continue;
-        }
-        if let Some(url) = resolved {
-            let url = if force_actual && url.starts_with("file:") {
-                consistent_resolve(meta.get("resolved"), root, None, false).unwrap_or(url)
-            } else {
-                url
-            };
-            if force_actual {
-                use crate::node::ManifestResolution;
-                node.manifest_resolution = match node.package.get("resolved") {
-                    None => ManifestResolution::Absent,
-                    Some(Value::Null) => ManifestResolution::Null,
-                    Some(Value::Bool(false)) => ManifestResolution::False,
-                    Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
-                    Some(_) => ManifestResolution::Declared,
-                };
+    // Omitted packages can dominate a production lock. Shrinkwrap.add only
+    // decorates existing nodes, so probe from the smaller side of the join.
+    let nodes = &mut tree.inventory.nodes;
+    if nodes.len() < lock.packages.len() {
+        for (location, node) in nodes {
+            if let Some(meta) = lock.packages.get(location) {
+                decorate_node(root, node, force_actual, meta);
             }
-            node.package["resolved"] = url.into();
         }
-        // Query's forceActual path reports the installed manifest plus a
-        // resolved URL. Lock-only integrity is not an enumerable manifest field.
-        if let Some(value) = integrity.filter(|_| !force_actual) {
-            node.package["integrity"] = value.into();
+    } else {
+        for (location, meta) in &lock.packages {
+            if let Some(node) = nodes.get_mut(location) {
+                decorate_node(root, node, force_actual, meta);
+            }
         }
+    }
+}
+
+fn decorate_node(root: &Path, node: &mut Node, force_actual: bool, meta: &Value) {
+    if node.is_top() || node.target.is_some() || !node.errors.is_empty() || meta["link"] == true {
+        return;
+    }
+    // Alias entries carry the underlying package name in the lock.
+    // Require a positive identity match before copying provenance.
+    let expected = meta
+        .get("name")
+        .map_or(Some(node.name.as_str()), Value::as_str);
+    if expected.is_none()
+        || node.package["name"].as_str() != expected
+        || node
+            .version
+            .as_deref()
+            .is_none_or(|v| v.is_empty() || meta["version"].as_str() != Some(v))
+    {
+        return;
+    }
+    let mut resolved = meta["resolved"].as_str().map(str::to_owned);
+    if let Some(path) = resolved.as_deref().and_then(|s| s.strip_prefix("file:")) {
+        resolved = Some(format!("file:{}", root.join(path).display()));
+    }
+    let integrity = meta["integrity"].as_str();
+    let installed = node.package["resolved"]
+        .as_str()
+        .or_else(|| node.legacy_resolved());
+    let digest = node.package["integrity"]
+        .as_str()
+        .or_else(|| node.package["_integrity"].as_str());
+    let same_url = installed
+        .zip(resolved.as_deref())
+        .is_none_or(|(a, b)| a == b);
+    if !same_url || digest.zip(integrity).is_some_and(|(a, b)| a != b) {
+        return;
+    }
+    if let Some(url) = resolved {
+        let url = if force_actual && url.starts_with("file:") {
+            consistent_resolve(meta.get("resolved"), root, None, false).unwrap_or(url)
+        } else {
+            url
+        };
+        if force_actual {
+            use crate::node::ManifestResolution;
+            node.manifest_resolution = match node.package.get("resolved") {
+                None => ManifestResolution::Absent,
+                Some(Value::Null) => ManifestResolution::Null,
+                Some(Value::Bool(false)) => ManifestResolution::False,
+                Some(value) if value.as_f64() == Some(0.0) => ManifestResolution::Zero,
+                Some(_) => ManifestResolution::Declared,
+            };
+        }
+        node.package["resolved"] = url.into();
+    }
+    // Query's forceActual path reports the installed manifest plus a
+    // resolved URL. Lock-only integrity is not an enumerable manifest field.
+    if let Some(value) = integrity.filter(|_| !force_actual) {
+        node.package["integrity"] = value.into();
     }
 }
 

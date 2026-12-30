@@ -37,7 +37,10 @@ fn mandatory(key: &str) -> bool {
     if key == "package.json" {
         return true;
     }
-    if key.contains('/') || key.ends_with(['~', '$']) {
+    // The strict readme{,.*[^~$]} pattern needs at least one character
+    // after the dot. A bare stem is also mandatory.
+    let empty_suffix = key.split_once('.').is_some_and(|(_, ext)| ext.is_empty());
+    if key.contains('/') || key.ends_with(['~', ']) || empty_suffix {
         return false;
     }
     matches!(
@@ -84,7 +87,8 @@ fn excluded(key: &str, kind: Kind) -> bool {
     ) {
         return true;
     }
-    if kind == Kind::Installed {
+    // Strict root documents override default ignores such as *.orig.
+    if kind == Kind::Installed || mandatory(key) {
         return false;
     }
     if matches!(lower.as_str(), ".lock-wscript" | "build/config.gypi")
@@ -451,6 +455,18 @@ fn sort_paths(paths: &mut [String]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn root_documents_require_a_nonempty_suffix_after_a_dot() {
+        for stem in ["README", "License", "LICENCE", "copying"] {
+            assert!(super::mandatory(stem));
+            assert!(super::mandatory(&format!("{stem}..")));
+            assert!(!super::mandatory(&format!("{stem}.")));
+            assert!(!super::mandatory(&format!("{stem}.md~")));
+            assert!(!super::mandatory(&format!("{stem}.md$")));
+            assert!(!super::mandatory(&format!("sub/{stem}.md")));
+        }
+    }
+
     #[test]
     fn sorting() {
         let mut paths = [

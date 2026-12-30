@@ -15,6 +15,10 @@ fn encode(lock: &Value) -> Vec<u8> {
 fn main() {
     let version = std::env::args().nth(1).unwrap().parse::<u64>().unwrap();
     assert!(matches!(version, 2 | 3));
+    let installed = std::env::args()
+        .nth(2)
+        .map_or(COUNT, |count| count.parse::<usize>().unwrap());
+    assert!((2..=COUNT).contains(&installed));
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let path = root.join("package-lock.json");
@@ -27,10 +31,12 @@ fn main() {
     for i in 0..COUNT {
         let name = format!("pkg-{i:04}");
         let location = format!("node_modules/{name}");
-        let dir = root.join(&location);
-        fs::create_dir_all(&dir).unwrap();
-        let manifest = json!({"name":name,"version":"1.0.0"});
-        fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        if i < installed {
+            let dir = root.join(&location);
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = json!({"name":name,"version":"1.0.0"});
+            fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        }
         let record = json!({
             "version":"1.0.0", "resolved":format!("https://example.invalid/{name}.tgz"),
             "integrity":integrity
@@ -88,8 +94,8 @@ fn main() {
             if round > 0 {
                 load_ns[mode].push(elapsed);
             }
-            assert_eq!(tree.inventory.iter().len(), COUNT + 1);
-            for i in 0..COUNT {
+            assert_eq!(tree.inventory.iter().len(), installed + 1);
+            for i in 0..installed {
                 let location = format!("node_modules/pkg-{i:04}");
                 let package = &tree.inventory.get(&location).unwrap().package;
                 for field in ["version", "resolved", "integrity"] {
@@ -102,7 +108,7 @@ fn main() {
     }
     let [fresh, reused, invalidated] = load_ns;
     let report = json!({
-        "version":version, "bytes":bytes.len(), "records":COUNT + 1,
+        "version":version, "bytes":bytes.len(), "records":COUNT + 1, "installed":installed,
         "parse_ns":parse_ns, "fresh_ns":fresh, "reuse_ns":reused, "stale_ns":invalidated
     });
     println!("{report}");

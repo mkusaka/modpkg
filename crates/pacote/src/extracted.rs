@@ -397,7 +397,8 @@ pub(super) fn compare_file<R: io::Read>(
     }
     #[cfg(unix)]
     if strict
-        && (meta.nlink() != 1 || meta.mode() & 0o7777 != (0o644 | (entry.header().mode()? & 0o111)))
+        && (meta.nlink() != 1
+            || meta.mode() & 0o7777 != (0o644 | (super::package_mode(entry.header())? & 0o111)))
     {
         return Err(io::Error::other("file permissions or links changed"));
     }

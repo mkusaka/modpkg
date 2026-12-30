@@ -294,9 +294,7 @@ impl IdealProject {
         } else {
             let location = crate::relpath::relpath(&realpath, &path);
             let root = tree.root().ok_or_else(|| Error::new("ENOENT", "No root"))?;
-            let mut node = crate::Node::new(&location, root.package.clone())?;
-            node.target = Some(String::new());
-            node.edges_out.clear();
+            let mut node = crate::link::link_node(&location, root)?;
             let parent = path.parent().expect("link has a parent");
             let target = crate::relpath::relpath(parent, &realpath);
             node.package["resolved"] = format!("file:{target}").into();

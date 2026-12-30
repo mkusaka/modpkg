@@ -228,7 +228,10 @@ fn installed_packages(
     mut installed: Option<&mut BTreeMap<PathBuf, Stamp>>,
 ) -> Option<BTreeSet<String>> {
     let mut entries = BTreeSet::new();
-    for name in names(current)? {
+    // The final set already orders the expanded names. Do not build a
+    // second sorted inventory for the top level and each individual scope.
+    for entry in current.read_dir().ok()? {
+        let name = entry.ok()?.file_name().into_string().ok()?;
         if name == LOCK {
             continue;
         }
@@ -244,21 +247,23 @@ fn installed_packages(
         if !metadata.is_dir() || (installed.is_some() && metadata.mode() & 0o7777 != 0o755) {
             return None;
         }
-        let children = names(&path)?;
-        if children.is_empty() {
+        let mut empty = true;
+        for entry in path.read_dir().ok()? {
+            let child = entry.ok()?.file_name().into_string().ok()?;
+            if !valid_part(&child) {
+                return None;
+            }
+            entries.insert(format!("{name}/{child}"));
+            empty = false;
+        }
+        if empty {
             installed.as_ref()?;
-            entries.insert(name.clone());
+            entries.insert(name);
         }
         // Only existing live parents are retained. Staging parents are
         // temporary and may have a different umask.
         if let Some(stamps) = installed.as_deref_mut() {
             stamps.insert(path, metadata_stamp(&metadata));
-        }
-        for child in children {
-            if !valid_part(&child) {
-                return None;
-            }
-            entries.insert(format!("{name}/{child}"));
         }
     }
     Some(entries)
@@ -506,6 +511,7 @@ fn plain(pkg: &Value) -> bool {
     .all(|key| pkg[*key].is_null())
 }
 
+#[cfg(test)]
 fn names(path: &Path) -> Option<BTreeSet<String>> {
     path.read_dir()
         .ok()?
@@ -2537,6 +2543,35 @@ mod tests {
         symlink(external.path(), &scope).unwrap();
         assert!(installed_packages(root.path(), Some(&mut stamps)).is_none());
         assert!(external.path().join("pkg").is_dir());
+    }
+
+    #[test]
+    fn incremental_inventory_expands_scopes_in_name_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for name in ["z", "@scope/b", "a", "@scope/a", "@other/c"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        fs::write(root.join(LOCK), "{}").unwrap();
+        let expected = ["@other/c", "@scope/a", "@scope/b", "a", "z"];
+        let entries = installed_packages(root, None).unwrap();
+        assert_eq!(entries.into_iter().collect::<Vec<_>>(), expected);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn incremental_inventory_rejects_non_utf8_names() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("@scope")).unwrap();
+        for parent in [root.to_path_buf(), root.join("@scope")] {
+            let path = parent.join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+            fs::create_dir(&path).unwrap();
+            assert!(installed_packages(root, None).is_none());
+            fs::remove_dir(path).unwrap();
+        }
     }
 
     #[test]

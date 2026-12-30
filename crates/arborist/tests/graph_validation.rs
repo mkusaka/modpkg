@@ -542,3 +542,36 @@ fn link_placement_uses_the_requesting_directory() {
         assert!(!tree.satisfied_by(edge, &candidate), "{spec}");
     }
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "links must point at intended
+// target" and "range that is acceptable", with a workspace requestor.
+#[test]
+fn accepted_link_placement_uses_the_requesting_directory() {
+    for primary in ["2", "file:../absent"] {
+        for (accepted, valid) in [
+            ("file:../lib", true),
+            ("../lib", true),
+            ("file:lib", false),
+            ("./lib", false),
+            ("file:packages/lib", false),
+            ("1", true),
+        ] {
+            let tree = graph(json!({
+                "":{"workspaces":["packages/app"]},
+                "node_modules/app":{"link":true,"resolved":"packages/app"},
+                "packages/app":{
+                    "name":"app","dependencies":{"lib":primary},
+                    "acceptDependencies":{"lib":accepted}
+                },
+                "node_modules/lib":{"link":true,"resolved":"packages/lib"},
+                "packages/lib":{"name":"lib","version":"1.0.0"}
+            }));
+            let edge = &tree.inventory.get("packages/app").unwrap().edges_out["lib"];
+            let link = tree.inventory.get("node_modules/lib").unwrap();
+            assert_eq!(tree.satisfied_by(edge, link), valid, "{primary} {accepted}");
+            if primary == "2" {
+                assert_eq!(tree.edge_valid(edge), valid, "{accepted}");
+            }
+        }
+    }
+}

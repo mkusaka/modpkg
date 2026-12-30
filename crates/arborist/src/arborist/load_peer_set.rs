@@ -975,24 +975,34 @@ impl Tree {
         if self.inventory.get(&dest).is_some() {
             return None;
         }
-        let (nested, _) = self.inventory.iter().find(|(_, node)| {
-            let [(from, name)] = node.edges_in.as_slice() else {
-                return false;
+        // #findHoistableNode walks children breadth first. For the leaf
+        // providers supported here the parent order breaks ties, even if
+        // the lock lists their children in the opposite order.
+        let nested = self.inventory.iter().find_map(|(from, source)| {
+            if source.in_node_modules() != Some("") || !plain(source) {
+                return None;
+            }
+            let request = source.edges_out.get(&peer.name)?;
+            let node = self.inventory.get(request.to.as_deref()?)?;
+            let [(origin, name)] = node.edges_in.as_slice() else {
+                return None;
             };
-            if !leaf(node)
-                || !top(from)
-                || node.location != format!("{from}/{slot}")
+            if origin != from
+                || name != &peer.name
+                || request.kind != Prod
+                || node.in_node_modules() != Some(from)
+                || !leaf(node)
                 || !self.satisfied_by(peer, node)
                 || self.satisfied_by(owner, node)
+                || !self.edge_valid(request)
+                || Range::parse(&request.spec).is_err()
+                || self
+                    .bundler(&node.location)
+                    .is_some_and(|bundler| !bundler.location.is_empty())
             {
-                return false;
+                return None;
             }
-            let source = &self.inventory.nodes[from];
-            let request = &source.edges_out[name];
-            plain(source)
-                && request.kind == Prod
-                && self.edge_valid(request)
-                && Range::parse(&request.spec).is_ok()
+            Some(node.location.as_str())
         })?;
         for loc in [slot.as_str(), nested, dest.as_str()] {
             let prefix = format!("{loc}/node_modules/");
@@ -1066,6 +1076,46 @@ fn optional_peer_promotes_provider_in_accept_range_only() {
         assert!(tree.edge_valid(edge));
         assert_eq!(edge.to.as_deref(), Some(path));
         assert_eq!(tree.inventory.get(path).unwrap().version(), version);
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #findHoistableNode
+// (npm/cli#9249). Never move a bundled provider, even without inBundle.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_follows_parent_order_and_excludes_bundles() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for bundles in 0..=2 {
+        let mut packages = json!({
+            "":{"dependencies":{"a":"1","b":"1","c":"1","plugin":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"^1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"^2"}},
+            "node_modules/c":{"version":"1.0.0","dependencies":{"util":"^2"}},
+            "node_modules/plugin":{
+                "version":"1.0.0",
+                "peerDependencies":{"util":"^2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"},
+            "node_modules/c/node_modules/util":{"version":"2.1.0"},
+            "node_modules/b/node_modules/util":{"version":"2.0.0"}
+        });
+        for parent in ["node_modules/b", "node_modules/c"].iter().take(bundles) {
+            packages[*parent]["bundleDependencies"] = json!(["util"]);
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = plugin.edges_out["util"].clone();
+        assert_eq!(tree.promote_optional_peer(&peer).is_some(), bundles < 2);
+        let provider = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(provider.version(), ["2.0.0", "2.1.0", "1.0.0"][bundles]);
+        for name in ["a", "b", "c"] {
+            let parent = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+            assert!(tree.edge_valid(&parent.edges_out["util"]));
+        }
     }
 }
 

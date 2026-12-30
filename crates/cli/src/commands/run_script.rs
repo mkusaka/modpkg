@@ -36,18 +36,16 @@ pub(super) type NoticeHistory = std::sync::Arc<std::sync::Mutex<std::collections
 // npm/cli display.js sends run notices to stderr. Deduplication spans all
 // workspaces and lifecycle hooks in one command, including a nested restart.
 pub(super) fn run_notices(cfg: &modpkg_config::Config) -> impl FnMut(&str) + use<> {
-    notices(cfg, None, None)
+    notices(cfg.get("loglevel"), None, log_color(cfg))
 }
 
 fn notices(
-    cfg: &modpkg_config::Config,
+    level: Option<&str>,
     history: Option<NoticeHistory>,
-    override_level: Option<&str>,
+    color: bool,
 ) -> impl FnMut(&str) + use<> {
-    let level = override_level.or_else(|| cfg.get("loglevel"));
     let quiet = matches!(level, Some("silent" | "error" | "warn"));
     let verbose = matches!(level, Some("verbose" | "silly"));
-    let color = log_color(cfg);
     let prefix = if color {
         "\x1b[1mmod\x1b[22m \x1b[96mnotice\x1b[39m \x1b[94mrun\x1b[39m"
     } else {
@@ -78,7 +76,7 @@ pub(super) fn owner_notices(
     cfg: &modpkg_config::Config,
     history: Option<NoticeHistory>,
 ) -> impl FnMut(&RunOptions, &Value) + Send + use<> {
-    let mut notice = notices(cfg, history, None);
+    let mut notice = notices(cfg.get("loglevel"), history, log_color(cfg));
     move |opts, pkg| {
         let Some([title, line]) = script_banner(opts, pkg) else {
             return;
@@ -247,11 +245,7 @@ pub fn run(
             "--no-color" | "--no-color=true" | "--color=false" => {
                 cli.insert("color".into(), "false".into());
             }
-            flag if matches!(
-                flag.split('=').next(),
-                Some("--omit" | "--include" | "--install-strategy" | "--audit-level")
-            ) =>
-            {
+            flag if crate::utils::cmd_list::install_choice(flag.split('=').next().unwrap()) => {
                 let (key, kind) = match flag[2..].split_once('=') {
                     Some((key, value)) => (key, Some(value)),
                     None => (
@@ -322,7 +316,7 @@ pub fn run(
                     continue;
                 }
                 let key = flag.strip_prefix("no-").unwrap_or(flag);
-                if matches!(key, "only" | "also" | "audit-level") {
+                if matches!(key, "only" | "also" | "audit-level" | "lockfile-version") {
                     let value = if flag != key {
                         Some("null")
                     } else {
@@ -336,13 +330,17 @@ pub fn run(
                 if !modpkg_config::Config::script_boolean(key) {
                     return Err(format!("EUSAGE: unsupported run option {s}"));
                 }
+                typed.check_save_type(option)?;
                 // Match nopt's lookahead for lifecycle booleans. Stop
                 // at -- so child arguments remain byte-for-byte intact.
+                let nullable = matches!(key, "production" | "optional" | "yes");
                 let value = inline.or_else(|| {
-                    it.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                        .map(String::as_str)
+                    it.next_if(|next| {
+                        matches!(next.as_str(), "true" | "false") || (nullable && *next == "null")
+                    })
+                    .map(String::as_str)
                 });
-                if value == Some("null") && matches!(key, "production" | "optional") {
+                if nullable && value == Some("null") {
                     cli.insert(key.into(), "null".into());
                     continue;
                 }
@@ -408,7 +406,7 @@ pub(super) fn run_selected(
         shell: cfg.script_shell().map(PathBuf::from),
         env,
     };
-    let mut notice = notices(&cfg, history, None);
+    let mut notice = notices(cfg.get("loglevel"), history, log_color(&cfg));
     let mut aggregate = Vec::new();
     let mut exit = 0;
     let force = cfg.get("force") == Some("true");
@@ -430,6 +428,31 @@ pub(super) fn run_selected(
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;
+        if let Some(Value::Array(items)) = pkg.get_mut("scripts") {
+            // normalize.js deletes non-string entries without shifting later
+            // keys. JSON preserves the holes, Object.entries skips them.
+            let items = std::mem::take(items);
+            if pos.is_empty() && json {
+                if flags.silent {
+                    continue;
+                }
+                let scripts = Value::Array(items);
+                if let Some(name) = workspace {
+                    aggregate.push((name, scripts));
+                    continue;
+                }
+                println!("{}", listing_json(&format!("{scripts:#}")));
+                return Ok(exit);
+            }
+            pkg["scripts"] = Value::Object(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, value)| value.is_string())
+                    .map(|(index, value)| (index.to_string(), value))
+                    .collect(),
+            );
+        }
         if pos.is_empty() {
             if flags.silent {
                 continue;
@@ -689,11 +712,12 @@ fn failure_command(opts: &RunOptions, pkg: &Value) -> String {
 }
 
 // The implicit restart runs a second npm CLI for start. Interpret only
-// lifecycle switches here, keeping the validated shell and paths intact.
-fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
+// explicit boolean and display settings, keeping the validated shell and paths intact.
+fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> bool {
+    let mut color = None;
     let mut it = std::mem::take(args).into_iter().peekable();
     let mut ignore = false;
-    let mut foreground = None;
+    let mut exported = std::collections::BTreeMap::new();
     while let Some(arg) = it.next() {
         if arg.len() >= 2 && arg.bytes().all(|b| b == b'-') {
             args.extend(it);
@@ -721,14 +745,43 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             flags.env.insert("npm_config_loglevel".into(), level);
             continue;
         }
-        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
-        if !matches!(
-            key,
-            Some("ignore-scripts" | "if-present" | "foreground-scripts")
-        ) {
-            args.push(arg);
+        if matches!(flag, "--color" | "--no-color") {
+            let next = it.next_if(|value| {
+                inline.is_none() && matches!(value.as_str(), "true" | "false" | "always")
+            });
+            color = match inline.or(next.as_deref()) {
+                Some("always") => Some("always"),
+                value @ (None | Some("true" | "false")) => {
+                    let enabled = (flag == "--color") != (value == Some("false"));
+                    Some(if enabled { "true" } else { "false" })
+                }
+                _ => {
+                    args.push(arg);
+                    continue;
+                }
+            };
             continue;
         }
+        let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        let export = match key {
+            Some("ignore-scripts" | "if-present") => None,
+            Some("foreground-scripts") => Some("npm_config_foreground_scripts"),
+            Some("all") => Some("npm_config_all"),
+            Some("dry-run") => Some("npm_config_dry_run"),
+            Some("init-private") => Some("npm_config_init_private"),
+            Some("prefer-offline") => Some("npm_config_prefer_offline"),
+            Some("prefer-online") => Some("npm_config_prefer_online"),
+            Some("json") => Some("npm_config_json"),
+            Some("parseable") => Some("npm_config_parseable"),
+            Some("long") => Some("npm_config_long"),
+            _ if flag == "-a" => Some("npm_config_all"),
+            _ if flag == "-p" => Some("npm_config_parseable"),
+            _ if flag == "-l" => Some("npm_config_long"),
+            _ => {
+                args.push(arg);
+                continue;
+            }
+        };
         let value = match inline {
             Some("true") => true,
             Some("false") => false,
@@ -747,14 +800,15 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             }
         };
         let enabled = value != flag.starts_with("--no-");
-        match key {
-            Some("ignore-scripts") => ignore = enabled,
-            Some("if-present") => flags.if_present = enabled,
-            _ => foreground = Some(enabled),
+        if let Some(name) = export {
+            exported.insert(name, enabled);
+        } else if key == Some("ignore-scripts") {
+            ignore = enabled;
+        } else {
+            flags.if_present = enabled;
         }
     }
-    if let Some(enabled) = foreground {
-        let key = "npm_config_foreground_scripts";
+    for (key, enabled) in exported {
         if enabled || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
             let value = if enabled { "true" } else { "" };
             flags.env.insert(key.into(), value.into());
@@ -767,6 +821,24 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) {
             .env
             .insert("npm_config_ignore_scripts".into(), "true".into());
     }
+    let Some(color) = color else {
+        return log_color(flags.config);
+    };
+    let enabled = |tty| color == "always" || color == "true" && tty;
+    let stdout = enabled(std::io::stdout().is_terminal());
+    flags
+        .env
+        .insert("COLOR".into(), u8::from(stdout).to_string());
+    let key = "npm_config_color";
+    let default = std::env::var("NO_COLOR")
+        .ok()
+        .is_none_or(|value| value.is_empty() || value == "0");
+    let changed = color == "always" || (color == "true") != default;
+    if changed || flags.env.contains_key(key) || std::env::var_os(key).is_some() {
+        let value = if color == "false" { "" } else { color };
+        flags.env.insert(key.into(), value.into());
+    }
+    enabled(std::io::stderr().is_terminal())
 }
 
 fn run_at(
@@ -857,15 +929,17 @@ fn run_at(
                 }
                 manifest.normalize()?;
                 nested.env.insert("npm_command".into(), command.into());
+                let mut color = log_color(flags.config);
                 let forwarded = if command == "start" {
-                    restart_start_args(&mut start_args, &mut nested);
+                    color = restart_start_args(&mut start_args, &mut nested);
                     start_args.as_slice()
                 } else {
                     &[]
                 };
                 // Each command has its own notice history in npm.
                 let level = nested.env.get("npm_config_loglevel").map(String::as_str);
-                let mut child_notice = notices(flags.config, None, level);
+                let level = level.or_else(|| flags.config.get("loglevel"));
+                let mut child_notice = notices(level, None, color);
                 let failure = run_at(
                     root,
                     &manifest.content,

@@ -99,6 +99,12 @@ def fingerprint(path):
     return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size
 
 
+def directory_ids(root, retained):
+    # Keep directory identity separate from the file and lock counters.
+    # A new directory can contain the very same files after a rename.
+    return [fingerprint(root / "node_modules" / name)[:2] for name in retained]
+
+
 def observed(root, retained, asset):
     paths = [root / "node_modules" / name / file for name in retained
              for file in (asset, "package.json")]
@@ -332,9 +338,14 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                     scope_id = fingerprint(parent)[:2] if scoped else None
                     if label == "mod-restage":
                         (root / "node_modules" / names[0] / asset).chmod(0o600)
+                    original_dirs = directory_ids(root, names)
                     before = observed(root, names, asset)
                     sample = invoke(label, "install", "--offline", flag)
                     after = observed(root, names, asset)
+                    current_dirs = directory_ids(root, names)
+                    replaced = sum(a != b for a, b in zip(original_dirs, current_dirs, strict=True))
+                    if replaced != (len(names) if label == "mod-restage" else 0):
+                        raise RuntimeError(f"{label} {phase}: {replaced} retained package directories replaced")
                     trees[label] = snapshot(root)
                     if conflict:
                         leaf = root / child
@@ -360,7 +371,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                             raise RuntimeError(f"{label}: restage retained files during {phase}")
                     elif phase in ("omit-one", "restore-one") and any(changed[:-2]):
                         raise RuntimeError(f"{label}: retained package files changed during {phase}")
-                    sample.update(changed_files=sum(changed[:-2]),
+                    sample.update(replaced_directories=replaced, changed_files=sum(changed[:-2]),
                                   changed_bytes=sum(info[-1] for info, new in zip(after[:-2], changed) if new),
                                   public_lock_replaced=int(changed[-2]), hidden_lock_replaced=int(changed[-1]))
                     records.setdefault((label, phase), []).append(sample)

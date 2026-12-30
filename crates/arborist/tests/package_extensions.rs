@@ -127,13 +127,18 @@ fn isolated_input() {
     result.pkg["dependencies"]["a"] = json!("other");
     assert_eq!(input["dependencies"], json!({"a":"1"}));
 }
+// npm/cli 7acc3775 test/package-extensions.js "apply: rejects replacing
+// an existing normal dependency". Identify both sides of the conflict.
 #[test]
 fn duplicates() {
     for old in ["dependencies", "optionalDependencies"] {
         for new in ["dependencies", "optionalDependencies"] {
             let ext = rules(json!({"foo":{(new):{"bar":"^2"}}}));
             let input = json!({"name":"foo","version":"1.0.0",(old):{"bar":"^1"}});
-            assert_eq!(ext.apply(&input).unwrap_err().code, "EEXTENSIONDUPDEP");
+            let error = ext.apply(&input).unwrap_err();
+            assert_eq!(error.code, "EEXTENSIONDUPDEP");
+            let detail = format!(".{new}.bar conflicts with the package's existing {old}.bar");
+            assert!(error.message.contains(&detail), "{}", error.message);
         }
     }
 }
@@ -228,4 +233,114 @@ fn hash_order() {
 fn instance_hash() {
     let v = json!({"foo":{"dependencies":{"bar":"^1"}}});
     assert_eq!(rules(v.clone()).hash, Some(canonical_hash(&v).unwrap()));
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "parseSelector" and the
+// corresponding diagnostics in lib/package-extensions.js.
+#[test]
+fn selector_errors_distinguish_name_blank_range_and_non_semver() {
+    for (key, reason) in [
+        (".hidden", "Invalid package name"),
+        ("@scope/foo@", "Use the name only"),
+        ("foo@\u{feff}", "Use the name only"),
+        ("foo@latest", "Invalid version range"),
+    ] {
+        let error = parse_selector(key).unwrap_err();
+        assert_eq!(error.code, "EEXTENSIONSELECTOR");
+        assert!(error.message.contains(reason), "{}", error.message);
+        assert!(error.message.contains(key));
+    }
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "constructor validation",
+// combining failures to check validateExtensionObject's error priority.
+#[test]
+fn extension_field_errors_precede_entry_errors() {
+    for (fields, code, detail) in [
+        (
+            json!({"dependencies":{"a":false},"scripts":{}}),
+            "EEXTENSIONFIELD",
+            "scripts",
+        ),
+        (
+            json!({"dependencies":{"a":false},"peerDependencies":[]}),
+            "EEXTENSIONVALUE",
+            ".peerDependencies must be an object",
+        ),
+        (
+            json!({"peerDependenciesMeta":{"x":false},"dependencies":{"a":null}}),
+            "EEXTENSIONDELETE",
+            ".dependencies.a attempts deletion",
+        ),
+    ] {
+        let error = PackageExtensions::new(Some(&json!({"foo":fields}))).unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(error.message.contains(detail), "{}", error.message);
+    }
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "match": include every
+// overlapping selector in declaration order, skipping nonmatching ranges.
+#[test]
+fn conflict_lists_all_matching_selectors() {
+    let ext = rules(json!({"foo@^1":{},"foo@2":{},"foo":{},"foo@1.2":{}}));
+    let error = ext.selector("foo", "1.2.3").unwrap_err();
+    assert_eq!(error.code, "EEXTENSIONCONFLICT");
+    assert_eq!(
+        error.message,
+        "Multiple packageExtensions selectors match foo@1.2.3: \
+         \"foo@^1\", \"foo\", \"foo@1.2\". Narrow or remove one of the overlapping rules."
+    );
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "apply: add missing
+// dependencies and optionalDependencies" and applyExtension's || {} fallback.
+#[test]
+fn extension_initializes_falsy_maps_only_when_needed() {
+    let ext = rules(json!({"foo":{
+        "dependencies":{"bar":"1"},
+        "optionalDependencies":{},
+        "peerDependencies":{"host":"2"},
+        "peerDependenciesMeta":{"host":{"optional":true}}
+    }}));
+    for value in [json!(false), json!(0), json!(""), Value::Null] {
+        let input = json!({
+            "name":"foo","version":"1.0.0",
+            "dependencies":value,"optionalDependencies":value,
+            "peerDependencies":value,"peerDependenciesMeta":value
+        });
+        let result = ext.apply(&input).unwrap().unwrap();
+        assert_eq!(result.pkg["dependencies"]["bar"], "1");
+        assert_eq!(result.pkg["optionalDependencies"], value);
+        assert_eq!(result.pkg["peerDependencies"]["host"], "2");
+        assert_eq!(result.pkg["peerDependenciesMeta"]["host"]["optional"], true);
+        assert_eq!(input["dependencies"], value);
+    }
+}
+
+// npm/cli 7acc3775 test/package-extensions.js "canonical hash is
+// order-independent and value-sensitive". Node JSON.stringify thresholds
+// and integer rounding also apply inside arbitrary peer metadata.
+#[test]
+fn canonical_numbers_match_javascript_in_lock_hashes() {
+    let numbers = json!([1e-7, 1e-6, 1e-5, 1e20, 1e21, -0.0, 9007199254740993u64]);
+    assert_eq!(
+        canonical_stringify(&numbers),
+        "[1e-7,0.000001,0.00001,100000000000000000000,1e+21,0,9007199254740992]"
+    );
+    let ext = rules(json!({"foo":{"peerDependenciesMeta":{
+        "bar":{"ratings":[1e-6,1e21,9007199254740993u64]}
+    }}}));
+    let expected = "sha512-1GhOQZpYrwpqLOy/10LjVLVZyj1g4qiEPvqBKO5sCiTeg3hS\
+                    7EXwDaVsZ9fVbOvucAkV79B8utmuaFSd1yR8Mg==";
+    assert_eq!(ext.hash.as_deref(), Some(expected));
+}
+
+#[test]
+fn canonical_metadata_preserves_array_order_and_sorts_utf16_keys() {
+    let input = json!({"\u{e000}":null,"😀":[true,false,{"z":"\n","a":"\""}]});
+    assert_eq!(
+        canonical_stringify(&input),
+        "{\"😀\":[true,false,{\"a\":\"\\\"\",\"z\":\"\\n\"}],\"\u{e000}\":null}"
+    );
 }

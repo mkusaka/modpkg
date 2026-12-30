@@ -36,8 +36,16 @@ fn optional_memo_on_put() {
             memo.cached_digest(cache, &digest).unwrap().as_ref(),
             CONTENT
         );
-        assert!(memo.cached(&cache.join("meh"), KEY).is_none());
-        assert!(memo.cached_digest(&cache.join("meh"), &digest).is_none());
+        // npm/cacache v21.0.1 test/memoization.js, "can fetch data by key"
+        // and "can fetch data by digest": cache namespaces use the original string.
+        for suffix in ["meh", "/", "/."] {
+            let mut name = cache.as_os_str().to_owned();
+            name.push(suffix);
+            let alias = std::path::PathBuf::from(name);
+            assert_ne!(alias.as_os_str(), cache.as_os_str());
+            assert!(memo.cached(&alias, KEY).is_none());
+            assert!(memo.cached_digest(&alias, &digest).is_none());
+        }
         let mut other = Memo::default();
         assert!(other.cached(cache, KEY).is_none());
         assert!(other.cached_digest(cache, &digest).is_none());
@@ -131,4 +139,32 @@ fn a_failed_put_never_populates_memo() {
     assert!(put_stream(cache, KEY, "bad".as_bytes(), opts).is_err());
     assert!(memo.cached(cache, KEY).is_none());
     assert!(memo.cached_digest(cache, &digest).is_none());
+}
+
+// npm/cacache v21.0.1 test/memoization.js, "accepts optional injected cache".
+#[test]
+fn a_distinct_cache_spelling_reads_newly_published_content() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path();
+    let other = cache.join("");
+    let mut memo = Memo::default();
+    let original = put(
+        cache,
+        KEY,
+        CONTENT,
+        PutOptions {
+            memo: Some(&mut memo),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let latest = put(cache, KEY, b"updated", PutOptions::default()).unwrap();
+    assert_eq!(memo.get(&other, KEY).unwrap().data.as_ref(), b"updated");
+    assert_eq!(memo.get(cache, KEY).unwrap().data.as_ref(), CONTENT);
+    assert!(memo.cached_digest(&other, &original).is_none());
+    assert!(memo.cached_digest(cache, &latest).is_none());
+    let mut old = memo.clear();
+    assert!(memo.cached(&other, KEY).is_none());
+    assert!(old.cached_digest(&other, &latest).is_some());
+    assert!(old.cached_digest(cache, &original).is_some());
 }

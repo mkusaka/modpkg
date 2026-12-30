@@ -10,6 +10,148 @@ fn run(dir: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+// lockfile-version accepts numbers and null, including lifecycle commands.
+#[test]
+fn lockfile_choice_reaches_children_without_changing_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".npmrc"), "lockfile-version=2\n").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"const values = [process.env.npm_config_lockfile_version, ...process.argv.slice(2)]
+console.log(JSON.stringify(values))"#,
+    )
+    .unwrap();
+    let call = "--call=node show.cjs";
+    let direct = [
+        "run",
+        "show",
+        "--lockfile-version=1",
+        "--",
+        "--lockfile-version=3",
+    ];
+    for (args, expected) in [
+        (&direct[..], r#"["1","--lockfile-version=3"]"#),
+        (&["exec", "--lockfile-version", "3", call], r#"["3"]"#),
+        (&["run", "show", "--no-lockfile-version"], r#"[""]"#),
+        (&["exec", "--lockfile-version=4", call], r#"["2"]"#),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .arg("--silent")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout.trim(), expected, "{args:?}");
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/test/index.js "exclusive options
+// conflict". Config validation precedes both lifecycle and exec spawns.
+#[test]
+fn save_type_conflicts_stop_run_and_exec_before_spawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"show":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "require('fs').writeFileSync('ran', 'yes')",
+    )
+    .unwrap();
+    for args in [
+        &["run", "show", "--save-dev", "--save-peer=false"][..],
+        &["exec", "-D", "--no-save-peer", "--call=node show.cjs"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let conflict = "--save-peer cannot be provided when using --save-dev";
+        assert!(err.contains(conflict), "{err}");
+        assert!(!root.join("ran").exists());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["run", "show", "--", "-D", "--save-peer"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(root.join("ran").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "node-gyp config", exercised
+// through workspaces/libnpmexec/lib/run-script.js and config/lib/set-envs.js.
+#[test]
+fn exec_forwards_the_configured_node_gyp_to_the_child() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let binary = root.join("custom node-gyp.js");
+    fs::write(
+        root.join("read-gyp.cjs"),
+        "process.stdout.write(process.env.npm_config_node_gyp || '')",
+    )
+    .unwrap();
+    let path = binary.to_str().unwrap();
+    let inline = format!("--node-gyp={path}");
+    for flags in [&["--node-gyp", path][..], &[inline.as_str()]] {
+        let mut args = flags.to_vec();
+        args.extend(["--call", "node read-gyp.cjs"]);
+        let out = run(root, &args);
+        assert!(out.status.success(), "{out:?}");
+        let actual = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(Path::new(&actual), binary);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "--prefix" preserves runPath.
+#[test]
+fn exec_resolves_relative_node_gyp_from_the_invoking_directory() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("package.json"), r#"{"name":"nested"}"#).unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "process.stdout.write(process.env.npm_config_node_gyp || '')",
+    )
+    .unwrap();
+    let out = run(
+        root,
+        &[
+            "--prefix",
+            "app",
+            "--node-gyp=gyp.js",
+            "--call",
+            "node show.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let gyp = Path::new(stdout.trim());
+    assert_eq!(gyp.file_name().unwrap(), "gyp.js");
+    let parent = gyp.parent().unwrap().canonicalize().unwrap();
+    assert_eq!(parent, root.canonicalize().unwrap());
+}
+
 fn fixture() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -29,7 +171,21 @@ fn fixture() -> tempfile::TempDir {
         fs::set_permissions(bin.join("tool"), fs::Permissions::from_mode(0o755)).unwrap();
     }
     #[cfg(windows)]
-    fs::write(bin.join("tool.cmd"),"@echo off\r\necho %npm_package_name% %npm_lifecycle_event%\r\necho %~1\r\necho %~2\r\nexit /B 7\r\n").unwrap();
+    {
+        // Match the Unix fixture for every argument count, including one
+        // argument and the longer explicit-separator cases.
+        fs::write(
+            bin.join("tool.cmd"),
+            "@echo off\r\nnode \"%~dp0argv.cjs\" %*\r\nexit /B 7\r\n",
+        )
+        .unwrap();
+        fs::write(
+            bin.join("argv.cjs"),
+            "console.log(process.env.npm_package_name, process.env.npm_lifecycle_event);\n\
+             for (const arg of process.argv.slice(2)) console.log(arg)",
+        )
+        .unwrap();
+    }
     tmp
 }
 
@@ -43,6 +199,13 @@ fn local_bins_and_packages() {
         vec!["--loglevel", "silent", "tool", "--", "--json", "one two"],
         vec!["--silent", "--", "tool", "--json", "one two"],
         vec!["-q", "--yes", "false", "--", "tool", "--json", "one two"],
+        // npm/cli 7acc3775 lib/commands/exec.js and the nullable yes definition.
+        // nopt consumes null before deciding which operand is the executable.
+        vec!["--yes", "null", "--", "tool", "--json", "one two"],
+        vec!["--yes", "--yes=null", "--", "tool", "--json", "one two"],
+        vec!["-n", "null", "--", "tool", "--json", "one two"],
+        vec!["--no-production=null", "--", "tool", "--json", "one two"],
+        vec!["--no-optional", "null", "--", "tool", "--json", "one two"],
         vec!["-c=tool --json \"one two\""],
         vec!["-n", "false", "--", "tool", "--json", "one two"],
         vec!["-p", "--offline=true", "--", "tool", "--json", "one two"],
@@ -67,6 +230,29 @@ fn local_bins_and_packages() {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/exec.js "--prefix" and nopt's
+// pre-separator path options apply on both sides of the executable.
+#[test]
+fn exec_lifts_paths_before_the_separator_and_rejects_missing_values() {
+    let tmp = fixture();
+    let root = tmp.path();
+    for flag in ["--node-gyp", "--userconfig", "--globalconfig", "--cache"] {
+        let inline = format!("{flag}=custom path");
+        for options in [&[flag, "custom path"][..], &[inline.as_str()]] {
+            let mut args = vec!["tool", "arg"];
+            args.extend_from_slice(options);
+            args.extend(["--", flag, "child"]);
+            let out = run(root, &args);
+            assert_eq!(out.status.code(), Some(7), "{args:?} {out:?}");
+            let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+            assert_eq!(text, format!("app npx\narg\n{flag}\nchild\n"));
+        }
+        let out = run(root, &["tool", flag, "--", "child"]);
+        assert!(!out.status.success(), "{flag} {out:?}");
+        assert!(out.stdout.is_empty(), "{flag} {out:?}");
+    }
+}
+
 #[test]
 fn exec_consumes_interleaved_options_only_before_the_separator() {
     let tmp = fixture();
@@ -76,6 +262,12 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
         vec!["tool", "arg", "--loglevel", "silent", "--", "--offline"],
         vec!["-d", "tool", "arg", "--", "--offline"],
         vec!["tool", "arg", "--verbose", "--", "--offline"],
+        // npm/cli 7acc3775 workspaces/config/lib/definitions/index.js
+        // maps quiet and silent to log levels before libnpmexec receives argv.
+        vec!["tool", "arg", "--quiet", "--", "--offline"],
+        vec!["tool", "-q", "arg", "--", "--offline"],
+        vec!["tool", "arg", "--silent", "--", "--offline"],
+        vec!["tool", "-s", "arg", "--", "--offline"],
     ] {
         let out = run(tmp.path(), &args);
         assert_eq!(out.status.code(), Some(7), "{out:?}");
@@ -86,14 +278,88 @@ fn exec_consumes_interleaved_options_only_before_the_separator() {
     }
 }
 
+// npm/cli 7acc3775 lib/commands/exec.js and config definitions "omit":
+// the parsed dependency choices belong to npm until the child separator.
+#[test]
+fn exec_lifts_dependency_choices_without_swallowing_the_binary() {
+    let tmp = fixture();
+    for options in [
+        &["--omit=dev", "--include", "dev"][..],
+        &["--only", "prod", "--also=dev"],
+        &["--install-strategy", "hoisted", "--audit-level=high"],
+        // npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js consumes
+        // nullable dependency flags until the explicit separator.
+        &["--production", "false", "--optional=true"],
+        &["--no-production=null", "--no-optional", "null"],
+        &["--dev", "false", "--production", "null"],
+    ] {
+        let mut args = vec!["--silent", "tool", "one"];
+        args.extend_from_slice(options);
+        args.extend(["two", "--", "--omit=dev", "--include", "dev"]);
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{args:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\none\ntwo\n--omit=dev\n--include\ndev\n");
+    }
+    for flag in ["--omit", "--include", "--audit-level", "--install-strategy"] {
+        let out = run(tmp.path(), &["-q", "tool", flag, "--", "child"]);
+        assert_eq!(out.status.code(), Some(7), "{flag} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\nchild\n");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let expected = format!("{}=true set in command line options", &flag[2..]);
+        assert!(err.contains(&expected), "{err}");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/exec.js passes config.package separately
+// from args. The executable is still the first positional operand.
+#[test]
+fn exec_collects_package_options_on_either_side_of_the_binary() {
+    let tmp = fixture();
+    for args in [
+        &["tool", "--package=@npmcli/foo", "one"][..],
+        &["tool", "one", "--package", "@npmcli/foo@1.2.3"],
+        &[
+            "--package=@npmcli/foo",
+            "tool",
+            "--package=@npmcli/foo@1",
+            "one",
+        ],
+    ] {
+        let mut argv = args.to_vec();
+        argv.extend(["--", "--package=child", "two"]);
+        let out = run(tmp.path(), &argv);
+        assert_eq!(out.status.code(), Some(7), "{argv:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\none\n--package=child\ntwo\n");
+    }
+    // A missing version must fail before the otherwise runnable tool starts.
+    let out = run(tmp.path(), &["tool", "--package=@npmcli/foo@^2"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
 #[test]
 fn exec_preserves_log_shorthands_after_the_separator() {
     let tmp = fixture();
-    let out = run(tmp.path(), &["tool", "--", "-d", "--verbose"]);
+    let out = run(
+        tmp.path(),
+        &[
+            "tool",
+            "--",
+            "-d",
+            "--verbose",
+            "-s",
+            "-q",
+            "--quiet",
+            "--silent",
+        ],
+    );
     assert_eq!(out.status.code(), Some(7), "{out:?}");
     assert_eq!(
         String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
-        "app npx\n-d\n--verbose\n"
+        "app npx\n-d\n--verbose\n-s\n-q\n--quiet\n--silent\n"
     );
 }
 
@@ -121,6 +387,31 @@ fn child_receives_project_switches_without_writing_project_files() {
     let vars = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap();
     assert_eq!(vars, serde_json::json!(["", "true", "", "true"]));
     assert!(!tmp.path().join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "registry package with dry-run set".
+// The project switches belong to npm. They do not suppress the selected bin.
+#[test]
+fn exec_consumes_project_switches_between_child_operands() {
+    let tmp = fixture();
+    let manifest = tmp.path().join("package.json");
+    let before = fs::read(&manifest).unwrap();
+    for flags in [
+        &["--dry-run", "true", "--no-save", "--package-lock-only"][..],
+        &["--audit=false", "--no-fund", "--no-update-notifier"],
+        &["--save-exact", "--ignore-scripts", "true"],
+        &["--global-style=false", "--no-legacy-bundling"],
+    ] {
+        let mut args = vec!["tool", "one"];
+        args.extend_from_slice(flags);
+        args.extend(["two", "--", "--dry-run", "--no-save"]);
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{args:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\none\ntwo\n--dry-run\n--no-save\n");
+        assert_eq!(fs::read(&manifest).unwrap(), before);
+        assert!(!tmp.path().join("package-lock.json").exists());
+    }
 }
 
 #[test]
@@ -198,6 +489,28 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
             "--workspaces",
         ],
         vec!["tool", "-w", "demo", "--", "-w", "another", "--workspaces"],
+        // npm/cli 7acc3775 test/lib/commands/exec.js "runs in workspace path".
+        // Both selectors are parsed before the executable receives its argv.
+        vec![
+            "tool",
+            "--no-workspaces=false",
+            "--include-workspace-root",
+            "false",
+            "--",
+            "-w",
+            "another",
+            "--workspaces",
+        ],
+        vec![
+            "--include-workspace-root",
+            "tool",
+            "--workspaces",
+            "--no-include-workspace-root",
+            "--",
+            "-w",
+            "another",
+            "--workspaces",
+        ],
     ] {
         let out = run(root, &args);
         assert!(out.status.success(), "{out:?}");
@@ -213,6 +526,34 @@ console.log(JSON.stringify([e.npm_command, e.npm_package_name,
             ])
         );
     }
+    // npm/cli 7acc3775 workspaces/config/lib/set-envs.js projects npm
+    // switches into the environment, leaving only explicit child switches.
+    fs::write(
+        child.join("tool.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_foreground_scripts,
+    e.npm_config_workspaces_update, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let out = run(
+        root,
+        &[
+            "-w",
+            "demo",
+            "tool",
+            "--foreground-scripts",
+            "true",
+            "--no-workspaces-update",
+            "--if-present",
+            "--",
+            "--if-present",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap(),
+        serde_json::json!(["true", "", "--if-present"])
+    );
     for args in [
         vec!["tool", "-w", "missing"],
         vec!["tool", "--workspace"],
@@ -507,6 +848,99 @@ fn forwarded_prefix_after_binary_is_not_an_exec_option() {
             String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
             "app npx\n--prefix\nabsent\n"
         );
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "--prefix": localPrefix
+// selects metadata, while callExec keeps runPath at the invocation directory.
+#[test]
+fn exec_resolves_explicit_config_files_before_prefix_and_keeps_child_flags() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let cwd = root.join("caller");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("user settings"), "tag=from-user\n").unwrap();
+    fs::write(cwd.join("global settings"), "tag=from-global\n").unwrap();
+    fs::write(cwd.join("empty"), "").unwrap();
+    fs::write(
+        cwd.join("probe.cjs"),
+        "process.stdout.write(process.env.npm_config_tag || '')",
+    )
+    .unwrap();
+    for (args, expected) in [
+        (
+            &[
+                "--userconfig",
+                "user settings",
+                "exec",
+                "--globalconfig=global settings",
+            ][..],
+            "from-user",
+        ),
+        (
+            &[
+                "exec",
+                "--globalconfig",
+                "global settings",
+                "--userconfig=empty",
+            ],
+            "from-global",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&cwd)
+            .env_remove("npm_config_tag")
+            .env_remove("NPM_CONFIG_TAG")
+            .args(args)
+            .args(["--prefix", "..", "--offline", "--call", "node probe.cjs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    }
+    for flag in ["--userconfig", "--globalconfig", "--cache"] {
+        let missing = run(root, &[flag, "--offline", "--", "tool"]);
+        assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+        assert!(missing.stdout.is_empty());
+        let out = run(root, &[flag, "--", "tool"]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty());
+        let out = run(root, &["--", "tool", flag, "child"]);
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, format!("app npx\n{flag}\nchild\n"));
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/exec.js "--prefix" with the
+// path-valued cache option resolved from the caller, before localPrefix.
+#[test]
+fn exec_cache_stays_relative_to_the_invoking_directory() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let cwd = root.join("caller");
+    let cache = cwd.join("my cache");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(
+        cwd.join("probe.cjs"),
+        "process.stdout.write(process.env.npm_config_cache || '')",
+    )
+    .unwrap();
+    for args in [
+        &["--cache", "my cache", "exec"][..],
+        &["exec", "--cache=my cache"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&cwd)
+            .args(args)
+            .args(["--prefix", "..", "--offline", "--call", "node probe.cjs"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let path = String::from_utf8(out.stdout).unwrap();
+        let actual = Path::new(&path).canonicalize().unwrap();
+        assert_eq!(actual, cache.canonicalize().unwrap());
+        assert!(!root.join("my cache").exists());
     }
 }
 
@@ -1235,6 +1669,25 @@ console.log(JSON.stringify([e.npm_config_call,e.npm_config_package,e.npm_config_
     assert!(warnings.contains("install-strategy=\"bad\""), "{warnings}");
     assert!(warnings.contains("omit=\"prod\""), "{warnings}");
     assert_eq!(warnings.lines().count(), 4, "{warnings}");
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js scalar String
+// lookahead, extending test/lib/commands/exec.js positional arguments.
+#[test]
+fn bare_exec_strings_do_not_swallow_other_flags_or_the_separator() {
+    let tmp = fixture();
+    for flag in ["--scope", "--tag", "--user-agent"] {
+        for args in [
+            &["--silent", flag, "--offline", "tool", "--", "arg"][..],
+            &["--silent", "tool", flag, "--offline", "--", "arg"],
+            &["--silent", "tool", flag, "--", "arg"],
+        ] {
+            let out = run(tmp.path(), args);
+            assert_eq!(out.status.code(), Some(7), "{args:?} {out:?}");
+            let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+            assert_eq!(text, "app npx\narg\n");
+        }
+    }
 }
 
 #[test]
