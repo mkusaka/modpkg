@@ -820,7 +820,7 @@ mod tests {
         let result = initialize_packages(root, root, vec![member], true, true, false, initialize);
         assert!(result.unwrap());
         assert_eq!(cfg.get("strict-allow-scripts"), Some("true"));
-        // Use the same policy resolution as ci::script_arborist at reify time.
+        // Use the same policy resolution as ci::script_arborist_for_selection at reify time.
         let selected = policy(&cfg, root, Mode::Project).unwrap();
         assert_eq!(selected, json!({"native":true}));
         let project = PackageJson::load(root).unwrap().content;

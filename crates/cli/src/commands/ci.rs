@@ -791,12 +791,6 @@ fn extract_with_cache(
     .map_err(|e| Error::new("EFETCH", format!("{}: {e}", node.name)))?;
     unpack(data, sri)
 }
-pub(super) fn script_arborist(
-    cfg: &modpkg_config::Config,
-    command: &str,
-) -> Result<Arborist, String> {
-    script_arborist_with_history(cfg, command, None)
-}
 
 // Keep custom shell diagnostics limited to explicit, non-interpolated
 // CLI arguments. A project or environment value may contain sensitive data.
