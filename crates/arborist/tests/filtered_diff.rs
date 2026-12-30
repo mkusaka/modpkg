@@ -261,3 +261,53 @@ fn workspace_children_are_visible_through_one_filesystem_level() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/node.js legacy source fallback and test/diff.js
+// "check versions (even if all other metadata is missing)" and
+// "a removed patch forces a CHANGE even when other metadata matches".
+#[test]
+fn diff_uses_effective_node_metadata_before_comparing_sources() {
+    let url = "https://example.test/a.tgz";
+    let other = "https://example.test/b.tgz";
+    let hash = "sha512-YQ==";
+    let make = |mut pkg: Value| {
+        pkg["version"] = json!("1.0.0");
+        tree(json!({
+            "":{"name":"project","dependencies":{"a":"1"}},
+            "node_modules/a":pkg
+        }))
+    };
+    for (before, after, changes) in [
+        (json!({"_resolved":url}), json!({"resolved":url}), false),
+        (json!({"_resolved":url}), json!({"_resolved":other}), true),
+        (
+            json!({"_resolved":"file:/old/path.tgz","_where":"/old"}),
+            json!({}),
+            false,
+        ),
+        (
+            json!({"resolved":"","_resolved":url}),
+            json!({"resolved":url}),
+            false,
+        ),
+        (
+            json!({"integrity":"","_integrity":hash}),
+            json!({"integrity":hash}),
+            false,
+        ),
+        (json!({"integrity":""}), json!({"integrity":hash}), true),
+        (json!({"patched":{"integrity":""}}), json!({}), false),
+        (json!({"patched":{"integrity":hash}}), json!({}), true),
+        (
+            json!({"integrity":hash}),
+            json!({"integrity":hash,"patchRemoved":true}),
+            true,
+        ),
+    ] {
+        let actual = make(before);
+        let ideal = make(after);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        assert_eq!(!diff.changed.is_empty(), changes);
+        assert_eq!(diff.unchanged.is_empty(), changes);
+    }
+}

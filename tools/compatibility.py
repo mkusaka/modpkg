@@ -3550,11 +3550,14 @@ with tempfile.TemporaryDirectory() as alias_root:
         # order inside each case, and collect failures in declaration order.
         failed = []
         workers = int(os.environ.get("MODPKG_CONFIG_JOBS", "1"))
+        start = time.perf_counter()
         with ThreadPoolExecutor(max_workers=min(workers, 2)) as pool:
             for (check, _), error in zip(cases, pool.map(compare_one, cases), strict=True):
                 if error:
                     print(error, file=sys.stderr, end="")
                     failed.append(check.__name__)
+        elapsed = time.perf_counter() - start
+        print(f"{label}: {len(cases)} projects in {elapsed:.2f}s with {min(workers, 2)} workers", flush=True)
         if failed:
             raise AssertionError(f"{label} comparisons failed: {', '.join(failed)}")
 
@@ -4035,6 +4038,20 @@ def init_packages(base, command, registry):
     for path in ("package.json", "packages/lib/package.json", "package-lock.json",
                  "node_modules/.package-lock.json"):
         snapshots[path] = (root / path).read_bytes()
+    # npm/cli 7acc3775 update-workspaces.js explicitly updates the member
+    # even when --no-save disables ordinary manifest edits.
+    root = base / "no-save"
+    root.mkdir()
+    (root / "package.json").write_text('{"name":"app","version":"1.0.0"}')
+    subprocess.run(command + ["init", "-y", "-w", "packages/lib", "--no-save", *flags],
+                   cwd=root, env=env, check=True, capture_output=True, timeout=30)
+    member = root / "packages/lib"
+    assert (root / "node_modules/lib").resolve(strict=True) == member.resolve()
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    entries = snapshot(root)
+    assert "package-lock.json" in entries and "node_modules/.package-lock.json" in entries
+    snapshots["no-save-tree"] = entries
+    snapshots["no-save-member"] = (member / "package.json").read_bytes()
     return snapshots
 
 
@@ -4646,21 +4663,36 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
         directory_exec(Path(d) / "exec-dir", oracle, binary)
     command_help(Path(d) / "usage", oracle, binary)
     print("Matched npm command help and verified native support guidance")
-    expected = config_scope(Path(d) / "npm-config-scope", oracle)
-    found = config_scope(Path(d) / "mod-config-scope", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm isolated config and set file selection")
-    config_listing(Path(d) / "npm-listing", oracle)
-    config_listing(Path(d) / "mod-listing", [binary])
-    print("Matched npm config get and list output modes")
-    expected = prefix_paths(Path(d) / "paths", oracle)
-    found = prefix_paths(Path(d) / "paths", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm root and prefix global and location options")
-    expected = local_diffs(Path(d) / "diff-options", oracle)
-    found = local_diffs(Path(d) / "diff-options", [binary])
-    assert found == expected, (found, expected)
-    print("Matched npm local diff option parsing and file names")
+    def compare_config_scope(root):
+        expected = config_scope(root / "npm-config-scope", oracle)
+        found = config_scope(root / "mod-config-scope", [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm isolated config and set file selection")
+
+    def compare_config_listing(root):
+        root.mkdir()
+        config_listing(root / "npm-listing", oracle)
+        config_listing(root / "mod-listing", [binary])
+        print("Matched npm config get and list output modes")
+
+    def compare_prefix_paths(root):
+        expected = prefix_paths(root, oracle)
+        found = prefix_paths(root, [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm root and prefix global and location options")
+
+    def compare_local_diffs(root):
+        expected = local_diffs(root, oracle)
+        found = local_diffs(root, [binary])
+        assert found == expected, (found, expected)
+        print("Matched npm local diff option parsing and file names")
+
+    compare_group("Local config and paths", d, (
+        (compare_prefix_paths, "paths"),
+        (compare_config_scope, "config-files"),
+        (compare_local_diffs, "diff-options"),
+        (compare_config_listing, "config-listings"),
+    ))
     expected = inherited_inspection(Path(d) / "inspection", oracle)
     found = inherited_inspection(Path(d) / "inspection", [binary])
     for key, report in expected.items():

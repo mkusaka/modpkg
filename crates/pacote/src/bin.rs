@@ -264,6 +264,7 @@ pub fn fetch(
                     | "allowRegistry"
                     | "defaultTag"
                     | "fullReadJson"
+                    | "allowGitIgnore"
                     | "integrity"
                     | "registry"
                     | "offline"
@@ -311,6 +312,7 @@ pub fn fetch(
         .map(|s| s.as_str().ok_or("invalid integrity option"))
         .transpose()?;
     let tag = config.get("tag").unwrap_or("latest");
+    let allow_git_ignore = truthy(&conf["allowGitIgnore"]);
     match Fetcher::get_with_policy(&input, &config, Some(true))? {
         Fetcher::File(package) => {
             FileFetcher::check_type(package)?;
@@ -328,7 +330,8 @@ pub fn fetch(
                         verbose_file_event(source, event);
                     }
                 },
-            )?;
+            )?
+            .with_git_ignore(allow_git_ignore);
             execute(&mut source, root, command, tag, stdout)
         }
         Fetcher::Registry(package) => {
@@ -338,7 +341,8 @@ pub fn fetch(
                 .as_deref()
                 .ok_or("missing registry package name")?;
             let mut source = RegistryFetcher::new(&config, name, &package.raw_spec, integrity)?
-                .with_full_metadata();
+                .with_full_metadata()
+                .with_git_ignore(allow_git_ignore);
             if command == Command::Manifest {
                 let mut value = source.inspect_manifest()?;
                 value["_from"] = spec.into();
@@ -361,14 +365,23 @@ fn execute(
         Command::Resolve => source.resolve()?.into(),
         Command::Manifest => source.manifest()?,
         Command::Packument => source.packument(tag)?,
-        Command::Tarball(dest) => {
+        Command::Tarball(None) => {
             let bytes = source.tarball()?;
-            if let Some(name) = dest {
-                save(&root.join(name), &bytes)?;
-            } else {
-                stdout.write_all(&bytes).map_err(|e| e.to_string())?;
-            }
+            stdout.write_all(&bytes).map_err(|e| e.to_string())?;
             return Ok(None);
+        }
+        Command::Tarball(Some(name)) => {
+            // Only streaming to stdout suppresses the result. A named
+            // destination returns metadata after successful publication.
+            let manifest = source.manifest()?;
+            let bytes = source.tarball()?;
+            let integrity = crate::registry::download_integrity(&bytes, &manifest["_integrity"])?;
+            save(&root.join(name), &bytes)?;
+            json!({
+                "integrity":integrity,
+                "resolved":manifest["_resolved"],
+                "from":manifest["_from"]
+            })
         }
         Command::Extract(dir) => {
             let path = root.join(dir);

@@ -430,7 +430,7 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
             tail.next();
             continue;
         }
-        if exec_path_option(arg) {
+        if project_path_option(arg) {
             let width = exec_option_width(tail.as_slice()).unwrap_or(1);
             let index = args.len();
             args.extend(tail.by_ref().take(width));
@@ -533,7 +533,7 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
     Ok(end)
 }
 
-fn exec_path_option(arg: &str) -> bool {
+fn project_path_option(arg: &str) -> bool {
     matches!(
         arg.split('=').next(),
         Some("--userconfig" | "--globalconfig" | "--cache" | "--node-gyp")
@@ -1964,9 +1964,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     args[end].push('0');
                 }
             }
-            if command == "exec" && exec_path_option(&args[end]) {
+            if command == "exec" && project_path_option(&args[end]) {
                 bind_exec_path(args, end)?;
-            } else if local_config || run {
+            } else if local_config || run || (install && project_path_option(&args[end])) {
                 bind_local_option(args, end, run)?;
             }
             // A package spec named "set" or "delete" must not become

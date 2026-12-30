@@ -320,6 +320,39 @@ fn filter_links_and_prefer_explicit_npmignore_in_either_order() {
     }
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "extract" and lib/fetcher.js
+// allowGitIgnore. The flag affects only the ignore-file rename.
+#[test]
+fn allow_git_ignore_preserves_both_names_without_enabling_links() {
+    use EntryType::*;
+    use modpkg_pacote::file::FileFetcher;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let bytes = archive(&[
+        (
+            "package/package.json",
+            Regular,
+            0o644,
+            br#"{"name":"sample","version":"1.0.0"}"#,
+        ),
+        ("package/.gitignore", Regular, 0o644, b"git"),
+        ("package/lib/.npmignore", Regular, 0o644, b"npm"),
+        ("package/lib/.gitignore", Regular, 0o644, b"both"),
+        ("package/skip", Symlink, 0o644, b""),
+    ]);
+    fs::write(tmp.path().join("sample.tgz"), bytes).unwrap();
+    let cache = tmp.path().join("cache");
+    let source = FileFetcher::open(tmp.path(), "sample.tgz", &cache, false).unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    source.with_git_ignore(true).extract(dest.path()).unwrap();
+    let read = |name: &str| fs::read_to_string(dest.path().join(name)).unwrap();
+    assert_eq!(read(".gitignore"), "git");
+    assert_eq!(read("lib/.npmignore"), "npm");
+    assert_eq!(read("lib/.gitignore"), "both");
+    assert!(!dest.path().join(".npmignore").exists());
+    assert!(dest.path().join("skip").symlink_metadata().is_err());
+}
+
 #[test]
 fn refuses_escape_and_preexisting_files() {
     let tmp = tempfile::tempdir().unwrap();
@@ -453,6 +486,61 @@ fn make_bins_executable() {
             assert_eq!(permissions.mode() & 0o111, 0o111);
         }
         assert!(!permissions.readonly());
+    }
+}
+
+// npm/pacote v22.0.1 lib/file.js extract() reads package.json before
+// test/file.js "make bins executable", including on Windows.
+#[test]
+fn file_extraction_requires_an_archive_manifest_on_every_platform() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("package.json"), "{}").unwrap();
+    let missing = archive(&[("package/index.js", EntryType::Regular, 0o644, b"code")]);
+    let err = modpkg_pacote::file::extract(&missing, root.path()).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(err.to_string(), "missing package.json");
+
+    let root = tempfile::tempdir().unwrap();
+    let malformed = archive(&[("package/package.json", EntryType::Regular, 0o644, b"{bad")]);
+    assert!(modpkg_pacote::file::extract(&malformed, root.path()).is_err());
+
+    let root = tempfile::tempdir().unwrap();
+    let valid = archive(&[(
+        "package/package.json",
+        EntryType::Regular,
+        0o644,
+        br#"{"name":"demo"}"#,
+    )]);
+    modpkg_pacote::file::extract(&valid, root.path()).unwrap();
+}
+
+// npm/cli 7acc3775 node-tar header.js decNumber and pacote/lib/fetcher.js
+// entryMode. No permissions other than the execute bits come from the header.
+#[cfg(unix)]
+#[test]
+fn absent_and_binary_modes_use_pacote_file_defaults() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (field, executable) in [
+        ([0; 8], false),
+        ([b' '; 8], false),
+        ([0x80, 0, 0, 0, 0, 0, 1, 0xed], true),
+        ([0x80, 0, 0, 0, 0, 0, 1, 0xa4], false),
+    ] {
+        let mut tar = Builder::new(Vec::new());
+        let mut header = Header::new_ustar();
+        header.set_path("package/script.js").unwrap();
+        header.set_size(4);
+        header.as_mut_bytes()[100..108].copy_from_slice(&field);
+        header.set_cksum();
+        tar.append(&header, &b"data"[..]).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        extract(&tar.into_inner().unwrap(), dest.path()).unwrap();
+        let path = dest.path().join("script.js");
+        let mode = path.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o100 != 0, executable);
+        assert_eq!(mode & 0o7000, 0);
+        assert_eq!(fs::read(path).unwrap(), b"data");
     }
 }
 

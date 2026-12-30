@@ -164,6 +164,32 @@ impl Move {
 }
 
 impl Tree {
+    // Node.replace adopts the incoming spelling for a normalized child
+    // slot. Move the old branch first to preserve its private children
+    // and let replacement evaluate the old edges at their new paths.
+    pub(crate) fn align_replacement_slot(&mut self, next: &Node) -> Result<(), Error> {
+        let Some(parent) = next.in_node_modules() else {
+            return Ok(());
+        };
+        let Some(old) = self.placement_child(parent, &next.name) else {
+            return Ok(());
+        };
+        if old.location == next.location {
+            return Ok(());
+        }
+        let mut edit = Move::plan(self, self, &old.location, &next.location)?;
+        if next.target.is_some() || edit.before.iter().any(|node| node.target.is_some()) {
+            return Err(Error::new("EINVALIDREPLACEMENT", &old.location));
+        }
+        let owner = edit
+            .after
+            .iter_mut()
+            .find(|node| node.location == next.location)
+            .ok_or_else(|| Error::new("ENOENT", &old.location))?;
+        owner.name.clone_from(&next.name);
+        edit.apply(self)
+    }
+
     /// Change a dependency's parent, routing a link parent to its target.
     /// A populated destination requires a separate explicit replacement.
     pub fn reparent(&mut self, location: &str, parent: &str) -> Result<String, Error> {

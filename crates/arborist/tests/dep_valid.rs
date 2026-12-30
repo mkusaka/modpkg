@@ -170,3 +170,27 @@ fn alternate_requests_record_errors_only_when_evaluated() {
     assert_eq!(errors.len(), 2);
     assert_eq!(errors[0], errors[1]);
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "remote url match", tagged
+// registry, and tarball fallback cases after lib/node.js construction.
+#[test]
+fn legacy_resolution_obeys_explicit_source_and_relocation_rules() {
+    let url = "https://registry/abbrev-1.1.1.tgz";
+    let other = "https://registry/other.tgz";
+    let valid = |pkg, spec: &str| Node::new("node_modules/kid", pkg).unwrap().dep_valid(spec);
+    assert!(valid(json!({"_resolved":url}), url));
+    assert!(!valid(json!({"_resolved":url}), other));
+    assert!(valid(json!({"_resolved":url,"resolved":""}), "latest"));
+    assert!(!valid(json!({"_resolved":url,"resolved":other}), url));
+    let git = json!({"_resolved":"npm/repo#main"});
+    assert!(!valid(git.clone(), "latest"));
+    assert!(valid(git, "npm/repo#main"));
+
+    let mut archive = json!({
+        "_resolved":"file:other.tgz",
+        "_requested":{"saveSpec":"file:tarball.tgz"}
+    });
+    assert!(!valid(archive.clone(), "./tarball.tgz"));
+    archive["_where"] = json!("/old");
+    assert!(valid(archive, "./tarball.tgz"));
+}

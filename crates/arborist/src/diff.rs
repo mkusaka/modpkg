@@ -25,15 +25,34 @@ pub(crate) fn same_source(a: &Value, b: &Value) -> bool {
     }
     match (integrity(a), integrity(b)) {
         (None, None) => a["resolved"] == b["resolved"],
-        (Some(left), Some(right)) => {
-            left == right
-                || modpkg_ssri::Integrity::parse(left)
-                    .ok()
-                    .zip(modpkg_ssri::Integrity::parse(right).ok())
-                    .is_some_and(|(x, y)| x.matches(&y).is_some())
-        }
+        (Some(left), Some(right)) => same_integrity(left, right),
         _ => false,
     }
+}
+
+fn same_integrity(left: &str, right: &str) -> bool {
+    left == right
+        || modpkg_ssri::Integrity::parse(left)
+            .ok()
+            .zip(modpkg_ssri::Integrity::parse(right).ok())
+            .is_some_and(|(x, y)| x.matches(&y).is_some())
+}
+
+// Diff compares Node.integrity and Node.resolved after construction.
+// Keep the raw archive reuse checks in same_source independent.
+fn same_diff_source(actual: &crate::Node, ideal: &crate::Node) -> bool {
+    let old = actual.package_integrity().filter(|s| !s.is_empty());
+    let new = ideal.package_integrity().filter(|s| !s.is_empty());
+    match (old, new) {
+        (None, None) => actual.identity_resolution() == ideal.identity_resolution(),
+        (Some(left), Some(right)) => same_integrity(right, left),
+        _ => false,
+    }
+}
+
+fn patch_integrity(package: &Value) -> Option<&Value> {
+    let hash = &package["patched"]["integrity"];
+    crate::node::truthy(hash).then_some(hash)
 }
 
 impl Arborist {
@@ -77,12 +96,11 @@ impl Arborist {
                 .and_then(|tree| tree.original.as_ref())
                 .and_then(|lock| lock.packages.get(loc));
             if node.package["patchRemoved"] == true
-                || cached.unwrap_or(&old.package)["patched"]["integrity"]
-                    != node.package["patched"]["integrity"]
+                || patch_integrity(cached.unwrap_or(&old.package)) != patch_integrity(&node.package)
             {
                 return Ok(true);
             }
-            if !same_source(&old.package, &node.package) {
+            if !same_diff_source(old, node) {
                 return Ok(true);
             }
             let names = bins(&node.package);

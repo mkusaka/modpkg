@@ -1187,7 +1187,10 @@ pub(super) fn install_with_config(
             .inert(super::ci::options(&cfg, false))
             .map_err(|err| err.to_string())?;
     }
-    let save_ideal = Arborist::should_save_ideal_tree(persist, cmd == "update");
+    // npm/cli 7acc3775 update-workspaces.js passes the initialized
+    // workspace names as updates even when manifest saving is disabled.
+    let updating = matches!(cmd, "update" | "init");
+    let save_ideal = Arborist::should_save_ideal_tree(persist, updating);
     if !use_lock || !save_ideal {
         ideal.retain_unsaved_header(reference.as_ref());
     }

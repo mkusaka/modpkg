@@ -149,6 +149,39 @@ fn workspace_init_applies_peer_options_to_the_dependency_tree() {
     }
 }
 
+// npm/cli 7acc3775 test/lib/commands/init.js "workspaces" / "no args -- yes".
+// lib/utils/update-workspaces.js passes the member names as updates, so
+// Arborist saves the ideal lock even when save is explicitly false.
+#[test]
+fn workspace_init_keeps_lock_updates_separate_from_save() {
+    for (args, lock, installed) in [
+        (&["--no-save"][..], true, true),
+        (&["--save", "false", "--package-lock-only"], true, false),
+        (&["-S", "--no-package-lock"], false, true),
+        (&["--no-save", "--no-workspaces-update"], false, false),
+        (&[][..], true, true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join(".npmrc"), "save=false\n").unwrap();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        let mut flags = vec!["-y", "-w", "member", "--offline", "--ignore-scripts"];
+        flags.extend_from_slice(args);
+        init(root, &flags, true);
+        let pkg = read(root);
+        assert_eq!(pkg["workspaces"], serde_json::json!(["member"]));
+        assert!(pkg.get("dependencies").is_none());
+        assert_eq!(root.join("node_modules/member").exists(), installed);
+        let path = root.join("package-lock.json");
+        assert_eq!(path.is_file(), lock, "{args:?}");
+        if lock {
+            let bytes = fs::read(path).unwrap();
+            let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(data["packages"]["node_modules/member"]["link"], true);
+        }
+    }
+}
+
 // npm/cli/test/lib/commands/init.js and init-package-json default-input cases.
 // npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
 // getConfig checks non-default dotted values before dashed values.

@@ -265,6 +265,7 @@ pub struct RegistryFetcher<'a> {
     metadata: Option<Arc<Value>>,
     cache: Option<&'a PackumentCache<'a>>,
     full: bool,
+    allow_git_ignore: bool,
     package: Option<Value>,
 }
 
@@ -313,6 +314,7 @@ impl<'a> RegistryFetcher<'a> {
             attestation_policy: None,
             attestation_failure: None,
             mismatch: None,
+            allow_git_ignore: false,
             package: None,
         })
     }
@@ -356,6 +358,12 @@ impl<'a> RegistryFetcher<'a> {
         self.options.include_staged = true;
         self.with_full_metadata()
     }
+    /// Preserve .gitignore alongside .npmignore during extraction.
+    pub fn with_git_ignore(mut self, allow: bool) -> Self {
+        self.allow_git_ignore = allow;
+        self
+    }
+
     pub fn with_full_metadata(mut self) -> Self {
         if !self.full {
             self.metadata = None;
@@ -583,31 +591,50 @@ impl<'a> RegistryFetcher<'a> {
     pub fn extract(&mut self, dest: &Path) -> Result<Value, String> {
         let data = self.tarball()?;
         let package = self.package.as_ref().unwrap();
-        let mut all = package["integrity"]
-            .as_str()
-            .map(Integrity::parse)
-            .transpose()
-            .map_err(|e| e.to_string())?;
-        let integrity = match all.as_mut() {
-            Some(pin) if pin.preferred().algorithm == "sha512" => pin.to_string(),
-            pin => {
-                let strong = modpkg_ssri::from_data(&data, "sha512")
-                    .map_err(|e| e.to_string())?
-                    .to_string();
-                if let Some(pin) = pin {
-                    pin.merge(&Integrity::parse(&strong).map_err(|e| e.to_string())?)
-                        .map_err(|e| e.to_string())?;
-                    pin.to_string()
-                } else {
-                    strong
-                }
-            }
+        let integrity = download_integrity(&data, &package["integrity"])?;
+        #[cfg(unix)]
+        let mode = if let Some(bins) = package["bin"].as_object() {
+            let names = bins
+                .values()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            super::ArchiveMode::Registry(self.allow_git_ignore, names)
+        } else {
+            super::ArchiveMode::extraction(self.allow_git_ignore)
         };
-        super::extract(&data, dest).map_err(|e| e.to_string())?;
+        #[cfg(not(unix))]
+        let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
+        super::extract_with_mode(&data, dest, mode).map_err(|e| e.to_string())?;
         Ok(
             serde_json::json!({"resolved":package["resolved"],"integrity":integrity,"from":format!("{}@{}",self.name,self.spec)}),
         )
     }
+}
+
+// Named tarball writes and extraction report the same verified digest set.
+pub(crate) fn download_integrity(data: &[u8], declared: &Value) -> Result<String, String> {
+    let mut all = declared
+        .as_str()
+        .map(Integrity::parse)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let integrity = match all.as_mut() {
+        Some(pin) if pin.preferred().algorithm == "sha512" => pin.to_string(),
+        pin => {
+            let strong = modpkg_ssri::from_data(data, "sha512")
+                .map_err(|e| e.to_string())?
+                .to_string();
+            if let Some(pin) = pin {
+                pin.merge(&Integrity::parse(&strong).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                pin.to_string()
+            } else {
+                strong
+            }
+        }
+    };
+    Ok(integrity)
 }
 
 #[cfg(test)]

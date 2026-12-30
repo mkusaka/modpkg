@@ -220,6 +220,7 @@ pub fn init(
         let key = match flag {
             "-y" | "--no" | "-n" => "yes",
             "-f" => "force",
+            "-S" => "save",
             _ => flag
                 .strip_prefix("--no-")
                 .or_else(|| flag.strip_prefix("--"))
@@ -246,6 +247,7 @@ pub fn init(
                 | "fund"
                 | "bin-links"
                 | "install-links"
+                | "save"
                 | "package-lock"
                 | "package-lock-only"
                 | "ignore-scripts"
@@ -500,6 +502,7 @@ pub fn init(
             "bin-links",
             "install-links",
             "install-strategy",
+            "save",
             "package-lock",
             "package-lock-only",
             "lockfile-version",

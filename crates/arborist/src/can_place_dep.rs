@@ -76,7 +76,7 @@ impl Node {
 impl Tree {
     // target.children is a CaseInsensitiveMap. Only direct children
     // occupy this slot, even when the request resolves to an ancestor.
-    fn placement_child(&self, parent: &str, name: &str) -> Option<&Node> {
+    pub(crate) fn placement_child(&self, parent: &str, name: &str) -> Option<&Node> {
         let name = crate::case_insensitive_map::normalize(name);
         let mut location = child_location(parent, &name);
         let index = self.inventory.child_position(&mut location)?;

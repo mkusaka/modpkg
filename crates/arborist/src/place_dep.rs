@@ -301,6 +301,9 @@ impl Tree {
             if self.legacy_peer_deps {
                 next.ignore_peers();
             }
+            if action == Placement::Replace && self.inventory.get(&location).is_none() {
+                self.align_replacement_slot(&next)?;
+            }
             requests.add(self, next, &edge.from);
             self.apply_overrides()?;
         }

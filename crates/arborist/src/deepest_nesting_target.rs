@@ -24,7 +24,7 @@ impl Tree {
         if let Some(parent) = node.in_node_modules() {
             return parent;
         }
-        if loc.is_empty() || loc.starts_with("..") {
+        if loc.is_empty() {
             return "";
         }
         self.fs_parent_of(loc)
@@ -32,17 +32,19 @@ impl Tree {
     }
 
     pub fn deepest_nesting_target(&self, start: &str, name: &str) -> Option<&Node> {
-        let mut location = start;
-        loop {
-            let target = self.inventory.get(location)?;
-            if self.is_project_root(target)
-                || self.is_global_top(target)
-                || (location.starts_with("../") && target.is_top())
-                || !target.placement_edge(name).is_some_and(Edge::peer)
-            {
-                return Some(target);
-            }
-            location = self.placement_parent(target);
+        // A parent outside the project can itself have filesystem
+        // children. Stop at the final resolveParent, not the first "..".
+        let mut ancestors = self.ancestry(start);
+        let mut target = ancestors.next()?;
+        while !self.is_project_root(target)
+            && !self.is_global_top(target)
+            && target.placement_edge(name).is_some_and(Edge::peer)
+        {
+            let Some(parent) = ancestors.next() else {
+                break;
+            };
+            target = parent;
         }
+        Some(target)
     }
 }

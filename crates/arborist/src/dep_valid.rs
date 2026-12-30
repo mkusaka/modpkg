@@ -155,16 +155,18 @@ impl Node {
     }
 
     fn valid_spec(&self, spec: &PackageSpec) -> bool {
-        let resolved = self.package["resolved"].as_str();
+        // Use the same effective resolution as Node.matches. Resolve legacy
+        // metadata lazily so ordinary semver checks need no URL parsing.
+        let resolved = || self.identity_resolution();
         let fetch = spec.fetch_spec.as_deref();
         match spec.kind {
             Kind::Version | Kind::Range => {
                 fetch.is_some_and(|s| s == "*" || satisfies(self.version.as_deref(), s))
             }
-            Kind::Remote => resolved.is_some() && resolved == fetch,
+            Kind::Remote => fetch.is_some() && resolved().as_deref() == fetch,
             // npm validates the classified resolution, since hosted git
             // repositories can use the same URL scheme as a tarball.
-            Kind::Tag => resolved.is_some_and(|url| {
+            Kind::Tag => resolved().as_deref().is_some_and(|url| {
                 modpkg_npm_package_arg::npa(url, Path::new("."))
                     .is_ok_and(|request| request.kind == Kind::Remote)
             }),
@@ -177,12 +179,12 @@ impl Node {
                 .strip_prefix("file:")
                 .is_some_and(|t| self.directory_valid(t, false, false)),
             Kind::File => {
-                let resolved = resolved.filter(|url| !url.is_empty());
+                let resolved = resolved();
                 self.target.is_none()
                     && spec
                         .save_spec
                         .as_deref()
-                        .is_some_and(|expected| match resolved {
+                        .is_some_and(|expected| match resolved.as_deref() {
                             Some(url) => {
                                 // Locks can retain a relative saveSpec, while
                                 // installed nodes carry the absolute fetchSpec.
@@ -196,7 +198,9 @@ impl Node {
                         })
             }
             Kind::Git => {
-                let Some(repo) = resolved.and_then(|s| resolve(None, s, Path::new(".")).ok())
+                let Some(repo) = resolved()
+                    .as_deref()
+                    .and_then(|s| resolve(None, s, Path::new(".")).ok())
                 else {
                     return false;
                 };

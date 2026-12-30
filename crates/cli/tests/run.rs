@@ -1724,6 +1724,91 @@ fn implicit_restart_consumes_one_nested_start_separator() {
     }
 }
 
+// npm/cli 7acc3775 lib/commands/run.js implicit restart, lib/npm.js COLOR,
+// workspaces/config/lib/definitions/definitions.js color.flatten.
+#[test]
+fn implicit_restart_applies_nested_color_only_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","scripts":{
+            "stop":"node show.cjs","start":"node show.cjs","postrestart":"node show.cjs"
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        "console.log([process.env.npm_lifecycle_event, process.env.COLOR,
+          ...process.argv.slice(2)].join(':'))",
+    )
+    .unwrap();
+    for (outer, inner, before, during) in [
+        ("--no-color", &["--color", "always"][..], "0", "1"),
+        ("--color=always", &["--no-color"], "1", "0"),
+        ("--no-color", &["--color=always"], "0", "1"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["restart", "--offline", "--loglevel=notice", outer, "--"])
+            .args(inner)
+            .args(["--", "--color"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        let expected = format!("stop:{before}\nstart:{during}:--color\npostrestart:{before}\n");
+        assert_eq!(text, expected);
+        let log = String::from_utf8(out.stderr).unwrap();
+        let start = log.lines().find(|s| s.ends_with("demo@1.0.0 start")).unwrap();
+        assert_eq!(start.contains('\x1b'), during == "1", "{log}");
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/run.js implicit restart and
+// workspaces/config/lib/set-envs.js CLI override of inherited settings.
+#[test]
+fn implicit_restart_exports_display_options_only_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"stop":"node show.cjs","start":"node show.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("show.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_json,
+    e.npm_config_parseable, e.npm_config_long, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    for switches in [
+        &["--no-json", "-p", "-l"][..],
+        &["--json=false", "--parseable", "true", "--long"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env_remove("npm_config_long")
+            .env_remove("npm_config_parseable")
+            .args(["restart", "--silent", "--json", "--"])
+            .args(switches)
+            .args(["--", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let lines = stdout.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            [
+                r#"["stop","true",null,null]"#,
+                r#"["start","","true","true","--json"]"#
+            ]
+        );
+    }
+}
+
 // npm/cli@7acc3775 lib/commands/run.js starts a fresh npm start after stop.
 #[test]
 fn implicit_restart_limits_nested_switches_to_start() {

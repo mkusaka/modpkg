@@ -363,10 +363,14 @@ pub(super) fn ci_with_config(
         super::workspaces::global_args(args)?;
         return Err(GLOBAL_ERROR.into());
     }
-    if crate::utils::cmd_list::missing_project_prefix().is_some() {
-        return Err(missing_lock_error());
-    }
-    let mut selection = super::workspaces::select_implicit(args)?;
+    // Resolve command-level errors before probing the lockfile, including
+    // for an absent --prefix. Never load the caller's project in its place.
+    let missing = crate::utils::cmd_list::missing_project_prefix();
+    let mut selection = if let Some(path) = missing {
+        super::workspaces::select_at(args, false, path.to_owned(), path)?
+    } else {
+        super::workspaces::select_implicit(args)?
+    };
     // Keep separate operands of typed options, but never resolve bare
     // package names or forward them to test as script arguments.
     let mut operand = false;
@@ -381,10 +385,13 @@ pub(super) fn ci_with_config(
     if let Some(root) = &selection.workspace_prefix {
         crate::utils::cmd_list::change_directory(root).map_err(|e| e.to_string())?;
     }
-    let cfg = config(&selection.args)?;
+    let cfg = if let Some(root) = missing {
+        config_at(&selection.args, root)?
+    } else {
+        config(&selection.args)?
+    };
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
-    let scope = selection.effective_scope(args, &cfg)?;
     // Environment and npmrc layers can select global mode without any CLI
     // switch. Never clean a local node_modules tree for a global invocation.
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
@@ -399,6 +406,10 @@ pub(super) fn ci_with_config(
             ));
         }
     }
+    if missing.is_some() {
+        return Err(missing_lock_error());
+    }
+    let scope = selection.effective_scope(args, &cfg)?;
     reify_selected(
         &cfg,
         None,

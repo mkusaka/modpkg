@@ -131,9 +131,9 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
     if old.version() != new.version()
         || a.target != b.target
-        || a.package["patched"]["integrity"] != b.package["patched"]["integrity"]
+        || super::patch_integrity(&a.package) != super::patch_integrity(&b.package)
         || b.package["patchRemoved"] == true
-        || (b.target.is_none() && !super::same_source(&a.package, &b.package))
+        || (b.target.is_none() && !super::same_diff_source(a, b))
     {
         return Ok(true);
     }

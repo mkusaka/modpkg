@@ -99,6 +99,71 @@ fn rejects_global_and_patch_relaxation_flags() {
     failure(tmp.path(), &["--global"], "ECIGLOBAL");
 }
 
+// npm/cli 7acc3775 test/lib/commands/ci.js "rejects the patch relax flags".
+// CI.exec checks both CLI sources before even trying to load the lock.
+#[test]
+fn missing_ci_prefix_checks_cli_patch_options_before_the_lock() {
+    let tmp = fixture();
+    let root = tmp.path();
+    for flag in ["--no-allow-unused-patches", "--ignore-patch-failures=false"] {
+        failure(root, &["--prefix", "absent", flag], "ECIPATCHFLAG");
+    }
+    failure(
+        root,
+        &[
+            "--prefix",
+            "absent",
+            "--ignore-patch-failures",
+            "--allow-unused-patches",
+        ],
+        "The --allow-unused-patches flag is not allowed",
+    );
+    failure(
+        root,
+        &["--prefix", "absent", "--", "--allow-unused-patches"],
+        "The `mod ci` command can only install with an existing",
+    );
+    assert!(!root.join("absent").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/ci.js "reifies, but doesn't remove
+// node_modules because --dry-run". Config path operands use the caller's cwd
+// (workspaces/config/lib/parse-field.js), even with a different --prefix.
+#[test]
+fn ci_resolves_config_paths_before_moving_to_the_prefix() {
+    for args in [
+        &["--userconfig", "caller settings", "ci"][..],
+        &["ci", "--userconfig=caller settings"],
+        &["ci", "--globalconfig", "caller settings"],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = root.join("app");
+        let modules = app.join("node_modules");
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(modules.join("marker"), "original").unwrap();
+        fs::write(root.join("caller settings"), "dry-run=true\n").unwrap();
+        fs::write(app.join("caller settings"), "dry-run=false\n").unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(
+            app.join("package-lock.json"),
+            r#"{"lockfileVersion":3,"packages":{"":{"name":"app"}}}"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_dry_run")
+            .args(args)
+            .args(["--prefix", "app", "--offline", "--ignore-scripts"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        assert_eq!(fs::read_to_string(modules.join("marker")).unwrap(), "original");
+    }
+}
+
 #[test]
 fn checks_extensions_without_execution() {
     let tmp = fixture();

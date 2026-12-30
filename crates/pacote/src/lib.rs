@@ -363,6 +363,9 @@ fn unpack(
 
 enum ArchiveMode {
     Extract,
+    KeepGitIgnore,
+    #[cfg(unix)]
+    Registry(bool, HashSet<String>),
     Cache { bytes_left: u64, max_files: usize },
     Compare(bool),
     Checkout,
@@ -370,6 +373,23 @@ enum ArchiveMode {
 }
 
 impl ArchiveMode {
+    fn extraction(allow_git_ignore: bool) -> Self {
+        if allow_git_ignore {
+            Self::KeepGitIgnore
+        } else {
+            Self::Extract
+        }
+    }
+
+    fn preserve_git_ignore(&self) -> bool {
+        match self {
+            Self::KeepGitIgnore | Self::Checkout | Self::HostedCheckout => true,
+            #[cfg(unix)]
+            Self::Registry(allow, _) => *allow,
+            _ => false,
+        }
+    }
+
     fn is_checkout(&self) -> bool {
         matches!(self, Self::Checkout | Self::HostedCheckout)
     }
@@ -481,6 +501,24 @@ fn drain_filtered(mut reader: impl io::Read, size: u64) -> io::Result<()> {
         return Err(truncated_member(size, read));
     }
     Ok(())
+}
+
+// node-tar header.js decodes a blank mode as undefined. Pacote then
+// supplies the ordinary file mode. Positive base-256 fields are also
+// accepted for GNU writers. Other malformed modes keep tar-rs's error.
+#[cfg(unix)]
+fn package_mode(header: &tar::Header) -> io::Result<u32> {
+    let field = &header.as_bytes()[100..108];
+    if field[..4] == [0x80, 0, 0, 0] {
+        return Ok(u32::from_be_bytes(field[4..].try_into().unwrap()));
+    }
+    header.mode().or_else(|error| {
+        if field.iter().all(|&b| matches!(b, 0 | b' ')) {
+            Ok(0)
+        } else {
+            Err(error)
+        }
+    })
 }
 
 // Comparison uses the same name normalization, entry policy and decode limits
@@ -656,7 +694,9 @@ fn visit_entries(
             if let Some(parent) = raw_path.strip_suffix(b".npmignore") {
                 ignores.insert(parent.to_vec());
             }
-        } else if !mode.is_checkout() && rel.file_name().is_some_and(|n| n == ".gitignore") {
+        } else if !mode.preserve_git_ignore()
+            && rel.file_name().is_some_and(|n| n == ".gitignore")
+        {
             rel.set_file_name(".npmignore");
             if raw_path
                 .strip_suffix(b".gitignore")
@@ -728,7 +768,20 @@ fn visit_entries(
             // node-tar truncates a previously extracted, singly linked file
             // for a regular entry, retaining its mode. Reproduce that mode
             // while still replacing the file with create_new below.
-            let mut bits = entry.header().mode()?;
+            let mut bits = if mode.is_checkout() {
+                entry.header().mode()?
+            } else {
+                package_mode(entry.header())?
+            };
+            // pacote/lib/fetcher.js #entryMode uses the already loaded
+            // registry manifest. Match the original tar name before any
+            // ignore-file rewrite. Only the file being created is affected.
+            if let ArchiveMode::Registry(_, bins) = &mode
+                && let Some((_, name)) = decoded.as_deref().and_then(|s| s.split_once('/'))
+                && bins.contains(name)
+            {
+                bits |= 0o111;
+            }
             // Hosted snapshots use RemoteFetcher even for Git. Only
             // direct git archive output bypasses node-tar's reuse rules.
             if duplicate && kind.is_file() && !matches!(mode, ArchiveMode::Checkout) {

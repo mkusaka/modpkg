@@ -16,6 +16,10 @@ const SCOPED: &str = "@isaacs/namespace-test";
 const ABBREV: &[u8] = include_bytes!("fixtures/abbrev-1.1.1.tgz");
 
 fn archive(name: &str, version: &str) -> Vec<u8> {
+    archive_with_files(name, version, &[])
+}
+
+fn archive_with_files(name: &str, version: &str, files: &[(&str, &str)]) -> Vec<u8> {
     use flate2::{Compression, write::GzEncoder};
     let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
     let manifest = json!({"name":name,"version":version}).to_string();
@@ -24,6 +28,10 @@ fn archive(name: &str, version: &str) -> Vec<u8> {
     header.set_size(manifest.len() as u64);
     tar.append_data(&mut header, "package/package.json", manifest.as_bytes())
         .unwrap();
+    for &(path, text) in files {
+        header.set_size(text.len() as u64);
+        tar.append_data(&mut header, path, text.as_bytes()).unwrap();
+    }
     tar.into_inner().unwrap().finish().unwrap()
 }
 
@@ -158,6 +166,78 @@ fn publication_time_uses_selected_version_and_from_uses_requested_range() {
     let source = &fetcher.packument().unwrap()["versions"]["1.2.3"];
     assert_eq!(source["_time"], "old");
     assert_eq!(source["_from"], "old");
+    f.server.join().unwrap();
+}
+
+// npm/pacote v22.0.1 bin/index.js parseArg and lib/fetcher.js allowGitIgnore.
+#[test]
+fn registry_extract_respects_the_pacote_ignore_option() {
+    use modpkg_pacote::bin::{Command, fetch, parse};
+
+    let data = archive_with_files("sample", "1.2.3", &[("package/.gitignore", "git")]);
+    for (option, expected, absent) in [
+        ("--allow-git-ignore", ".gitignore", ".npmignore"),
+        ("--no-allow-git-ignore", ".npmignore", ".gitignore"),
+    ] {
+        let f = fixture("sample", "1.2.3", &data, true, &[], |_| {});
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut conf = parse(&[option.into()], root.to_str().unwrap());
+        conf["cache"] = json!(root.join("cache"));
+        conf["registry"] = f.config.registry_for("sample").into();
+        let mut stdout = Vec::new();
+        let info = fetch(
+            root,
+            &conf,
+            &BTreeMap::new(),
+            Command::Extract("dest"),
+            "sample@1.2.3",
+            &mut stdout,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(info["integrity"], f.sri);
+        assert!(stdout.is_empty());
+        let dest = root.join("dest");
+        assert_eq!(std::fs::read(dest.join(expected)).unwrap(), b"git");
+        assert!(!dest.join(absent).exists());
+        f.server.join().unwrap();
+    }
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "make bins executable": the
+// preloaded manifest supplies the bin list before tar extraction starts.
+#[cfg(unix)]
+#[test]
+fn preloaded_registry_bins_apply_to_exact_archive_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let files = [
+        ("package/bin/tool.js", "command"),
+        ("package/tool.js", "ordinary"),
+        ("package/.gitignore", "git"),
+    ];
+    let data = archive_with_files("sample", "1.2.3", &files);
+    let f = fixture("sample", "1.2.3", &data, true, &[], |pack| {
+        pack["versions"]["1.2.3"]["bin"] = json!({"command":"./bin/tool.js"});
+    });
+    let dest = tempfile::tempdir().unwrap();
+    let mut fetcher = RegistryFetcher::new(&f.config, "sample", "1.2.3", None)
+        .unwrap()
+        .with_git_ignore(true);
+    fetcher.manifest().unwrap();
+    fetcher.extract(dest.path()).unwrap();
+    let mode = |file: &str| {
+        dest.path()
+            .join(file)
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode()
+    };
+    assert_ne!(mode("bin/tool.js") & 0o100, 0);
+    assert_eq!(mode("tool.js") & 0o111, 0);
+    assert_eq!(mode(".gitignore") & 0o111, 0);
     f.server.join().unwrap();
 }
 

@@ -52,7 +52,7 @@ impl Node {
         a.matches_package(b)
     }
 
-    fn identity_resolution(&self) -> Option<Cow<'_, str>> {
+    pub(crate) fn identity_resolution(&self) -> Option<Cow<'_, str>> {
         if let Some(url) = self.package["resolved"].as_str().filter(|s| !s.is_empty()) {
             return Some(Cow::Borrowed(url));
         }

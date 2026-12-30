@@ -172,16 +172,27 @@ pub fn extract(data: &[u8], dest: &Path) -> io::Result<()> {
 
 /// Apply local bin permissions before returning relative archive diagnostics.
 pub fn extract_with_conflicts(data: &[u8], dest: &Path) -> io::Result<Vec<super::ArchiveConflict>> {
-    let contents = super::extract_with_mode(data, dest, super::ArchiveMode::Extract)?;
+    extract_local(data, dest, false)
+}
+
+fn extract_local(
+    data: &[u8],
+    dest: &Path,
+    allow_git_ignore: bool,
+) -> io::Result<Vec<super::ArchiveConflict>> {
+    let mode = super::ArchiveMode::extraction(allow_git_ignore);
+    let contents = super::extract_with_mode(data, dest, mode)?;
+    // npm/pacote lib/file.js reads the unpacked manifest on every platform.
+    // Only the executable permission adjustment is Unix-specific.
+    let files = contents.files;
+    if !files.contains(Path::new("package.json")) {
+        return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
+    }
+    let mut pkg = modpkg_package_json::PackageJson::load(dest).map_err(Error::other)?;
+    pkg.normalize().map_err(Error::other)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let files = contents.files;
-        if !files.contains(Path::new("package.json")) {
-            return Err(Error::new(ErrorKind::InvalidData, "missing package.json"));
-        }
-        let mut pkg = modpkg_package_json::PackageJson::load(dest).map_err(Error::other)?;
-        pkg.normalize().map_err(Error::other)?;
         if let Some(bins) = pkg.content["bin"].as_object() {
             for relative in bins.values().filter_map(Value::as_str) {
                 let path = Path::new(relative);
@@ -211,6 +222,7 @@ pub struct FileFetcher {
     package: Value,
     registry: String,
     replace_registry_host: String,
+    allow_git_ignore: bool,
 }
 
 #[derive(Default)]
@@ -406,6 +418,7 @@ impl FileFetcher {
             package,
             registry,
             replace_registry_host,
+            allow_git_ignore: false,
         })
     }
 
@@ -476,8 +489,14 @@ impl FileFetcher {
         packument(&self.package, tag)
     }
 
+    /// Preserve .gitignore alongside .npmignore during extraction.
+    pub fn with_git_ignore(mut self, allow: bool) -> Self {
+        self.allow_git_ignore = allow;
+        self
+    }
+
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
-        extract(&self.data, dest)?;
+        extract_local(&self.data, dest, self.allow_git_ignore)?;
         Ok(self.info())
     }
 

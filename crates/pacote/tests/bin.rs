@@ -216,7 +216,19 @@ fn file_commands() {
         assert_eq!(call(&args), (Ok(None), ARCHIVE.to_vec()));
     }
     let save = ["tarball", "abbrev.tgz", "copy.tgz"];
-    assert_eq!(call(&save), (Ok(None), vec![]));
+    // npm/pacote v22.0.1 test/bin.js "tarball tar@ball file.tgz" and
+    // test/fetcher.js "tarballFile": named outputs return the source info.
+    let (result, stdout) = call(&save);
+    assert!(stdout.is_empty());
+    let saved = result.unwrap().unwrap();
+    assert_eq!(saved, info);
+    let fields: Vec<_> = saved
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(fields, ["integrity", "resolved", "from"]);
     assert!(call(&save).0.is_err());
     assert_eq!(fs::read(root.join("copy.tgz")).unwrap(), ARCHIVE);
     let extract = ["extract", "abbrev.tgz", "dir"];
