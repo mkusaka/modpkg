@@ -1,5 +1,6 @@
 //! npm/cli lib/commands/version.js, local package.
 mod update_workspaces;
+use modpkg_arborist::Shrinkwrap;
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
 use serde_json::json;
@@ -29,6 +30,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         ..Default::default()
     };
     let mut update = cfg.get("workspaces-update") != Some("false");
+    let mut package_lock = cfg.get("package-lock") != Some("false");
+    let mut offline = cfg.offline();
+    let mut lock_only = cfg.get("package-lock-only") == Some("true");
+    let mut format_lock = cfg.get("format-package-lock") != Some("false");
     let mut strict = cfg.get("strict-allow-scripts") == Some("true");
     let mut transient_policy = matches!(
         cfg.source("allow-scripts"),
@@ -69,6 +74,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             Some("strict-allow-scripts") => Some(&mut strict),
             Some("allow-same-version") => Some(&mut options.allow_same_version),
             Some("save") => Some(&mut save),
+            Some("package-lock") => Some(&mut package_lock),
+            Some("offline") => Some(&mut offline),
+            Some("package-lock-only") => Some(&mut lock_only),
+            Some("format-package-lock") => Some(&mut format_lock),
             Some("workspaces-update") => Some(&mut update),
             Some("json") => Some(&mut json),
             _ => None,
@@ -85,7 +94,24 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             };
             if name == Some("force") || flag == "-f" {
                 diagnostic_flags.insert("force".into(), target.to_string());
+            } else if name == Some("offline") {
+                diagnostic_flags.insert("offline".into(), target.to_string());
             }
+            continue;
+        }
+        let level = match flag {
+            "--silent" | "-s" => Some("silent"),
+            "--quiet" | "-q" => Some("warn"),
+            "--loglevel" => {
+                let value = inline.or_else(|| {
+                    iter.next_if(|s| !s.starts_with('-')).map(String::as_str)
+                });
+                Some(value.ok_or("EUSAGE: missing loglevel")?)
+            }
+            _ => crate::utils::cmd_list::log_shorthand(flag),
+        };
+        if let Some(level) = level {
+            diagnostic_flags.insert("loglevel".into(), level.to_owned());
             continue;
         }
         match arg.as_str() {
@@ -98,7 +124,6 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             s if s.starts_with("--allow-scripts=") => {
                 transient_policy = s.len() > "--allow-scripts=".len()
             }
-            "--silent" | "-s" => options.silent = true,
             "--preid" | "--script-shell" | "--tag-version-prefix" | "-m" | "--message" => {
                 let value = iter
                     .next()
@@ -128,8 +153,10 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     }
     // npm.js checks the project before listing versions or invoking the
     // release hooks. Keep the Git options independent of npmrc force.
-    if options.silent {
-        diagnostic_flags.insert("loglevel".into(), "silent".into());
+    if silent {
+        diagnostic_flags
+            .entry("loglevel".into())
+            .or_insert_with(|| "silent".into());
     }
     let overrides;
     let diagnostics = if diagnostic_flags.is_empty() {
@@ -139,6 +166,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             .map_err(|e| e.to_string())?;
         &overrides
     };
+    options.silent = diagnostics.get("loglevel") == Some("silent");
     crate::base_cmd::warn_force(diagnostics);
     super::run_script::engines::check_developer(root, diagnostics)?;
     if let Some(requested) = requested {
@@ -160,7 +188,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             }
             let new = modpkg_libnpmversion::version(path, requested, &options)?;
             println!("{}{new}", options.tag_version_prefix);
-            if name.is_some() && path != root && save && update {
+            if name.is_some() && path != root && save && update && (lock_only || package_lock) {
                 let loc = path
                     .strip_prefix(root)
                     .map_err(|e| e.to_string())?
@@ -185,8 +213,20 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                     }
                 }
                 if dirty {
-                    lock.save().map_err(|e| e.to_string())?;
+                    lock.save_with(|data, previous| {
+                        if format_lock {
+                            let manifest = std::fs::read(root.join("package.json"))
+                                .map_err(|e| e.to_string())?;
+                            Shrinkwrap::render_formatted(data, &manifest, previous)
+                        } else {
+                            Shrinkwrap::render_compact(data)
+                        }
+                        .map_err(|e| e.to_string())
+                    })
+                    .map_err(|e| e.to_string())?;
                 }
+            } else if lock_only {
+                create_workspace_lock(root, &cfg, format_lock)?;
             }
         }
     } else {
@@ -220,8 +260,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         // target, while mod --version identifies the native executable.
         result["npm"] = super::script_env::NPM_VERSION.into();
         if let Some(versions) = runtime_versions() {
-            if !silent
-                && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+            if !matches!(diagnostics.get("loglevel"), Some("silent" | "error"))
                 && let Some(node) = versions.get("node").and_then(|v| v.as_str())
                 && let Some(warning) = engine_warning(node)
             {
@@ -235,6 +274,61 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             println!("{}", format_versions(&result));
         }
     }
+    Ok(())
+}
+
+// In lock-only mode a workspace update can resolve an entirely local
+// project without touching node_modules. Never publish a partial graph.
+fn create_workspace_lock(
+    root: &std::path::Path,
+    cfg: &modpkg_config::Config,
+    format_lock: bool,
+) -> Result<(), String> {
+    use modpkg_arborist::{Arborist, Error};
+    use std::io::Write;
+
+    let arb = Arborist::new(root)
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));
+    let arb = match cfg.get("allow-directory") {
+        Some("none") => arb.with_locked_directories(None),
+        Some("root") => arb.with_root_directories(None),
+        None | Some("all") => arb,
+        _ => return Err("EUSAGE: --allow-directory expects all, root or none".into()),
+    };
+    let manifest = PackageJson::load(root)?;
+    let mut external = false;
+    let tree = arb
+        .build_ideal_tree_at(manifest.content, None, &[], |_| {
+            external = true;
+            Err(Error::new("EUNSUPPORTED", "Expected a local workspace"))
+        })
+        .map_err(|e| e.to_string())?;
+    if external {
+        return Err("EUNSUPPORTED: version --package-lock-only requires local workspaces".into());
+    }
+    let version = super::ci::lockfile_version(cfg)?;
+    let omit = cfg.get("omit-lockfile-registry-resolved") == Some("true");
+    let data = arb
+        .lockfile_for_install(&tree, version, omit)
+        .map_err(|e| e.to_string())?;
+    let text = if format_lock {
+        let owner = std::fs::read(root.join("package.json")).map_err(|e| e.to_string())?;
+        Shrinkwrap::render_formatted(&data, &owner, &[])
+    } else {
+        Shrinkwrap::render_compact(&data)
+    }
+    .map_err(|e| e.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".version-lock-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut temp = builder.tempfile_in(root).map_err(|e| e.to_string())?;
+    temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    temp.persist_noclobber(root.join("package-lock.json"))
+        .map_err(|e| e.error.to_string())?;
     Ok(())
 }
 

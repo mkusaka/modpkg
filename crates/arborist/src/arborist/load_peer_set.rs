@@ -367,7 +367,7 @@ impl Tree {
     // the same transitive branch. Root and workspace declarations never
     // qualify, and the peer edge stays invalid for graph diagnostics.
     pub(super) fn overridden_peer(&self, edge: &Edge) -> bool {
-        if edge.kind != crate::EdgeType::Peer || edge.override_key.is_some() {
+        if !edge.peer() || edge.override_key.is_some() {
             return false;
         }
         let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
@@ -393,9 +393,24 @@ impl Tree {
                 && e.to.as_deref() == Some(&consumer.location)
                 && self.edge_valid(e)
         });
+        if edge.optional() {
+            return direct
+                && !self.trust_optional_peers
+                && owner.edges_out.contains_key(&edge.name)
+                && !self.edge_valid(edge)
+                && self.sibling_peer_wins(edge, owner, target);
+        }
         let Some(declared) = owner.edges_out.get(&edge.name) else {
             return direct && self.sibling_peer_wins(edge, owner, target);
         };
+        let optional = owner.edges_out.get(&consumer.name).is_some_and(|request| {
+            request.kind == crate::EdgeType::Optional
+                && request.to.as_deref() == Some(&consumer.location)
+                && self.edge_valid(request)
+        });
+        if optional || direct && declared.kind == crate::EdgeType::Optional {
+            return self.sibling_peer_wins(edge, owner, target);
+        }
         if !(direct
             || declared.kind == crate::EdgeType::Prod
                 && declared.override_key.is_none()

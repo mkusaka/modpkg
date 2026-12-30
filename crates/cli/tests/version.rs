@@ -491,3 +491,148 @@ fn version_report_ignores_a_root_manifest_with_a_bom() {
     assert!(report["npm"].is_string());
     assert_eq!(fs::read_to_string(path).unwrap(), body);
 }
+
+// npm/cli 7acc3775 test/lib/commands/version.js "with one arg, all
+// workspaces, saves package.json" and Arborist reify.js usePackageLock.
+#[test]
+fn workspace_save_respects_the_package_lock_switch_and_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["member"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"member","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let lock = r#"{"lockfileVersion":3,"packages":{"member":{"version":"1.0.0"}}}"#;
+    fs::write(root.join("package-lock.json"), lock).unwrap();
+    let flags = ["patch", "--workspaces", "--save", "--no-package-lock"];
+    run(root, &flags, true);
+    assert_eq!(read(&member, "package.json")["version"], "1.0.1");
+    fs::write(root.join(".npmrc"), "package-lock=false\n").unwrap();
+    run(root, &flags[..3], true);
+    assert_eq!(read(&member, "package.json")["version"], "1.0.2");
+    let bytes = fs::read_to_string(root.join("package-lock.json")).unwrap();
+    assert_eq!(bytes, lock);
+    let flags = ["patch", "--workspaces", "--save", "--package-lock"];
+    run(root, &flags, true);
+    let after = read(root, "package-lock.json");
+    assert_eq!(after["packages"]["member"]["version"], "1.0.3");
+}
+
+// npm/cli 7acc3775 update-workspaces.js -> Arborist reify.js and
+// shrinkwrap.js save({ format }). Only the public lock uses this choice.
+#[test]
+fn workspace_save_preserves_lock_metadata_and_respects_formatting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("member");
+    fs::create_dir(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        "{\n\t\"name\": \"root\",\n\t\"workspaces\": [\"member\"]\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        member.join("package.json"),
+        r#"{"name":"member","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let path = root.join("package-lock.json");
+    let lock = json!({
+        "lockfileVersion":3, "custom":true,
+        "packages":{"member":{"version":"1.0.0","license":"MIT"}}
+    });
+    fs::write(&path, format!("{lock:#}\n")).unwrap();
+    for (flag, version, compact) in [
+        ("--no-format-package-lock", "1.0.1", true),
+        ("--format-package-lock", "1.0.2", false),
+    ] {
+        run(root, &["patch", "--workspaces", "--save", flag], true);
+        let body = fs::read_to_string(&path).unwrap();
+        if compact {
+            assert!(!body.contains('\n'), "{body}");
+        } else {
+            assert!(body.starts_with("{\n\t\"lockfileVersion\":"), "{body}");
+            assert!(body.ends_with('\n'));
+        }
+        let after: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(after["packages"]["member"]["version"], version);
+        assert_eq!(after["packages"]["member"]["license"], "MIT");
+        assert_eq!(after["custom"], true);
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js delegates to Arborist.
+// A lock-only update records all workspace links but installs none of them.
+#[test]
+fn version_lock_only_creates_a_workspace_graph_without_installing_links() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"root","version":"1.0.0","workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        let path = root.join("packages").join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("package.json"),
+            json!({"name":name,"version":"1.0.0"}).to_string(),
+        )
+        .unwrap();
+    }
+    let args = ["patch", "-w", "a", "--save", "--package-lock-only"];
+    run(root, &args, true);
+    let lock = read(root, "package-lock.json");
+    assert_eq!(lock["lockfileVersion"], 3);
+    let packages = &lock["packages"];
+    assert_eq!(packages[""]["workspaces"], json!(["packages/*"]));
+    assert_eq!(packages["packages/a"]["version"], "1.0.1");
+    assert_eq!(packages["packages/b"]["version"], "1.0.0");
+    for name in ["a", "b"] {
+        let entry = &packages[format!("node_modules/{name}")];
+        assert_eq!(entry["resolved"], format!("packages/{name}"));
+        assert_eq!(entry["link"], true);
+    }
+    assert!(!root.join("node_modules").exists());
+}
+
+// npm/cli 7acc3775 version.js change uses output.standard independently
+// of the log level used by npm.js for the force warning.
+#[test]
+fn version_log_level_controls_warnings_but_preserves_release_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let body = r#"{"name":"app","version":"1.0.0","scripts":{"preversion":"echo ran > marker"}}"#;
+    for (flags, warn) in [
+        (&["--loglevel=error"][..], false),
+        (&["--quiet"], true),
+        (&["--quiet", "--loglevel", "silent"], false),
+        (&["--loglevel=error", "--quiet"], true),
+    ] {
+        fs::write(root.join("package.json"), body).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["version", "--offline", "patch", "--force"])
+            .args(["--ignore-scripts", "--no-git-tag-version"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flags:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let message = "Recommended protections disabled.";
+        assert_eq!(err.contains(message), warn, "{err}");
+        assert_eq!(out.stdout, b"v1.0.1\n");
+        assert!(!root.join("marker").exists());
+    }
+}

@@ -273,3 +273,170 @@ fn explicit_parent_provider_splits_interleaved_siblings_by_range() {
         }
     }
 }
+
+// npm/cli 7acc3775 #325. An installed optional sibling can constrain
+// the group, but only a required consumer clears its optional flag.
+#[test]
+fn optional_siblings_keep_the_installed_private_provider() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for optional in ["j", "x"] {
+        let tree = Arborist::build_ideal_tree(root.clone(), |edge| {
+            let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+            match edge.name.as_str() {
+                "a" => {
+                    let required = if optional == "x" { "j" } else { "x" };
+                    pkg["dependencies"] = json!({"w":"1",(required):"1"});
+                    pkg["optionalDependencies"] = json!({(optional):"1"});
+                }
+                "w" => pkg["peerDependencies"] = json!({"j":"2"}),
+                "x" => pkg["peerDependencies"] = json!({"j":"3"}),
+                "j" => {}
+                _ => panic!("{edge:?}"),
+            }
+            Ok(pkg)
+        })
+        .unwrap();
+        let warnings: Vec<_> = tree.peer_overrides().collect();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].from, "node_modules/a/node_modules/x");
+        let flags = tree.calc_dep_flags(Default::default());
+        assert!(!flags["node_modules/a/node_modules/j"].optional);
+        assert_eq!(flags["node_modules/a/node_modules/x"].optional, optional == "x");
+    }
+}
+
+fn sibling_pair(
+    arb: Arborist,
+    versions: [&str; 2],
+    optional: &str,
+    declared: bool,
+) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
+    let root = json!({"dependencies":{"a":"1"}});
+    arb.build_ideal_tree_at(root, None, &[], |edge| {
+        let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+        if edge.name == "a" {
+            pkg["dependencies"] = json!({"w":"1","x":"1"});
+            if declared {
+                pkg["dependencies"]["j"] = json!("1");
+            }
+        } else if edge.name != "j" {
+            let spec = if edge.name == "w" { versions[0] } else { versions[1] };
+            pkg["peerDependencies"] = json!({"j":spec});
+            if optional == "both" || edge.name == optional {
+                pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+            }
+        }
+        Ok(pkg)
+    })
+}
+
+// npm/cli 7acc3775 #loadPeerSet and #325. An optional peer can
+// displace the provider without making the strict check fail.
+#[test]
+fn optional_sibling_peers_constrain_placement_but_not_strictness() {
+    for optional in ["w", "x", "both"] {
+        for outer in ["w", "x"] {
+            for strict in [false, true] {
+                let arb = Arborist::new(".").with_strict_peer_deps(strict);
+                let specs = if outer == "w" { ["2", "1"] } else { ["1", "2"] };
+                let result = sibling_pair(arb, specs, optional, true);
+                let advisory = optional == "both" || optional == outer;
+                if strict && !advisory {
+                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                let flags = tree.calc_dep_flags(Default::default());
+                let slot = "node_modules/j";
+                assert_eq!(flags[slot].extraneous, advisory);
+                assert_eq!(tree.inventory.get(slot).unwrap().version(), "2.0.0");
+                let private = "node_modules/a/node_modules/j";
+                assert_eq!(tree.inventory.get(private).unwrap().version(), "1.0.0");
+                assert_eq!(tree.peer_overrides().count(), 0);
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. With no parent request, a required
+// sibling introduces the optional peer conflict. Two optional peers
+// alone do not cause either version to be installed.
+#[test]
+fn optional_peer_can_displace_its_required_sibling_without_a_parent_request() {
+    for optional in ["w", "x", "both"] {
+        for strict in [false, true] {
+            let arb = Arborist::new(".").with_strict_peer_deps(strict);
+            let tree = sibling_pair(arb, ["1", "2"], optional, false).unwrap();
+            if optional == "both" {
+                assert_eq!(tree.inventory.query("name", Some("j")).count(), 0);
+                continue;
+            }
+            let flags = tree.calc_dep_flags(Default::default());
+            let top = "node_modules/j";
+            let nested = "node_modules/a/node_modules/j";
+            assert!(flags[top].extraneous && flags[top].optional);
+            assert!(!flags[nested].extraneous && !flags[nested].optional);
+            for name in ["w", "x"] {
+                let prefix = if name == optional { "" } else { "node_modules/a/" };
+                let path = format!("{prefix}node_modules/{name}");
+                let peer = &tree.inventory.get(&path).unwrap().edges_out["j"];
+                assert!(tree.edge_valid(peer));
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 #8726 and #325. Without saving, only the required
+// sibling can cause the parent's ordinary provider to move.
+#[test]
+fn no_save_only_splits_for_required_sibling_peers() {
+    for (first, second, required) in [("1", "2", "w"), ("1", "2", "x"), ("2", "3", "x")] {
+        for strict in [false, true] {
+            let arb = Arborist::new(".")
+                .with_save(false)
+                .with_strict_peer_deps(strict);
+            let optional = if required == "x" { "w" } else { "x" };
+            let result = sibling_pair(arb, [first, second], optional, true);
+            let split = required == "x";
+            if strict && split {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let top = tree.inventory.get("node_modules/j").unwrap();
+            let major = if split { second } else { first };
+            assert_eq!(top.version(), format!("{major}.0.0"));
+            let private = "node_modules/a/node_modules/j";
+            assert_eq!(tree.inventory.get(private).is_some(), split);
+            assert!(tree.inventory.get("node_modules/x").is_some());
+            let inner = "node_modules/a/node_modules/w";
+            assert_eq!(tree.inventory.get(inner).is_some(), split);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. Once the outer peer and the
+// explicit sibling occupy both slots, an optional peer can still
+// trigger a warning or a strict conflict.
+#[test]
+fn an_optional_peer_with_no_compatible_slot_warns() {
+    for optional in ["w", "x", "both"] {
+        for (strict, force) in [(false, false), (true, false), (true, true)] {
+            let arb = Arborist::new(".")
+                .with_force_peer_deps(force)
+                .with_strict_peer_deps(strict);
+            let result = sibling_pair(arb, ["2", "3"], optional, true);
+            if strict && !force {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let warnings: Vec<_> = tree.peer_overrides().collect();
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].from, "node_modules/a/node_modules/x");
+            assert_eq!(warnings[0].spec, "3");
+            let flags = tree.calc_dep_flags(Default::default());
+            assert_eq!(flags["node_modules/j"].extraneous, optional != "x");
+        }
+    }
+}

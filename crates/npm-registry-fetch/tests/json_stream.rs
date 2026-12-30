@@ -304,6 +304,24 @@ fn malformed_later_document_fails_without_replaying_values() {
     assert_eq!(items, [json!(1), json!(2), json!(3)]);
 }
 
+// npm/cli 7acc3775 jsonparse.js NUMBER3 only protects unsigned digit strings.
+#[test]
+fn signed_integers_round_as_numbers_even_across_chunks() {
+    let chunks = [
+        Chunk::Buffer(b"[-9007199254740991,-90071992547409"),
+        Chunk::Buffer(b"93,{\"n\":-9007199254740995},9007199254740993]"),
+    ];
+    let mut items = Vec::new();
+    select_chunks(chunks, &[Selector::Any], |_, v| items.push(v)).unwrap();
+    let expected = json!([
+        -9_007_199_254_740_991_i64,
+        -9_007_199_254_740_992_i64,
+        {"n": -9_007_199_254_740_996_i64},
+        "9007199254740993"
+    ]);
+    assert_eq!(json!(items), expected);
+}
+
 // npm/cli 7acc3775 jsonparse.js NUMBER3, via npm-registry-fetch/lib/json-stream.js.
 #[test]
 fn integer_ids_keep_their_digits_in_roots_and_keyed_items() {

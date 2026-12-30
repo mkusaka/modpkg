@@ -364,6 +364,26 @@ impl PackageJson {
         {
             return Ok(());
         }
+        self.persist(text)
+    }
+
+    /// Write a lockfile with a caller-supplied serializer. The original bytes
+    /// provide formatting hints and remain the precondition for replacement.
+    pub fn save_with(
+        &mut self,
+        render: impl FnOnce(&Value, &[u8]) -> Result<String, String>,
+    ) -> io::Result<()> {
+        let Some(original) = &self.original else {
+            return Err(io::Error::other("Expected a previously loaded file"));
+        };
+        let text = render(&self.content, original.as_bytes()).map_err(io::Error::other)?;
+        if *original == text {
+            return Ok(());
+        }
+        self.persist(text)
+    }
+
+    fn persist(&mut self, text: String) -> io::Result<()> {
         let parent = self.filename.parent().unwrap_or(Path::new("."));
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(text.as_bytes())?;
@@ -390,6 +410,22 @@ impl PackageJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_lock_renderer_cannot_replace_an_intervening_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package-lock.json");
+        fs::write(&path, "{}").unwrap();
+        let mut lock = PackageJson::load_file(&path).unwrap();
+        let other = r#"{"custom":"other"}"#;
+        let result = lock.save_with(|_, previous| {
+            assert_eq!(previous, b"{}");
+            fs::write(&path, other).unwrap();
+            Ok(r#"{"custom":"saved"}"#.into())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), other);
+    }
 
     // npm/cli 7acc3775 pacote/lib/dir.js #tarOptions uses JSON.stringify
     // for the temporary archive copy only, never the original manifest.

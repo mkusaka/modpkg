@@ -19,26 +19,43 @@ fn normalized(s: &str) -> String {
         .to_owned()
 }
 
-// globSync expands simple brace ranges in either direction. Compile
-// a single ASCII range as a character class without enumerating paths.
+// globSync expands brace ranges in either direction. When only the
+// last digit or ASCII letter changes, one class covers the entire range.
 fn brace_range(pattern: &str) -> Option<String> {
     let (prefix, rest) = pattern.split_once('{')?;
     let (range, suffix) = rest.split_once('}')?;
-    let &[a, b'.', b'.', b] = range.as_bytes() else {
-        return None;
-    };
     if prefix.contains(['[', ']', '}']) || suffix.contains(['{', '}']) {
         return None;
     }
-    if !(a.is_ascii_digit() && b.is_ascii_digit()
-        || a.is_ascii_lowercase() && b.is_ascii_lowercase()
-        || a.is_ascii_uppercase() && b.is_ascii_uppercase())
-    {
+    let mut parts = range.split("..");
+    let start = parts.next()?;
+    let end = parts.next()?;
+    let step = match parts.next() {
+        None => 1,
+        Some(s) if !s.contains('+') => s.strip_prefix('-').unwrap_or(s).parse::<u8>().ok()?,
+        _ => return None,
+    };
+    if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
         return None;
     }
-    let first = char::from(a.min(b));
-    let last = char::from(a.max(b));
-    Some(format!("{prefix}[{first}-{last}]{suffix}"))
+    let (common, last) = start.split_at(start.len().checked_sub(1)?);
+    let &[b] = end.strip_prefix(common)?.as_bytes() else {
+        return None;
+    };
+    let a = last.as_bytes()[0];
+    let numbers =
+        common.bytes().all(|c| c.is_ascii_digit()) && a.is_ascii_digit() && b.is_ascii_digit();
+    let letters = common.is_empty()
+        && (a.is_ascii_lowercase() && b.is_ascii_lowercase()
+            || a.is_ascii_uppercase() && b.is_ascii_uppercase());
+    if !numbers && !letters {
+        return None;
+    }
+    let choices: String = (a.min(b)..=a.max(b))
+        .filter(|c| c.abs_diff(a).is_multiple_of(step))
+        .map(char::from)
+        .collect();
+    Some(format!("{prefix}{common}[{choices}]{suffix}"))
 }
 
 pub fn bins(pkg: &Value) -> Vec<String> {

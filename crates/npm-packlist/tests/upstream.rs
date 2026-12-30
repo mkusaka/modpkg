@@ -23,6 +23,26 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 npm-packlist processPackage and ignore-walk use
+// minimatch brace expansions, retaining padding and the starting endpoint.
+#[test]
+fn padded_and_stepped_ranges_apply_to_files_and_ignore_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for stem in ["i01", "i02", "i03", "i1", "ia", "ib", "ic", "id"] {
+        fs::write(root.join(format!("{stem}.js")), "").unwrap();
+    }
+    let pkg = serde_json::json!({"files":["i{03..01..-2}.js","i{d..a..2}.js"]});
+    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(files, ["i01.js", "i03.js", "ib.js", "id.js", "package.json"]);
+
+    let rules = "i{01..03}.js\n!i{03..01..-2}.js\ni{a..d..2}.js\ni1.js\n";
+    fs::write(root.join(".npmignore"), rules).unwrap();
+    let kept = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    assert_eq!(kept, files);
+}
+
 // npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
 // onReadIgnoreFile compiles trimmed positive and negative rules with Minimatch.
 #[test]

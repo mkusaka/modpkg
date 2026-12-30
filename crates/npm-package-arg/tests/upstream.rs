@@ -76,6 +76,15 @@ fn result_json_distinguishes_missing_fields_from_explicit_nulls() {
     }
     assert_eq!(parse("foo/bar#::semver:1")["gitCommittish"], "");
 
+    // npm-package-arg e63b9418 fromHostedGit uses hosted.committish,
+    // even when decoding the project introduces a '#' in saveSpec.
+    let escaped = parse("github:org/foo%23name");
+    assert_eq!(escaped["saveSpec"], "github:org/foo#name");
+    assert_eq!(escaped.get("gitCommittish"), Some(&serde_json::Value::Null));
+    let subdir = parse("github:org/foo%23name#path:lib");
+    assert_eq!(subdir["gitSubdir"], "/lib");
+    assert!(subdir.get("gitCommittish").is_none());
+
     // lib/npa.js fromHostedGit passes the /tree/ ref to setGitAttrs.
     for suffix in ["semver:v2", "path:pkg", "other:unused"] {
         let spec = parse(&format!("https://github.com/org/project/tree/{suffix}"));

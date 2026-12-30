@@ -51,14 +51,18 @@ impl Memo {
         old
     }
 
-    fn take(&mut self, cache: &Path, name: &str, digest: bool) -> Option<Item> {
+    fn position(&self, cache: &Path, name: &str, digest: bool) -> Option<usize> {
         // npm memo keys contain the literal cache spelling, including trailing
         // separators and dot components that Path equality would discard.
-        let pos = self.items.iter().position(|item| {
+        self.items.iter().rposition(|item| {
             item.cache.as_os_str() == cache.as_os_str()
                 && item.name == name
                 && item.entry.is_none() == digest
-        })?;
+        })
+    }
+
+    fn take(&mut self, cache: &Path, name: &str, digest: bool) -> Option<Item> {
+        let pos = self.position(cache, name, digest)?;
         let item = self.items.remove(pos)?;
         self.bytes -= item.data.len();
         Some(item)
@@ -76,11 +80,17 @@ impl Memo {
     }
 
     fn lookup(&mut self, cache: &Path, name: &str, digest: bool) -> Option<&Item> {
-        let item = self.take(cache, name, digest)?;
-        if item.created.elapsed() >= TTL {
+        let pos = self.position(cache, name, digest)?;
+        if self.items[pos].created.elapsed() >= TTL {
+            self.bytes -= self.items.remove(pos)?.data.len();
             return None;
         }
-        self.push(item);
+        // LRU reads promote an entry without renewing its TTL. Repeated
+        // hits at the back do not need to move it or account for it again.
+        if pos + 1 != self.items.len() {
+            let item = self.items.remove(pos)?;
+            self.items.push_back(item);
+        }
         self.items.back()
     }
 
@@ -121,8 +131,8 @@ impl Memo {
     }
 
     pub fn info(&mut self, cache: &Path, key: &str) -> Result<Option<Value>> {
-        if let Some(item) = self.cached(cache, key) {
-            return Ok(Some(item.entry));
+        if let Some(item) = self.lookup(cache, key, false) {
+            return Ok(item.entry.clone());
         }
         entry_index::info(cache, key)
     }
@@ -167,6 +177,27 @@ mod tests {
         assert!(old.lookup(cache, "live", true).is_some());
         assert!(memo.items.is_empty());
         assert_eq!(memo.bytes, 0);
+    }
+
+    // npm/cacache v21.0.1 lib/memoization.js uses separate key and
+    // digest entries in the same LRU, with updateAgeOnGet disabled.
+    #[test]
+    fn repeated_hits_preserve_record_age_and_accounting() {
+        let cache = Path::new("mycache");
+        let mut memo = Memo::default();
+        let entry = serde_json::json!({"key":"same","integrity":"same"});
+        memo.remember(cache, &entry, Arc::from([1u8, 2]));
+        let created = memo.items.front().unwrap().created;
+        for _ in 0..3 {
+            assert_eq!(memo.info(cache, "same").unwrap().as_ref(), Some(&entry));
+            assert_eq!(memo.items.back().unwrap().created, created);
+            assert_eq!(memo.items.len(), 2);
+            assert_eq!(memo.bytes, 4);
+        }
+        memo.items.back_mut().unwrap().created -= TTL;
+        assert!(memo.cached(cache, "same").is_none());
+        assert!(memo.lookup(cache, "same", true).is_some());
+        assert_eq!(memo.bytes, 2);
     }
 
     #[test]

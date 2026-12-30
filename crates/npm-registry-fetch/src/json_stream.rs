@@ -209,7 +209,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
 
 // npm/cli 7acc3775 jsonparse.js NUMBER3 preserves a digit-only token as
 // a string when Number(token).toString() changes its spelling. Limit this
-// correction to integers whose exact digits serde_json retained as u64.
+// correction to integers whose exact digits serde_json retained.
 fn preserve_integer_ids(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(preserve_integer_ids),
@@ -220,6 +220,14 @@ fn preserve_integer_ids(value: &mut Value) {
                 if (id as f64).to_string() != digits {
                     *value = Value::String(digits);
                 }
+            } else if let Some(n) = number.as_i64().filter(|&n| n < -(1_i64 << 53)) {
+                // A minus sign excludes the token from jsonparse's ID rule.
+                // Preserve Number rounding even for exact serde_json integers.
+                let rounded = n as f64;
+                *value = rounded
+                    .to_string()
+                    .parse::<i64>()
+                    .map_or_else(|_| Value::from(rounded), Value::from);
             }
         }
         _ => {}

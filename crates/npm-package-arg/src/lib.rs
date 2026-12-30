@@ -77,10 +77,16 @@ impl Serialize for PackageSpec {
         // Hosted URLs may carry the ref in a /tree/ path segment. The
         // saved spec contains its normalized fragment in either form.
         let saved = self.save_spec.as_deref().unwrap_or(&self.raw_spec);
-        let no_ref = self.kind == Kind::Git
-            && saved
+        let no_ref = if self.kind != Kind::Git {
+            false
+        } else if self.hosted.is_some() && self.raw_spec.contains("%23") {
+            // A decoded '#' in the owner or project is not a ref delimiter.
+            modpkg_hosted_git_info::from_url(&self.raw_spec).is_some_and(|h| h.committish.is_none())
+        } else {
+            saved
                 .split_once('#')
-                .is_none_or(|(_, fragment)| fragment.is_empty());
+                .is_none_or(|(_, fragment)| fragment.is_empty())
+        };
         if self.git_committish.is_some() || no_ref {
             map.serialize_entry("gitCommittish", &self.git_committish)?;
         }
