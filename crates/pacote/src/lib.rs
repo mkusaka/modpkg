@@ -870,6 +870,18 @@ fn visit_entries(
                 continue;
             }
         }
+        // node-tar unpack.js counts raw path components after strip: 1,
+        // before resolving empty or "." components. Pacote's ignore filter
+        // has already run. Keep validating paths and charging the body above.
+        const MAX_DEPTH: usize = 1024;
+        if !mode.is_checkout()
+            && raw_path.len() > MAX_DEPTH
+            && raw_path.iter().filter(|&&b| b == b'/').count() > MAX_DEPTH
+        {
+            skipped_special = true;
+            drain_filtered(entry, size)?;
+            continue;
+        }
         // npm/cli 7acc3775, node-tar unpack.js: mkdir over a file and
         // rmdir on a nonempty parent warn and skip that member. Only
         // skip conflicts established by this archive, never arbitrary

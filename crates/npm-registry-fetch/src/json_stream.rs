@@ -51,7 +51,7 @@ pub enum Selector<'a> {
     Test(fn(&str) -> bool),
 }
 
-type Callback<'a> = dyn FnMut(&[String], Value) + 'a;
+type Callback<'a> = dyn FnMut(&[String], Value, Option<Value>) + 'a;
 struct Selection<'a, 'b> {
     path: &'a [Selector<'a>],
     keys: &'a mut Vec<String>,
@@ -62,14 +62,19 @@ struct Selection<'a, 'b> {
 impl Selection<'_, '_> {
     fn child(&self, index: Option<usize>) -> Option<(usize, bool)> {
         let name = self.keys.last()?;
-        let recursive = matches!(self.path.first(), Some(Selector::Recursive));
+        // JSONStream treats a falsy array element as recursive descent.
+        // A falsy element *after* that marker instead stops the match.
+        let recursive = matches!(
+            self.path.first(),
+            Some(Selector::Recursive | Selector::Undefined | Selector::Key(""))
+        );
         let selector = self.path.get(usize::from(recursive))?;
         let matched = match selector {
+            Selector::Undefined | Selector::Key("") => return None,
             Selector::Key(key) => key == name,
             Selector::Index(n) => Some(*n) == index,
             Selector::Any | Selector::EmitKey => true,
             Selector::Test(test) => test(name),
-            Selector::Undefined => return None,
             // In a dotted string path the second recursive marker is an object
             // and matches one child when tested by the first marker.
             Selector::Recursive => true,
@@ -97,16 +102,14 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
             return IgnoredAny::deserialize(d).map(|_| ());
         };
         if skip == s.path.len() {
-            let mut value = Value::deserialize(d)?;
+            let value = Value::deserialize(d)?;
             if !value.is_null() {
-                if emit_key {
-                    let key = self
-                        .index
+                let key = emit_key.then(|| {
+                    self.index
                         .map(Value::from)
-                        .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()));
-                    value = json!({"value":value,"key":key});
-                }
-                (s.emit)(s.keys, value);
+                        .unwrap_or_else(|| Value::from(s.keys.last().unwrap().clone()))
+                });
+                (s.emit)(s.keys, value, key);
             }
             Ok(())
         } else {
@@ -183,11 +186,24 @@ pub fn select(
     raw: &str,
     c: &Config,
     path: &[Selector<'_>],
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    map_json(raw, c, path, |value, _| value, emit)
+}
+
+/// npm-registry-fetch mapJSON runs on non-null selected values before
+/// emitKey wraps the result. A null result discards that match. Whole
+/// documents bypass mapping, just as in JSONStream's onToken handler.
+pub fn map_json(
+    raw: &str,
+    c: &Config,
+    path: &[Selector<'_>],
+    mut map: impl FnMut(Value, &[String]) -> Value,
     mut emit: impl FnMut(&[String], Value),
 ) -> io::Result<()> {
     request_with(raw, c, false, None, &super::GetOptions::default(), |body| {
         let reader = body.with_config().limit(256 * 1024 * 1024).reader();
-        select_reader(reader, path, &mut emit)?;
+        map_reader(reader, path, &mut map, &mut emit)?;
         Ok(Some(()))
     })
     .map(|_| ())
@@ -257,6 +273,15 @@ pub fn select_chunks<'a>(
 pub fn select_reader(
     input: impl io::Read,
     path: &[Selector<'_>],
+    emit: impl FnMut(&[String], Value),
+) -> io::Result<()> {
+    map_reader(input, path, |value, _| value, emit)
+}
+
+fn map_reader(
+    input: impl io::Read,
+    path: &[Selector<'_>],
+    mut map: impl FnMut(Value, &[String]) -> Value,
     mut emit: impl FnMut(&[String], Value),
 ) -> io::Result<()> {
     // Keep only the leading literal to diagnose invalid true/false/null
@@ -265,22 +290,25 @@ pub fn select_reader(
         inner: R,
         head: [u8; 5],
         len: usize,
-        first: Option<u8>,
+        offset: usize,
         has_more: bool,
     }
     impl<R: io::Read> io::Read for Prefix<R> {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
             let n = self.inner.read(buf)?;
-            let keep = n.min(self.head.len() - self.len);
-            self.head[self.len..self.len + keep].copy_from_slice(&buf[..keep]);
-            self.len += keep;
-            if !self.has_more {
+            if self.len < self.head.len() || !self.has_more {
                 for &byte in &buf[..n] {
-                    if matches!(byte, b' ' | b'\r' | b'\n' | b'\t') {
+                    let space = matches!(byte, b' ' | b'\r' | b'\n' | b'\t');
+                    if self.len == 0 && space {
+                        self.offset += 1;
                         continue;
                     }
-                    if self.first.replace(byte).is_some() {
-                        self.has_more = true;
+                    self.has_more |= self.len != 0 && !space;
+                    if self.len < self.head.len() {
+                        self.head[self.len] = byte;
+                        self.len += 1;
+                    }
+                    if self.has_more && self.len == self.head.len() {
                         break;
                     }
                 }
@@ -292,7 +320,7 @@ pub fn select_reader(
         inner: input,
         head: [0; 5],
         len: 0,
-        first: None,
+        offset: 0,
         has_more: false,
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
@@ -311,7 +339,16 @@ pub fn select_reader(
         (&mut de).deserialize_any(Selection {
             path,
             keys: &mut Vec::new(),
-            emit: &mut emit,
+            emit: &mut |keys, value, key| {
+                let mut mapped = map(value, keys);
+                if mapped.is_null() {
+                    return;
+                }
+                if let Some(key) = key {
+                    mapped = json!({"value":mapped,"key":key});
+                }
+                emit(keys, mapped);
+            },
             emit_key: false,
         })
     };
@@ -320,7 +357,7 @@ pub fn select_reader(
     // Whole documents, partially read members and I/O failures stay strict.
     if !path.is_empty()
         && result.as_ref().is_err_and(serde_json::Error::is_eof)
-        && matches!(input.first, Some(b'{' | b'['))
+        && matches!(input.head[0], b'{' | b'[')
         && !input.has_more
     {
         return Ok(());
@@ -335,22 +372,29 @@ pub fn select_reader(
             err.column()
         ));
         let head = &input.head[..input.len];
-        let pos = err.column().saturating_sub(1);
-        if err.line() == 1
-            && pos > 0
-            && pos < head.len()
-            && [b"true".as_slice(), b"false", b"null"].iter().any(|word| {
-                word.starts_with(&head[..pos])
-                    && word.get(pos).is_some_and(|byte| *byte != head[pos])
-            })
-        {
-            failure.message = Some(format!(
-                "Unexpected {:?} at position {pos} in state STOP",
-                char::from(head[pos]).to_string()
-            ));
+        // jsonparse charError quotes the offending byte as JSON. Keep
+        // it out of Display, which may be used in transport diagnostics.
+        if let Some(index) = invalid_literal_byte(head) {
+            let pos = input.offset + index;
+            let quoted = Value::String(char::from(head[index]).to_string());
+            let message = format!("Unexpected {quoted} at position {pos} in state STOP");
+            failure.message = Some(message);
         }
         io::Error::new(io::ErrorKind::InvalidData, failure)
     })
+}
+
+fn invalid_literal_byte(head: &[u8]) -> Option<usize> {
+    let token: &[u8] = match *head.first()? {
+        b't' => b"true",
+        b'f' => b"false",
+        b'n' => b"null",
+        // Other recognized START tokens, including jsonparse's numeric
+        // byte range 0x30..0x40, get their own parser-state diagnostics.
+        b'"' | b',' | b'-' | b'0'..=b'?' | b'[' | b']' | b'{' | b'}' => return None,
+        _ => return Some(0),
+    };
+    head.iter().zip(token).position(|(a, b)| a != b)
 }
 
 /// Dot paths support wildcards, keyed entries and recursive descent.
@@ -373,7 +417,8 @@ pub fn stream(
     select(raw, c, &selectors, emit)
 }
 
-/// Map each match before forwarding it. Returning None discards the match.
+/// Map emitted items, including any key wrapper. Use map_json to transform
+/// the original value before wrapping. Returning None discards the match.
 pub fn filter_map<T>(
     raw: &str,
     c: &Config,

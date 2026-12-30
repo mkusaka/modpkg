@@ -116,7 +116,20 @@ impl super::Shrinkwrap {
 // integrity or registry "from", a resolved URL can take precedence over a
 // numeric version. An opaque URL then carries no inferred version at all.
 fn project_legacy_entry(root: &Path, name: &str, raw: &Value, meta: &mut Value) {
+    let mut projected = json!({});
+    for flag in ["optional", "dev"] {
+        if raw[flag] == true {
+            projected[flag] = json!(true);
+        }
+    }
+    let integrity = raw["integrity"].as_str().filter(|s| !s.is_empty());
+    if let Some(sri) = integrity {
+        projected["integrity"] = json!(sri);
+    }
     let Some(spec) = crate::spec_from_lock::spec_from_lock(name, raw, root) else {
+        // An unparseable request still carries dependency declarations
+        // and flags, but cannot identify a package source.
+        finish_projection(meta, projected);
         return;
     };
     // The migration has already moved a Git pin out of version. Preserve
@@ -129,21 +142,12 @@ fn project_legacy_entry(root: &Path, name: &str, raw: &Value, meta: &mut Value) 
     if !git_pin
         && !matches!(
             spec.kind,
-            Kind::Version | Kind::Remote | Kind::Alias | Kind::File
+            Kind::Version | Kind::Range | Kind::Tag | Kind::Remote | Kind::Alias | Kind::File
         )
     {
         return;
     }
-    let mut projected = json!({});
-    for flag in ["optional", "dev"] {
-        if raw[flag] == true {
-            projected[flag] = json!(true);
-        }
-    }
-    let integrity = raw["integrity"].as_str().filter(|s| !s.is_empty());
-    if let Some(sri) = integrity {
-        projected["integrity"] = json!(sri);
-    } else if spec.registry == Some(true) && raw["version"].is_string() {
+    if integrity.is_none() && spec.registry == Some(true) && crate::node::truthy(&raw["version"]) {
         projected["version"] = raw["version"].clone();
     }
     if git_pin {
@@ -173,11 +177,15 @@ fn project_legacy_entry(root: &Path, name: &str, raw: &Value, meta: &mut Value) 
             if let Some(alias) = spec.sub_spec {
                 projected["name"] = json!(alias.name);
                 projected["version"] = json!(alias.fetch_spec);
-            } else {
+            } else if spec.kind == Kind::Version {
                 projected["version"] = json!(spec.fetch_spec);
             }
         }
     }
+    finish_projection(meta, projected);
+}
+
+fn finish_projection(meta: &mut Value, mut projected: Value) {
     // The migration has already classified requires and assigned bundles.
     for key in [
         "inBundle",
@@ -1191,6 +1199,72 @@ mod tests {
                 Some(("@asdf/foo".to_owned(), "1.2.3"))
             );
         }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #metaFromLock. A range/tag
+    // survives only through the no-integrity registry fallback. It cannot
+    // supply an exact version when integrity is present.
+    #[test]
+    fn legacy_inspection_does_not_infer_versions_from_registry_ranges_or_tags() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("package-lock.json");
+        for integrity in [false, true] {
+            for request in ["latest", "^1.2.3", ""] {
+                let mut entry = json!({
+                    "version":request,"requires":{"leaf":"1"},
+                    "devOptional":true,"peer":true,"extraneous":true
+                });
+                if integrity {
+                    entry["integrity"] = "sha512-testing".into();
+                }
+                let input = json!({
+                    "lockfileVersion":1,"requires":true,
+                    "dependencies":{"host":entry,"leaf":{"version":"1.0.0"}}
+                });
+                fs::write(&path, input.to_string()).unwrap();
+                let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+                let host = &lock.packages["node_modules/host"];
+                let expected = (!integrity && !request.is_empty()).then_some(request);
+                assert_eq!(host["version"].as_str(), expected);
+                assert_eq!(host["integrity"].is_string(), integrity);
+                assert_eq!(host["dependencies"]["leaf"], "1");
+                for field in ["devOptional", "peer", "extraneous"] {
+                    assert!(host.get(field).is_none());
+                }
+                assert_eq!(fs::read_to_string(&path).unwrap(), input.to_string());
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 test/spec-from-lock.js invalid request fixture
+    // through lib/shrinkwrap.js #metaFromLock.
+    #[test]
+    fn invalid_legacy_request_keeps_graph_metadata_without_a_source() {
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let input = json!({
+            "lockfileVersion":1,"requires":true,"dependencies":{
+                "host":{
+                    "version":"url:// not even close to a ! valid @ npm @ specifier",
+                    "resolved":"https://example.invalid/host/-/host-1.2.3.tgz",
+                    "dev":true,"optional":true,"peer":true,"extraneous":true,
+                    "requires":{"leaf":"1"}
+                },
+                "leaf":{"version":"1.0.0"}
+            }
+        });
+        std::fs::write(root.join("package-lock.json"), input.to_string()).unwrap();
+        let inspected = crate::Shrinkwrap::load_for_inspection(root).unwrap();
+        assert_eq!(
+            inspected.packages["node_modules/host"],
+            json!({"dev":true,"optional":true,"dependencies":{"leaf":"1"}})
+        );
     }
 
     #[test]

@@ -885,7 +885,7 @@ impl Tree {
     }
 
     // #queueNamedUpdates and #problemEdges include peer requests. A
-    // provider owned exclusively by mandatory peers has no ordinary
+    // provider owned exclusively by peers has no ordinary
     // edge to trigger the update. Refresh it on the consumer's normal
     // visit, not on the preparatory peer pass or after a fresh placement.
     fn named_peer_leaf(&self, edge: &Edge, lock: Option<&Tree>) -> bool {
@@ -896,7 +896,7 @@ impl Tree {
             return false;
         };
         let node = &self.inventory.nodes[to];
-        edge.kind == crate::EdgeType::Peer
+        edge.peer()
             && edge.override_key.is_none()
             && edge.raw_spec == edge.spec
             && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
@@ -912,7 +912,7 @@ impl Tree {
             && node.package["inBundle"] != true
             && node.edges_out.is_empty()
             && self.edge_valid(edge)
-            && (node.edges_in.len() == 1 || self.shared_peer_leaf(node))
+            && (node.edges_in.len() == 1 && !edge.optional() || self.shared_peer_leaf(node))
     }
 
     // Like Node.canReplaceWith, let each peer try its candidate against
@@ -924,6 +924,11 @@ impl Tree {
             && !root.edges_out.contains_key(&node.name)
             && root.package["workspaces"].is_null()
             && root.package["overrides"].is_null()
+            // The provider must still be required. An optional peer can
+            // narrow a shared update, never introduce an absent package.
+            && node.edges_in.iter().any(|(from, key)| {
+                self.inventory.nodes[from].edges_out[key].kind == crate::EdgeType::Peer
+            })
             && node.edges_in.iter().all(|(from, key)| {
                 let consumer = &self.inventory.nodes[from];
                 let peer = &consumer.edges_out[key];
@@ -931,7 +936,7 @@ impl Tree {
                     && consumer.target.is_none()
                     && consumer.name == consumer.package_name()
                     && consumer.package["inBundle"] != true
-                    && peer.kind == crate::EdgeType::Peer
+                    && peer.peer()
                     && peer.override_key.is_none()
                     && peer.raw_spec == peer.spec
                     && modpkg_node_semver::Range::parse(&peer.spec).is_ok()

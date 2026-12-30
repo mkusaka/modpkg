@@ -24,6 +24,37 @@ fn numerical_write_is_a_type_error() {
     );
 }
 
+// npm/npm-registry-fetch v20.0.1 test/stream.js "fetch.json.stream
+// encounters not json string data" and jsonparse charError escaping.
+#[test]
+fn malformed_literals_keep_offsets_and_json_quoting_out_of_display() {
+    for (raw, pos, quoted) in [
+        ("x", 0, r#""x""#),
+        ("+2", 0, r#""+""#),
+        (" /x", 1, r#""/""#),
+        ("\\", 0, r#""\\""#),
+        ("\u{0}", 0, r#""\u0000""#),
+        // jsonparse reports String.fromCharCode on the first UTF-8 byte.
+        ("\u{feff}{}", 0, r#""ï""#),
+        ("  not json", 3, r#""o""#),
+        ("  \n  nul!", 8, r#""!""#),
+        ("falSe", 3, r#""S""#),
+        ("n\u{1}", 1, r#""\u0001""#),
+        ("tru\n", 3, r#""\n""#),
+    ] {
+        let chunks = raw.as_bytes().chunks(1).map(Chunk::Buffer);
+        let err = select_chunks(chunks, &[Selector::Any], |_, _| panic!()).unwrap_err();
+        let cause = err
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<JsonStreamError>()
+            .unwrap();
+        let expected = format!("Unexpected {quoted} at position {pos} in state STOP");
+        assert_eq!(cause.message(), expected);
+        assert!(!cause.to_string().contains(quoted));
+    }
+}
+
 #[test]
 fn mixed_chunks_preserve_utf8_and_parser_errors() {
     let first = json!("[5,");
@@ -75,6 +106,38 @@ fn roots_and_selected_values_use_different_truthiness_rules() {
         json!(items).to_string(),
         r#"[{"value":false,"key":0},{"value":0,"key":1},{"value":"","key":2}]"#
     );
+}
+
+// npm/npm-registry-fetch v20.0.1 test/stream.js "fetch.json.stream()
+// with path array with recursive and undefined value". The position of
+// the falsy element determines whether it starts or ends recursion.
+#[test]
+fn falsy_array_selectors_distinguish_markers_from_search_keys() {
+    use Selector::{EmitKey, Key, Recursive, Undefined};
+
+    let input = br#"{"rows":{"inner":{"x":false},"x":3},"s":{"x":0},"x":4}"#;
+    let collect = |path: &[Selector<'_>]| {
+        let mut values = Vec::new();
+        let chunks = [Chunk::Buffer(input)];
+        select_chunks(chunks, path, |_, value| values.push(value)).unwrap();
+        json!(values)
+    };
+    for marker in [Undefined, Key("")] {
+        assert_eq!(collect(&[marker, Key("x")]), json!([false, 3, 0, 4]));
+        let nested = [Key("rows"), marker, Key("x")];
+        assert_eq!(collect(&nested), json!([false, 3]));
+        assert_eq!(collect(&[marker]), json!([]));
+        assert_eq!(collect(&[Key("rows"), Recursive, marker]), json!([]));
+        let keyed = collect(&[EmitKey, marker, Key("x")]);
+        assert_eq!(
+            keyed,
+            json!([
+                {"value":false,"key":"x"},
+                {"value":3,"key":"x"},
+                {"value":0,"key":"x"}
+            ])
+        );
+    }
 }
 
 #[test]

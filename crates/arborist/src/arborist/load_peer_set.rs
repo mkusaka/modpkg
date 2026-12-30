@@ -54,13 +54,26 @@ impl PeerSet {
             peer.check_remote(false)?;
             // Skipping a missing optional peer must not suppress a later
             // required request for the same name.
-            if !peer.optional()
-                && Range::parse(&peer.spec).is_ok()
-                && seen.insert(peer.name.clone())
-            {
+            if Range::parse(&peer.spec).is_ok() && !seen.contains(&peer.name) {
                 let existing = tree
                     .resolve(source, &peer.name)
                     .and_then(|loc| tree.inventory.get(&loc));
+                // #loadPeerSet checks the source's real provider when
+                // there is no parent edge. A conflicting installed peer
+                // makes its own peer group relevant before placement.
+                // Keep locked, advisory and no-save requests on the main
+                // queue, where their existing fallback rules apply.
+                let owner = &tree.inventory.nodes[source];
+                if peer.optional()
+                    && (tree.original.is_some()
+                        || tree.trust_optional_peers
+                        || owner.edges_out.contains_key(&peer.name)
+                        || existing.is_none_or(|node| request.satisfied_by(node)))
+                {
+                    peers.push(request);
+                    continue;
+                }
+                seen.insert(peer.name.clone());
                 // The project itself is already fixed. Preserve a potential
                 // conflict for placement without fetching a registry stand-in.
                 let root = &tree.inventory.nodes[""];
@@ -933,7 +946,7 @@ impl Tree {
     // Move only independent leaves. Check both destinations and all owners
     // before changing either index, so a rejected move leaves the graph intact.
     pub(super) fn promote_optional_peer(&mut self, peer: &Edge) -> Option<()> {
-        use crate::EdgeType::Prod;
+        use crate::EdgeType::{PeerOptional, Prod};
         let root = self.root()?;
         let slot = format!("node_modules/{}", peer.name);
         let top = |loc: &str| crate::node::package_parent(loc) == Some("");
@@ -965,28 +978,28 @@ impl Tree {
         }
         // A single indexed provider leaves no candidate to promote.
         self.inventory.query("name", Some(&peer.name)).nth(1)?;
-        let mut owner = None;
+        let mut owners = Vec::new();
+        let mut peers = vec![peer];
         for (from, name) in &old.edges_in {
             if from == &peer.from {
                 continue;
             }
             let source = self.inventory.get(from)?;
             let request = source.edges_out.get(name)?;
-            if !top(from)
-                || !plain(source)
-                || request.kind != Prod
-                || Range::parse(&request.spec).is_err()
-            {
+            if !top(from) || !plain(source) || Range::parse(&request.spec).is_err() {
                 return None;
             }
-            // An invalid ordinary request may still be waiting on the queue.
-            if self.edge_valid(request) && owner.replace(request).is_some() {
-                return None;
+            match request.kind {
+                // Every plugin sees the same promoted slot. Do not fix
+                // the first optional peer at the expense of another.
+                PeerOptional => peers.push(request),
+                Prod if self.edge_valid(request) => owners.push(request),
+                // An invalid ordinary request may still be queued.
+                Prod => {}
+                _ => return None,
             }
         }
-        let owner = owner?;
-        let dest = format!("{}/{slot}", owner.from);
-        if self.placement_child(&owner.from, &peer.name).is_some() {
+        if owners.is_empty() {
             return None;
         }
         let candidate = |source: &Node| {
@@ -1001,8 +1014,12 @@ impl Tree {
                 || request.kind != Prod
                 || node.in_node_modules() != Some(from)
                 || !leaf(node)
-                || !self.satisfied_by(peer, node)
-                || self.satisfied_by(owner, node)
+                || !peers.iter().all(|edge| self.satisfied_by(edge, node))
+                || owners.iter().any(|owner| {
+                    from.strip_prefix(owner.from.as_str())
+                        .is_some_and(|suffix| suffix.starts_with("/node_modules/"))
+                        && !self.satisfied_by(owner, node)
+                })
                 || !self.edge_valid(request)
                 || Range::parse(&request.spec).is_err()
                 || self
@@ -1037,12 +1054,10 @@ impl Tree {
                             return Some(found);
                         }
                     }
-                    // After promotion the requesting branch must still see
-                    // the root slot. A private provider or the displaced
-                    // owner's new child would shadow it.
-                    if source.location == owner.from
-                        || self.placement_child(&source.location, &peer.name).is_some()
-                    {
+                    // A private provider shadows the promoted root slot.
+                    // A direct root consumer may still share it: check the
+                    // ancestor's range against the individual candidate.
+                    if self.placement_child(&source.location, &peer.name).is_some() {
                         continue;
                     }
                     if let Some(next) = children.remove(source.location.as_str()) {
@@ -1051,7 +1066,25 @@ impl Tree {
                 }
                 None
             })?;
-        for loc in [slot.as_str(), nested, dest.as_str()] {
+        // Several ordinary consumers can share the promoted winner.
+        // A single incompatible owner may keep the old leaf. More than
+        // one would require additional placements, so leave that case
+        // to the regular resolver without modifying the inventory.
+        let winner = self.inventory.get(nested)?;
+        let mut incompatible = owners
+            .into_iter()
+            .filter(|owner| !self.satisfied_by(owner, winner));
+        let dest = if let Some(owner) = incompatible.next() {
+            if incompatible.next().is_some()
+                || self.placement_child(&owner.from, &peer.name).is_some()
+            {
+                return None;
+            }
+            Some(format!("{}/{slot}", owner.from))
+        } else {
+            None
+        };
+        for loc in [slot.as_str(), nested].into_iter().chain(dest.as_deref()) {
             let prefix = format!("{loc}/node_modules/");
             for (path, node) in self.inventory.iter() {
                 if path.starts_with(&prefix) || node.target.as_deref() == Some(loc) {
@@ -1063,9 +1096,13 @@ impl Tree {
         let nested = nested.to_owned();
         let mut prior = self.inventory.delete(&slot).unwrap();
         let mut winner = self.inventory.delete(&nested).unwrap();
-        prior.location = dest;
+        // A broad owner range can share the promoted provider. Keep a
+        // private copy only when the old version is still required.
+        if let Some(dest) = dest {
+            prior.location = dest;
+            self.inventory.add(prior);
+        }
         winner.location = slot;
-        self.inventory.add(prior);
         self.inventory.add(winner);
         self.resolve_edges();
         Some(())
@@ -1124,6 +1161,124 @@ fn optional_peer_promotes_provider_in_accept_range_only() {
         assert_eq!(edge.to.as_deref(), Some(path));
         assert_eq!(tree.inventory.get(path).unwrap().version(), version);
     }
+}
+
+// npm/cli 7acc3775 #findHoistableNode (npm/cli#9249). A compatible
+// ordinary consumer shares the existing winner, including a downgrade.
+// npm 11.21.3 builds these lock graphs offline with zero manifest calls.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_deduplicates_a_compatible_ordinary_owner() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for (before, after) in [("1.0.0", "2.0.0"), ("2.0.0", "1.0.0")] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"a":"1","b":"1","c":"1","plugin":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1 || 2"}},
+                "node_modules/c":{"version":"1.0.0","dependencies":{"util":"*"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"util":after}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":after},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":before},
+                "node_modules/b/node_modules/util":{"version":after}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = plugin.edges_out["util"].clone();
+        tree.promote_optional_peer(&peer).unwrap();
+        assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+        let provider = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(provider.version(), after);
+        for name in ["a", "b", "c", "plugin"] {
+            let owner = &format!("node_modules/{name}");
+            let edge = &tree.inventory.get(owner).unwrap().edges_out["util"];
+            assert_eq!(edge.to.as_deref(), Some("node_modules/util"));
+            assert!(tree.edge_valid(edge));
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and PlaceDep. npm 11.21.3
+// reuses util@2 for both optional peers without fetching a manifest.
+// Opposing requirements instead go through peer conflict resolution.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_checks_the_other_consumers_of_the_slot() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    for required in ["1", "2", "*"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"a":"1","b":"1","first":"1","second":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"util":"*"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+                "node_modules/first":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/second":{
+                    "version":"1.0.0","peerDependencies":{"util":required},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"},
+                "node_modules/b/node_modules/util":{"version":"2.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let first = tree.inventory.get("node_modules/first").unwrap();
+        let peer = first.edges_out["util"].clone();
+        let promoted = tree.promote_optional_peer(&peer).is_some();
+        assert_eq!(promoted, required != "1");
+        let provider = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(provider.version(), if promoted { "2.0.0" } else { "1.0.0" });
+        let second = tree.inventory.get("node_modules/second").unwrap();
+        assert!(tree.edge_valid(&second.edges_out["util"]));
+    }
+}
+
+// The #9249 shortcut cannot retire a version that two independent
+// branches still require. Leave the entire placement to the resolver.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_rejects_multiple_displacements_without_mutation() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{"name":"root","dependencies":{"a":"1","b":"1","c":"1","plugin":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1"}},
+            "node_modules/c":{"version":"1.0.0","dependencies":{"util":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"},
+            "node_modules/b/node_modules/util":{"version":"2.0.0"}
+        }
+    }))
+    .unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+    let peer = plugin.edges_out["util"].clone();
+    assert!(tree.promote_optional_peer(&peer).is_none());
+    for (loc, version) in [
+        ("node_modules/util", "1.0.0"),
+        ("node_modules/b/node_modules/util", "2.0.0"),
+    ] {
+        assert_eq!(tree.inventory.get(loc).unwrap().version(), version);
+    }
+    let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+    assert_eq!(plugin.edges_out["util"], peer);
 }
 
 // npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #findHoistableNode
@@ -1218,37 +1373,44 @@ fn optional_peer_promotion_finds_deeper_leaves_in_breadth_first_order() {
 
 // A successful #findHoistableNode search alone does not prove that
 // moving the old root provider preserves every consumer's resolution.
+// npm/cli 7acc3775 #findHoistableNode. A deep candidate below an
+// existing owner remains reachable when that owner can share it.
 #[cfg(test)]
 #[test]
 fn optional_peer_promotion_rejects_a_shadowed_return_path() {
     use crate::{Arborist, Shrinkwrap};
     use serde_json::json;
 
-    let lock = Shrinkwrap::from_json(json!({
-        "lockfileVersion":3,
-        "packages":{
-            "":{"dependencies":{"a":"1","plugin":"1"}},
-            "node_modules/a":{"version":"1.0.0","dependencies":{"box":"1","util":"1"}},
-            "node_modules/a/node_modules/box":{"version":"1.0.0","dependencies":{"util":"2"}},
-            "node_modules/a/node_modules/box/node_modules/util":{"version":"2.0.0"},
-            "node_modules/plugin":{
-                "version":"1.0.0","peerDependencies":{"util":"2"},
-                "peerDependenciesMeta":{"util":{"optional":true}}
-            },
-            "node_modules/util":{"version":"1.0.0"}
+    for range in ["1", "1 || 2"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"a":"1","box":"2","plugin":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"box":"1","util":range}},
+                "node_modules/box":{"version":"2.0.0"},
+                "node_modules/a/node_modules/box":{"version":"1.0.0","dependencies":{"util":"2"}},
+                "node_modules/a/node_modules/box/node_modules/util":{"version":"2.0.0"},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = plugin.edges_out["util"].clone();
+        let promoted = tree.promote_optional_peer(&peer).is_some();
+        assert_eq!(promoted, range != "1");
+        for path in ["node_modules/a", "node_modules/a/node_modules/box"] {
+            let source = tree.inventory.get(path).unwrap();
+            assert!(tree.edge_valid(&source.edges_out["util"]));
         }
-    }))
-    .unwrap();
-    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
-    let plugin = tree.inventory.get("node_modules/plugin").unwrap();
-    let peer = plugin.edges_out["util"].clone();
-    assert!(tree.promote_optional_peer(&peer).is_none());
-    for path in ["node_modules/a", "node_modules/a/node_modules/box"] {
-        let source = tree.inventory.get(path).unwrap();
-        assert!(tree.edge_valid(&source.edges_out["util"]));
+        let displaced = "node_modules/a/node_modules/util";
+        assert!(tree.inventory.get(displaced).is_none());
+        let nested = "node_modules/a/node_modules/box/node_modules/util";
+        assert_eq!(tree.inventory.get(nested).is_none(), promoted);
     }
-    let displaced = "node_modules/a/node_modules/util";
-    assert!(tree.inventory.get(displaced).is_none());
 }
 
 #[cfg(test)]
@@ -1297,6 +1459,54 @@ mod refinement_tests {
             .load(&tree, "node_modules/a_b", &entry, &mut fetch)
             .unwrap();
         assert_eq!(calls, ["x_b", "z-child", "a-opt", "x-b", "x.b"]);
+    }
+
+    // npm/cli 7acc3775 lib/arborist/build-ideal-tree.js #loadPeerSet.
+    // npm 11.21.3 fetches peer@2 and its provider only when peer@1
+    // occupies the visible slot. A missing or compatible peer is skipped.
+    #[test]
+    fn optional_peer_lookahead_recurses_only_on_a_real_conflict() {
+        for current in [None, Some("1.0.0"), Some("2.0.0")] {
+            let mut root = json!({"name":"root","dependencies":{"owner":"1"}});
+            if let Some(version) = current {
+                root["dependencies"]["peer"] = version.into();
+            }
+            let tree = crate::Arborist::build_ideal_tree(root, |edge| {
+                let version = if edge.name == "peer" {
+                    edge.spec.as_str()
+                } else {
+                    "1.0.0"
+                };
+                Ok(json!({"name":edge.name,"version":version}))
+            })
+            .unwrap();
+            let pkg = json!({
+                "version":"1.0.0","peerDependencies":{"peer":"2"},
+                "peerDependenciesMeta":{"peer":{"optional":true}}
+            });
+            let entry = Node::new("node_modules/entry", pkg).unwrap();
+            let mut calls = Vec::new();
+            let mut fetch = |edge: &Edge| {
+                calls.push(edge.name.clone());
+                if edge.name == "peer" {
+                    Ok(json!({"version":"2.0.0","peerDependencies":{"provider":"1"}}))
+                } else {
+                    Ok(json!({"version":"1.0.0"}))
+                }
+            };
+            let mut peers = PeerSet::default();
+            let group = peers
+                .load(&tree, "node_modules/owner", &entry, &mut fetch)
+                .unwrap();
+            if current == Some("1.0.0") {
+                assert_eq!(calls, ["peer", "provider"]);
+                assert_eq!(group.len(), 2);
+                assert!(peers.take(&group[0].edge).is_some());
+            } else {
+                assert!(calls.is_empty());
+                assert_eq!(group.len(), 1);
+            }
+        }
     }
 
     #[test]

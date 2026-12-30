@@ -211,11 +211,7 @@ pub(super) fn save_dep(
     requested: Option<&str>,
     bundle: bool,
 ) {
-    let meta = root.get("peerDependenciesMeta").cloned();
-    save_dep_with_raw(root, name, value, requested, bundle, None);
-    if let Some(meta) = meta {
-        root["peerDependenciesMeta"] = meta;
-    }
+    save_dep_with_raw(root, name, value, requested, bundle, None, false);
 }
 
 fn save_dep_with_raw(
@@ -225,8 +221,13 @@ fn save_dep_with_raw(
     requested: Option<&str>,
     bundle: bool,
     raw: Option<&str>,
+    warn: bool,
 ) {
     use modpkg_arborist::add_rm_pkg_deps::{self as deps, SaveType::*};
+    let meta = root
+        .get("peerDependenciesMeta")
+        .filter(|_| raw.is_none())
+        .cloned();
     let kind = match requested {
         Some("devDependencies") => Some(Dev),
         Some("optionalDependencies") => Some(Optional),
@@ -236,7 +237,16 @@ fn save_dep_with_raw(
     };
     let section = kind.unwrap_or_else(|| deps::infer(root, name)).section();
     let spec = raw.or_else(|| value.as_str()).unwrap_or("*");
-    let _warnings = deps::add(root, &[(name, spec)], kind, false);
+    let warnings = deps::add(root, &[(name, spec)], kind, bundle);
+    if let Some(meta) = meta {
+        root["peerDependenciesMeta"] = meta;
+    }
+    if warn {
+        for (label, message) in warnings {
+            let message = crate::utils::error_message::terminal(&message);
+            eprintln!("mod warn {label} {message}");
+        }
+    }
     // Reify updates overlapping declarations only when a dev add would
     // otherwise leave disjoint ranges. Explicit save types choose one
     // destination, and local archives or folders have no intersecting range.
@@ -267,29 +277,6 @@ fn save_dep_with_raw(
     }
     root[section][name] = value;
     root[section].as_object_mut().unwrap().sort_keys();
-    if bundle && section != "peerDependencies" {
-        let mut names: Vec<String> = match root
-            .get("bundleDependencies")
-            .unwrap_or(&root["bundledDependencies"])
-        {
-            Value::Array(values) => values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            Value::Bool(true) => root["dependencies"]
-                .as_object()
-                .into_iter()
-                .flat_map(|m| m.keys().cloned())
-                .collect(),
-            Value::Object(map) => map.keys().cloned().collect(),
-            _ => Vec::new(),
-        };
-        names.push(name.to_owned());
-        names.sort();
-        names.dedup();
-        root["bundleDependencies"] = names.into();
-    }
 }
 
 // npm update defaults to saving only the lock. Explicit --save also
@@ -327,22 +314,47 @@ fn updated_providers(
     providers
 }
 
+// @npmcli/package-json normalize.js optionalDedupe drops a production
+// section left empty after removing duplicate optional declarations.
+fn missing_save_section(pkg: &Value, field: &str) -> bool {
+    let Some(entries) = pkg[field].as_object() else {
+        return true;
+    };
+    let Some(optional) = pkg["optionalDependencies"].as_object() else {
+        return false;
+    };
+    field == "dependencies" && entries.keys().all(|name| optional.contains_key(name))
+}
+
+// serde_json object equality ignores property order, but package-json
+// also saves a sorted dependency section when its ranges are unchanged.
+fn update_sections_changed(before: &Value, after: &Value) -> bool {
+    DEPENDENCY_SECTIONS.into_iter().any(|field| {
+        let old = before[field].as_object();
+        let new = after[field].as_object();
+        match (old, new) {
+            (Some(old), Some(new)) => old.iter().ne(new.iter()),
+            (None, None) => false,
+            _ => true,
+        }
+    })
+}
+
 fn save_updates(
     tree: &mut modpkg_arborist::Tree,
     location: &str,
     pkg: &mut modpkg_package_json::PackageJson,
     providers: &std::collections::HashSet<String>,
     prefix: &str,
-) -> bool {
+    requested: Option<&str>,
+) -> Result<bool, String> {
     use modpkg_arborist::EdgeType;
     let Some(mut node) = tree.inventory.get(location).cloned() else {
-        return false;
+        return Ok(false);
     };
-    let mut changed = false;
-    let opts = modpkg_node_semver::Options {
-        loose: true,
-        include_prerelease: false,
-    };
+    let mut original = None;
+    let missing = requested.is_some_and(|field| missing_save_section(&pkg.content, field));
+    let prefix = (!prefix.is_empty()).then_some(prefix);
     for edge in node.edges_out.values_mut() {
         if edge.override_key.is_some() || edge.to.as_ref().is_none_or(|to| !providers.contains(to))
         {
@@ -361,45 +373,73 @@ fn save_updates(
         let Some(child) = edge.to.as_deref().and_then(|to| tree.inventory.get(to)) else {
             continue;
         };
-        let Some(version) = child.version.as_deref().filter(|_| child.target.is_none()) else {
+        if child.version.is_none() || child.target.is_some() {
             continue;
-        };
+        }
         let Ok(arg) = modpkg_npm_package_arg::resolve(Some(&edge.name), spec, Path::new("."))
         else {
             continue;
         };
-        let request = arg.sub_spec.as_deref().unwrap_or(&arg);
-        if !matches!(request.kind, Kind::Tag | Kind::Range) {
+        // updated_providers already excludes pinned incoming edges.
+        // npm applies the save prefix to a version inside an alias and
+        // only keeps npm: when the installed name differs from its slot.
+        if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Alias) {
             continue;
         }
-        let mut range = format!("{prefix}{version}");
-        if request.kind == Kind::Range
-            && request.raw_spec != "*"
-            && (modpkg_node_semver::subset_with(&request.raw_spec, version, opts).unwrap_or(false)
-                || !modpkg_node_semver::subset_with(&range, &request.raw_spec, opts)
-                    .unwrap_or(false))
-        {
-            continue;
+        let range = Arborist::saved_spec(&edge.name, &arg, &child.package, prefix);
+        // reify.js updateNodes saves every existing declaration. A dev
+        // dependency preserves overlapping peer and optional ranges.
+        let dev = pkg.content["devDependencies"][&edge.name].is_string();
+        if missing {
+            let name = &edge.name;
+            let message = format!("Cannot set properties of undefined (setting '{name}')");
+            return Err(message);
         }
-        if let Some(alias) = &arg.sub_spec
-            && let Some(name) = &alias.name
-        {
-            range = format!("npm:{name}@{range}");
+        original.get_or_insert_with(|| pkg.content.clone());
+        let optional = "optionalDependencies";
+        if requested == Some("dependencies") && pkg.content[optional].get(&edge.name).is_some() {
+            for owner in [&mut pkg.content, &mut node.package] {
+                if let Some(map) = owner.get_mut(optional).and_then(Value::as_object_mut) {
+                    map.shift_remove(&edge.name);
+                }
+            }
         }
-        if range == spec {
-            continue;
+        for (_, field) in SAVE_TYPES {
+            if let Some(only) = requested {
+                if only != field {
+                    continue;
+                }
+            } else {
+                let Some(old) = pkg.content[field][&edge.name].as_str() else {
+                    continue;
+                };
+                if dev
+                    && matches!(field, "peerDependencies" | "optionalDependencies")
+                    && !matches!(modpkg_node_semver::intersects(&range, old), Ok(false))
+                {
+                    continue;
+                }
+            }
+            if pkg.content[field][&edge.name].as_str() == Some(range.as_str()) {
+                continue;
+            }
+            pkg.content[field][&edge.name] = range.clone().into();
+            node.package[field][&edge.name] = range.clone().into();
+            if field == section {
+                edge.raw_spec.clone_from(&range);
+                edge.spec.clone_from(&range);
+            }
         }
-        pkg.content[section][&edge.name] = range.clone().into();
-        node.package[section][&edge.name] = range.clone().into();
-        edge.raw_spec.clone_from(&range);
-        edge.spec = range;
-        changed = true;
     }
-    if changed {
-        tree.inventory.add(node);
-        tree.refresh_workspace_ranges(location);
-    }
-    changed
+    let Some(original) = original else {
+        return Ok(false);
+    };
+    // The public lock records the ideal declarations. package-json then
+    // restores a mirrored prod entry from its peer for the manifest only.
+    modpkg_package_json::update_dependencies(&mut pkg.content, &original, &node.package);
+    tree.inventory.add(node);
+    tree.refresh_workspace_ranges(location);
+    Ok(update_sections_changed(&original, &pkg.content))
 }
 
 const DEPENDENCY_SECTIONS: [&str; 4] = [
@@ -583,6 +623,10 @@ pub(super) fn install_with_config(
     warn_update_depth(cmd, &cfg);
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
+    let warn = !matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    let save_request = |root: &mut Value, name: &str, value: Value, raw: Option<&str>| {
+        save_dep_with_raw(root, name, value, requested, bundle, raw, warn);
+    };
     if matches!(cmd, "uninstall" | "update") {
         for spec in &specs {
             check_edit_arg(cmd, spec)?;
@@ -850,6 +894,16 @@ pub(super) fn install_with_config(
             continue;
         };
         let mut root = pkg.content.clone();
+        // Normalize the tree before applying explicit edits. A true bundle
+        // flag expands to the original dependencies, not newly added names.
+        if !specs.is_empty()
+            && cmd != "update"
+            && (root.get("bundleDependencies").is_some()
+                || root.get("bundledDependencies").is_some())
+        {
+            pkg.normalize_steps(&["bundledDependencies", "bundleDependencies"], None)?;
+            std::mem::swap(&mut pkg.content, &mut root);
+        }
         let mut optional_copies = Vec::new();
         if cmd == "update" && specs.is_empty() {
             for section in DEPENDENCY_SECTIONS {
@@ -924,7 +978,7 @@ pub(super) fn install_with_config(
                         .ok_or("Missing package name")?
                         .to_owned(),
                 );
-                save_dep(&mut root, &name, arg.raw_spec.into(), requested, bundle);
+                save_request(&mut root, &name, arg.raw_spec.into(), None);
                 selected.insert((location.clone(), name.clone()), manifest);
                 updates.push(name);
                 continue;
@@ -934,7 +988,7 @@ pub(super) fn install_with_config(
                 if save_section(root, name, requested) == "optionalDependencies" {
                     optional_copies.push((name.to_owned(), spec.clone()));
                 }
-                save_dep(root, name, spec.into(), requested, bundle);
+                save_request(root, name, spec.into(), None);
             };
             if cmd == "install" && arg.kind == Kind::File {
                 if cfg.get("allow-file") == Some("none")
@@ -1107,7 +1161,7 @@ pub(super) fn install_with_config(
                     let copy = if inherited { &save } else { raw };
                     optional_copies.push((name.clone(), copy.to_owned()));
                 }
-                save_dep_with_raw(&mut root, &name, save.into(), requested, bundle, Some(raw));
+                save_request(&mut root, &name, save.into(), Some(raw));
                 if use_local {
                     continue;
                 }
@@ -1127,6 +1181,11 @@ pub(super) fn install_with_config(
             arb = arb
                 .with_workspace_manifest(&dir, tree_manifest)
                 .map_err(|e| e.to_string())?;
+        }
+        // Reify updates the canonical field without deleting the legacy
+        // spelling from the original file.
+        if let Some(legacy) = pkg.content.get("bundledDependencies") {
+            root["bundledDependencies"] = legacy.clone();
         }
         // The lock receives the edited peer policy. The manifest writer
         // updates dependency sections without rewriting peer metadata.
@@ -1306,7 +1365,14 @@ pub(super) fn install_with_config(
         Default::default()
     };
     for (location, mut pkg) in update_targets {
-        if save_updates(&mut ideal, &location, &mut pkg, &providers, save_prefix) {
+        if save_updates(
+            &mut ideal,
+            &location,
+            &mut pkg,
+            &providers,
+            save_prefix,
+            requested,
+        )? {
             ideal
                 .stage_workspace_ranges(&project, &location, &pkg.content)
                 .map_err(|e| e.to_string())?;

@@ -1219,3 +1219,333 @@ fn global_uninstall_distinguishes_missing_and_invalid_inferred_names() {
         assert!(installed.join("package.json").exists());
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/update.js "no args" and
+// workspaces/arborist/lib/arborist/reify.js retrieveUpdatedNodes/updateNodes.
+#[test]
+fn update_save_formats_aliases_from_the_resolved_package_name() {
+    for exact in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let deps = json!({
+            "actual":"npm:actual@^1.0.0",
+            "alias":"npm:actual@1.0.0",
+            "ranged":"npm:actual@^1.0.0",
+            "narrow":"npm:actual@~1.1.0"
+        });
+        let app = json!({"name":"app","version":"1.0.0","dependencies":deps});
+        manifest(root, app);
+        let mut args = vec!["update", "--save", "--package-lock-only"];
+        if exact {
+            args.push("--save-exact");
+        }
+        run(root, &args, true);
+        let prefix = if exact { "" } else { "^" };
+        let expected = json!({
+            "actual":format!("{prefix}1.1.0"),
+            "alias":format!("npm:actual@{prefix}1.0.0"),
+            "ranged":format!("npm:actual@{prefix}1.1.0"),
+            "narrow":if exact { "npm:actual@1.1.0" } else { "npm:actual@~1.1.0" }
+        });
+        assert_eq!(read(root, "package.json")["dependencies"], expected);
+        let lock = read(root, "package-lock.json");
+        assert_eq!(lock["packages"][""]["dependencies"], expected);
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updateNodes:
+// keep compatible secondary ranges when the primary edge is a dev dependency.
+#[test]
+fn update_save_refreshes_overlapping_declarations_in_manifest_and_lock() {
+    let prod = "dependencies";
+    let dev = "devDependencies";
+    let peer = "peerDependencies";
+    let optional = "optionalDependencies";
+    for (first, second, initial, expected) in [
+        (prod, dev, "^1.0.0", "^1.1.0"),
+        (prod, peer, "^1.0.0", "^1.1.0"),
+        (dev, peer, "^1.0.0", "^1.0.0"),
+        (dev, optional, "^1.0.0", "^1.0.0"),
+        (dev, peer, "1.0.0", "^1.1.0"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let mut app = json!({"name":"app","version":"1.0.0"});
+        app[first] = json!({"actual":"^1.0.0"});
+        app[second] = json!({"actual":initial});
+        manifest(root, app);
+        run(root, &["update", "--save", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        for owner in [&pkg, &lock["packages"][""]] {
+            assert_eq!(owner[first]["actual"], "^1.1.0", "{owner}");
+            assert_eq!(owner[second]["actual"], expected, "{owner}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes and @npmcli/package-json
+// update-dependencies.js preserve a mirrored prod/peer pair on disk.
+#[test]
+fn update_save_type_changes_one_lock_section_and_preserves_the_mirror() {
+    for (flag, selected, mirror) in [
+        ("--save-prod", "dependencies", "^1.0.0"),
+        ("--save-peer", "peerDependencies", "^1.1.0"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({
+            "name":"app","version":"1.0.0",
+            "dependencies":{"actual":"^1.0.0"},
+            "peerDependencies":{"actual":"^1.0.0"}
+        });
+        manifest(root, app);
+        let args = ["update", "--save", "--package-lock-only", flag];
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        for field in ["dependencies", "peerDependencies"] {
+            let chosen = field == selected;
+            let expected = if chosen { "^1.1.0" } else { "^1.0.0" };
+            assert_eq!(pkg[field]["actual"], mirror);
+            assert_eq!(lock["packages"][""][field]["actual"], expected);
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js updateNodes
+// assigns to the requested section. A missing section fails before saving.
+#[test]
+fn update_save_type_never_redirects_a_missing_section_to_production() {
+    for (flag, field) in [
+        ("--save-dev", "devDependencies"),
+        ("--save-peer", "peerDependencies"),
+        ("--save-optional", "optionalDependencies"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let deps = json!({"actual":"^1.0.0"});
+        let mut app = json!({"name":"app","version":"1.0.0","dependencies":deps});
+        manifest(root, app.clone());
+        let args = ["update", "actual", "--save", "--package-lock-only", flag];
+        let out = run(root, &args, false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let message = "Cannot set properties of undefined (setting 'actual')";
+        assert!(stderr.contains(message), "{stderr}");
+        assert_eq!(read(root, "package.json"), app);
+        assert!(!root.join("package-lock.json").exists());
+        assert!(!root.join("node_modules").exists());
+        if field == "devDependencies" {
+            app[field] = json!({});
+            manifest(root, app);
+            run(root, &args, true);
+            let pkg = read(root, "package.json");
+            let lock = read(root, "package-lock.json");
+            for owner in [&pkg, &lock["packages"][""]] {
+                assert_eq!(owner["dependencies"], deps);
+                assert_eq!(owner[field]["actual"], "^1.1.0");
+            }
+        }
+    }
+}
+
+// npm/cli 7acc3775 reify.js updateNodes deletes an optional declaration
+// on --save-prod, after normalize.js optionalDedupe selected the sections.
+#[test]
+fn update_save_prod_moves_an_optional_dependency_only_into_a_live_section() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    registry(root, "actual");
+    let mut app = json!({
+        "name":"app","version":"1.0.0","dependencies":{},
+        "optionalDependencies":{"actual":"^1.0.0"}
+    });
+    manifest(root, app.clone());
+    let args = [
+        "update",
+        "actual",
+        "--save",
+        "--save-prod",
+        "--package-lock-only",
+    ];
+    let out = run(root, &args, false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let message = "Cannot set properties of undefined";
+    assert!(stderr.contains(message), "{stderr}");
+    assert_eq!(read(root, "package.json"), app);
+    assert!(!root.join("package-lock.json").exists());
+
+    app["dependencies"]["other"] = json!("npm:actual@1.0.0");
+    manifest(root, app);
+    run(root, &args, true);
+    let pkg = read(root, "package.json");
+    let lock = read(root, "package-lock.json");
+    for owner in [&pkg, &lock["packages"][""]] {
+        assert_eq!(owner["dependencies"]["actual"], "^1.1.0");
+        assert_eq!(owner["dependencies"]["other"], "npm:actual@1.0.0");
+        assert!(owner["optionalDependencies"].get("actual").is_none());
+    }
+}
+
+// npm/cli 7acc3775 reify.js updatedTrees and package-json's orderDeps
+// normalize a saved owner even when all refreshed ranges stay unchanged.
+#[test]
+fn update_save_normalizes_only_owners_with_selected_unpinned_ranges() {
+    for (range, save, normalized) in [
+        ("~1.1.0", true, true),
+        ("~1.1.0", false, false),
+        ("1.1.0", true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "zulu");
+        registry(root, "alpha");
+        let app = json!({
+            "name":"app","version":"1.0.0",
+            "dependencies":{"zulu":range,"alpha":range},
+            "devDependencies":{}
+        });
+        manifest(root, app);
+        let mut args = vec!["update", "--package-lock-only"];
+        if save {
+            args.push("--save");
+        }
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let deps = pkg["dependencies"].as_object().unwrap();
+        let first = if normalized { "alpha" } else { "zulu" };
+        assert_eq!(deps.keys().next().unwrap(), first);
+        assert_eq!(pkg.get("devDependencies").is_none(), normalized);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/add-rm-pkg-deps.js deleteSubKey
+// warns while building the ideal tree, including for a dry run.
+#[test]
+fn install_warns_once_when_switching_dependency_sections() {
+    for (level, dry, warning) in [
+        ("warn", false, true),
+        ("warn", true, true),
+        ("error", false, false),
+        ("silent", false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        let app = json!({"name":"app","dependencies":{"actual":"^1.0.0"}});
+        manifest(root, app.clone());
+        let mut args = vec![
+            "install",
+            "--save-dev",
+            "actual",
+            "--package-lock-only",
+            "--loglevel",
+            level,
+        ];
+        if dry {
+            args.push("--dry-run");
+        }
+        let out = run(root, &args, true);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let line = "Removing dependencies.actual in favor of devDependencies.actual";
+        assert_eq!(stderr.contains("mod warn idealTree"), warning);
+        assert_eq!(stderr.matches(line).count(), usize::from(warning), "{stderr}");
+        let pkg = read(root, "package.json");
+        if dry {
+            assert_eq!(pkg, app);
+            assert!(!root.join("package-lock.json").exists());
+        } else {
+            assert_eq!(pkg["devDependencies"]["actual"], "^1.1.0");
+            assert!(pkg["dependencies"].get("actual").is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/test/add-rm-pkg-deps.js
+// "move to bundle deps" and "never bundle peerDeps", with mixed-case keys.
+#[test]
+fn save_bundle_sorts_unique_names_and_skips_implicit_peers() {
+    for (fields, expected) in [
+        (
+            json!({"bundleDependencies":["Zulu","_custom","beta","beta"]}),
+            json!(["_custom", "actual", "beta", "Zulu"]),
+        ),
+        (
+            json!({"bundledDependencies":["Zulu","beta"]}),
+            json!(["actual", "beta", "Zulu"]),
+        ),
+        (
+            json!({"bundleDependencies":{"Zulu":true,"beta":true}}),
+            json!(["actual", "beta", "Zulu"]),
+        ),
+        (json!({"peerDependencies":{"actual":"*"}}), json!(null)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        manifest(root, fields);
+        let args = ["install", "actual", "-B", "--package-lock-only"];
+        run(root, &args, true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(pkg["bundleDependencies"], expected);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/test/add-rm-pkg-deps.js
+// "remove foo from bundle deps too, leave bar as-is" after normalization.
+#[test]
+fn uninstall_filters_normalized_bundles_and_preserves_the_legacy_field() {
+    for (key, value, expected) in [
+        ("bundleDependencies", json!(true), json!(null)),
+        ("bundleDependencies", json!(false), json!(null)),
+        (
+            "bundleDependencies",
+            json!({"actual":true,"beta":true}),
+            json!(["beta"]),
+        ),
+        (
+            "bundledDependencies",
+            json!(["actual", "beta"]),
+            json!(["beta"]),
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut app = json!({"name":"app","dependencies":{"actual":"*"}});
+        app[key] = value.clone();
+        manifest(root, app);
+        run(root, &["uninstall", "actual", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert!(pkg.get("dependencies").is_none());
+        assert_eq!(pkg["bundleDependencies"], expected);
+        assert_eq!(lock["packages"][""]["bundleDependencies"], expected);
+        if key == "bundledDependencies" {
+            assert_eq!(pkg[key], value);
+        }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js
+// saves the normalized bundle list even without --save-bundle.
+#[test]
+fn install_expands_boolean_bundles_before_adding_new_dependencies() {
+    for bundle in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        registry(root, "actual");
+        manifest(root, json!({"name":"app","bundleDependencies":bundle}));
+        run(root, &["install", "actual", "--package-lock-only"], true);
+        let pkg = read(root, "package.json");
+        let lock = read(root, "package-lock.json");
+        assert_eq!(pkg["bundleDependencies"], json!([]));
+        assert!(lock["packages"][""].get("bundleDependencies").is_none());
+    }
+}

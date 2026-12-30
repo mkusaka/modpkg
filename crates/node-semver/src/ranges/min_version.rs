@@ -1,9 +1,12 @@
-use crate::{Error, Range, SemVer};
-pub fn min_version(s: &str) -> Result<Option<SemVer>, Error> {
+use crate::{Error, Range, RangeInput, SemVer};
+pub fn min_version<'a>(s: impl Into<RangeInput<'a>>) -> Result<Option<SemVer>, Error> {
     min_version_with(s, crate::Options::default())
 }
-pub fn min_version_with(s: &str, o: crate::Options) -> Result<Option<SemVer>, Error> {
-    let r = Range::parse_with(s, o)?;
+pub fn min_version_with<'a>(
+    s: impl Into<RangeInput<'a>>,
+    o: crate::Options,
+) -> Result<Option<SemVer>, Error> {
+    let r = Range::from_input(s, o)?;
     for start in ["0.0.0", "0.0.0-0"] {
         let v = SemVer::parse(start)?;
         if r.test(&v) {
@@ -38,6 +41,28 @@ pub fn min_version_with(s: &str, o: crate::Options) -> Result<Option<SemVer>, Er
         }
     }
     Ok(min.filter(|v| r.test(v)))
+}
+
+// npm/node-semver 10745038 ranges/min-version.js clones bounds before
+// incrementing. Reusing a parsed range must leave its comparators intact.
+#[test]
+fn minimum_of_a_parsed_range_respects_options_and_preserves_the_input() {
+    let range = Range::parse("1.2").unwrap();
+    let pre = crate::Options {
+        include_prerelease: true,
+        ..Default::default()
+    };
+    let first = min_version_with(&range, pre).unwrap().unwrap();
+    assert_eq!(first.to_string(), "1.2.0-0");
+    let stable = min_version(&range).unwrap().unwrap();
+    assert_eq!(stable.to_string(), "1.2.0");
+
+    let cmp = crate::Comparator::parse_with(">1.2.3+abc", Default::default()).unwrap();
+    for _ in 0..2 {
+        let next = min_version(&cmp).unwrap().unwrap();
+        assert_eq!(next.to_string(), "1.2.4");
+        assert_eq!(cmp.to_string(), ">1.2.3");
+    }
 }
 
 // npm/node-semver 10745038 test/ranges/min-version.js "minimum version

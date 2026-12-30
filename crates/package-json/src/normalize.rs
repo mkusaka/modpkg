@@ -202,6 +202,40 @@ fn dependency_keys(value: &Value) -> Option<Vec<String>> {
     }
 }
 
+// Return whether Object.keys(dependencies) is empty after optionalDedupe.
+fn dedupe_optional(
+    deps: &mut Value,
+    mut names: Vec<String>,
+    mut changes: Option<&mut Vec<String>>,
+) -> bool {
+    if changes.is_some() {
+        names.sort_by_key(|name| object_key_index(name));
+    }
+    let mut deleted = 0;
+    for name in names {
+        change!(changes, r#"optionalDependencies."{name}" was removed"#);
+        match deps {
+            Value::Object(map) => {
+                map.shift_remove(&name);
+            }
+            Value::Array(items) => {
+                // JS delete leaves a hole. Count distinct deleted indices,
+                // since an original null still counts as an enumerable key.
+                if let Some(item) = items.get_mut(object_key_index(&name) as usize) {
+                    *item = Value::Null;
+                    deleted += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    match deps {
+        Value::Object(map) => map.is_empty(),
+        Value::Array(items) => deleted == items.len(),
+        _ => true,
+    }
+}
+
 fn bundles(
     data: &mut Map<String, Value>,
     delete_false: bool,
@@ -251,6 +285,24 @@ fn bundles(
     data.insert("bundleDependencies".into(), json!(deps));
 }
 
+fn clean_string_fields(
+    map: &mut Map<String, Value>,
+    report: bool,
+    mut clean: impl FnMut(&str, &mut Value) -> bool,
+) {
+    if report && map.keys().any(|key| object_key_index(key) != u32::MAX) {
+        // Enumerate in JS order for diagnostics without reordering the manifest.
+        let mut entries = map.iter_mut().collect::<Vec<_>>();
+        entries.sort_by_key(|(key, _)| object_key_index(key));
+        for (key, value) in entries {
+            clean(key, value);
+        }
+        map.retain(|_, value| value.is_string());
+    } else {
+        map.retain(|key, value| clean(key, value));
+    }
+}
+
 fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Vec<String>>) {
     let report = changes.is_some();
     let mut clean = |key: &str, v: &mut Value| {
@@ -280,19 +332,7 @@ fn scripts(data: &mut Map<String, Value>, fix: bool, mut changes: Option<&mut Ve
     };
     match data.get_mut("scripts") {
         None | Some(Value::Null) => {}
-        Some(Value::Object(map)) => {
-            if report && map.keys().any(|key| object_key_index(key) != u32::MAX) {
-                // Enumerate in JS order for diagnostics without reordering the manifest.
-                let mut entries = map.iter_mut().collect::<Vec<_>>();
-                entries.sort_by_key(|(key, _)| object_key_index(key));
-                for (key, value) in entries {
-                    clean(key, value);
-                }
-                map.retain(|_, value| value.is_string());
-            } else {
-                map.retain(|key, value| clean(key, value));
-            }
-        }
+        Some(Value::Object(map)) => clean_string_fields(map, report, clean),
         Some(Value::Array(items)) => {
             // normalize.js deletes invalid array properties. JSON.stringify
             // represents the resulting holes as null without shifting indices.
@@ -419,15 +459,17 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
             }
             *deps = out.into()
         }
-        if kind == "optionalDependencies" {
+    }
+    for kind in ["dependencies", "devDependencies"] {
+        let Some(deps) = data.get_mut(kind) else {
             continue;
-        }
+        };
         let Some(map) = deps.as_object_mut() else {
             change!(changes, r#"Removed invalid "{kind}""#);
             data.shift_remove(kind);
             continue;
         };
-        map.retain(|key, v| {
+        clean_string_fields(map, changes.is_some(), |key, v| {
             let Some(raw) = v.as_str() else {
                 change!(changes, r#"Removed invalid "{kind}.{key}""#);
                 return false;
@@ -631,20 +673,14 @@ impl PackageJson {
             data.shift_remove("overrides");
         }
         if has("optionalDedupe")
-            && let Some(mut names) = data.get("optionalDependencies").and_then(dependency_keys)
-            && let Some(deps) = data.get_mut("dependencies").and_then(Value::as_object_mut)
+            && let Some(names) = data.get("optionalDependencies").and_then(dependency_keys)
+            && let Some(deps) = data.get_mut("dependencies")
+            && present(deps)
+            && !deps.is_string()
+            && dedupe_optional(deps, names, changes.as_deref_mut())
         {
-            if changes.is_some() {
-                names.sort_by_key(|name| object_key_index(name));
-            }
-            for name in names {
-                change!(changes, r#"optionalDependencies."{name}" was removed"#);
-                deps.shift_remove(&name);
-            }
-            if deps.is_empty() {
-                change!(changes, r#"Empty "optionalDependencies" was removed"#);
-                data.shift_remove("dependencies");
-            }
+            change!(changes, r#"Empty "optionalDependencies" was removed"#);
+            data.shift_remove("dependencies");
         }
         if has("scripts") || has("scriptpath") {
             scripts(data, has("scriptpath"), changes.as_deref_mut());
@@ -933,4 +969,55 @@ fn script_changes_follow_javascript_property_order() {
             r#"Invalid scripts."01" was removed"#,
         ]
     );
+}
+
+// npm/package-json v8.0.0 test/fix.js, "array dependencies" and "string dependencies".
+// lib/normalize.js converts all dependency fields before validating individual entries.
+#[test]
+fn dependency_changes_follow_conversion_then_property_order() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": {"z":null, "3":0, "2":1, "keep":"*"},
+        "devDependencies": ["a@1", true],
+        "optionalDependencies": "b@2"
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["fixDependencies"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["dependencies"], json!({"keep":"*"}));
+    assert_eq!(pkg.content["devDependencies"], json!({"a":"1"}));
+    assert_eq!(pkg.content["optionalDependencies"], json!({"b":"2"}));
+    assert_eq!(
+        changes,
+        [
+            r#""devDependencies" was converted from an array into an object"#,
+            r#""optionalDependencies" was converted from a string into an object"#,
+            r#"Removed invalid "dependencies.2""#,
+            r#"Removed invalid "dependencies.3""#,
+            r#"Removed invalid "dependencies.z""#,
+        ]
+    );
+}
+
+// npm/package-json v8.0.0 test/normalize.js, "dedupe optional deps out of regular deps".
+#[test]
+fn optional_dedupe_leaves_holes_in_legacy_dependency_arrays() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": ["a@1", "b@2", "c@3"],
+        "optionalDependencies": {"0":"a", "01":"b", "2":"c"}
+    }))
+    .unwrap();
+    pkg.normalize_steps(&["optionalDedupe"], None).unwrap();
+    assert_eq!(pkg.content["dependencies"], json!([null, "b@2", null]));
+    pkg.normalize_steps(&["fixDependencies"], None).unwrap();
+    assert_eq!(pkg.content["dependencies"], json!({"b":"2"}));
+
+    for deps in [json!([]), json!(["a"]), json!(true), json!(1)] {
+        pkg.content["dependencies"] = deps;
+        pkg.normalize_steps(&["optionalDedupe"], None).unwrap();
+        assert!(pkg.content.get("dependencies").is_none());
+    }
+    pkg.content["dependencies"] = json!([null, null]);
+    pkg.normalize_steps(&["optionalDedupe"], None).unwrap();
+    assert_eq!(pkg.content["dependencies"], json!([null, null]));
 }

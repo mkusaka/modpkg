@@ -57,9 +57,11 @@ impl Arborist {
         // same project-local directory checks as an ordinary file install.
         if let Some(root) = tree.root() {
             use crate::arborist::local::directory_request;
-            use crate::EdgeType::{Dev, Optional, Prod};
+            // A direct peer can name a file: target too. Workspace paths
+            // use the separately validated map above. Ignored legacy
+            // peers never create an edge and cannot authorize a read.
             for edge in root.edges_out.values() {
-                if !matches!(edge.kind, Prod | Dev | Optional) || edge.spec != edge.raw_spec {
+                if edge.workspace() || edge.spec != edge.raw_spec {
                     continue;
                 }
                 let Some(loc) = directory_request("", &edge.raw_spec) else {
@@ -93,12 +95,27 @@ impl Arborist {
         if updates.is_empty() {
             return Ok(tree);
         }
+        // #resolveLinks constructs each link before refreshing its
+        // physical target. Later aliases of the same target therefore
+        // inherit the refreshed package, including indexed fields. Read
+        // the manifest once and reindex only those subsequent aliases.
+        let mut seen = HashSet::new();
+        let mut aliases = Vec::new();
         for link in tree.inventory.nodes.values_mut() {
             if let Some(target) = link.target.as_ref().and_then(|loc| updates.get(loc)) {
-                link.version.clone_from(&target.version);
+                if seen.insert(target.location.as_str()) {
+                    link.version.clone_from(&target.version);
+                } else {
+                    aliases.push(Node::with_target_mode(
+                        &link.location,
+                        target.package.clone(),
+                        link.target.clone(),
+                        self.legacy_peer_deps,
+                    )?);
+                }
             }
         }
-        for node in updates.into_values() {
+        for node in updates.into_values().chain(aliases) {
             tree.inventory.add(node);
         }
         tree.reload_edges()?;
@@ -124,6 +141,15 @@ fn inspection_refreshes_only_declared_in_project_link_targets() {
         (None, false),
         (Some(json!({"dependencies":{"owner":"file:different"}})), false),
         (Some(project.clone()), true),
+        (Some(json!({"peerDependencies":{"owner":"file:owner"}})), true),
+        (
+            Some(json!({
+                "peerDependencies":{"owner":"file:owner"},
+                "peerDependenciesMeta":{"owner":{"optional":true}}
+            })),
+            true,
+        ),
+        (Some(json!({"peerDependencies":{"owner":"file:other"}})), false),
         (Some(json!({"name":"root","workspaces":["owner"]})), true),
     ] {
         let lock = Shrinkwrap::from_json(json!({
@@ -189,4 +215,81 @@ fn inspection_does_not_follow_redirected_file_declarations() {
         let owner = tree.inventory.get("owner").unwrap();
         assert_eq!(owner.version(), "1.0.0");
     }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks.
+// The first link keeps its snapshot while later aliases see the new
+// manifest. npm 11.21.3 reports the live version through both links.
+#[cfg(test)]
+#[test]
+fn inspection_updates_later_aliases_in_lock_order_and_reindexes_metadata() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("owner");
+    fs::create_dir(&dir).unwrap();
+    let live = json!({"name":"owner","version":"2.0.0","license":"MIT"});
+    fs::write(dir.join("package.json"), live.to_string()).unwrap();
+    let project = json!({"name":"root","dependencies":{"a":"file:owner","b":"file:owner"}});
+    let a = "node_modules/a";
+    let b = "node_modules/b";
+    for (first, next) in [(a, b), (b, a)] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":project,
+                "owner":{"name":"owner","version":"1.0.0","license":"ISC"},
+                (first):{"link":true,"resolved":"owner"},
+                (next):{"link":true,"resolved":"owner"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(lock, Some(project.clone()))
+            .unwrap();
+        let initial = tree.inventory.get(first).unwrap();
+        let later = tree.inventory.get(next).unwrap();
+        assert_eq!(initial.package["version"], "1.0.0");
+        assert_eq!(later.package["version"], "2.0.0");
+        assert_eq!(initial.version.as_deref(), Some("2.0.0"));
+        assert_eq!(later.version, initial.version);
+        for (license, slot) in [("ISC", first), ("MIT", next)] {
+            let aliases: Vec<_> = tree
+                .inventory
+                .query("license", Some(license))
+                .filter(|node| node.target.is_some())
+                .map(|node| node.location.as_str())
+                .collect();
+            assert_eq!(aliases, [slot]);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js #loadDeps: a legacy peer declaration
+// creates no live edge. Never rely on the lock alone to authorize a read.
+#[cfg(test)]
+#[test]
+fn ignored_legacy_peers_do_not_authorize_inspection_refreshes() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("owner");
+    fs::create_dir(&dir).unwrap();
+    let live = json!({"name":"owner","version":"2.0.0"});
+    fs::write(dir.join("package.json"), live.to_string()).unwrap();
+    let project = json!({"name":"root","peerDependencies":{"owner":"file:owner"}});
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":project,
+            "owner":{"name":"owner","version":"1.0.0"},
+            "node_modules/owner":{"link":true,"resolved":"owner"}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::new(tmp.path())
+        .with_legacy_peer_deps(true)
+        .load_inspection_tree(lock, Some(project))
+        .unwrap();
+    assert_eq!(tree.inventory.get("owner").unwrap().version(), "1.0.0");
 }

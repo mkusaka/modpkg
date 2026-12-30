@@ -471,3 +471,53 @@ fn frozen_missing_optional_peer_can_be_added_or_removed_without_a_pin() {
     fs::write(manifest, local.to_string()).unwrap();
     assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode, npm/cli#9249.
+// npm 11.21.3 buildIdealTree reuses the nested pin without a pacote
+// manifest request. Replaying the resulting lock must also stay offline.
+#[test]
+fn share_an_existing_provider_across_optional_peers_on_offline_replay() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({
+        "name":"root","dependencies":{"a":"1","b":"1","first":"1","second":"1"}
+    });
+    let data = json!({
+        "name":"root","lockfileVersion":3,"requires":true,"packages":{
+            "":root,
+            "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1 || 2"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/first":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/second":{
+                "version":"1.0.0","peerDependencies":{"util":"*"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"},
+            "node_modules/b/node_modules/util":{"version":"2.0.0"}
+        }
+    });
+    let build = |data| {
+        let lock = Shrinkwrap::from_json(data).unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        Arborist::build_ideal_tree_with_lock(root.clone(), Some(&current), |edge| {
+            panic!("unexpected fetch for {}@{}", edge.name, edge.spec)
+        })
+        .unwrap()
+    };
+    let ideal = build(data);
+    let saved = ideal.lockfile_v3().unwrap();
+    let replayed = build(saved.clone());
+    assert_eq!(replayed.lockfile_v3().unwrap(), saved);
+    for tree in [&ideal, &replayed] {
+        assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+        let util = tree.inventory.get("node_modules/util").unwrap();
+        assert_eq!(util.version(), "2.0.0");
+        for name in ["a", "b", "first", "second"] {
+            let node = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+            assert!(tree.edge_valid(&node.edges_out["util"]));
+        }
+    }
+}

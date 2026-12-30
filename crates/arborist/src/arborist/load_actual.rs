@@ -97,7 +97,7 @@ fn load_with_scratch(
     if data.capacity() > 64 * 1024 {
         *data = Vec::new();
     }
-    match manifest.and_then(|pkg| {
+    match manifest.and_then(|mut pkg| {
         // An install slot can supply a missing dependency name. Preserve
         // the absence of a project name separately from an explicit "".
         let name = match pkg.get("name") {
@@ -107,7 +107,19 @@ fn load_with_scratch(
         };
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
         let target = target.map(str::to_owned);
+        // #loadFSNode skips dev edges for every physical store entry,
+        // including a linked directory outside a conventional store slot.
+        // Preserve its manifest without granting it store-slot semantics
+        // for sibling traversal or writes.
+        let skip_dev = target.is_none()
+            && pkg.get("devDependencies").is_some()
+            && (location.starts_with("node_modules/.store/")
+                || location.contains("/node_modules/.store/"));
+        let dev = skip_dev.then(|| pkg["devDependencies"].take());
         let mut node = Node::with_target_mode(location, pkg, target, legacy)?;
+        if let Some(dev) = dev {
+            node.package["devDependencies"] = dev;
+        }
         node.manifest_name = name;
         if location.is_empty() && name == ManifestName::Absent {
             node.package.as_object_mut().unwrap().shift_remove("name");

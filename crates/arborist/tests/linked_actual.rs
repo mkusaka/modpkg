@@ -398,6 +398,37 @@ mod store {
         }
     }
 
+    // npm/cli 7acc3775 lib/arborist/load-actual.js #loadFSNode checks
+    // the real path independently of whether a package parent exists.
+    #[test]
+    fn physical_store_directories_skip_dev_edges_even_without_a_slot() {
+        for (target, store) in [
+            ("node_modules/.store/provider", true),
+            ("node_modules/.store/@scope/provider", true),
+            ("packages/node_modules/.store/build/dist", true),
+            ("packages/notnode_modules/.store/provider", false),
+        ] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            package(root, "", json!({"name":"root","dependencies":{"dep":"*"}}));
+            package(
+                root,
+                target,
+                json!({
+                    "name":"dep","version":"1.0.0",
+                    "devDependencies":{"tool":"1"},"dependencies":{"real":"1"}
+                }),
+            );
+            fs::create_dir_all(root.join("node_modules")).unwrap();
+            symlink(root.join(target), root.join("node_modules/dep")).unwrap();
+            let tree = Arborist::new(root).load_actual().unwrap();
+            let node = tree.inventory.get(target).unwrap();
+            assert!(node.edges_out.contains_key("real"));
+            assert_eq!(node.edges_out.contains_key("tool"), !store);
+            assert_eq!(node.package["devDependencies"]["tool"], "1");
+        }
+    }
+
     #[test]
     fn reject_external_sibling() {
         let tmp = tempdir().unwrap();

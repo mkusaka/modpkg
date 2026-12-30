@@ -22,6 +22,27 @@ fn archive(entries: &[(&str, EntryType, u32, &[u8])]) -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
+// npm/cli 7acc3775 node-tar unpack.js CHECKPATH, DEFAULT_MAX_DEPTH.
+#[test]
+fn depth_after_strip_counts_dot_components_before_normalizing() {
+    use EntryType::Regular;
+    for (dots, expected) in [(1023, "replace"), (1024, "keep")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = format!("package/{}index.js", "./".repeat(dots));
+        let bytes = archive(&[
+            ("package/index.js", Regular, 0o644, b"keep"),
+            ("long", EntryType::new(b'N'), 0o644, path.as_bytes()),
+            ("package/physical", Regular, 0o644, b"replace"),
+            ("package/next", Regular, 0o644, b"next"),
+        ]);
+        extract(&bytes, dir.path()).unwrap();
+        let index = fs::read_to_string(dir.path().join("index.js")).unwrap();
+        assert_eq!(index, expected, "{dots}");
+        assert!(!dir.path().join("physical").exists());
+        assert_eq!(fs::read(dir.path().join("next")).unwrap(), b"next");
+    }
+}
+
 // npm/cli 7acc3775 node-tar pax.js parseKVLine and parse.js META.
 #[test]
 fn empty_old_pax_linkpath_keeps_the_regular_file() {
@@ -329,7 +350,7 @@ fn strip_one_skips_files_that_would_replace_the_destination() {
 // entries with size > 0. Zero-length markers are not path assignments.
 #[test]
 fn empty_metadata_leaves_physical_and_pending_paths_intact() {
-    for flag in [b'N', b'X', b'g'] {
+    for flag in *b"NXg" {
         let marker = EntryType::new(flag);
         let long = EntryType::new(b'N');
         let bytes = archive(&[
@@ -446,7 +467,7 @@ fn directory_bodies_do_not_block_children_or_replace_files() {
 
 #[test]
 fn gnu_metadata_only_is_not_a_package_even_with_a_payload() {
-    for flag in [b'D', b'V', b'a', b'8', b'!'] {
+    for flag in *b"DVa8!" {
         let kind = EntryType::new(flag);
         for payload in [b"".as_slice(), b"metadata"] {
             let dest = tempfile::tempdir().unwrap();

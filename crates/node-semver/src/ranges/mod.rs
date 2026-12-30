@@ -1,17 +1,22 @@
 use crate::{Options, Range, RangeInput, SemVer};
-pub fn valid_range(s: &str) -> Option<String> {
+pub fn valid_range<'a>(s: impl Into<RangeInput<'a>>) -> Option<String> {
     valid_range_with(s, Options::default())
 }
-pub fn valid_range_with(s: &str, o: Options) -> Option<String> {
-    let normalized = Range::parse_with(s, o).ok()?.to_string();
+pub fn valid_range_with<'a>(s: impl Into<RangeInput<'a>>, o: Options) -> Option<String> {
+    let normalized = Range::from_input(s, o).ok()?.to_string();
     Some(if normalized.is_empty() {
         "*".to_string()
     } else {
         normalized
     })
 }
-fn select<'a>(versions: &[&'a str], r: &str, max: bool, o: Options) -> Option<&'a str> {
-    let range = Range::parse_with(r, o).ok()?;
+fn select<'a, 'r>(
+    versions: &[&'a str],
+    r: impl Into<RangeInput<'r>>,
+    max: bool,
+    o: Options,
+) -> Option<&'a str> {
+    let range = Range::from_input(r, o).ok()?;
     let mut best: Option<(SemVer, &str)> = None;
     for &s in versions {
         let Ok(v) = SemVer::parse_with(s, o) else {
@@ -27,10 +32,16 @@ fn select<'a>(versions: &[&'a str], r: &str, max: bool, o: Options) -> Option<&'
     }
     best.map(|(_, s)| s)
 }
-pub fn max_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
+pub fn max_satisfying<'a, 'r>(
+    versions: &[&'a str],
+    r: impl Into<RangeInput<'r>>,
+) -> Option<&'a str> {
     select(versions, r, true, Options::default())
 }
-pub fn min_satisfying<'a>(versions: &[&'a str], r: &str) -> Option<&'a str> {
+pub fn min_satisfying<'a, 'r>(
+    versions: &[&'a str],
+    r: impl Into<RangeInput<'r>>,
+) -> Option<&'a str> {
     select(versions, r, false, Options::default())
 }
 mod min_version;
@@ -42,10 +53,18 @@ mod subset;
 pub use simplify::{simplify, simplify_with};
 pub use subset::{subset, subset_with};
 
-pub fn max_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Option<&'a str> {
+pub fn max_satisfying_with<'a, 'r>(
+    versions: &[&'a str],
+    r: impl Into<RangeInput<'r>>,
+    o: Options,
+) -> Option<&'a str> {
     select(versions, r, true, o)
 }
-pub fn min_satisfying_with<'a>(versions: &[&'a str], r: &str, o: Options) -> Option<&'a str> {
+pub fn min_satisfying_with<'a, 'r>(
+    versions: &[&'a str],
+    r: impl Into<RangeInput<'r>>,
+    o: Options,
+) -> Option<&'a str> {
     select(versions, r, false, o)
 }
 pub fn intersects<'a>(
@@ -61,11 +80,14 @@ pub fn intersects_with<'a>(
 ) -> Result<bool, crate::Error> {
     Ok(Range::from_input(a, o)?.intersects(Range::from_input(b, o)?.as_ref()))
 }
-pub fn to_comparators(s: &str) -> Result<Vec<Vec<String>>, crate::Error> {
+pub fn to_comparators<'a>(s: impl Into<RangeInput<'a>>) -> Result<Vec<Vec<String>>, crate::Error> {
     to_comparators_with(s, Options::default())
 }
-pub fn to_comparators_with(s: &str, options: Options) -> Result<Vec<Vec<String>>, crate::Error> {
-    Ok(Range::parse_with(s, options)?
+pub fn to_comparators_with<'a>(
+    s: impl Into<RangeInput<'a>>,
+    options: Options,
+) -> Result<Vec<Vec<String>>, crate::Error> {
+    Ok(Range::from_input(s, options)?
         .set
         .iter()
         .map(|g| g.iter().map(ToString::to_string).collect())
