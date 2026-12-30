@@ -325,6 +325,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "ignore-scripts"
                     | "foreground-scripts"
                     | "strict-allow-scripts"
+                    | "strict-peer-deps"
+                    | "legacy-peer-deps"
                     | "install-links"
                     | "legacy-bundling"
                     | "global-style"

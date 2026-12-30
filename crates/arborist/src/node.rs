@@ -17,12 +17,12 @@ use std::sync::Arc;
 // uses the current name and version, including a lock's inferred name.
 // Run before actual slot inference but after virtual nameFromFolder.
 pub(crate) fn inspect_id(package: &mut Value, live: bool) -> Result<(), Error> {
+    // PackageJson.normalize runs _attributes before _id. Virtual lock
+    // entries use syncNormalize, which skips _attributes entirely.
+    if let Some(fields) = package.as_object_mut().filter(|_| live) {
+        fields.retain(|key, _| !key.starts_with('_'));
+    }
     if !truthy(&package["name"]) || !truthy(&package["version"]) {
-        if live {
-            if let Some(fields) = package.as_object_mut() {
-                fields.shift_remove("_id");
-            }
-        }
         return Ok(());
     }
     if let (Some(name), Some(version)) = (package["name"].as_str(), package["version"].as_str()) {

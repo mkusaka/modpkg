@@ -16,6 +16,25 @@ fn version(p: &Value, w: &str, o: &Options) -> String {
         .into()
 }
 
+// npm-pick-manifest 32e5062c lib/index.js ETARGET and E403 enumerate
+// Object.keys(packument.versions) including non-version index keys.
+#[test]
+fn failed_selection_lists_index_keys_before_version_strings() {
+    let mut p = versions(&["1.0.0", "4", "01", "2", "4294967295", "4294967294"]);
+    p["name"] = json!("demo");
+    p["policyRestrictions"] = json!({"versions":{"1.0.0":true}});
+    let options = Options::default();
+    for (wanted, code) in [("missing", "ETARGET"), ("1.0.0", "E403")] {
+        let err = pick_manifest(&p, wanted, &options).unwrap_err();
+        assert_eq!(err.code, code);
+        let expected = ["2", "4", "4294967294", "1.0.0", "01", "4294967295"];
+        assert_eq!(err.versions, expected);
+    }
+    p["versions"] = json!([{}, {}]);
+    let err = pick_manifest(&p, "missing", &options).unwrap_err();
+    assert_eq!(err.versions, ["0", "1"]);
+}
+
 // Extend npm-pick-manifest 32e5062c test/index.js:279-290.
 #[test]
 fn exact_versions_trim_before_the_semver_length_limit() {
@@ -797,6 +816,12 @@ fn space_separated_release_times_accept_utc_and_gmt() {
         ("2024-10-01 11:23 utc", "2024-10-01T11:23:00Z"),
         ("2024-10-01 11:23:00.010 GMT", "2024-10-01T11:23:00.010Z"),
         ("2024-10-01 24:00:00 UTC", "2024-10-02"),
+        ("2024-10-01 11:23 Z", "2024-10-01T11:23:00Z"),
+        ("2024-10-01 11:23:00 +0900", "2024-10-01T02:23:00Z"),
+        ("2024-10-01 11:23 UTC+0900", "2024-10-01T02:23:00Z"),
+        ("2024-10-01 11:23 -08:00", "2024-10-01T19:23:00Z"),
+        ("2024-10-01 GMT+0900", "2024-09-30T15:00:00Z"),
+        ("2024-10-01 11:23 GMT-08:00", "2024-10-01T19:23:00Z"),
     ] {
         p["time"] = json!({"1.1.0":date});
         let cutoff = timestamp(utc).unwrap();
@@ -808,8 +833,10 @@ fn space_separated_release_times_accept_utc_and_gmt() {
         opts.before = Some(cutoff - 1);
         assert_eq!(version(&p, "*", &opts), "1.0.0", "{date}");
     }
-    p["time"] = json!({"1.1.0":"2024-10-01T11:23 GMT"});
-    assert_eq!(version(&p, "*", &Options::default()), "1.0.0");
+    for date in ["2024-10-01T11:23 GMT", "2024-10-01 +0900"] {
+        p["time"] = json!({"1.1.0":date});
+        assert_eq!(version(&p, "*", &Options::default()), "1.0.0");
+    }
 }
 
 // npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before

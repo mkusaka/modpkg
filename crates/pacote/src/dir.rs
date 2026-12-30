@@ -126,7 +126,13 @@ impl<'a> DirFetcher<'a> {
         let mut pkg = read_manifest(&root)?;
         pkg.normalize().map_err(Error::other)?;
         let mut package = pkg.content;
-        package["_integrity"] = options.integrity.into();
+        // Fetcher parses the option before DirFetcher stringifies it for
+        // metadata. Keep the original input for strict byte verification.
+        let display = options
+            .integrity
+            .and_then(|s| modpkg_ssri::metadata::Metadata::parse(s, false))
+            .map(|sri| sri.stringify(false, " "));
+        package["_integrity"] = display.into();
         package["_resolved"] = root
             .to_str()
             .ok_or_else(|| Error::other("invalid package path"))?
@@ -249,8 +255,8 @@ impl<'a> DirFetcher<'a> {
     }
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         let bytes = self.tarball()?;
-        let digest = super::registry::download_integrity(&bytes, &self.package["_integrity"])
-            .map_err(Error::other)?;
+        let declared = Value::from(self.options.integrity);
+        let digest = super::registry::download_integrity(&bytes, &declared).map_err(Error::other)?;
         let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
         super::extract_with_mode(&bytes, dest, mode)?;
         Ok(json!({

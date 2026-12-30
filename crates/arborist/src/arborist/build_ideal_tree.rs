@@ -568,17 +568,10 @@ impl Arborist {
                 let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
                 // #nodeFromSpec checks spec.registry, including tags and
                 // aliases. Local packages may legitimately omit a version.
-                let registry = || {
-                    modpkg_npm_package_arg::resolve(
-                        Some(&edge.name),
-                        &edge.spec,
-                        std::path::Path::new("."),
-                    )
-                    .is_ok_and(|spec| spec.registry == Some(true))
-                };
                 let fetched = match fetched {
                     Ok(ref pkg)
-                        if pkg["version"].as_str().is_none_or(str::is_empty) && registry() =>
+                        if pkg["version"].as_str().is_none_or(str::is_empty)
+                            && edge.registry_request() =>
                     {
                         Err(Error::new("EINCOMPLETEMANIFEST", &name))
                     }
@@ -594,18 +587,16 @@ impl Arborist {
                     Err(e)
                         if (edge.to.is_none() || tree.shadowed_optional_failure(&edge, &edge))
                             && tree.optional_failure_candidate(&edge)
-                            && e.optional_resolution_failure() =>
+                            && e.optional_resolution_failure()
+                            && (!e.offline_cache_miss()
+                                || edge.to.is_none() && edge.registry_request()) =>
                     {
                         // Record the unresolved private request. Recheck
                         // any visible hoisted candidate at finalization.
                         failures.push((Edge { to: None, ..edge }, e));
                         continue;
                     }
-                    Err(e)
-                        if (e.code == "ENOTCACHED"
-                            || e.code == "EFETCH" && e.message.starts_with("ENOTCACHED:"))
-                            && tree.locked_optional_peer(&edge) =>
-                    {
+                    Err(e) if e.offline_cache_miss() && tree.locked_optional_peer(&edge) => {
                         continue;
                     }
                     Err(e)
@@ -858,9 +849,22 @@ impl Arborist {
     }
 }
 
+impl Edge {
+    pub(super) fn registry_request(&self) -> bool {
+        modpkg_npm_package_arg::resolve(Some(&self.name), &self.spec, std::path::Path::new("."))
+            .is_ok_and(|spec| spec.registry == Some(true))
+    }
+}
+
 impl Error {
+    fn offline_cache_miss(&self) -> bool {
+        self.code == "ENOTCACHED"
+            || self.code == "EFETCH" && self.message.starts_with("ENOTCACHED:")
+    }
+
     pub(super) fn optional_resolution_failure(&self) -> bool {
-        matches!(self.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
+        self.offline_cache_miss()
+            || matches!(self.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
             || self.code == "EFETCH"
                 && (self.message.starts_with("ETARGET:") || self.message.starts_with("E404:"))
     }

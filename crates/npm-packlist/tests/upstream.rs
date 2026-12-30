@@ -23,6 +23,42 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/npm-packlist v11.3.0 processPackage, non-expanding brace forms.
+#[test]
+fn literal_file_entries_with_braces_do_not_select_unbraced_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "index.js", "index.min.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for name in ["index{.min}.js", "index{}.js", "index{.js", "index}.js"] {
+        fs::write(root.join(name), "").unwrap();
+        let pkg = serde_json::json!({"files":[name]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, [name, "package.json"]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage calls globSync
+// on positive and negated entries with the same brace expansion.
+#[test]
+fn files_preserves_empty_alternatives_in_braces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "index.js", "index.min.js", "other.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for entry in ["index{,.min}.js", "index{.min,}.js"] {
+        let pkg = serde_json::json!({"files":[entry]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["index.js", "index.min.js", "package.json"]);
+
+        let pkg = serde_json::json!({"files":["*.js", format!("!{entry}")]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["other.js", "package.json"]);
+    }
+}
+
 // npm/npm-packlist v11.3.0 lib/index.js processPackage and
 // test/package-json-empty.js:47, at the files iterable boundary.
 #[test]

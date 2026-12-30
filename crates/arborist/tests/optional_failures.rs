@@ -338,3 +338,53 @@ fn optional_plugins_can_fail_at_the_second_peer() {
     assert_eq!(packages["node_modules/x"]["optional"], true);
     assert!(packages.get("node_modules/y").is_none());
 }
+
+// npm/cli 7acc3775 #nodeFromSpec and #pruneFailedOptional. npm 11.21.3
+// with --offline and an empty cache preserves the optional declaration
+// but writes no package entry for a registry metadata miss.
+#[test]
+fn offline_registry_misses_obey_the_optional_boundary() {
+    for err in [
+        Error::new("ENOTCACHED", "empty cache"),
+        Error::new("EFETCH", "ENOTCACHED: no cached response"),
+    ] {
+        let root = json!({"name":"root","optionalDependencies":{"missing":"1"}});
+        let tree = Arborist::build_ideal_tree(root, |_| Err(err.clone())).unwrap();
+        let failed = tree.inventory.get("node_modules/missing").unwrap();
+        assert!(failed.inert());
+        assert_eq!(failed.errors[0], err);
+        let lock = tree.lockfile_v3().unwrap();
+        let packages = &lock["packages"];
+        assert_eq!(packages[""]["optionalDependencies"]["missing"], "1");
+        assert!(packages.get("node_modules/missing").is_none());
+
+        let root = json!({"name":"root","dependencies":{"missing":"1"}});
+        let failure = Arborist::build_ideal_tree(root, |_| Err(err.clone())).unwrap_err();
+        assert_eq!(failure, err);
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/utils/validate-lockfile.js.
+// npm 11.21.3 install --offline succeeds with an empty cache, but ci
+// reports the absent ideal node even with --omit=optional.
+#[test]
+fn frozen_install_requires_the_missing_optional_registry_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = json!({"name":"root","optionalDependencies":{"missing":"1"}});
+    let lock = json!({"lockfileVersion":3,"requires":true,"packages":{"":root}});
+    std::fs::write(dir.path().join("package.json"), root.to_string()).unwrap();
+    std::fs::write(dir.path().join("package-lock.json"), lock.to_string()).unwrap();
+    let arb = Arborist::new(dir.path());
+    for optional in [false, true] {
+        let options = ReifyOptions {
+            omit: modpkg_arborist::Flags {
+                optional,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let error = arb.frozen_tree_with_options(options).unwrap_err();
+        assert_eq!(error.code, "EUSAGE");
+        assert_eq!(error.message, "Missing: missing@ from lock file");
+    }
+}

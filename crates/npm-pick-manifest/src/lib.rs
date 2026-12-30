@@ -63,20 +63,20 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
-    // V8 accepts UTC and GMT on legacy dates separated by a space.
+    // V8 accepts explicit zone names and offsets on space-separated dates.
     // ISO timestamps with a literal T must still use Z or a numeric offset.
     let zoned;
     let date = if date.as_bytes().get(10) == Some(&b' ')
         && let Some((local, zone)) = date.rsplit_once(' ')
-        && (zone.eq_ignore_ascii_case("UTC") || zone.eq_ignore_ascii_case("GMT"))
         && !local.starts_with("00")
         && local.get(..10).is_some_and(iso_day_fields)
         && (local.len() == 10 || local.len() >= 16)
+        && let Some(zone) = legacy_zone(zone, local.len() > 10)
     {
         zoned = if let Some((day, clock)) = local.split_once(' ') {
-            format!("{day}T{clock}Z")
+            format!("{day}T{clock}{zone}")
         } else {
-            format!("{local}Z")
+            format!("{local}T00:00{zone}")
         };
         zoned.as_str()
     } else {
@@ -102,6 +102,26 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let suffix = if prefix == 4 { "-01-01" } else { "-01" };
     publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+fn legacy_zone(zone: &str, has_clock: bool) -> Option<&str> {
+    let offset = if let Some((name, rest)) = zone.split_at_checked(3)
+        && (name.eq_ignore_ascii_case("UTC") || name.eq_ignore_ascii_case("GMT"))
+    {
+        if rest.is_empty() {
+            return Some("Z");
+        }
+        rest
+    } else if has_clock {
+        if zone.eq_ignore_ascii_case("Z") {
+            return Some("Z");
+        }
+        zone
+    } else {
+        return None;
+    };
+    // Reuse publication_timestamp's compact and colon offset checks.
+    (matches!(offset.len(), 5 | 6) && offset.starts_with(['+', '-'])).then_some(offset)
 }
 
 fn iso_day_fields(day: &str) -> bool {
@@ -229,6 +249,26 @@ const LOOSE: ParseOptions = ParseOptions {
     loose: true,
     include_prerelease: false,
 };
+// Object.keys on the original versions container, before filtering by
+// range or publication date. Error diagnostics also list non-semver keys.
+fn version_keys(versions: &Value) -> Vec<String> {
+    match versions {
+        Value::Object(map) => {
+            let mut keys: Vec<_> = map.keys().cloned().collect();
+            keys.sort_by_key(|k| {
+                if k.starts_with('+') || (k.len() > 1 && k.starts_with('0')) {
+                    u32::MAX
+                } else {
+                    k.parse::<u32>().unwrap_or(u32::MAX)
+                }
+            });
+            keys
+        }
+        Value::Array(entries) => (0..entries.len()).map(|n| n.to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Error> {
     let name = pack["name"].as_str();
     let label = name.unwrap_or("undefined");
@@ -248,7 +288,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         code,
         message,
         wanted: wanted.into(),
-        versions: versions.keys().cloned().collect(),
+        versions: version_keys(&pack["versions"]),
         avoid: o.avoid.clone(),
     };
     let spec = resolve(
@@ -440,11 +480,7 @@ pub fn pick_manifest_with_key(
         code,
         message,
         wanted: wanted.into(),
-        versions: packument["versions"]
-            .as_object()
-            .into_iter()
-            .flat_map(|m| m.keys().cloned())
-            .collect(),
+        versions: version_keys(&packument["versions"]),
         avoid: options.avoid.clone(),
     };
     // npm-normalize-package-bin reduces an array through path.basename

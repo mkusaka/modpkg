@@ -1081,3 +1081,70 @@ fn inspection_ids_distinguish_live_names_from_virtual_folder_names() {
     let lock = frozen.loaded_lock_snapshot().unwrap();
     assert_eq!(lock.packages[a]["_id"], "wrong");
 }
+
+// npm/cli 7acc3775 #loadFSNode, #loadNode and PackageJson.normalize.
+// npm 11.21.3 query [_private] sees lock metadata but no live attributes.
+#[test]
+fn inspection_strips_private_attributes_only_from_live_manifests() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let project = json!({
+        "name":"root","version":"1.0.0","_private":"local","dependencies":{"a":"1"}
+    });
+    let slot = "node_modules/a";
+    let dep = json!({
+        "name":"a","version":"1.0.0","_id":"old","_private":"metadata",
+        "_resolved":"https://example.org/a.tgz","custom":{"_private":"kept"}
+    });
+    package(root, "", project.clone());
+    package(root, slot, dep.clone());
+    let arb = Arborist::new(root);
+    let actual = arb.load_actual_force().unwrap();
+    let lock = modpkg_arborist::Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{"":project,(slot):dep}
+    }))
+    .unwrap();
+    let frozen = arb.load_inspection_tree(lock, Some(project)).unwrap();
+    for (tree, count) in [(&actual, 0), (&frozen, 1)] {
+        assert!(tree.root().unwrap().package.get("_private").is_none());
+        let pkg = &tree.inventory.get(slot).unwrap().package;
+        assert_eq!(pkg["_id"], "a@1.0.0");
+        assert_eq!(pkg["custom"]["_private"], "kept");
+        for selector in ["[_private]", "[_resolved]"] {
+            assert_eq!(tree.query_selector_all(selector, "").unwrap().len(), count);
+        }
+    }
+    // The install path still checks legacy fields against lock metadata.
+    let installed = arb.load_actual().unwrap();
+    let pkg = &installed.inventory.get(slot).unwrap().package;
+    assert_eq!(pkg["_resolved"], dep["_resolved"]);
+}
+
+// npm/cli 7acc3775 query-selector-all.js idType vs attributeType.
+// In npm 11.21.3 the install name matches #a in both trees. Only
+// the virtual tree exposes the inferred name and lock URL as attributes.
+#[test]
+fn graph_identity_is_distinct_from_actual_manifest_attributes() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path();
+    let project = json!({"name":"root","dependencies":{"a":"1"}});
+    let slot = "node_modules/a";
+    package(root, "", project.clone());
+    package(root, slot, json!({"version":"1.0.0"}));
+    let data = json!({
+        "lockfileVersion":3,"packages":{"":project,(slot):{
+            "version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"
+        }}
+    });
+    fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+    let arb = Arborist::new(root);
+    let actual = arb.load_actual_force().unwrap();
+    let lock = modpkg_arborist::Shrinkwrap::from_json(data).unwrap();
+    let frozen = arb.load_inspection_tree(lock, Some(project)).unwrap();
+    for (tree, count) in [(&actual, 0), (&frozen, 1)] {
+        assert_eq!(tree.query_selector_all("#a", "").unwrap().len(), 1);
+        for selector in [r#"[name="a"]"#, "[resolved]"] {
+            assert_eq!(tree.query_selector_all(selector, "").unwrap().len(), count);
+        }
+    }
+}

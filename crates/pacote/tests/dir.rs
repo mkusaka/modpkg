@@ -72,6 +72,30 @@ fn directory_manifest_resolves_dot_segments_before_reading_package_json() {
     }
 }
 
+// npm/pacote v22.0.1 test/dir.js "dir with integrity", extended to
+// Fetcher's ssri.parse and DirFetcher's String(this.integrity).
+#[test]
+fn directory_metadata_formats_integrity_without_relaxing_verification() {
+    let tmp = package(r#"{"name":"demo","version":"1.0.0"}"#);
+    let grouped = "sha512-abc sha512-ghi sha1-def";
+    for (input, expected) in [
+        (" sha512-abc   sha1-def sha512-ghi ", Some(grouped)),
+        ("invalid", None),
+        ("", None),
+    ] {
+        let options = Options {
+            integrity: Some(input),
+            ..opts()
+        };
+        let fetcher = DirFetcher::open(tmp.path(), "file:demo", options).unwrap();
+        assert_eq!(fetcher.manifest()["_integrity"], json!(expected));
+        let doc = fetcher.packument("latest").unwrap();
+        let dist = &doc["versions"]["1.0.0"]["dist"];
+        assert_eq!(dist["integrity"], json!(expected));
+        assert!(fetcher.tarball().is_err());
+    }
+}
+
 #[test]
 fn basic_and_integrity() {
     const RAW: &str = include_str!("fixtures/abbrev-original.json");

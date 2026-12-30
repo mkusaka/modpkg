@@ -4,6 +4,7 @@
 use crate::{Edge, Node, Tree};
 use modpkg_npm_package_arg::{Kind, PackageSpec};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -78,20 +79,23 @@ impl Node {
                 .is_ok_and(|spec| self.inspection_tarball(root, &spec))
     }
 
-    pub fn inspection_manifest(&self, cwd: &Path, lock_only: bool) -> Result<Value, String> {
-        // loadActual reads normalized manifests. loadVirtual uses the lock
-        // record for registry nodes, then Node.syncNormalize in both cases.
-        // This display pass must not scan bin directories or mutate the tree.
-        let mut package = modpkg_package_json::PackageJson::create(cwd);
-        package.content = self.package.clone();
+    // The graph can infer an install name and a download URL. Attribute
+    // selectors see only the declarations, including explicit null values.
+    pub(crate) fn query_manifest(&self, lock_only: bool) -> Cow<'_, Value> {
+        if self.manifest_name == super::ManifestName::Declared
+            && (lock_only || self.manifest_resolution == super::ManifestResolution::Declared)
+        {
+            return Cow::Borrowed(&self.package);
+        }
+        let mut data = self.package.clone();
         match self.manifest_name {
             super::ManifestName::Declared => {}
             super::ManifestName::Absent => {
-                if let Some(map) = package.content.as_object_mut() {
+                if let Some(map) = data.as_object_mut() {
                     map.shift_remove("name");
                 }
             }
-            super::ManifestName::Null => package.content["name"] = Value::Null,
+            super::ManifestName::Null => data["name"] = Value::Null,
         }
         // Query attributes read the manifest. The command appends the
         // resolved URL separately after path and realpath in the result.
@@ -100,15 +104,24 @@ impl Node {
             match self.manifest_resolution {
                 ManifestResolution::Declared => {}
                 ManifestResolution::Absent => {
-                    if let Some(map) = package.content.as_object_mut() {
+                    if let Some(map) = data.as_object_mut() {
                         map.shift_remove("resolved");
                     }
                 }
-                ManifestResolution::Null => package.content["resolved"] = Value::Null,
-                ManifestResolution::False => package.content["resolved"] = Value::Bool(false),
-                ManifestResolution::Zero => package.content["resolved"] = json!(0),
+                ManifestResolution::Null => data["resolved"] = Value::Null,
+                ManifestResolution::False => data["resolved"] = Value::Bool(false),
+                ManifestResolution::Zero => data["resolved"] = json!(0),
             }
         }
+        Cow::Owned(data)
+    }
+
+    pub fn inspection_manifest(&self, cwd: &Path, lock_only: bool) -> Result<Value, String> {
+        // loadActual reads normalized manifests. loadVirtual uses the lock
+        // record for registry nodes, then Node.syncNormalize in both cases.
+        // This display pass must not scan bin directories or mutate the tree.
+        let mut package = modpkg_package_json::PackageJson::create(cwd);
+        package.content = self.query_manifest(lock_only).into_owned();
         // loadVirtual.#loadNode supplies nameFromFolder before the synchronous
         // normalizer derives _id, even when the root manifest is empty.
         if lock_only && self.location.is_empty() && self.package_name().is_empty() {

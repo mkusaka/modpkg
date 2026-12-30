@@ -117,7 +117,7 @@ impl Tree {
             selector,
             scope,
             None,
-            |node| Ok(Cow::Borrowed(&node.package)),
+            |node| Ok(node.query_manifest(self.inventory.virtual_inspection)),
             outdated,
             fetch,
         )

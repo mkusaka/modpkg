@@ -394,10 +394,24 @@ fn walk(
                 }
                 _ => return Err(io::Error::other("entry.startsWith is not a function")),
             };
-            let pattern = normalized(value.trim_start_matches('!'));
+            let mut pattern = normalized(value.trim_start_matches('!'));
+            // A literal brace without alternatives is not a one-item
+            // selection. Keep existing character classes and ranges intact.
+            if pattern.contains(['{', '}'])
+                && !pattern.contains([',', '[', ']'])
+                && !pattern.contains("..")
+            {
+                pattern = pattern.replace('{', "[{]").replace('}', "[}]");
+            }
             if !pattern.is_empty() {
                 // npm-packlist v11 treats malformed globs as matching nothing.
-                if let Ok(glob) = GlobBuilder::new(&pattern).literal_separator(true).build() {
+                // globSync expands both branches of e.g. index{,.min}.js,
+                // including when the entry re-excludes files.
+                if let Ok(glob) = GlobBuilder::new(&pattern)
+                    .literal_separator(true)
+                    .empty_alternates(true)
+                    .build()
+                {
                     rules.push((glob.compile_matcher(), !value.starts_with('!')));
                 }
             }

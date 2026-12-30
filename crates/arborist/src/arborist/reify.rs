@@ -826,6 +826,22 @@ impl Arborist {
         tree.repair_shadowed_edges()?;
         self.verify_patches(&tree)?;
         self.validate_graph(&tree, true)?;
+        // npm ci compares ideal and locked inventories before omissions.
+        // A failed optional registry resolution creates an inert ideal
+        // node even though the edge itself is valid without a target.
+        if self.frozen_locations.is_none() {
+            for edge in tree.inventory.nodes[""].edges_out.values() {
+                if edge.kind == crate::EdgeType::Optional
+                    && edge.to.is_none()
+                    && edge.registry_request()
+                {
+                    return Err(Error::new(
+                        "EUSAGE",
+                        format!("Missing: {}@ from lock file", edge.name),
+                    ));
+                }
+            }
+        }
         // Validate the original link graph first. A different install-links
         // setting changes the materialized tree, never the public lock.
         if !copies.is_empty() {

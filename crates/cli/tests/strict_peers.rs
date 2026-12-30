@@ -1,5 +1,7 @@
 //! npm/arborist #325. The explicit provider wins over a sibling's conflicting
 //! peer unless strict peer resolution is requested.
+#[path = "support/isolated_registry.rs"]
+mod isolated_registry;
 use serde_json::json;
 use std::{fs, process::Command};
 
@@ -72,5 +74,87 @@ fn locked_transitive_peer_conflict_warns_or_fails_before_reification() {
                 lock.to_string()
             );
         }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// passes strictPeerDeps to PlaceDep even in the shallow global tree.
+#[test]
+fn global_preview_reports_a_transitive_peer_conflict_before_publication() {
+    let graph = json!({"registry":[
+        {"name":"a","version":"1.0.0","dependencies":{"x":"1","j":"1"}},
+        {"name":"x","version":"1.0.0","peerDependencies":{"j":"2"}},
+        {"name":"j","version":"1.0.0"},
+        {"name":"j","version":"2.0.0"}
+    ]});
+    let server = isolated_registry::Registry::start(&graph, false);
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    fs::create_dir_all(prefix.join("lib")).unwrap();
+    let cases: &[(&[&str], bool, bool)] = &[
+        (&[], true, true),
+        (&["--strict-peer-deps"], false, false),
+        (&["--strict-peer-deps", "--force"], true, true),
+        (&["--strict-peer-deps", "--legacy-peer-deps"], true, false),
+        (&["--loglevel=error"], true, false),
+    ];
+    for &(flags, success, warn) in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NO_PROXY", "*")
+            .args(["install", "--global", "--dry-run", "--ignore-scripts"])
+            .args(["--no-audit", "--no-fund", "--prefix"])
+            .arg(&prefix)
+            .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
+            .arg(root.join("cache"))
+            .args(flags)
+            .arg("a")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{flags:?}: {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        let warning = "ERESOLVE overriding peer dependency";
+        assert_eq!(err.matches(warning).count(), usize::from(warn), "{err}");
+        if !success {
+            assert!(err.contains("ERESOLVE"), "{err}");
+        }
+        assert!(!prefix.join("node_modules").exists());
+        assert!(!prefix.join("lib/node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+
+    // Link.linkInstall forwards flatOptions into the same global phase.
+    // A successful preview leaves no global manifest for its local phase.
+    let manifest = r#"{"name":"app"}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    for (flag, code) in [
+        ("--strict-peer-deps", "ERESOLVE"),
+        ("--legacy-peer-deps", "ENOENT"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NO_PROXY", "*")
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--dry-run", "--ignore-scripts", flag, "true"])
+            .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
+            .arg(root.join("cache"))
+            .arg("a")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(code), "{flag}: {err}");
+        assert!(!err.contains("overriding peer dependency"));
+        assert!(!root.join("node_modules").exists());
+        assert!(!prefix.join("node_modules").exists());
+        assert!(!prefix.join("lib/node_modules").exists());
+        let saved = fs::read_to_string(root.join("package.json")).unwrap();
+        assert_eq!(saved, manifest);
     }
 }
