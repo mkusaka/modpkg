@@ -712,7 +712,10 @@ fn version_workspace_lock_only_resolves_registry_metadata_and_reuses_it_offline(
         }
         if offline {
             let hidden = read(root, "node_modules/.package-lock.json");
-            assert_eq!(hidden["packages"]["node_modules/member"]["resolved"], "member");
+            assert_eq!(
+                hidden["packages"]["node_modules/member"]["resolved"],
+                "member"
+            );
             for name in ["dep", "leaf"] {
                 let entry = &hidden["packages"][format!("node_modules/{name}")];
                 assert!(entry.get("resolved").is_none(), "{entry}");
@@ -989,7 +992,10 @@ fn lock_only_release_reports_funding_and_honors_silent() {
     assert_eq!(summary["added"], 0);
     assert_eq!(summary["remove"], json!([]));
     let text = release(&["--no-fund"]);
-    assert!(text.starts_with("member\nv1.0.2\n\nup to date in "), "{text}");
+    assert!(
+        text.starts_with("member\nv1.0.2\n\nup to date in "),
+        "{text}"
+    );
     assert!(!text.contains("funding"));
     assert_eq!(release(&["--silent", "--json"]), "member\nv1.0.3");
     assert!(!root.join("node_modules").exists());

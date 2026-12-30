@@ -256,7 +256,8 @@ impl<'a> DirFetcher<'a> {
     pub fn extract(&self, dest: &Path) -> io::Result<Value> {
         let bytes = self.tarball()?;
         let declared = Value::from(self.options.integrity);
-        let digest = super::registry::download_integrity(&bytes, &declared).map_err(Error::other)?;
+        let digest =
+            super::registry::download_integrity(&bytes, &declared).map_err(Error::other)?;
         let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
         super::extract_with_mode(&bytes, dest, mode)?;
         Ok(json!({

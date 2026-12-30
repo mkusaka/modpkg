@@ -469,7 +469,10 @@ fn optional_diagnostics_do_not_change_normalization_or_error_order() {
     assert_eq!(silent, logged);
     assert_eq!(silent["author"], json!({"name":"Ada"}));
     let license = "license should be a valid SPDX license expression";
-    assert_eq!(changes, [license, "depends should probably be dependencies."]);
+    assert_eq!(
+        changes,
+        [license, "depends should probably be dependencies."]
+    );
 
     changes.clear();
     input["contributors"] = json!([null]);
@@ -808,7 +811,7 @@ fn normalized_lists_keep_the_original_manual_and_split_keywords_once() {
     normalize_data(data.as_object_mut().unwrap(), None).unwrap();
     assert_eq!(data["man"], json!(["docs/tool.1"]));
     assert_eq!(data["man"][0].as_str().unwrap().as_ptr(), original);
-    assert_eq!(data["keywords"], json!(["one","two,three"]));
+    assert_eq!(data["keywords"], json!(["one", "two,three"]));
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixPeople,

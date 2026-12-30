@@ -75,7 +75,9 @@ impl Serialize for Sorted<'_> {
             let index = normalize::object_key_index(name);
             (index, position.unwrap_or(usize::MAX))
         });
-        let ordered = entries.into_iter().map(|(key, value)| (key, JsonOrder(value)));
+        let ordered = entries
+            .into_iter()
+            .map(|(key, value)| (key, JsonOrder(value)));
         serializer.collect_map(ordered)
     }
 }

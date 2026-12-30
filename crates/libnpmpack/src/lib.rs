@@ -116,8 +116,8 @@ impl Package {
         // Explicit directory packing also supports unpublished names with
         // separators. Publication and downloaded manifests remain strict.
         let valid = |s: &str| modpkg_validate_npm_package_name::validate_legacy(s).is_ok();
-        let valid_name = valid(name)
-            || (explicit_pack && name.contains(['/', '\\']) && valid(&flat_name(name)));
+        let valid_name =
+            valid(name) || (explicit_pack && name.contains(['/', '\\']) && valid(&flat_name(name)));
         // A file: directory dependency is selected by its validated path.
         // It needs no release version for in-memory extraction. Explicit
         // packs still require one, and invalid declared versions never pass.

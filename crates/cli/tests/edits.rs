@@ -2180,13 +2180,21 @@ fn lock_only_refreshes_existing_modules_without_installing_links() {
         json!({"name":"app","version":"1.0.0","dependencies":{"lib":"file:lib"}}),
     );
     manifest(&root.join("lib"), json!({"name":"lib","version":"1.0.0"}));
-    for flag in ["--dry-run", "--no-save", "--save", "--install-strategy=linked"] {
+    for flag in [
+        "--dry-run",
+        "--no-save",
+        "--save",
+        "--install-strategy=linked",
+    ] {
         run(
             root,
             &["install", "--package-lock-only", "--ignore-scripts", flag],
             true,
         );
-        assert_eq!(fs::read_to_string(modules.join("sentinel")).unwrap(), "keep");
+        assert_eq!(
+            fs::read_to_string(modules.join("sentinel")).unwrap(),
+            "keep"
+        );
         assert!(!modules.join("lib").exists());
         assert!(!modules.join(".store").exists());
         let saved = matches!(flag, "--save" | "--install-strategy=linked");
@@ -2221,7 +2229,11 @@ fn update_save_follows_workspace_targets_and_respects_consumer_pins() {
         let requested = if pin { "1.0.1" } else { "^1.0.0" };
         let member = json!({"name":"b","version":"1.0.1","dependencies":{"a":requested}});
         manifest(&root.join("b"), member);
-        run(root, &["update", "a", "--save", "--package-lock-only"], true);
+        run(
+            root,
+            &["update", "a", "--save", "--package-lock-only"],
+            true,
+        );
         let host = if pin { "*" } else { "^1.0.1" };
         let consumer = if pin { requested } else { "^1.0.1" };
         let lock = read(root, "package-lock.json");
@@ -2294,12 +2306,22 @@ fn update_save_normalizes_workspace_owners_without_adding_implicit_dependencies(
         for name in ["a", "b", "c"] {
             manifest(&root.join(name), json!({"name":name}));
         }
-        run(root, &["update", "a", "--save", "--package-lock-only"], true);
+        run(
+            root,
+            &["update", "a", "--save", "--package-lock-only"],
+            true,
+        );
         let pkg = read(root, "package.json");
         let lock = read(root, "package-lock.json");
         let deps = pkg["dependencies"].as_object().unwrap();
-        assert_eq!(deps.keys().next().unwrap(), if declared { "a" } else { "b" });
-        assert_eq!(deps.get("a").and_then(|v| v.as_str()), declared.then_some("*"));
+        assert_eq!(
+            deps.keys().next().unwrap(),
+            if declared { "a" } else { "b" }
+        );
+        assert_eq!(
+            deps.get("a").and_then(|v| v.as_str()),
+            declared.then_some("*")
+        );
         assert!(pkg.get("devDependencies").is_none());
         assert_eq!(lock["packages"][""]["dependencies"], pkg["dependencies"]);
         assert_eq!(lock["packages"]["node_modules/a"]["resolved"], "a");
@@ -2406,7 +2428,10 @@ fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
         assert_eq!(root.join("after").is_file(), success);
         assert_eq!(root.join("package-lock.json").is_file(), success);
         assert_eq!(stderr.contains("EBADDEVENGINES"), mode == "developer");
-        assert_eq!(stderr.contains("EBADENGINE"), !success && mode != "developer");
+        assert_eq!(
+            stderr.contains("EBADENGINE"),
+            !success && mode != "developer"
+        );
     }
 }
 
@@ -2468,7 +2493,10 @@ fn previews_check_install_scripts_before_writing_project_files() {
             let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(body["error"]["code"], "ESTRICTALLOWSCRIPTS");
             let summary = body["error"]["summary"].as_str().unwrap();
-            assert!(summary.contains("lib@1.0.0 (install: echo fixture)"), "{out:?}");
+            assert!(
+                summary.contains("lib@1.0.0 (install: echo fixture)"),
+                "{out:?}"
+            );
             assert_eq!(read(root, "package.json"), owner);
             assert!(!root.join("package-lock.json").exists());
             assert!(!root.join("node_modules").exists());
@@ -2499,7 +2527,12 @@ fn truncated_local_archive_keeps_the_tar_diagnostic_in_json() {
     let sum: u32 = bytes[..512].iter().copied().map(u32::from).sum();
     bytes[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
     fs::write(root.join("broken.tgz"), bytes).unwrap();
-    let args = ["install", "--package-lock-only", "--ignore-scripts", "--json"];
+    let args = [
+        "install",
+        "--package-lock-only",
+        "--ignore-scripts",
+        "--json",
+    ];
     let out = run(root, &args, false);
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let reason = "Truncated input (needed 1536 more bytes, only 16 available)";
@@ -2850,7 +2883,10 @@ fn strict_global_registry_review_precedes_publication_of_earlier_requests() {
         let modules = global_modules(&prefix);
         fs::create_dir_all(&modules).unwrap();
         fs::write(modules.join("keep"), b"unchanged").unwrap();
-        manifest(&root.join("local"), json!({"name":"local","version":"1.0.0"}));
+        manifest(
+            &root.join("local"),
+            json!({"name":"local","version":"1.0.0"}),
+        );
         registry(root, "alpha");
         registry(root, "canvas");
         seed_registry(root, "parent", json!({"dependencies":{"canvas":"1.1.0"}}));

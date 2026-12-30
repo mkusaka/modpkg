@@ -207,7 +207,10 @@ fn global_archive_preview_forwards_prefer_dedupe() {
                 })
             })
             .unwrap();
-        let host = preview.inventory.get("node_modules/a/node_modules/j").unwrap();
+        let host = preview
+            .inventory
+            .get("node_modules/a/node_modules/j")
+            .unwrap();
         assert_eq!(host.version(), if prefer { "1.0.0" } else { "2.0.0" });
         let nested = "node_modules/a/node_modules/w/node_modules/j";
         assert_eq!(preview.inventory.get(nested).is_none(), prefer);

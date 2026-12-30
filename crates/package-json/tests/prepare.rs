@@ -244,7 +244,8 @@ fn loaded_fix_and_selected_steps_share_bin_reference_warnings() {
             pkg.fix_with_warnings(false, false, None, log).unwrap();
         } else {
             let steps = ["fixName", "binRefs"];
-            pkg.normalize_steps_with_warnings(&steps, None, log).unwrap();
+            pkg.normalize_steps_with_warnings(&steps, None, log)
+                .unwrap();
         }
         assert_eq!(pkg.content["bin"]["cmd"], "bin/missing");
         assert_eq!(messages.len(), 2);

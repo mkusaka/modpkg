@@ -325,7 +325,11 @@ fn dedupe_serializes_the_requested_lock_format_and_omits_registry_urls() {
         assert_eq!(after["lockfileVersion"], 2);
         assert_eq!(after["dependencies"]["x"]["version"], "1.0.0");
         assert_eq!(after["packages"]["node_modules/x"]["version"], "1.0.0");
-        assert!(after["packages"]["node_modules/x"].get("resolved").is_none());
+        assert!(
+            after["packages"]["node_modules/x"]
+                .get("resolved")
+                .is_none()
+        );
         let duplicate = "node_modules/a/node_modules/x";
         assert!(after["packages"].get(duplicate).is_none());
         let cache = fs::read_to_string(&hidden).unwrap();
@@ -363,7 +367,10 @@ fn lock_only_publication_rolls_back_hidden_metadata() {
             .save_lock_only(&tree, || {
                 let data: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();
                 assert_eq!(data["lockfileVersion"], 3);
-                Err(modpkg_arborist::Error::new("EIO", "cannot save public lock"))
+                Err(modpkg_arborist::Error::new(
+                    "EIO",
+                    "cannot save public lock",
+                ))
             })
             .unwrap_err();
         assert_eq!(err.code, "EIO");

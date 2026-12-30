@@ -93,7 +93,10 @@ fn check(input: Input<'_>, report_warnings: bool) -> Validation {
     }
     if report_warnings {
         let folded;
-        let lower = if name.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        let lower = if name
+            .bytes()
+            .all(|b| b.is_ascii() && !b.is_ascii_uppercase())
+        {
             name
         } else {
             folded = name.to_lowercase();

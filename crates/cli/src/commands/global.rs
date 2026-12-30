@@ -903,7 +903,9 @@ fn install_tree(
         } else {
             std::env::current_dir().map_err(io_error)?
         };
-        let custom = cfg.source("user-agent").is_some_and(|s| s != Source::Default);
+        let custom = cfg
+            .source("user-agent")
+            .is_some_and(|s| s != Source::Default);
         let env = if custom {
             super::script_env::script_env_for_selection(cfg, &local, command, false)
         } else {

@@ -109,8 +109,14 @@ fn nested_array_positions_survive_decimal_boundaries_and_stream_chunks() {
     .unwrap();
     assert_eq!(selected.len(), 12);
     assert_eq!(selected[5], ("0.6".to_owned(), json!({"value":6,"key":6})));
-    assert_eq!(selected[9], ("0.10".to_owned(), json!({"value":10,"key":10})));
-    assert_eq!(selected[11], ("2.0".to_owned(), json!({"value":12,"key":0})));
+    assert_eq!(
+        selected[9],
+        ("0.10".to_owned(), json!({"value":10,"key":10}))
+    );
+    assert_eq!(
+        selected[11],
+        ("2.0".to_owned(), json!({"value":12,"key":0}))
+    );
 }
 
 // npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue constructs

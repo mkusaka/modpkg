@@ -814,7 +814,10 @@ mod tests {
         assert_eq!(spec.raw, "@scope/demo@  ^1 ");
         assert_eq!(spec.fetch_spec.as_deref(), Some("^1"));
         let err = resolve(name, " bad tag ", base).unwrap_err();
-        assert!(err.message.contains(r#"of package "@scope/demo@ bad tag ""#));
+        assert!(
+            err.message
+                .contains(r#"of package "@scope/demo@ bad tag ""#)
+        );
     }
 
     // npm/npm-package-arg e63b9418 lib/npa.js isFileType plus the

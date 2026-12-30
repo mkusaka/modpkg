@@ -200,7 +200,10 @@ fn lock_only_prune_drops_unreachable_records_without_retiring_packages() {
         let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["removed"], 0);
         assert_eq!(report["remove"], serde_json::json!([]));
-        assert_eq!(fs::read_to_string(pkg.join("package.json")).unwrap(), unused);
+        assert_eq!(
+            fs::read_to_string(pkg.join("package.json")).unwrap(),
+            unused
+        );
         assert_eq!(fs::read_to_string(&bin).unwrap(), "keep");
         let data = fs::read_to_string(&path).unwrap();
         if dry {
@@ -290,7 +293,8 @@ fn lock_only_no_save_prune_uses_the_public_graph_without_writing_it() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        let warning = format!("Converting lock file (package-lock.json) from v{from} -> v{version}");
+        let warning =
+            format!("Converting lock file (package-lock.json) from v{from} -> v{version}");
         assert!(String::from_utf8_lossy(&out.stderr).contains(&warning));
         let lock: Value = serde_json::from_slice(&fs::read(&public).unwrap()).unwrap();
         let cache: Value = serde_json::from_slice(&fs::read(&hidden).unwrap()).unwrap();

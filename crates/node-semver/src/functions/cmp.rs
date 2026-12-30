@@ -281,7 +281,10 @@ fn reverse_and_loose_comparisons_accept_parsed_versions() {
     let parsed = SemVer::parse("1.0.0+0").unwrap();
     let opts = Options::default();
     assert_eq!(rcompare_input(&parsed, "1.0.0", opts), Ok(Ordering::Equal));
-    assert_eq!(rcompare_input(&parsed, "1.0.1", opts), Ok(Ordering::Greater));
+    assert_eq!(
+        rcompare_input(&parsed, "1.0.1", opts),
+        Ok(Ordering::Greater)
+    );
     assert_eq!(rcompare_input("1.0.1", &parsed, opts), Ok(Ordering::Less));
 }
 

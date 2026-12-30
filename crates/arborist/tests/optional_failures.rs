@@ -187,7 +187,9 @@ fn later_hoist_preserves_an_independent_private_optional_failure() {
             flags["node_modules/x"].optional,
             field == "optionalDependencies"
         );
-        assert!(tree.lockfile_v3().unwrap()["packages"].get(private).is_none());
+        assert!(tree.lockfile_v3().unwrap()["packages"]
+            .get(private)
+            .is_none());
     }
 }
 
@@ -231,10 +233,9 @@ fn incomplete_registry_tags_and_aliases_use_the_optional_boundary() {
     for (spec, name) in [("latest", "x"), ("npm:actual@1", "actual"), ("1", "x")] {
         for version in [json!(null), json!("")] {
             let root = json!({"optionalDependencies":{"x":spec}});
-            let tree = Arborist::build_ideal_tree(root, |_| {
-                Ok(json!({"name":name,"version":version}))
-            })
-            .unwrap();
+            let tree =
+                Arborist::build_ideal_tree(root, |_| Ok(json!({"name":name,"version":version})))
+                    .unwrap();
             let failed = tree.inventory.get("node_modules/x").unwrap();
             assert!(failed.inert());
             assert_eq!(failed.errors[0].code, "EINCOMPLETEMANIFEST");

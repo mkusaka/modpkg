@@ -227,7 +227,9 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         let policy = policy(&cfg, &root, Mode::Global)?;
         let explicit = cfg.source("dangerously-allow-all-scripts") == Some(Source::Cli)
             && cfg.get("dangerously-allow-all-scripts") == Some("true");
-        let custom = cfg.source("user-agent").is_some_and(|s| s != Source::Default);
+        let custom = cfg
+            .source("user-agent")
+            .is_some_and(|s| s != Source::Default);
         let env = if custom && cfg.get("ignore-scripts") != Some("true") {
             super::script_env::script_env_for_selection(&cfg, &root, "rebuild", false)
         } else {

@@ -302,7 +302,8 @@ pub fn exec_local_with_options(
         && directories.len() == packages.len()
     {
         let wrappers = shims.as_ref().map(|tmp| tmp.path());
-        directory_cache::prepare(dir, &directories, wrappers, options).map_err(|e| e.to_string())?;
+        directory_cache::prepare(dir, &directories, wrappers, options)
+            .map_err(|e| e.to_string())?;
     }
     if call.is_none()
         && args.is_empty()

@@ -1159,7 +1159,10 @@ mod tests {
             assert!(matches!(super::relative_key(raw), Cow::Borrowed(_)));
         }
         let native = std::path::Path::new("lib").join("index.js");
-        assert_eq!(super::relative_key(native.to_str().unwrap()), "lib/index.js");
+        assert_eq!(
+            super::relative_key(native.to_str().unwrap()),
+            "lib/index.js"
+        );
         #[cfg(unix)]
         assert_eq!(super::relative_key(r"a\b"), r"a\b");
     }

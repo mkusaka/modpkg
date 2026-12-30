@@ -179,7 +179,11 @@ fn normalize_bin_field(
                     [d, b':', ..] if cfg!(windows) && d.is_ascii_alphabetic() => &path[2..],
                     _ => path.as_str(),
                 };
-                let key = source.trim_end_matches(sep).rsplit(sep).next().unwrap_or("");
+                let key = source
+                    .trim_end_matches(sep)
+                    .rsplit(sep)
+                    .next()
+                    .unwrap_or("");
                 map.insert(key.into(), Value::String(path));
             }
             map
@@ -386,7 +390,10 @@ fn bundles(
                 changes,
                 r#""bundleDependencies" was changed from an object to an array"#
             );
-            std::mem::take(map).into_iter().map(|(key, _)| key).collect()
+            std::mem::take(map)
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
         }
         Value::Array(_) => return,
         _ => {
@@ -1183,7 +1190,7 @@ fn id_step_stringifies_truthy_fields_without_fixing_versions() {
         (json!(2), "a@2"),
         (json!(true), "a@true"),
         (json!(["1", null, "2"]), "a@1,,2"),
-        (json!([[true,null],[],[false,2]]), "a@true,,,false,2"),
+        (json!([[true, null], [], [false, 2]]), "a@true,,,false,2"),
         (json!({}), "a@[object Object]"),
         (json!([1e21, 1e-7, -0.0]), "a@1e+21,1e-7,0"),
     ] {

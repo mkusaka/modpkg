@@ -307,12 +307,7 @@ pub(crate) fn exec_switch(args: &[String]) -> Option<(&str, bool, usize)> {
     if !exec_config_switch(key)
         && !matches!(
             key,
-            "yes"
-                | "color"
-                | "json"
-                | "parseable"
-                | "offline"
-                | "prefer-offline"
+            "yes" | "color" | "json" | "parseable" | "offline" | "prefer-offline"
         )
     {
         return None;

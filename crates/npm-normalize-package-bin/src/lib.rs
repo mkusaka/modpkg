@@ -187,7 +187,10 @@ fn large_bin_lists_keep_the_first_position_and_last_valid_target() {
         assert_eq!(bins[1], ("10".to_owned(), "dir/10".to_owned()));
         assert_eq!(bins[4], ("tool2".to_owned(), "alias:tool2".to_owned()));
         let filtered = entries(&pkg, windows, |s| (!s.contains(':')).then(|| s.to_owned()));
-        assert_eq!(filtered[4], ("tool2".to_owned(), "another/tool2".to_owned()));
+        assert_eq!(
+            filtered[4],
+            ("tool2".to_owned(), "another/tool2".to_owned())
+        );
     }
 }
 

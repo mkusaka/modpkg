@@ -300,7 +300,10 @@ fn padded_and_stepped_ranges_apply_to_files_and_ignore_rules() {
     }
     let pkg = serde_json::json!({"files":["i{03..01..-2}.js","i{d..a..2}.js"]});
     let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
-    assert_eq!(files, ["i01.js", "i03.js", "ib.js", "id.js", "package.json"]);
+    assert_eq!(
+        files,
+        ["i01.js", "i03.js", "ib.js", "id.js", "package.json"]
+    );
 
     let rules = "i{01..03}.js\n!i{03..01..-2}.js\ni{a..d..2}.js\ni1.js\n";
     fs::write(root.join(".npmignore"), rules).unwrap();

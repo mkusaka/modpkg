@@ -181,7 +181,11 @@ fn repeated_consumers_share_the_same_nested_peer_provider() {
                 .unwrap();
             assert_eq!(tree.inventory.query("name", Some("j")).count(), 2);
             for (name, spec) in names.into_iter().zip(specs) {
-                let prefix = if spec == specs[0] { "" } else { "node_modules/a/" };
+                let prefix = if spec == specs[0] {
+                    ""
+                } else {
+                    "node_modules/a/"
+                };
                 let path = format!("{prefix}node_modules/{name}");
                 let node = tree.inventory.get(&path).unwrap();
                 let peer = &node.edges_out["j"];
@@ -301,7 +305,10 @@ fn optional_siblings_keep_the_installed_private_provider() {
         assert_eq!(warnings[0].from, "node_modules/a/node_modules/x");
         let flags = tree.calc_dep_flags(Default::default());
         assert!(!flags["node_modules/a/node_modules/j"].optional);
-        assert_eq!(flags["node_modules/a/node_modules/x"].optional, optional == "x");
+        assert_eq!(
+            flags["node_modules/a/node_modules/x"].optional,
+            optional == "x"
+        );
     }
 }
 
@@ -341,7 +348,11 @@ fn sibling_pair_with_children(
                 pkg["dependencies"]["j"] = json!("1");
             }
         } else if edge.name != "j" {
-            let spec = if edge.name == "w" { versions[0] } else { versions[1] };
+            let spec = if edge.name == "w" {
+                versions[0]
+            } else {
+                versions[1]
+            };
             pkg["peerDependencies"] = json!({"j":spec});
             if optional == "both" || edge.name == optional {
                 pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
@@ -398,7 +409,11 @@ fn optional_peer_can_displace_its_required_sibling_without_a_parent_request() {
             assert!(flags[top].extraneous && flags[top].optional);
             assert!(!flags[nested].extraneous && !flags[nested].optional);
             for name in ["w", "x"] {
-                let prefix = if name == optional { "" } else { "node_modules/a/" };
+                let prefix = if name == optional {
+                    ""
+                } else {
+                    "node_modules/a/"
+                };
                 let path = format!("{prefix}node_modules/{name}");
                 let peer = &tree.inventory.get(&path).unwrap().edges_out["j"];
                 assert!(tree.edge_valid(peer));
@@ -484,7 +499,11 @@ fn separate_missing_peer_groups_share_one_provider_per_range() {
                     if edge.name == "a" {
                         pkg["dependencies"] = json!({"w":"1","x":"1","y":"1"});
                     } else if edge.name != "j" {
-                        let spec = if displaced.contains(edge.name.as_str()) { "1" } else { "2" };
+                        let spec = if displaced.contains(edge.name.as_str()) {
+                            "1"
+                        } else {
+                            "2"
+                        };
                         pkg["peerDependencies"] = json!({"j":spec});
                         if advisory.contains(edge.name.as_str()) {
                             pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
@@ -782,7 +801,11 @@ fn repeated_outer_range_cannot_displace_a_private_peer() {
             assert_eq!(err.code, "ERESOLVE");
             let tree = broad_groups(false, provider, specs).unwrap();
             let private = format!("node_modules/a/node_modules/{provider}");
-            let inner = if specs[1] == specs[0] { specs[2] } else { specs[1] };
+            let inner = if specs[1] == specs[0] {
+                specs[2]
+            } else {
+                specs[1]
+            };
             let expected = specs[2..].iter().filter(|&&spec| spec != inner).count();
             let host = tree.inventory.get(&private).unwrap();
             assert_eq!(host.version(), format!("{inner}.0.0"));
@@ -1102,7 +1125,11 @@ fn overlapping_peers(
             "w" => pkg["peerDependencies"] = json!({(name):peer}),
             _ => {
                 assert_eq!(edge.name, name);
-                let v = if edge.spec == owner { initial } else { selected };
+                let v = if edge.spec == owner {
+                    initial
+                } else {
+                    selected
+                };
                 pkg["version"] = json!(format!("{v}.0.0"));
             }
         }
@@ -1209,8 +1236,14 @@ fn depth_limited_optional_siblings_keep_their_actual_dependency_flags() {
                 let tree = result.unwrap();
                 let flags = tree.calc_dep_flags(Default::default());
                 let host_optional = optional == "both" || advisory && optional == "j";
-                assert_eq!(flags["node_modules/a/node_modules/j"].optional, host_optional);
-                assert_eq!(flags["node_modules/a/node_modules/w"].optional, optional != "j");
+                assert_eq!(
+                    flags["node_modules/a/node_modules/j"].optional,
+                    host_optional
+                );
+                assert_eq!(
+                    flags["node_modules/a/node_modules/w"].optional,
+                    optional != "j"
+                );
                 assert_eq!(tree.peer_overrides().count(), 1);
             }
         }
@@ -1281,7 +1314,11 @@ fn a_broad_optional_pin_can_share_the_selected_peer() {
 
     let root = json!({"dependencies":{"a":"1"}});
     for strategy in [Hoisted, Nested, Shallow] {
-        let prefix = if strategy == Hoisted { "" } else { "node_modules/a/" };
+        let prefix = if strategy == Hoisted {
+            ""
+        } else {
+            "node_modules/a/"
+        };
         let slot = format!("{prefix}node_modules/j");
         for optional in ["j", "w", "both"] {
             for (advisory, save) in [(false, true), (true, true), (true, false)] {
@@ -1450,7 +1487,10 @@ fn optional_peer_displacement_leaves_one_private_provider() {
             assert_eq!(host.version(), format!("{inner}.0.0"));
             let warnings: Vec<_> = tree.peer_overrides().collect();
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].from, format!("node_modules/a/node_modules/{conflict}"));
+            assert_eq!(
+                warnings[0].from,
+                format!("node_modules/a/node_modules/{conflict}")
+            );
             assert_eq!(warnings[0].to.as_deref(), Some(slot));
         }
     }
@@ -1540,7 +1580,11 @@ fn equivalent_sibling_ranges_stay_together_with_a_direct_pin() {
                 let tree = result.unwrap();
                 let first = if demand == "*" { specs[0] } else { "1" };
                 for (name, spec) in ["w", "x", "y"].into_iter().zip(specs) {
-                    let prefix = if spec.contains(first) { "" } else { "node_modules/a/" };
+                    let prefix = if spec.contains(first) {
+                        ""
+                    } else {
+                        "node_modules/a/"
+                    };
                     let path = format!("{prefix}node_modules/{name}");
                     let request = &tree.inventory.get(&path).unwrap().edges_out["j"];
                     assert!(tree.edge_valid(request));
@@ -1680,7 +1724,10 @@ fn provider_refinement_keeps_children_of_the_selected_version() {
             assert!(tree.inventory.get(&location).is_some());
             let host = tree.inventory.query("name", Some("j")).next().unwrap();
             assert_eq!(host.version(), "1.0.0");
-            assert_eq!(host.edges_out["fresh"].to.as_deref(), Some(location.as_str()));
+            assert_eq!(
+                host.edges_out["fresh"].to.as_deref(),
+                Some(location.as_str())
+            );
         }
     }
 }
@@ -1736,7 +1783,11 @@ fn check_split_sibling_provider(indirect: bool) {
                 let host = format!("{prefix}node_modules/{provider}");
                 let node = tree.inventory.get(&host).unwrap();
                 assert_eq!(node.version(), version);
-                let name = if indirect && !prefix.is_empty() { "h" } else { "k" };
+                let name = if indirect && !prefix.is_empty() {
+                    "h"
+                } else {
+                    "k"
+                };
                 let peer = &node.edges_out[name];
                 assert_eq!(peer.to, Some(format!("{prefix}node_modules/{name}")));
                 assert!(tree.edge_valid(peer));
@@ -1820,7 +1871,11 @@ fn check_refined_provider(
                 .unwrap();
             assert_eq!(tree.inventory.query("name", Some("old")).count(), 0);
             assert_eq!(tree.inventory.query("name", Some(provider)).count(), 1);
-            let prefix = if strategy == Hoisted { "" } else { "node_modules/a/" };
+            let prefix = if strategy == Hoisted {
+                ""
+            } else {
+                "node_modules/a/"
+            };
             let fresh = if strategy == Nested {
                 format!("{prefix}node_modules/{provider}/node_modules/fresh")
             } else {
@@ -2003,7 +2058,10 @@ fn no_save_places_the_private_shadow_of_a_project_pin() {
             assert_eq!(tree.inventory.get(private).is_some(), pinned);
             if pinned {
                 assert_eq!(tree.inventory.get(private).unwrap().version(), "1.0.0");
-                assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+                assert_eq!(
+                    tree.inventory.get("node_modules/k").unwrap().version(),
+                    "2.0.0"
+                );
             }
             assert_eq!(tree.peer_overrides().count(), 0);
         }
@@ -2207,7 +2265,11 @@ fn three_disjoint_peers_with_two_advisory_requests() {
 // The installed paths then determine the shared provider's lock flags.
 #[test]
 fn project_pin_refinement_recomputes_dev_optional_and_peer_flags() {
-    for field in ["devDependencies", "optionalDependencies", "peerDependencies"] {
+    for field in [
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
         for pin in ["*", "2"] {
             for optional in [false, true] {
                 let root = json!({"dependencies":{"a":"1"},(field):{"k":pin}});
@@ -2414,7 +2476,11 @@ fn advisory_shadow_below_a_private_ancestor_survives_only_the_first_install() {
                     Ok(pkg)
                 })
                 .unwrap();
-            let prefix = if strategy == Hoisted { "" } else { "node_modules/a/" };
+            let prefix = if strategy == Hoisted {
+                ""
+            } else {
+                "node_modules/a/"
+            };
             let ancestor = format!("{prefix}node_modules/k");
             let shadow = format!("{prefix}node_modules/b/node_modules/k");
             let consumer = format!("{prefix}node_modules/b/node_modules/j");
@@ -2827,7 +2893,10 @@ fn advisory_moves_only_requests_that_reject_the_selected_version() {
             let prefix = if move_plugin { "node_modules/b/" } else { "" };
             let slot = format!("{prefix}node_modules/j");
             let edge = &tree.inventory.get(&slot).unwrap().edges_out["k"];
-            assert_eq!(edge.to.as_deref(), Some(if move_plugin { inner } else { top }));
+            assert_eq!(
+                edge.to.as_deref(),
+                Some(if move_plugin { inner } else { top })
+            );
             assert!(tree.edge_valid(edge));
             let flags = tree.calc_dep_flags(Default::default());
             assert_eq!(flags[top].extraneous, move_plugin);
@@ -2946,7 +3015,10 @@ fn check_child_of_mandatory_peer(
         let edge = &tree.inventory.get(slot).unwrap().edges_out["k"];
         assert_eq!(edge.to.as_deref(), Some("node_modules/k"));
         assert!(!tree.edge_valid(edge));
-        assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+        assert_eq!(
+            tree.inventory.get("node_modules/k").unwrap().version(),
+            "2.0.0"
+        );
         assert_eq!(tree.inventory.query("name", Some("k")).count(), 1);
     }
 }
@@ -3127,7 +3199,10 @@ fn ordinary_dependencies_follow_the_competing_consumer() {
             assert_eq!(request.from, loc);
             assert_eq!(request.to.as_deref(), Some(child));
             assert!(tree.edge_valid(request));
-            assert_eq!(tree.inventory.get("node_modules/k").unwrap().version(), "2.0.0");
+            assert_eq!(
+                tree.inventory.get("node_modules/k").unwrap().version(),
+                "2.0.0"
+            );
         }
     }
 }

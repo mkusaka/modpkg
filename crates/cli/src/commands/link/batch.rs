@@ -141,7 +141,10 @@ fn merge_lock(
             // Rebuild only exact, metadata-free matches from the validated
             // request. Never resolve an external path supplied by the lock.
             let mut legacy = old.clone();
-            if let Some(deps) = legacy.get_mut("dependencies").and_then(Value::as_object_mut) {
+            if let Some(deps) = legacy
+                .get_mut("dependencies")
+                .and_then(Value::as_object_mut)
+            {
                 for (slot, entry) in entries {
                     if entry["link"] == true
                         && let Some(name) = slot.strip_prefix("node_modules/")

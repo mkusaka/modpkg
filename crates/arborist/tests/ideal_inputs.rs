@@ -407,7 +407,10 @@ fn named_optional_peer_update_does_not_displace_the_first_compatible_owner() {
             let slot = "node_modules/jest-util";
             let provider = tree.inventory.get(slot).unwrap();
             assert_eq!(provider.version(), "29.0.0");
-            let consumer = tree.inventory.get(&format!("node_modules/{plugin}")).unwrap();
+            let consumer = tree
+                .inventory
+                .get(&format!("node_modules/{plugin}"))
+                .unwrap();
             assert_eq!(consumer.edges_out["jest-util"].to.as_deref(), Some(slot));
             let private = "node_modules/jest/node_modules/jest-util";
             assert!(tree.inventory.get(private).is_none());

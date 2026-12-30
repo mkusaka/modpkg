@@ -1898,7 +1898,10 @@ fn a_leaf_provider_and_a_conflicting_peer_can_split() {
                 private.map(modpkg_arborist::Node::version),
                 (!legacy).then_some("1.0.0")
             );
-            let node = tree.inventory.get(&format!("node_modules/{plugin}")).unwrap();
+            let node = tree
+                .inventory
+                .get(&format!("node_modules/{plugin}"))
+                .unwrap();
             assert!(node.edges_out.values().all(|edge| tree.edge_valid(edge)));
         }
     }
@@ -1946,7 +1949,11 @@ fn split_peer_groups_keep_their_own_children_and_flags() {
             assert_eq!(flags[top].optional, optional == "x");
             assert_eq!(flags[nested].optional, optional == "j");
             if !child.is_empty() {
-                let owner = if child == "x" { "node_modules/x" } else { nested };
+                let owner = if child == "x" {
+                    "node_modules/x"
+                } else {
+                    nested
+                };
                 let edge = &tree.inventory.get(owner).unwrap().edges_out["c"];
                 assert_eq!(edge.to.as_deref(), Some("node_modules/c"));
             }
@@ -2022,7 +2029,10 @@ fn no_save_hoists_the_optional_consumer_without_splitting_its_provider() {
                 })
                 .unwrap();
             let top = "node_modules/j";
-            let node = tree.inventory.get(&format!("node_modules/{plugin}")).unwrap();
+            let node = tree
+                .inventory
+                .get(&format!("node_modules/{plugin}"))
+                .unwrap();
             assert_eq!(node.edges_out["j"].to.as_deref(), Some(top));
             assert!(!tree.edge_valid(&node.edges_out["j"]));
             assert_eq!(tree.inventory.get(top).unwrap().version(), "1.0.0");

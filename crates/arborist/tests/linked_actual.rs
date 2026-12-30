@@ -619,7 +619,11 @@ mod store {
                 );
                 symlink(root.join(&owner), root.join("node_modules/a")).unwrap();
                 package(root, &shared, json!({"name":"x","version":"2.0.0"}));
-                package(root, "node_modules/x", json!({"name":"x","version":"1.0.0"}));
+                package(
+                    root,
+                    "node_modules/x",
+                    json!({"name":"x","version":"1.0.0"}),
+                );
                 if near {
                     package(root, &sibling, json!({"name":"x","version":"4.0.0"}));
                 }
@@ -664,7 +668,11 @@ mod store {
         let root = tmp.path();
         let external = tempdir().unwrap();
         package(root, "", json!({"name":"root","workspaces":["packages/a"]}));
-        package(root, "packages/a", json!({"name":"a","dependencies":{"ok":"1"}}));
+        package(
+            root,
+            "packages/a",
+            json!({"name":"a","dependencies":{"ok":"1"}}),
+        );
         package(root, "packages/node_modules/ok", json!({"version":"1.0.0"}));
         symlink(external.path(), root.join("packages/node_modules/out")).unwrap();
         let arb = Arborist::new(root);
@@ -676,7 +684,10 @@ mod store {
             "packages/a",
             json!({"name":"a","optionalDependencies":{"out":"1"}}),
         );
-        assert_eq!(arb.load_actual_force().unwrap_err().code, "EINVALIDLOCATION");
+        assert_eq!(
+            arb.load_actual_force().unwrap_err().code,
+            "EINVALIDLOCATION"
+        );
     }
 
     // npm/cli 7acc3775 #findMissingEdges and query-selector-all.js
@@ -700,7 +711,10 @@ mod store {
             let tree = Arborist::new(root).load_actual_force().unwrap();
             assert!(tree.inventory.get("packages").is_none());
             let items = tree.query_selector_all(":link", "").unwrap();
-            let parent = items.iter().find(|n| n.node.location == "packages").unwrap();
+            let parent = items
+                .iter()
+                .find(|n| n.node.location == "packages")
+                .unwrap();
             assert_eq!(parent.flags.extraneous, !linked);
             assert_eq!(parent.node.package, json!({}));
             assert_eq!(items.len(), if linked { 3 } else { 2 });
@@ -912,7 +926,11 @@ fn display_scans_resolve_requested_workspace_ancestor_packages() {
             );
             let parent = "packages/node_modules/x";
             let child = format!("{member}/node_modules/x");
-            package(root, "node_modules/x", json!({"name":"x","version":"1.0.0"}));
+            package(
+                root,
+                "node_modules/x",
+                json!({"name":"x","version":"1.0.0"}),
+            );
             package(root, parent, json!({"name":"x","version":"2.0.0"}));
             package(root, "packages/node_modules/y", json!({"name":"y"}));
             if direct {
@@ -965,7 +983,10 @@ fn display_scan_resolves_transitive_dependencies_at_their_own_parent() {
             let tree = Arborist::new(root).load_actual_force().unwrap();
             let edge = &tree.inventory.get(&child).unwrap().edges_out["x"];
             let local = parent == member && shadowed;
-            assert_eq!(edge.to.as_deref(), Some(if local { private } else { shared }));
+            assert_eq!(
+                edge.to.as_deref(),
+                Some(if local { private } else { shared })
+            );
             assert_eq!(tree.inventory.get(shared).is_none(), local);
         }
     }
@@ -1110,7 +1131,13 @@ fn inspection_ids_distinguish_live_names_from_virtual_folder_names() {
         assert_eq!(tree.inventory.get(b).unwrap().package["_id"], "b@2.0.0");
         assert_eq!(tree.query_selector_all("[_id]", "").unwrap().len(), count);
     }
-    assert!(actual.inventory.get(a).unwrap().package.get("_id").is_none());
+    assert!(actual
+        .inventory
+        .get(a)
+        .unwrap()
+        .package
+        .get("_id")
+        .is_none());
     assert_eq!(frozen.inventory.get(a).unwrap().package["_id"], "a@1.0.0");
     let lock = frozen.loaded_lock_snapshot().unwrap();
     assert_eq!(lock.packages[a]["_id"], "wrong");
@@ -1203,7 +1230,9 @@ fn unnamed_inspection_roots_fall_back_to_the_scoped_folder_before_id() {
             "lockfileVersion":3,"packages":{"":pinned}
         }))
         .unwrap();
-        let tree = arb.load_inspection_tree(lock, live.then(|| pkg.clone())).unwrap();
+        let tree = arb
+            .load_inspection_tree(lock, live.then(|| pkg.clone()))
+            .unwrap();
         let project = tree.root().unwrap();
         assert_eq!(project.package["name"], "@demo/app");
         assert_eq!(project.package["_id"], "@demo/app@1.2.3");

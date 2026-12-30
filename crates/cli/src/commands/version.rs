@@ -98,8 +98,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         // Workspace release updates pass these options through to Arborist.
         // Never consume another flag or the positional separator as a path.
         if crate::utils::cmd_list::install_choice(flag) {
-            let value = inline
-                .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str));
+            let value =
+                inline.or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str));
             typed.record(&flag[2..], value.map(str::trim));
             continue;
         }
@@ -208,9 +208,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             "--silent" | "-s" => Some("silent"),
             "--quiet" | "-q" => Some("warn"),
             "--loglevel" => {
-                let value = inline.or_else(|| {
-                    iter.next_if(|s| !s.starts_with('-')).map(String::as_str)
-                });
+                let value =
+                    inline.or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str));
                 Some(value.ok_or("EUSAGE: missing loglevel")?)
             }
             _ => crate::utils::cmd_list::log_shorthand(flag),
@@ -267,8 +266,8 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
     let diagnostics = if cli_flags.is_empty() {
         &cfg
     } else {
-        overrides = modpkg_config::Config::load_with_cli(root, &cli_flags)
-            .map_err(|e| e.to_string())?;
+        overrides =
+            modpkg_config::Config::load_with_cli(root, &cli_flags).map_err(|e| e.to_string())?;
         &overrides
     };
     options.silent = diagnostics.get("loglevel") == Some("silent");
@@ -505,7 +504,8 @@ fn save_workspace_lock(
     let mut publish = || {
         lock.save_with(|data, previous| {
             if format_lock {
-                let manifest = std::fs::read(root.join("package.json")).map_err(|e| e.to_string())?;
+                let manifest =
+                    std::fs::read(root.join("package.json")).map_err(|e| e.to_string())?;
                 Shrinkwrap::render_formatted(data, &manifest, previous)
             } else {
                 Shrinkwrap::render_compact(data)
