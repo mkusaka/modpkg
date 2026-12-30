@@ -134,3 +134,21 @@ fn legacy_tarball_request_only_fills_a_missing_resolution() {
     assert!(!valid(package));
     assert!(!valid(json!({})));
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "same tarball" / "different tarball".
+// Resolve the relative request against its own base, not the process cwd.
+#[test]
+fn relative_tarball_request_matches_its_absolute_fetch_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("tarball.tgz");
+    let node = Node::new(
+        "node_modules/kid",
+        json!({"resolved":format!("file:{}", path.display())}),
+    )
+    .unwrap();
+    let other = tmp.path().join("other");
+    for (base, expected) in [(tmp.path(), true), (other.as_path(), false)] {
+        let spec = modpkg_npm_package_arg::npa("./tarball.tgz", base).unwrap();
+        assert_eq!(node.satisfies_spec(&spec), expected);
+    }
+}

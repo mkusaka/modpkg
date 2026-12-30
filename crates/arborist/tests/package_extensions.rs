@@ -229,3 +229,20 @@ fn instance_hash() {
     let v = json!({"foo":{"dependencies":{"bar":"^1"}}});
     assert_eq!(rules(v.clone()).hash, Some(canonical_hash(&v).unwrap()));
 }
+
+// npm/cli 7acc3775 test/package-extensions.js "parseSelector" and the
+// corresponding diagnostics in lib/package-extensions.js.
+#[test]
+fn selector_errors_distinguish_name_blank_range_and_non_semver() {
+    for (key, reason) in [
+        (".hidden", "Invalid package name"),
+        ("@scope/foo@", "Use the name only"),
+        ("foo@\u{feff}", "Use the name only"),
+        ("foo@latest", "Invalid version range"),
+    ] {
+        let error = parse_selector(key).unwrap_err();
+        assert_eq!(error.code, "EEXTENSIONSELECTOR");
+        assert!(error.message.contains(reason), "{}", error.message);
+        assert!(error.message.contains(key));
+    }
+}

@@ -165,19 +165,29 @@ fn uninstall_completion_uses_the_user_prefix_without_a_global_flag() {
     let path = prefix.to_string_lossy().replace('\\', "/");
     fs::write(&user, format!("prefix={path}\n")).unwrap();
     fs::write(project.join(".npmrc"), format!("prefix={path}/ignored\n")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(&project)
-        .args(["completion", "--", "mod", "uninstall", ""])
-        .env("COMP_CWORD", "2")
-        .env_remove("PREFIX")
-        .env_remove("NPM_CONFIG_PREFIX")
-        .env_remove("npm_config_prefix")
-        .env_remove("NPM_CONFIG_USERCONFIG")
-        .env("npm_config_userconfig", user)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout.as_slice(), b"@scope/y -g\nbar\nfoo\nx -g\n");
+    let complete = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .args(["completion", "--", "mod"])
+            .args(args)
+            .arg("")
+            .env("COMP_CWORD", (args.len() + 1).to_string())
+            .env_remove("PREFIX")
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env_remove("npm_config_prefix")
+            .env_remove("NPM_CONFIG_USERCONFIG")
+            .env("npm_config_userconfig", &user)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let combined = "@scope/y -g\nbar\nfoo\nx -g\n";
+    assert_eq!(complete(&["uninstall"]), combined);
+    // installed-shallow.js "global set, include globals and not locals".
+    assert_eq!(complete(&["-g", "uninstall"]), "@scope/y\nx\n");
+    assert_eq!(complete(&["--global", "true", "rm"]), "@scope/y\nx\n");
+    assert_eq!(complete(&["-g", "rm", "--no-global"]), combined);
 }
 
 // npm/cli 7acc3775 test/lib/commands/update.js "completion" and

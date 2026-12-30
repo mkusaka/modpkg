@@ -22,7 +22,7 @@ mod inc;
 mod truncate;
 pub use diff::diff;
 pub use inc::{inc, inc_with};
-pub use truncate::truncate;
+pub use truncate::{truncate, truncate_with};
 mod coerce;
 pub use coerce::{CoerceInput, coerce, coerce_input, coerce_with};
 mod cmp;

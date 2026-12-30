@@ -219,7 +219,7 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 pub(crate) fn exec_config_value(flag: &str) -> bool {
     matches!(
         flag,
-        "--tag" | "--scope" | "--user-agent" | "--audit-level" | "--install-strategy"
+        "--tag" | "--scope" | "--user-agent" | "--node-gyp" | "--audit-level" | "--install-strategy"
     )
 }
 
@@ -1858,7 +1858,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             if install {
                 normalize_lockfile_choice(&mut args[end..]);
             }
-            if (run || install || matches!(family, Some("ls" | "ll" | "exec")))
+            if (run || install || matches!(family, Some("ls" | "ll" | "exec" | "init")))
                 && let Some(level) = log_shorthand(&args[end])
             {
                 args[end] = format!("--loglevel={level}");
@@ -2812,9 +2812,9 @@ fn leading_log_levels_do_not_become_command_names() {
 
 #[cfg(test)]
 #[test]
-fn install_commands_expand_log_levels_before_the_separator() {
+fn init_and_install_commands_expand_log_levels_before_the_separator() {
     // npm/cli 7acc3775 workspaces/config/lib/{definitions/index,index}.js.
-    for command in ["install", "ci", "update"] {
+    for command in ["install", "ci", "update", "init"] {
         for (arg, level) in [
             ("-d", "info"),
             ("--d", "info"),
@@ -2827,6 +2827,8 @@ fn install_commands_expand_log_levels_before_the_separator() {
             let option = format!("--loglevel={level}");
             assert_eq!(args, [command, &option, "--", arg]);
         }
+    }
+    for command in ["install", "ci", "update"] {
         let mut invalid = Vec::from([command, "-dd"].map(String::from));
         let error = normalize(&mut invalid).unwrap_err();
         assert!(error.contains("EUNKNOWNCONFIG"));

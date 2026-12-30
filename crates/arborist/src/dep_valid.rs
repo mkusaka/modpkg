@@ -15,6 +15,13 @@ fn git_origin(spec: &PackageSpec) -> Option<String> {
     }
 }
 
+fn matches_fetch_path(url: &str, fetch: Option<&str>) -> bool {
+    let (Some(path), Some(fetch)) = (url.strip_prefix("file:"), fetch) else {
+        return false;
+    };
+    path == fetch || path.replace('\\', "/") == fetch.replace('\\', "/")
+}
+
 impl Edge {
     /// Arbitrary remote tarballs require an explicit project declaration;
     /// registry-generated tarball URLs are handled by the registry client.
@@ -170,8 +177,11 @@ impl Node {
                         .as_deref()
                         .is_some_and(|expected| match resolved {
                             Some(url) => {
+                                // Locks can retain a relative saveSpec, while
+                                // installed nodes carry the absolute fetchSpec.
                                 url == expected
                                     || url.contains('\\') && url.replace('\\', "/") == expected
+                                    || matches_fetch_path(url, fetch)
                             }
                             None => {
                                 self.package["_requested"]["saveSpec"].as_str() == Some(expected)

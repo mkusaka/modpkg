@@ -16,13 +16,30 @@ const OPTIONS: Options = Options {
 
 pub fn parse_selector(key: &str) -> Result<(&str, Option<&str>), Error> {
     let (name, range) = crate::patched_dependencies::parse_selector(key);
-    if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
-        || range.is_some_and(|s| s.trim().is_empty() || Range::parse_with(s, OPTIONS).is_err())
-    {
-        return Err(Error::new(
-            "EEXTENSIONSELECTOR",
-            format!("Invalid packageExtensions selector: {key:?}"),
-        ));
+    let invalid = |message: String| Error::new("EEXTENSIONSELECTOR", message);
+    if key.is_empty() {
+        let message = "Invalid packageExtensions selector: \"\"";
+        return Err(invalid(message.to_owned()));
+    }
+    if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages {
+        return Err(invalid(format!(
+            "Invalid package name in packageExtensions selector: \"{key}\""
+        )));
+    }
+    if let Some(spec) = range {
+        let blank = |c: char| c.is_whitespace() || c == '\u{feff}';
+        if spec.trim_matches(blank).is_empty() {
+            return Err(invalid(format!(
+                "Invalid packageExtensions selector: \"{key}\". \
+                 Use the name only to match every version."
+            )));
+        }
+        if Range::parse_with(spec, OPTIONS).is_err() {
+            return Err(invalid(format!(
+                "Invalid version range in packageExtensions selector: \"{key}\". \
+                 Selectors accept a package name with an optional semver range only."
+            )));
+        }
     }
     Ok((name, range))
 }
