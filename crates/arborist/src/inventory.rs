@@ -130,6 +130,8 @@ pub struct Inventory {
     pub(crate) virtual_inspection: bool,
     /// Physical context for read-only selectors. Does not identify an install slot.
     pub(crate) actual_root_in_store: bool,
+    /// Display scans can resolve through unlisted ancestor directories.
+    pub(crate) display_ancestors: bool,
 }
 
 impl Inventory {
@@ -431,6 +433,7 @@ impl Inventory {
             global_root: self.global_root.clone(),
             virtual_inspection: self.virtual_inspection,
             actual_root_in_store: self.actual_root_in_store,
+            display_ancestors: self.display_ancestors,
             ..Self::default()
         }
     }

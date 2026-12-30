@@ -98,6 +98,123 @@ fn portable_modes_retain_private_reads_and_executable_bits() {
     }
 }
 
+// npm/cli 7acc3775 workspaces/libnpmpack/lib/index.js passes pkg: manifest
+// to both hooks. pacote/lib/dir.js reads the new bin for prepare.
+#[test]
+fn prepack_and_postpack_share_the_original_normalized_bin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (pre, prepare, post) = if cfg!(windows) {
+        (
+            "echo %npm_package_bin_demo%>pre && copy /Y after.json package.json",
+            "echo %npm_package_bin_demo%>prep",
+            "echo %npm_package_bin_demo%>post",
+        )
+    } else {
+        (
+            "echo $npm_package_bin_demo >pre && cp after.json package.json",
+            "echo $npm_package_bin_demo >prep",
+            "echo $npm_package_bin_demo >post",
+        )
+    };
+    let mut pkg = json!({
+        "name":"demo", "version":"1.0.0", "bin":"./old.js",
+        "scripts":{"prepack":pre,"prepare":prepare,"postpack":post}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    pkg["bin"] = json!("./new.js");
+    fs::write(root.join("after.json"), pkg.to_string()).unwrap();
+    for file in ["old.js", "new.js"] {
+        fs::write(root.join(file), "").unwrap();
+    }
+
+    let package = Package::load(root).unwrap();
+    let archive = package.archive(&options(root), &[]).unwrap();
+    assert_eq!(archive.manifest["bin"], "./new.js");
+    for (file, bin) in [("pre", "old.js"), ("prep", "new.js"), ("post", "old.js")] {
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap().trim(), bin);
+    }
+}
+
+// npm/cli 7acc3775 pacote/lib/dir.js #prepareDir uses the normalized
+// directories.bin entries from @npmcli/package-json's binDir step.
+#[cfg(unix)]
+#[test]
+fn directory_bins_reach_all_hooks_without_changing_tar_modes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let command = "echo $npm_package_bin_demo >$npm_lifecycle_event";
+    let pkg = json!({
+        "name":"demo", "version":"1.0.0", "directories":{"bin":"tools"},
+        "scripts":{"prepack":command,"prepare":command,"postpack":command}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    fs::create_dir(root.join("tools")).unwrap();
+    let bin = root.join("tools/demo");
+    fs::write(&bin, "").unwrap();
+    fs::set_permissions(bin, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let package = Package::load(root).unwrap();
+    let archive = package.archive(&options(root), &[]).unwrap();
+    for event in ["prepack", "prepare", "postpack"] {
+        let contents = fs::read_to_string(root.join(event)).unwrap();
+        assert_eq!(contents.trim(), "tools/demo");
+    }
+    assert!(archive.manifest.get("bin").is_none());
+    let inspected = modpkg_libnpmpack::inspect(&archive.data).unwrap();
+    let files = inspected["files"].as_array().unwrap();
+    let path = "tools/demo";
+    let entry = files.iter().find(|file| file["path"] == path).unwrap();
+    assert_eq!(entry["mode"], 0o600);
+}
+
+// npm/cli 7acc3775 libnpmpack and pacote/lib/dir.js use distinct
+// manifests. @npmcli/run-script/lib/run-script-pkg.js logs pkg._id.
+#[test]
+fn prepare_notices_use_the_reloaded_package_id() {
+    use modpkg_libnpmpack::PackReporter;
+    use std::cell::RefCell;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pre = if cfg!(windows) {
+        "copy /Y after.json package.json"
+    } else {
+        "cp after.json package.json"
+    };
+    manifest(root, json!({"prepack":pre, "postpack":"echo done"}));
+    let after = json!({
+        "name":"changed", "version":"2.0.0", "_id":"stale",
+        "scripts":{"prepare":"echo ready"}
+    });
+    fs::write(root.join("after.json"), after.to_string()).unwrap();
+
+    let package = Package::load(root).unwrap();
+    let source = Source::Directory(package);
+    let messages = RefCell::new(Vec::new());
+    let notice = |line: &str| messages.borrow_mut().push(line.to_owned());
+    let reporter = PackReporter {
+        script_notice: Some(&notice),
+        ..PackReporter::default()
+    };
+    let mut opts = options(root);
+    opts.foreground = true;
+    source.pack_with_reporter(&opts, &[], reporter).unwrap();
+    assert_eq!(
+        messages.into_inner(),
+        [
+            "my-cool-pkg@1.0.0 prepack",
+            pre,
+            "changed@2.0.0 prepare",
+            "echo ready",
+            "my-cool-pkg@1.0.0 postpack",
+            "echo done",
+        ]
+    );
+}
+
 // npm/cli 7acc3775 pacote/lib/dir.js #prepareDir and #tarOptions share
 // this.package even when the prepare script updates the on-disk manifest.
 #[cfg(unix)]

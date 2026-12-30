@@ -433,6 +433,78 @@ fn module_children(root: &Path, dir: &Path, files: bool) -> Result<Vec<PathBuf>,
     Ok(packages)
 }
 
+// A nested dependency starts at its package parent. Further ancestors
+// of a workspace can be directories without a package.json. Store
+// lookups retain their own rules and never escape the project root.
+pub(super) fn display_parent(location: &str) -> Option<&str> {
+    if location.starts_with("node_modules/") || location.contains("/node_modules/.") {
+        return None;
+    }
+    crate::node::package_parent(location)
+        .or_else(|| location.rsplit_once('/').map(|(base, _)| base))
+        .filter(|parent| !parent.is_empty())
+}
+
+// npm/cli 7acc3775 load-actual.js #findMissingEdges. A filesystem top
+// can see packages in a directory between itself and the project. Only
+// enqueue requested entries. A directory listing is local to this scan.
+#[derive(Default)]
+struct AncestorPackages(HashMap<String, HashMap<String, PathBuf>>);
+
+impl AncestorPackages {
+    fn lookup(
+        &mut self,
+        root: &Path,
+        inventory: &Inventory,
+        owner: &Node,
+        children: &[PathBuf],
+        queue: &mut Vec<PathBuf>,
+    ) -> Result<(), Error> {
+        use crate::case_insensitive_map::normalize;
+        let modules = root.join(&owner.location).join("node_modules");
+        let mut direct = HashSet::new();
+        for child in children {
+            direct.insert(normalize(&relative(&modules, child)?).into_owned());
+        }
+        let mut pending: Vec<_> = owner
+            .edges_out
+            .keys()
+            .filter(|name| !direct.contains(normalize(name).as_ref()))
+            .collect();
+        let mut location = owner.location.as_str();
+        while let Some(ancestor) = display_parent(location) {
+            if pending.is_empty() {
+                break;
+            }
+            location = ancestor;
+            let entries = self.0.entry(ancestor.to_owned());
+            let entries = match entries {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let dir = root.join(ancestor).join("node_modules");
+                    let mut names = HashMap::new();
+                    for child in module_children(root, &dir, false)? {
+                        names.insert(relative(&dir, &child)?, child);
+                    }
+                    entry.insert(names)
+                }
+            };
+            let loaded = inventory.get(ancestor).is_some();
+            pending.retain(|name| {
+                if let Some(path) = entries.get(name.as_str()) {
+                    if !loaded {
+                        queue.push(path.clone());
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
 impl Arborist {
     /// Inspect the project subtree. External symlink targets are unsupported.
     pub fn load_actual(&self) -> Result<Tree, Error> {
@@ -445,7 +517,7 @@ impl Arborist {
         &self,
         reference: Option<&InstallReference<'_>>,
     ) -> Result<Tree, Error> {
-        self.read_actual(false, false, reference)
+        self.read_actual(false, false, reference, LinkPolicy::Local)
             .map(|(tree, _)| tree)
     }
 
@@ -453,16 +525,18 @@ impl Arborist {
     /// tree. Display commands can handle legacy formats without a second
     /// read of every valid or stale lock.
     pub fn load_actual_with_cache_status(&self) -> Result<(Tree, Option<Error>), Error> {
-        self.read_actual(false, false, None)
+        self.read_actual(false, false, None, LinkPolicy::Display)
     }
 
     /// Include non-directory entries that a clean install would remove.
     pub fn load_actual_for_diff(&self) -> Result<Tree, Error> {
-        self.read_actual(true, false, None).map(|(tree, _)| tree)
+        self.read_actual(true, false, None, LinkPolicy::Local)
+            .map(|(tree, _)| tree)
     }
     /// Ignore the hidden cache and inspect the installed manifests.
     pub fn load_actual_force(&self) -> Result<Tree, Error> {
-        self.read_actual(false, true, None).map(|(tree, _)| tree)
+        self.read_actual(false, true, None, LinkPolicy::Display)
+            .map(|(tree, _)| tree)
     }
 
     fn read_actual(
@@ -470,9 +544,10 @@ impl Arborist {
         files: bool,
         force_actual: bool,
         reference: Option<&InstallReference<'_>>,
+        links: LinkPolicy<'_>,
     ) -> Result<(Tree, Option<Error>), Error> {
         let root = self.path.canonicalize().map_err(io_error)?;
-        let mut tree = self.scan_actual(&root, files, None)?;
+        let mut tree = self.scan_with_bundles(&root, files, None, links, None, None)?;
         let mut rejection = None;
         let hidden = if force_actual {
             None
@@ -572,6 +647,7 @@ impl Arborist {
         let mut transformed = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
+        let mut ancestors = AncestorPackages::default();
         let mut scratch = ManifestScratch {
             legacy_peer_deps: self.legacy_peer_deps,
             ..Default::default()
@@ -597,7 +673,7 @@ impl Arborist {
                 let name = actual.file_name().and_then(|s| s.to_str());
                 let grant = self.directories.as_ref().zip(name);
                 if self.linked
-                    && matches!(&links, LinkPolicy::Local)
+                    && matches!(&links, LinkPolicy::Local | LinkPolicy::Display)
                     && global.is_none()
                     && path.file_name() == actual.file_name()
                     && actual.parent() == root.parent()
@@ -718,6 +794,11 @@ impl Arborist {
                     siblings = Some((start, dir));
                 }
             }
+            // Keep inspection-only entries out of install, diff and pack
+            // trees. A lookup must never confer a new write destination.
+            let inspect = matches!(&links, LinkPolicy::Display)
+                && !node.edges_out.is_empty()
+                && display_parent(&target).is_some();
             inventory.add(node);
             if files && actual.is_file() {
                 continue;
@@ -746,6 +827,7 @@ impl Arborist {
             // The bin validation branch above already checked this path.
             #[cfg(target_os = "linux")]
             if bin_dirs.is_none()
+                && !inspect
                 && actual != root
                 && modules
                     .symlink_metadata()
@@ -774,6 +856,12 @@ impl Arborist {
             };
             let boundary = shared.as_deref().unwrap_or(root);
             let mut packages = module_children(boundary, &modules, files)?;
+            if inspect {
+                let start = queue.len();
+                let owner = &inventory.nodes[&target];
+                ancestors.lookup(root, &inventory, owner, &packages, &mut queue)?;
+                inventory.display_ancestors |= queue.len() > start;
+            }
             // #findMissingEdges skips a direct installed child even if its
             // version is incompatible. Filter only this owner's siblings:
             // another consumer may still need the same store entry.

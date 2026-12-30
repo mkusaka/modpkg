@@ -742,6 +742,24 @@ pub(super) fn script_arborist(
     script_arborist_with_history(cfg, command, None)
 }
 
+// Keep custom shell diagnostics limited to explicit, non-interpolated
+// CLI arguments. A project or environment value may contain sensitive data.
+pub(super) fn owner_script_arborist(cfg: &modpkg_config::Config, project: &Path) -> Arborist {
+    let mut arb = Arborist::new(project).with_cli_root_scripts(super::run_script::owner_diagnostic);
+    if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
+        && !cfg.interpolated("script-shell")
+    {
+        arb = arb.with_missing_root_shell(|shell, root| {
+            let absolute = std::path::absolute(root);
+            let cwd = absolute.as_deref().unwrap_or(root);
+            crate::utils::error_message::missing_shell(shell, cwd)
+                .trim_start_matches("ENOENT: ")
+                .to_owned()
+        });
+    }
+    arb
+}
+
 pub(super) fn script_arborist_with_history(
     cfg: &modpkg_config::Config,
     command: &str,
@@ -765,7 +783,7 @@ pub(super) fn script_arborist_with_history(
     } else {
         policy(cfg, &cwd, Mode::Project)?
     };
-    let mut arb = Arborist::new(".").with_cli_root_scripts(super::run_script::owner_diagnostic);
+    let mut arb = owner_script_arborist(cfg, Path::new("."));
     if !custom_user_agent
         && cfg.launcher_node().is_none()
         && cfg.get("ignore-scripts") != Some("true")
@@ -776,17 +794,6 @@ pub(super) fn script_arborist_with_history(
             super::script_env::native_user_agent::<true>
         } else {
             super::script_env::native_user_agent::<false>
-        });
-    }
-    if cfg.source("script-shell") == Some(modpkg_config::Source::Cli)
-        && !cfg.interpolated("script-shell")
-    {
-        arb = arb.with_missing_root_shell(|shell, root| {
-            let absolute = std::path::absolute(root);
-            let cwd = absolute.as_deref().unwrap_or(root);
-            crate::utils::error_message::missing_shell(shell, cwd)
-                .trim_start_matches("ENOENT: ")
-                .to_owned()
         });
     }
     if !matches!(cfg.get("loglevel"), Some("silent" | "error" | "warn"))

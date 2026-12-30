@@ -1005,7 +1005,7 @@ impl Tree {
                 }
                 continue;
             }
-            if self.promote_optional_peer(&peer).is_some() {
+            if self.promote_peer_pin(&peer, true).is_some() {
                 moved = true;
                 self.prune_promoted_duplicates(&slot, policy);
             }
@@ -1044,6 +1044,27 @@ impl Tree {
         self.resolve_edges();
     }
 
+    // #findHoistableNode visits physical children. A pin can be a
+    // sibling of its only consumer, one level above its request.
+    fn sibling_promotion_owner(&self, parent: &Node, pin: &Node) -> Option<&Node> {
+        let [(from, name)] = pin.edges_in.as_slice() else {
+            return None;
+        };
+        let owner = self.inventory.get(from)?;
+        let edge = parent.edges_out.get(&owner.name)?;
+        (name == &pin.name
+            && owner.in_node_modules() == Some(parent.location.as_str())
+            && owner.target.is_none()
+            && !owner.inert()
+            && owner.errors.is_empty()
+            && !owner.bundles(name)
+            && !self.in_dependency_bundle(owner)
+            && matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+            && edge.to.as_deref() == Some(from.as_str())
+            && self.edge_valid(edge))
+        .then_some(owner)
+    }
+
     fn root_peer_conflict(&self, slot: &str, updates: &[String]) -> Option<(Edge, bool)> {
         let root = self.root()?;
         // #findHoistableNode is still allowed on unrelated updates.
@@ -1076,8 +1097,30 @@ impl Tree {
         // promote_optional_peer checks the complete child graph for
         // stable bindings before moving a non-leaf provider.
         let nested = |candidate: &Node| {
-            let owner = direct(candidate.in_node_modules()?)?;
-            let request = owner.edges_out.get(name)?;
+            let owner = self.inventory.get(candidate.in_node_modules()?)?;
+            // A deeper leaf can still supply the slot. Prove that every
+            // parent is independently reachable before the first prune.
+            let mut branch = owner;
+            while !branch.location.is_empty() && branch.in_node_modules() != Some("") {
+                let parent = self.inventory.get(branch.in_node_modules()?)?;
+                let edge = parent.edges_out.get(&branch.name)?;
+                if !usable(branch)
+                    || parent.bundles(&branch.name)
+                    || edge.to.as_deref() != Some(branch.location.as_str())
+                    || !matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
+                    || !self.edge_valid(edge)
+                {
+                    return None;
+                }
+                branch = parent;
+            }
+            direct(&branch.location)?;
+            let request = owner.edges_out.get(name).or_else(|| {
+                self.sibling_promotion_owner(owner, candidate)
+                    .filter(|node| usable(node))?
+                    .edges_out
+                    .get(name)
+            })?;
             (usable(candidate)
                 && request.to.as_deref() == Some(candidate.location.as_str())
                 && !owner.bundles(name)
@@ -1094,6 +1137,7 @@ impl Tree {
                 node.edges_out.is_empty()
                     && node.edges_in.len() == 1
                     && node.package_name() == name
+                    && crate::node::package_parent(&edge.from) == Some("")
                     && promotion_range(edge, name)
             };
             if current.edges_in.len() != 1 || !leaf(candidate, first) {
@@ -1136,6 +1180,10 @@ impl Tree {
     // Reuse only resolved providers. Check both destinations and all owners
     // before changing either index, so a rejected move leaves the graph intact.
     pub(super) fn promote_optional_peer(&mut self, peer: &Edge) -> Option<()> {
+        self.promote_peer_pin(peer, false)
+    }
+
+    fn promote_peer_pin(&mut self, peer: &Edge, anchored: bool) -> Option<()> {
         use crate::EdgeType::{Dev, Optional, Peer, PeerOptional, Prod};
         let root = self.root()?;
         let slot = format!("node_modules/{}", peer.name);
@@ -1307,9 +1355,17 @@ impl Tree {
         if !stable_children(old) {
             return None;
         }
+        let allow_sibling = anchored && old.edges_in.len() == 1;
         let candidate = |source: &Node| {
             let from = source.location.as_str();
-            let request = source.edges_out.get(&peer.name)?;
+            let request = source.edges_out.get(&peer.name).or_else(|| {
+                if !allow_sibling {
+                    return None;
+                }
+                let pin = self.placement_child(from, &peer.name)?;
+                let sibling = self.sibling_promotion_owner(source, pin)?;
+                sibling.edges_out.get(&peer.name)
+            })?;
             let node = self.inventory.get(request.to.as_deref()?)?;
             let shared = node.edges_in.len() > 1
                 || !node.edges_out.is_empty()
@@ -1353,7 +1409,7 @@ impl Tree {
                 if name != &peer.name {
                     return None;
                 }
-                if origin == from {
+                if origin == &request.from {
                     direct = true;
                     continue;
                 }

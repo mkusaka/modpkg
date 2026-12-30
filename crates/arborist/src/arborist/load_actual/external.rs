@@ -7,6 +7,7 @@ use super::{
 
 pub(super) enum LinkPolicy<'a> {
     Local,
+    Display,
     Pack(&'a HashMap<String, PathBuf>),
     Inspect(&'a HashMap<PathBuf, String>),
 }

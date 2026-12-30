@@ -223,6 +223,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "json"
                     | "offline"
                     | "ignore-scripts"
+                    | "foreground-scripts"
                     | "strict-allow-scripts"
                     | "install-links"
                     | "legacy-bundling"
@@ -262,6 +263,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--fetch-retries"
                 | "--fetch-timeout"
                 | "--allow-directory"
+                | "--script-shell"
                 | "--lockfile-version"
                 | "--install-strategy"
                 | "--loglevel"
@@ -281,7 +283,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             _ if takes_value => flags.push(arg.clone()),
             "--no-audit" | "--no-audit=true" | "--audit=false" => flags.push("--no-audit".into()),
-            "-s" | "--silent" => flags.push(arg.clone()),
+            "-s" | "--silent" | "--no-script-shell" => flags.push(arg.clone()),
             "-q" | "--quiet" => flags.push("--loglevel=warn".into()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
@@ -662,6 +664,23 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             Ok(())
         })?;
+    }
+    // Arborist runs the owner's hooks after committing the local tree.
+    // A hook failure stops the remaining events without undoing that tree.
+    if !registration && !dry && !ignore && linked.values().any(|(added, _, _)| *added) {
+        let manifest = project.join("package.json");
+        if manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            let owner = PackageJson::load(project)?.content;
+            let arb = super::ci::owner_script_arborist(&cfg, project)
+                .with_root_script_notices(super::run_script::owner_notices(&cfg, None))
+                .with_script_options(
+                    super::script_env::script_env(&cfg, project, "link"),
+                    cfg.script_shell().map(Into::into),
+                    cfg.get("foreground-scripts") == Some("true"),
+                );
+            arb.run_dependency_hooks(&owner, super::ci::options(&cfg, false))
+                .map_err(|e| e.to_string())?;
+        }
     }
     if cfg.get("loglevel") == Some("silent") {
         return Ok(());

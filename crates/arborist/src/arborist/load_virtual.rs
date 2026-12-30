@@ -561,6 +561,14 @@ impl Tree {
             if parent.is_empty() {
                 return None;
             }
+            // Display scans use dummy parents for requested workspace
+            // dependencies. Do not expose these as ordinary packages.
+            if self.inventory.display_ancestors {
+                if let Some(path) = super::load_actual::display_parent(parent) {
+                    parent = path;
+                    continue;
+                }
+            }
             // Existing nodes follow Node.resolveParent. Keep the path
             // fallback only for speculative placements not yet indexed.
             parent = match self.inventory.get(parent) {

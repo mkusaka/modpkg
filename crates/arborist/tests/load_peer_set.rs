@@ -1431,3 +1431,47 @@ fn direct_optional_peer_can_reuse_an_independent_alias_pin() {
         }
     }
 }
+
+// npm/cli 7acc3775 #findHoistableNode searches beyond direct children.
+// npm 11.21.3 retains owner@2 at the root and reuses owner@1's util pin.
+#[test]
+fn optional_peer_promotion_walks_the_private_owners_ancestors() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let fields = ["dependencies", "optionalDependencies"];
+    let owner = "node_modules/b/node_modules/owner";
+    for parent in [owner, "node_modules/b"] {
+        for (branch, field) in fields.into_iter().flat_map(|a| fields.map(|b| (a, b))) {
+            let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1","owner":"2"}});
+            let nested = format!("{parent}/node_modules/util");
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "node_modules/b":{"version":"1.0.0",(branch):{"owner":"1"}},
+                    "node_modules/owner":{"version":"2.0.0"},
+                    (owner):{"version":"1.0.0",(field):{"util":"2"}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    "node_modules/util":{"version":"1.0.0"},
+                    (nested.clone()):{"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
+                panic!("unexpected request for {}@{}", edge.name, edge.spec)
+            })
+            .unwrap();
+            let slot = "node_modules/util";
+            assert_eq!(tree.inventory.get(slot).unwrap().version(), "2.0.0");
+            assert!(tree.inventory.get(&nested).is_none());
+            let request = &tree.inventory.get(owner).unwrap().edges_out["util"];
+            assert_eq!(request.to.as_deref(), Some(slot));
+            let flags = tree.calc_dep_flags(Default::default())[slot];
+            assert_eq!(flags.optional, branch != fields[0] || field != fields[0]);
+            assert!(!flags.peer && !flags.extraneous);
+        }
+    }
+}

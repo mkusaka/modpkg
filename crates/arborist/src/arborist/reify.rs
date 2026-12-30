@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const DEPENDENCY_EVENTS: [&str; 3] = ["predependencies", "dependencies", "postdependencies"];
+
 type VerifyContent<'a> = dyn Fn(&Node) -> Option<VerifiedContent> + Sync + 'a;
 
 fn io_error(error: io::Error) -> Error {
@@ -1567,6 +1569,24 @@ impl Arborist {
         self.run_project_script(&root.package, event, options, true)
     }
 
+    /// Run the project owner's dependency events after a physical change.
+    /// Callers provide the live owner manifest, never a lockfile entry.
+    pub fn run_dependency_hooks(
+        &self,
+        project: &Value,
+        options: ReifyOptions,
+    ) -> Result<(), Error> {
+        if !options.ignore_scripts {
+            for event in DEPENDENCY_EVENTS {
+                if project["scripts"][event].is_string() {
+                    let _run = crate::timing::start_node("reify:run", event);
+                    self.run_project_script(project, event, options, false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn run_project_script(
         &self,
         package: &Value,
@@ -1579,30 +1599,31 @@ impl Arborist {
         if options.omit.dev {
             opts.env.insert("NODE_ENV".into(), "production".into());
         }
-        if let Some(notices) = self.root_script_notices.as_ref().filter(|_| inherit) {
+        if let Some(notices) = self.root_script_notices.as_ref().filter(|_| opts.inherit) {
             let mut notify = notices.0.lock().unwrap_or_else(|e| e.into_inner());
             notify(&opts, package);
         }
         // Only CLI owner hooks use foreground signal semantics. The
         // reify guard defers termination until transaction cleanup.
         let result = if inherit && self.root_script_diagnostic.is_some() {
-            modpkg_run_script::run_foreground_pkg(&opts, package).map_err(|e| {
-                if let (std::io::ErrorKind::NotFound, Some(render), Some(shell)) = (
-                    e.kind(),
-                    self.missing_root_shell,
-                    self.script_shell.as_deref(),
-                ) {
-                    return Error::new("ENOENT", render(shell, &self.path));
-                }
-                io_error(e)
-            })?
+            modpkg_run_script::run_foreground_pkg(&opts, package)
         } else {
-            modpkg_run_script::run_script_pkg(&opts, package).map_err(io_error)?
-        };
+            modpkg_run_script::run_script_pkg(&opts, package)
+        }
+        .map_err(|e| {
+            if let (std::io::ErrorKind::NotFound, Some(render), Some(shell)) = (
+                e.kind(),
+                self.missing_root_shell,
+                self.script_shell.as_deref(),
+            ) {
+                return Error::new("ENOENT", render(shell, &self.path));
+            }
+            io_error(e)
+        })?;
         if result.code != 0 {
             if let Some(render) = self
                 .root_script_diagnostic
-                .filter(|_| inherit && result.signal.is_none())
+                .filter(|_| result.signal.is_none())
             {
                 return Err(Error::new(
                     "ELIFECYCLE",
@@ -2320,21 +2341,15 @@ impl Arborist {
         };
         // Unlike install hooks these project scripts also run for add and
         // remove. Only consult the project's own manifest, never lock data.
-        let events = ["predependencies", "dependencies", "postdependencies"];
         let changed = !options.ignore_scripts
-            && events
+            && DEPENDENCY_EVENTS
                 .iter()
                 .any(|event| project["scripts"][event].is_string())
             && self.dependencies_changed(&tree, incremental)?;
         let finish = || {
             self.interrupted(ReifyStep::Build)?;
             if changed {
-                for event in events {
-                    if project["scripts"][event].is_string() {
-                        let _run = crate::timing::start_node("reify:run", event);
-                        self.run_project_script(&project, event, options, false)?;
-                    }
-                }
+                self.run_dependency_hooks(&project, options)?;
             }
             self.finish_install(&tree, options)?;
             self.interrupted(ReifyStep::Build)

@@ -1208,6 +1208,26 @@ The mod process reported 238,005 bytes above that size, while npm reported
 above the installed size alone cannot close this counter gap. Compare
 process counters separately from logical file sizes and physical disk I/O.
 
+[Windows x64 on 812f4f94](https://github.com/mkusaka/modpkg/actions/runs/52784388047/job/163381226637)
+repeated the four conditions with npm 12.2.3 on a four-CPU Windows Server
+2025 runner. One warmup pair preceded three measured pairs. All installation
+trees, public locks and hidden locks matched. Each time column reports a
+per-client median. The write columns subtract the verified node_modules
+file sizes from each process counter before taking its median.
+
+| Project | Cache | npm ms | mod ms | Installed bytes | npm writes minus files | mod writes minus files |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| lowdb | Seeded | 6,600.6 | 314.6 | 68,313,629 | −9,856,585 | +9,776,654 |
+| lowdb | Empty | 8,552.0 | 688.3 | 68,313,629 | +15,060,142 | +39,455,361 |
+| checkout | Seeded | 96,259.8 | 6,858.9 | 123,808,567 | −72,442,761 | +238,004 |
+| checkout | Empty | 105,868.9 | 8,180.3 | 123,808,567 | −45,226,034 | +29,491,065 |
+
+The paired gaps in process write bytes were within 11 bytes of the
+47325c68 results in every condition. The npm counter fell below the size
+of the installed files in three conditions. These observations do not
+identify which transfers bypassed process accounting or establish a
+difference in physical disk writes.
+
 #### Paired install time and peak memory (PERF-021)
 
 The following comparison reuses the per-round samples from

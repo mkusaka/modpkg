@@ -747,3 +747,78 @@ fn workspace_under_a_store_root_skips_its_own_dev_edges() {
         assert_eq!(member.edges_out.contains_key("libdev"), !stored, "{prefix}");
     }
 }
+
+// npm/cli 7acc3775 load-actual.js #findMissingEdges. npm 11.21.3
+// inspects declared optional dependencies before the root fallback.
+#[test]
+fn display_scans_resolve_requested_workspace_ancestor_packages() {
+    for member in ["packages/a", "packages/sub/a"] {
+        for direct in [false, true] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            package(root, "", json!({"name":"root","workspaces":[member]}));
+            package(
+                root,
+                member,
+                json!({"name":"a","version":"1.0.0","optionalDependencies":{"x":"2"}}),
+            );
+            let parent = "packages/node_modules/x";
+            let child = format!("{member}/node_modules/x");
+            package(root, "node_modules/x", json!({"name":"x","version":"1.0.0"}));
+            package(root, parent, json!({"name":"x","version":"2.0.0"}));
+            package(root, "packages/node_modules/y", json!({"name":"y"}));
+            if direct {
+                package(root, &child, json!({"name":"x","version":"3.0.0"}));
+            }
+            let arb = Arborist::new(root);
+            let (cached, _) = arb.load_actual_with_cache_status().unwrap();
+            for tree in [cached, arb.load_actual_force().unwrap()] {
+                let node = tree.inventory.get(member).unwrap();
+                let edge = &node.edges_out["x"];
+                let expected = if direct { child.as_str() } else { parent };
+                assert_eq!(edge.to.as_deref(), Some(expected));
+                assert_eq!(tree.edge_valid(edge), !direct);
+                assert_eq!(tree.inventory.get(parent).is_none(), direct);
+                assert!(tree.inventory.get("packages/node_modules/y").is_none());
+            }
+            let diff = arb.load_actual_for_diff().unwrap();
+            assert!(diff.inventory.get(parent).is_none());
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findMissingEdges walks the growing inventory,
+// including dependencies of packages found under dummy parents.
+#[test]
+fn display_scan_resolves_transitive_dependencies_at_their_own_parent() {
+    for parent in ["packages", "packages/sub/a"] {
+        for shadowed in [false, true] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let member = "packages/sub/a";
+            let child = format!("{parent}/node_modules/child");
+            package(root, "", json!({"name":"root","workspaces":[member]}));
+            package(
+                root,
+                member,
+                json!({"name":"a","optionalDependencies":{"child":"1"}}),
+            );
+            package(
+                root,
+                &child,
+                json!({"name":"child","version":"1.0.0","dependencies":{"x":"2"}}),
+            );
+            let shared = "packages/node_modules/x";
+            let private = "packages/sub/a/node_modules/x";
+            package(root, shared, json!({"name":"x","version":"2.0.0"}));
+            if shadowed {
+                package(root, private, json!({"name":"x","version":"3.0.0"}));
+            }
+            let tree = Arborist::new(root).load_actual_force().unwrap();
+            let edge = &tree.inventory.get(&child).unwrap().edges_out["x"];
+            let local = parent == member && shadowed;
+            assert_eq!(edge.to.as_deref(), Some(if local { private } else { shared }));
+            assert_eq!(tree.inventory.get(shared).is_none(), local);
+        }
+    }
+}

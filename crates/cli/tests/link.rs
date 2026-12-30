@@ -780,7 +780,7 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
     }
     fs::write(
         source.join("package.json"),
-        r#"{"name":"lib","version":"2.0.0"}"#,
+        r#"{"name":"lib","version":"2.0.0","license":"MIT","funding":"https://example.org"}"#,
     )
     .unwrap();
     fs::write(
@@ -838,6 +838,8 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
         );
         assert_eq!(packages["node_modules/lib"]["resolved"], "../lib");
         assert_eq!(packages["../lib"]["version"], "2.0.0");
+        assert_eq!(packages["../lib"]["license"], "MIT");
+        assert_eq!(packages["../lib"]["funding"]["url"], "https://example.org");
         if path == &public {
             assert_eq!(packages[""]["custom"], 7);
             assert_eq!(packages[""]["dependencies"]["other"], "^1");
@@ -845,6 +847,25 @@ fn link_save_retains_other_resolutions_and_rolls_back_on_hidden_lock_failure() {
         } else {
             assert!(packages.get("").is_none());
         }
+    }
+
+    // A replay reuses the same symlink but refreshes its target metadata.
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"3.0.0"}"#,
+    )
+    .unwrap();
+    let replay = link();
+    assert!(replay.status.success(), "{replay:?}");
+    let stdout = String::from_utf8(replay.stdout).unwrap();
+    assert!(stdout.starts_with("\nup to date in "), "{stdout}");
+    for path in [&public, &hidden] {
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(after["custom"], "keep");
+        let target = &after["packages"]["../lib"];
+        assert_eq!(target["version"], "3.0.0");
+        assert!(target.get("license").is_none());
+        assert!(target.get("funding").is_none());
     }
 }
 
@@ -1444,4 +1465,106 @@ fn link_strategy_controls_the_hidden_header_and_logical_add_count() {
         assert_eq!(hidden["packages"]["node_modules/lib"]["resolved"], "../lib");
         assert!(app.join("node_modules/lib").is_symlink());
     }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js runs
+// owner dependency events after the hidden lock is saved, before output.
+#[test]
+fn link_dependency_hooks_only_run_for_a_local_change_and_stop_on_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let source = home.join("lib");
+    fs::create_dir(&source).unwrap();
+    fs::write(
+        source.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","scripts":{"dependencies":"echo foreign>>events"}}"#,
+    )
+    .unwrap();
+    let run = |dir: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let registration = run(&source, &[]);
+    assert!(registration.status.success(), "{registration:?}");
+    for mode in ["normal", "ignored", "failure", "missing-shell"] {
+        let app = home.join(mode);
+        fs::create_dir(&app).unwrap();
+        let events = app.join("events");
+        let mut owner = serde_json::json!({
+            "name":"app","version":"1.2.3","scripts":{
+                "predependencies":"echo pre>>events",
+                "dependencies":"echo main>>events",
+                "postdependencies":"echo post>>events",
+                "install":"echo unexpected>>events"
+            }
+        });
+        if mode == "failure" {
+            owner["scripts"]["dependencies"] = "exit 8".into();
+        }
+        fs::write(app.join("package.json"), owner.to_string()).unwrap();
+        for option in ["--dry-run", "--package-lock-only"] {
+            let preview = run(&app, &[option, "lib"]);
+            assert!(preview.status.success(), "{preview:?}");
+            assert!(!events.exists());
+        }
+        let mut args = vec!["--save", "../lib"];
+        if mode == "ignored" {
+            args.push("--ignore-scripts");
+        } else if mode == "normal" {
+            args.push("--foreground-scripts");
+        } else if mode == "missing-shell" {
+            args.push("--script-shell=missing-local-shell");
+        }
+        let out = run(&app, &args);
+        // npm/cli 7acc3775 node_modules/@npmcli/run-script/lib/run-script-pkg.js
+        // emits notice-level banners only for inherited stdio.
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if mode == "normal" {
+            let event = "notice run app@1.2.3 dependencies";
+            assert!(stderr.contains(event), "{stderr}");
+            assert!(stderr.contains("notice run echo main>>events"), "{stderr}");
+        } else {
+            assert!(!stderr.contains("notice run"), "{stderr}");
+        }
+        if mode == "failure" {
+            assert_eq!(out.status.code(), Some(8), "{out:?}");
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], 8);
+            assert_eq!(report["error"]["summary"], "command failed");
+            assert!(report.get("added").is_none());
+        } else if mode == "missing-shell" {
+            assert!(!out.status.success(), "{out:?}");
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(report["error"]["code"], "ENOENT");
+            let expected = "spawn missing-local-shell ENOENT";
+            assert_eq!(report["error"]["summary"], expected);
+        } else {
+            assert!(out.status.success(), "{out:?}");
+        }
+        assert!(app.join("node_modules/lib").is_symlink());
+        assert!(app.join("package-lock.json").is_file());
+        assert!(app.join("node_modules/.package-lock.json").is_file());
+        let replay = run(&app, &["--save", "../lib"]);
+        assert!(replay.status.success(), "{replay:?}");
+        if matches!(mode, "ignored" | "missing-shell") {
+            assert!(!events.exists());
+        } else {
+            let log = fs::read_to_string(events).unwrap();
+            let expected = if mode == "failure" {
+                vec!["pre"]
+            } else {
+                vec!["pre", "main", "post"]
+            };
+            assert_eq!(log.lines().collect::<Vec<_>>(), expected);
+        }
+    }
+    assert!(!source.join("events").exists());
 }

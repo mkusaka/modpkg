@@ -68,6 +68,10 @@ fn read_manifest(root: &Path) -> io::Result<PackageJson> {
     PackageJson::load(root).map_err(io::Error::other)
 }
 
+fn has_directory_bins(data: &Value) -> bool {
+    data.get("bin").is_none() && data["directories"]["bin"].is_string()
+}
+
 fn flat_name(name: &str) -> String {
     name.trim_start_matches('@').replace(['/', '\\'], "-")
 }
@@ -195,8 +199,9 @@ impl Package {
             .or_else(|| self.script_notice.as_ref().map(|f| f as &dyn Fn(&str)))
             && let Some(command) = modpkg_run_script::script_command(&opts, pkg)
         {
-            notice(&format!("{}@{} {event}", self.name, self.version));
-            notice(command.trim());
+            let [title, line] = modpkg_run_script::command_banner(pkg, event, command, &[]);
+            notice(&title);
+            notice(&line);
         }
         let out = run_script_pkg(&opts, pkg)?;
         if out.code != 0 {
@@ -242,15 +247,41 @@ impl Package {
         reporter: PackReporter<'_>,
     ) -> io::Result<Archive> {
         modpkg_npm_packlist::check_bundle_overrides(&self.root, &self.manifest)?;
-        self.lifecycle("prepack", &self.manifest, options, None, &reporter)?;
+        // libnpmpack passes the same normalized manifest to both hooks.
+        // The tarball fetch reads its own copy after prepack.
+        let mut hooks;
+        let scripts = &self.manifest["scripts"];
+        let manifest = if !options.ignore_scripts
+            && (scripts["prepack"].is_string() || scripts["postpack"].is_string())
+        {
+            hooks = PackageJson::create(&self.root);
+            hooks.content = self.manifest.clone();
+            hooks
+                .normalize_steps(&["_attributes", "_id", "binDir"], None)
+                .map_err(io::Error::other)?;
+            &hooks.content
+        } else {
+            &self.manifest
+        };
+        self.lifecycle("prepack", manifest, options, None, &reporter)?;
         // pacote's DirFetcher caches the manifest used to run prepare.
         // The later packlist walk and package.json payload see hook edits,
         // but tarCreateOptions still marks the original bins executable.
         let mut prepared = read_manifest(&self.root)?;
         prepared
-            .normalize_steps(&["bin"], None)
+            .normalize_steps(&["_attributes", "_id", "bin"], None)
             .map_err(io::Error::other)?;
         let bins = modpkg_npm_packlist::bins(&prepared.content);
+        // Directory bins populate the hook environment without granting
+        // executable permissions to additional files in the tarball.
+        if !options.ignore_scripts
+            && prepared.content["scripts"]["prepare"].is_string()
+            && has_directory_bins(&prepared.content)
+        {
+            prepared
+                .normalize_steps(&["binDir"], None)
+                .map_err(io::Error::other)?;
+        }
         self.lifecycle("prepare", &prepared.content, options, None, &reporter)?;
         let mut current = read_manifest(&self.root)?;
         // A mixed pack request can add independent directory arguments
@@ -362,13 +393,7 @@ impl Package {
             temp.write_all(&bytes)?;
             temp.persist(&dest)?;
         }
-        self.lifecycle(
-            "postpack",
-            &self.manifest,
-            options,
-            Some(&integrity),
-            &reporter,
-        )?;
+        self.lifecycle("postpack", manifest, options, Some(&integrity), &reporter)?;
         let bundled = inspect::bundled_names(&files);
         crate::order::sort(&mut files);
         Ok(Archive {

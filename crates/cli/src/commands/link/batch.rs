@@ -187,8 +187,30 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
             continue;
         }
         let fields = old.as_object_mut().ok_or(invalid)?;
-        for flag in ["dev", "optional", "peer", "devOptional", "extraneous"] {
-            fields.remove(flag);
+        // Fresh manifests are authoritative even when an optional field
+        // disappeared since the last link. Keep extension keys and merge
+        // dependency groups separately to preserve unrelated declarations.
+        for field in [
+            "dev",
+            "optional",
+            "peer",
+            "devOptional",
+            "extraneous",
+            "name",
+            "version",
+            "license",
+            "engines",
+            "funding",
+            "bin",
+            "hasInstallScript",
+            "deprecated",
+            "cpu",
+            "os",
+            "libc",
+            "workspaces",
+            "bundleDependencies",
+        ] {
+            fields.remove(field);
         }
         for (_, group) in SAVE_TYPES {
             if let Some(value) = fields.get_mut(group) {
