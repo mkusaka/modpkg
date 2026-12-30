@@ -1,18 +1,18 @@
-//! PlaceDep.replaceOldDep for a competing peer set with one ordinary entry.
+//! PlaceDep.replaceOldDep for peer sets with independent ordinary entries.
 use super::{child_location, Edge, Node, Requests, Tree};
-use crate::EdgeType::{Peer, PeerOptional, Prod};
+use crate::EdgeType::{Dev, Optional, Peer, PeerOptional, Prod};
 
 pub(super) struct Retired {
-    owner: String,
-    nodes: [Option<Node>; 2],
+    owners: indexmap::IndexSet<String>,
+    nodes: Vec<(String, Node)>,
 }
 
 impl Requests {
     /// Reuse the provider and any peer consumer when re-evaluating
     /// their owner. All nested slots were checked before retirement.
-    pub(crate) fn restore_peers(&mut self, tree: &mut Tree) -> Option<String> {
-        let Retired { owner, nodes } = *self.need_evaluation.take()?;
-        for mut node in nodes.into_iter().flatten() {
+    pub(crate) fn restore_peers(&mut self, tree: &mut Tree) -> Option<indexmap::IndexSet<String>> {
+        let Retired { owners, nodes } = *self.need_evaluation.take()?;
+        for (owner, mut node) in nodes {
             node.location = child_location(&owner, &node.name);
             for edge in node.edges_out.values_mut() {
                 edge.from.clone_from(&node.location);
@@ -20,7 +20,7 @@ impl Requests {
             tree.inventory.add(node);
         }
         tree.resolve_edges();
-        Some(owner)
+        Some(owners)
     }
 }
 
@@ -41,9 +41,9 @@ fn ordinary(node: &Node) -> bool {
 
 impl Tree {
     // A registry spec alone does not prove ownership. Follow the single
-    // production entry of each member back to the project. A cycle or alias
+    // ordinary entry of each member back to the project. A cycle or alias
     // needs a different placement decision, even if the versions match.
-    fn has_plain_entry<'a>(&'a self, mut node: &'a Node) -> bool {
+    fn has_plain_entry<'a>(&'a self, mut node: &'a Node, advisory: bool) -> bool {
         use modpkg_npm_package_arg::{resolve, Kind};
         let mut seen = std::collections::HashSet::new();
         while !node.location.is_empty() {
@@ -56,10 +56,12 @@ impl Tree {
             let Some(entry) = parent.edges_out.get(name) else {
                 return false;
             };
+            let eligible = entry.kind == Prod
+                || advisory && (entry.kind == Optional || from.is_empty() && entry.kind == Dev);
             if !seen.insert(node.location.as_str())
                 || !ordinary(node)
                 || node.in_node_modules() != Some("")
-                || entry.kind != Prod
+                || !eligible
                 || entry.override_key.is_some()
                 || entry.spec != entry.raw_spec
                 || !resolve(Some(name), &entry.spec, std::path::Path::new("."))
@@ -71,6 +73,31 @@ impl Tree {
             node = parent;
         }
         true
+    }
+
+    // PlaceDep can move a previously visited group below its owner
+    // when ordinary requests still resolve to the same hoisted leaves.
+    // The caller separately checks that both destination slots are free.
+    fn movable_peer_children(&self, node: &Node, provider: &Node) -> bool {
+        node.package["hasShrinkwrap"] != true
+            && node.edges_out.values().all(|edge| {
+                if edge.peer() {
+                    return edge.to.as_deref() == Some(provider.location.as_str())
+                        && node.location != provider.location;
+                }
+                matches!(edge.kind, Prod | Optional)
+                    && edge.override_key.is_none()
+                    && modpkg_node_semver::Range::parse(&edge.spec).is_ok()
+                    && edge.to.as_deref().is_none_or(|slot| {
+                        self.inventory.get(slot).is_some_and(|child| {
+                            child.in_node_modules() == Some("")
+                                && child.location != provider.location
+                                && child.edges_out.is_empty()
+                                && ordinary(child)
+                                && self.edge_valid(edge)
+                        })
+                    })
+            })
     }
 
     // A project peer cannot nest its provider. If all the incompatible
@@ -88,10 +115,7 @@ impl Tree {
         // #8726 revisits a direct advisory peer when a later branch
         // introduces an incompatible provider. The incoming request
         // can displace a private group during a fresh resolution.
-        let advisory = edge.kind == PeerOptional
-            && self.original.is_none()
-            && !self.trust_optional_peers
-            && incoming.edges_in.first()?.0.is_empty();
+        let advisory = self.repair_direct_advisory(edge, incoming);
         if !root.package["overrides"].is_null()
             || !root.package["workspaces"].is_null()
             || root.edges_out.contains_key(&old.name)
@@ -103,20 +127,23 @@ impl Tree {
             || self.edge_valid(edge)
             || !self.satisfied_by(edge, dep)
             || !advisory && (!old.edges_out.is_empty() || !dep.edges_out.is_empty())
-            || !old.has_only_pending_dependencies()
+            || !self.movable_peer_children(old, old)
             || !dep.has_only_pending_dependencies()
             || !ordinary(old)
             || !ordinary(dep)
-            || !self.has_plain_entry(incoming)
+            || !self.has_plain_entry(incoming, advisory)
         {
             return None;
         }
 
-        let mut losing = None;
+        let mut retiring = indexmap::IndexMap::new();
+        let mut owners = indexmap::IndexSet::new();
         for (from, key) in &old.edges_in {
             let source = self.inventory.get(from)?;
             let request = source.edges_out.get(key)?;
-            if !(matches!(request.kind, Peer | Prod) || advisory && request == edge)
+            let eligible = matches!(request.kind, Peer | Prod)
+                || advisory && matches!(request.kind, PeerOptional | Optional);
+            if !eligible
                 || request.override_key.is_some()
                 || modpkg_node_semver::Range::parse(&request.spec).is_err()
             {
@@ -125,90 +152,92 @@ impl Tree {
             if self.satisfied_by(request, dep) {
                 continue;
             }
+            // For a fresh advisory repair the selected versions, not
+            // a hypothetical common version, determine which nodes move.
             if !self.edge_valid(request)
-                || modpkg_node_semver::intersects(&request.spec, &edge.spec) != Ok(false)
+                || !advisory
+                    && modpkg_node_semver::intersects(&request.spec, &edge.spec) != Ok(false)
             {
                 return None;
             }
-            if request.kind == Peer && losing.replace(source).is_some() {
+            if request.peer() {
+                let [(parent, _)] = source.edges_in.as_slice() else {
+                    return None;
+                };
+                if !advisory && !retiring.is_empty()
+                    || !self.has_plain_entry(source, advisory)
+                    || !advisory && source.edges_out.len() != 1
+                    || !self.movable_peer_children(source, old)
+                {
+                    return None;
+                }
+                owners.insert(parent.clone());
+                retiring.insert(from.clone(), parent.clone());
+            } else if advisory {
+                owners.insert(from.clone());
+            }
+        }
+        // Disjoint branches can share a leaf before the direct peer
+        // arrives. Each owner needs its own copy after retirement.
+        if owners.is_empty() || owners.len() > 1 && !old.edges_out.is_empty() {
+            return None;
+        }
+        for location in &owners {
+            let owner = self.inventory.get(location)?;
+            if location.is_empty()
+                || location == &incoming.location
+                || retiring.contains_key(location)
+                || !self.has_plain_entry(owner, advisory)
+            {
+                return None;
+            }
+            if let Some(pin) = owner.edges_out.get(&old.name) {
+                if !(pin.kind == Prod || advisory && pin.kind == Optional)
+                    || pin.to.as_deref() != Some(&old.location)
+                    || !self.edge_valid(pin)
+                    || !advisory && self.satisfied_by(pin, dep)
+                {
+                    return None;
+                }
+            } else if !advisory {
                 return None;
             }
         }
-        let owner = if let Some(consumer) = losing {
-            let [(from, _)] = consumer.edges_in.as_slice() else {
-                return None;
-            };
-            if !self.has_plain_entry(consumer)
-                || !advisory && consumer.edges_out.len() != 1
-                || !consumer.pending_peer_consumer(&old.name)
-            {
-                return None;
-            }
-            self.inventory.get(from)?
-        } else {
-            // #8726: a single ordinary request can introduce a
-            // conflicting provider without a peer consumer of its own.
-            if !advisory || old.edges_in.len() != 2 {
-                return None;
-            }
-            let (from, _) = old.edges_in.iter().find(|(from, _)| from != &edge.from)?;
-            let owner = self.inventory.get(from)?;
-            if !self.has_plain_entry(owner) {
-                return None;
-            }
-            owner
+        if old.edges_in.iter().any(|(source, key)| {
+            !owners.contains(source)
+                && !retiring.contains_key(source)
+                && !self.satisfied_by(&self.inventory.nodes[source].edges_out[key], dep)
+        }) {
+            return None;
+        }
+        // Validate every destination and link before detaching any group.
+        let involved = |path: &str| {
+            path == old.location || owners.contains(path) || retiring.contains_key(path)
         };
-        if let Some(provider) = owner.edges_out.get(&old.name) {
-            if provider.kind != Prod
-                || provider.to.as_deref() != Some(&old.location)
-                || !self.edge_valid(provider)
-                || self.satisfied_by(provider, dep)
-            {
-                return None;
-            }
-        } else if !advisory || old.edges_in.len() != 2 {
-            return None;
-        }
-        if owner.location.is_empty()
-            || owner.location == incoming.location
-            || old.edges_in.iter().any(|(source, key)| {
-                source != &owner.location
-                    && losing.is_none_or(|consumer| source != &consumer.location)
-                    && !self.satisfied_by(&self.inventory.nodes[source].edges_out[key], dep)
-            })
-        {
-            return None;
-        }
-        // No other package can depend on these paths or acquire a new
-        // shadowing provider below the owner.
-        let subtree = format!("{}/", owner.location);
-        let retiring = [Some(&old.location), losing.map(|node| &node.location)];
         if self.inventory.iter().any(|(path, node)| {
-            path.starts_with(&subtree)
-                || node.target.as_deref() == Some(owner.location.as_str())
-                || retiring.iter().flatten().any(|loc| {
-                    node.target.as_deref() == Some(loc.as_str())
-                        || path
-                            .strip_prefix(loc.as_str())
-                            .is_some_and(|p| p.starts_with('/'))
-                })
+            node.target.as_deref().is_some_and(involved)
+                || path.match_indices('/').any(|(i, _)| involved(&path[..i]))
         }) {
             return None;
         }
 
-        let owner = owner.location.clone();
         let location = old.location.clone();
-        let private = losing.map(|node| node.location.clone());
         let mut next = Node::new(&location, dep.package.clone()).ok()?;
         next.requested_optional_peer = advisory;
-        let nodes = [
-            private.map(|path| self.inventory.delete(&path).unwrap()),
-            self.inventory.delete(&location),
-        ];
+        let mut nodes = Vec::with_capacity(retiring.len() + owners.len());
+        for (path, owner) in retiring {
+            nodes.push((owner, self.inventory.delete(&path).unwrap()));
+        }
+        let mut provider = self.inventory.delete(&location).unwrap();
+        provider.edges_in.clear();
+        for owner in owners.iter().skip(1) {
+            nodes.push((owner.clone(), provider.clone()));
+        }
+        nodes.push((owners[0].clone(), provider));
         self.inventory.add(next);
         self.resolve_edges();
         requests.index = None;
-        requests.need_evaluation = Some(Box::new(Retired { owner, nodes }));
+        requests.need_evaluation = Some(Box::new(Retired { owners, nodes }));
         Some(location)
     }
 }
@@ -261,10 +290,9 @@ mod tests {
         assert_eq!(y, "node_modules/y");
         assert_eq!(x, "node_modules/x");
         assert_eq!(tree.inventory.nodes[&y].version.as_deref(), Some("2.0.0"));
-        assert_eq!(
-            requests.restore_peers(&mut tree).as_deref(),
-            Some("node_modules/a")
-        );
+        let owners = requests.restore_peers(&mut tree).unwrap();
+        assert_eq!(owners.len(), 1);
+        assert!(owners.contains("node_modules/a"));
         assert!(tree
             .inventory
             .iter()
@@ -292,7 +320,8 @@ mod tests {
             Some("2.0.0")
         );
         let pending = requests.need_evaluation.unwrap();
-        assert_eq!(pending.owner, "node_modules/a");
+        assert_eq!(pending.owners.len(), 1);
+        assert!(pending.owners.contains("node_modules/a"));
     }
 
     #[test]
@@ -349,6 +378,43 @@ mod tests {
             assert_eq!(tree.place_dep(&edge, &dep).unwrap_err().code, "ERESOLVE");
             assert_eq!(tree.inventory.nodes, before);
         }
+    }
+
+    // npm/cli 7acc3775 PlaceDep.replaceOldDep. A second owner may
+    // block re-evaluation after the first group was found movable.
+    // Check every destination before mutating the original inventory.
+    #[test]
+    fn a_blocked_second_group_leaves_the_first_group_intact() {
+        let mut tree = graph(json!({
+            "":{"dependencies":{"b":"1","c":"1","z":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"j":"1"}},
+            "node_modules/c":{"version":"1.0.0","dependencies":{"x":"1"}},
+            "node_modules/j":{"version":"1.0.0","peerDependencies":{"k":"1"}},
+            "node_modules/x":{"version":"1.0.0","peerDependencies":{"k":"1"}},
+            "node_modules/k":{"version":"1.0.0"},
+            "node_modules/z":{
+                "version":"1.0.0","peerDependencies":{"k":"2"},
+                "peerDependenciesMeta":{"k":{"optional":true}}
+            },
+            "node_modules/c/node_modules/keep":{"version":"1.0.0"}
+        }));
+        tree.original = None;
+        let before = tree.inventory.nodes.clone();
+        let edge = tree.inventory.nodes["node_modules/z"].edges_out["k"].clone();
+        let dep = Node::new("node_modules/k", json!({"version":"2.0.0"})).unwrap();
+        let mut requests = Requests::default();
+        let placed = tree.replace_competing_peer(&edge, &dep, &mut requests);
+        assert!(placed.is_none());
+        assert!(requests.need_evaluation.is_none());
+        assert_eq!(tree.inventory.nodes, before);
+
+        tree.inventory.delete("node_modules/c/node_modules/keep");
+        let placed = tree.replace_competing_peer(&edge, &dep, &mut requests);
+        assert_eq!(placed.as_deref(), Some("node_modules/k"));
+        let owners = requests.restore_peers(&mut tree).unwrap();
+        assert_eq!(owners.len(), 2);
+        assert!(owners.contains("node_modules/b"));
+        assert!(owners.contains("node_modules/c"));
     }
 
     #[test]

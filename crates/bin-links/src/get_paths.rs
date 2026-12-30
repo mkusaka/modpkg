@@ -76,15 +76,21 @@ impl Platform {
         Ok(Some(parent(get_prefix(path)?)?.join("share/man")))
     }
 
-    pub(crate) fn shims(self, dest: &Path) -> Vec<PathBuf> {
-        let mut result = vec![dest.to_owned()];
+    fn append_shims(self, result: &mut Vec<PathBuf>, dest: PathBuf) {
+        let first = result.len();
+        result.push(dest);
         if self.is_windows() {
             for ext in [".cmd", ".ps1"] {
-                let mut name = dest.as_os_str().to_owned();
+                let mut name = result[first].as_os_str().to_owned();
                 name.push(ext);
                 result.push(name.into());
             }
         }
+    }
+
+    pub(crate) fn shims(self, dest: &Path) -> Vec<PathBuf> {
+        let mut result = Vec::with_capacity(if self.is_windows() { 3 } else { 1 });
+        self.append_shims(&mut result, dest.to_owned());
         result
     }
 
@@ -132,10 +138,12 @@ impl Platform {
             return Ok(vec![]);
         }
         let target = self.bin_target(path, top)?;
-        let mut result: Vec<_> = crate::normalize::bins_for(pkg, self)
-            .into_iter()
-            .flat_map(|(key, _)| self.shims(&target.join(key)))
-            .collect();
+        let bins = crate::normalize::bins_for(pkg, self);
+        let per_bin = if self.is_windows() { 3 } else { 1 };
+        let mut result = Vec::with_capacity(bins.len() * per_bin);
+        for (key, _) in bins {
+            self.append_shims(&mut result, target.join(key));
+        }
         // Legacy man paths are returned for uninstall only.
         if let Some(root) = self.man_target(path, top)?
             && let Some(man) = pkg["man"].as_array()

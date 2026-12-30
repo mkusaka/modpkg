@@ -3,7 +3,9 @@
 use crate::PackageJson;
 use modpkg_hosted_git_info::from_url;
 use modpkg_node_semver::{Options, SemVer};
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Value};
 use std::path::{Component, Path};
 
 const NORMALIZE_STEPS: &[&str] = &[
@@ -502,12 +504,15 @@ fn repository(data: &mut Value, mut changes: Option<&mut Vec<String>>) -> Result
             data.as_object_mut().unwrap().shift_remove("repository");
         }
     }
-    if let Some(url) = data["repository"].as_str().filter(|v| !v.is_empty()) {
+    if data["repository"].as_str().is_some_and(|s| !s.is_empty()) {
         change!(
             changes,
             r#""repository" was changed from a string to an object"#
         );
-        data["repository"] = json!({"type":"git","url":url})
+        let mut repo = Map::with_capacity(2);
+        repo.insert("type".into(), "git".into());
+        repo.insert("url".into(), data["repository"].take());
+        data["repository"] = repo.into();
     }
     if let Some(host) = data["repository"]["url"].as_str().and_then(from_url) {
         let rendered = if host.representation == "shortcut" {
@@ -760,11 +765,41 @@ fn fix_version(
         .to_string(),
         v => return Err(format!("Invalid version: \"{}\"", field_label(v)?)),
     };
-    if !version.is_empty() && next["version"] != version {
+    if next["version"] == version {
+        return Ok(());
+    }
+    if !version.is_empty() {
         change!(changes, r#""version" was cleaned and set to "{version}""#);
     }
     next["version"] = version.into();
     Ok(())
+}
+
+// npm/package-json v8.0.0 lib/normalize.js syncSteps wraps string URLs
+// once and logs only versions whose cleaned value differs.
+#[test]
+fn repeated_steps_reuse_urls_and_an_already_clean_version() {
+    let source = json!({
+        "funding":"https://example.org/fund",
+        "repository":"https://example.org/repo",
+        "version":"1.2.3-beta.1"
+    });
+    let mut pkg = PackageJson::from_content(source).unwrap();
+    let ptr = |v: &Value| v.as_str().unwrap().as_ptr();
+    let funding = ptr(&pkg.content["funding"]);
+    let repo = ptr(&pkg.content["repository"]);
+    let version = ptr(&pkg.content["version"]);
+    let steps = ["funding", "fixRepositoryField", "fixVersionField"];
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&steps, Some(&mut changes)).unwrap();
+    assert_eq!(changes.len(), 2);
+    changes.clear();
+    pkg.normalize_steps(&steps, Some(&mut changes)).unwrap();
+    assert!(changes.is_empty());
+    assert_eq!(ptr(&pkg.content["funding"]["url"]), funding);
+    assert_eq!(ptr(&pkg.content["repository"]["url"]), repo);
+    assert_eq!(ptr(&pkg.content["version"]), version);
+    assert_eq!(pkg.content["repository"]["type"], "git");
 }
 
 // npm/package-json v8.0.0 test/fix.js fixVersionField "strict" and
@@ -934,16 +969,16 @@ impl PackageJson {
             scripts(data, has("scriptpath"), changes.as_deref_mut());
         }
         if has("funding")
-            && let Some(url) = data
-                .get("funding")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
+            && let Some(value) = data.get_mut("funding")
+            && value.as_str().is_some_and(|s| !s.is_empty())
         {
             change!(
                 changes,
                 r#""funding" was changed to an object with a url attribute"#
             );
-            data.insert("funding".into(), json!({"url":url}));
+            let mut field = Map::with_capacity(1);
+            field.insert("url".into(), value.take());
+            *value = field.into();
         }
         if full || has("fixRepositoryField") {
             repository(&mut self.content, changes.as_deref_mut())?;

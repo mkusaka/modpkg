@@ -765,12 +765,24 @@ pub(super) fn script_arborist_with_history(
     command: &str,
     history: Option<&super::run_script::NoticeHistory>,
 ) -> Result<Arborist, String> {
+    script_arborist_for_selection(cfg, command, history, false)
+}
+
+pub(super) fn script_arborist_for_selection(
+    cfg: &modpkg_config::Config,
+    command: &str,
+    history: Option<&super::run_script::NoticeHistory>,
+    selected: bool,
+) -> Result<Arborist, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let custom_user_agent = cfg
         .source("user-agent")
         .is_some_and(|source| source != modpkg_config::Source::Default);
-    let env = if custom_user_agent && cfg.get("ignore-scripts") != Some("true") {
-        super::script_env::script_env_for_selection(cfg, &cwd, command, false)
+    // Workspaces selected by the CLI or cwd have already been removed
+    // from the config arguments. Preserve them for {workspaces} expansion.
+    let render = custom_user_agent || (selected && cfg.launcher_node().is_some());
+    let env = if render && cfg.get("ignore-scripts") != Some("true") {
+        super::script_env::script_env_for_selection(cfg, &cwd, command, selected)
     } else {
         super::script_env::script_env(cfg, &cwd, command)
     };
@@ -788,7 +800,8 @@ pub(super) fn script_arborist_with_history(
         && cfg.launcher_node().is_none()
         && cfg.get("ignore-scripts") != Some("true")
     {
-        let workspace = cfg.get("workspaces") == Some("true")
+        let workspace = selected
+            || cfg.get("workspaces") == Some("true")
             || cfg.get_all("workspace").iter().any(|v| !v.is_empty());
         arb = arb.with_script_user_agent(if workspace {
             super::script_env::native_user_agent::<true>
@@ -1005,7 +1018,8 @@ pub(super) fn reify_selected(
         RootScripts::Reify(history) => history,
         _ => None,
     };
-    let mut arb = script_arborist_with_history(cfg, script_command, history)?
+    let selected = scope.as_ref().is_some_and(|s| s.selects_members());
+    let mut arb = script_arborist_for_selection(cfg, script_command, history, selected)?
         .with_ideal_directories(ideal.as_ref())
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(install_strategy)
@@ -1535,7 +1549,9 @@ pub(super) fn reify_selected(
     if silent {
         return Ok(corrected);
     }
-    if (dry || lock_only) && !options.ignore_scripts && (json || warn) {
+    // npm/cli reify-finish.js reviews the final inventory even when an
+    // unchanged installation reused every package and skipped the build.
+    if (dry || lock_only || unchanged) && !options.ignore_scripts && (json || warn) {
         tree.unreviewed_scripts = arb
             .preview_script_details(&tree, options, lock_only)
             .map_err(|e| e.to_string())?;

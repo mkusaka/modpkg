@@ -149,13 +149,40 @@ impl<'de> DeserializeSeed<'de> for Item<'_, '_> {
         }
     }
 }
+// Keep one buffer per active object. A registry document often has
+// thousands of keys that are inspected but never emitted.
+struct ObjectKey<'a>(&'a mut String);
+
+impl<'de> DeserializeSeed<'de> for ObjectKey<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_str(self)
+    }
+}
+
+impl Visitor<'_> for ObjectKey<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("an object key")
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<(), E> {
+        self.0.clear();
+        self.0.push_str(value);
+        Ok(())
+    }
+}
+
 impl<'de> Visitor<'de> for Selection<'_, '_> {
     type Value = ();
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("a JSON value")
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-        while let Some(key) = map.next_key::<String>()? {
+        let mut key = String::new();
+        while map.next_key_seed(ObjectKey(&mut key))?.is_some() {
             self.keys.names.push(key);
             map.next_value_seed(Item {
                 index: None,
@@ -166,7 +193,7 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
                     emit_key: self.emit_key,
                 },
             })?;
-            self.keys.names.pop();
+            key = self.keys.names.pop().expect("object key just pushed");
         }
         Ok(())
     }
@@ -351,6 +378,23 @@ pub fn select_reader(
     map_reader(input, path, |value, _| value, emit, |_| 0)
 }
 
+// npm/cli 7acc3775 npm-registry-fetch/lib/json-stream.js actualPath:
+// decoded keys survive skipped siblings, nested objects and new roots.
+#[test]
+fn object_keys_reset_after_each_sibling_and_document() {
+    let input = r#"{"long":{"id":1},"skip":{"ignored":2},"\u0061":{"id":3}}
+        {"":{"id":4},"0":{"id":5}}"#;
+    let mut paths = Vec::new();
+    let selectors = [Selector::Any, Selector::Key("id")];
+    select_reader(input.as_bytes(), &selectors, |path, value| {
+        paths.push((path[0].clone(), value.as_u64().unwrap()));
+        assert_eq!(path[1], "id");
+    })
+    .unwrap();
+    let expected = [("long", 1), ("a", 3), ("", 4), ("0", 5)];
+    assert_eq!(paths, expected.map(|(k, v)| (k.to_owned(), v)));
+}
+
 /// Stream mapJSON callbacks with the original JavaScript path types.
 /// Array indices are numbers and object property names are strings.
 /// As in JSONStream, mapping precedes wrapping a keyed selection.
@@ -417,6 +461,7 @@ fn map_reader<R: io::Read>(
         has_more: false,
     };
     let mut de = serde_json::Deserializer::from_reader(io::BufReader::new(&mut input));
+    let mut keys = Keys::default();
     let result = loop {
         let parse = if path.is_empty() {
             Value::deserialize(&mut de).map(|mut v| {
@@ -435,7 +480,7 @@ fn map_reader<R: io::Read>(
         } else {
             (&mut de).deserialize_any(Selection {
                 path,
-                keys: &mut Keys::default(),
+                keys: &mut keys,
                 emit: &mut |keys, mut value, key| {
                     preserve_integer_ids(&mut value);
                     let mut mapped = map(value, keys);

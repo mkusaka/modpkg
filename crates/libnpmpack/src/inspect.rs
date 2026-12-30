@@ -162,12 +162,13 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
         name.trim_start_matches('@').replace('/', "-")
     );
     let mut contents = json!({
-        "name":name,"version":version,"filename":filename,"id":format!("{name}@{version}"),
+        "id":format!("{name}@{version}"),"name":name,"version":version,
         "size":data.len(),"unpackedSize":unpacked,
     });
-    append_listing(&mut contents, files);
     contents["shasum"] = modpkg_ssri::from_data(data, "sha1")?.hex_digest().into();
     contents["integrity"] = modpkg_ssri::from_data(data, "sha512")?.to_string().into();
+    contents["filename"] = filename.into();
+    append_listing(&mut contents, files);
     Ok((contents, manifest))
 }
 
@@ -249,6 +250,31 @@ fn sample_archive(flag: u8, with_target: bool) -> Vec<u8> {
         tar.append_data(&mut header, path, body.as_bytes()).unwrap();
     }
     tar.into_inner().unwrap()
+}
+
+// npm/cli 7acc3775 lib/utils/tar.js getContents returns the same ordered
+// report for local packs and downloaded tarballs, visible in --json.
+#[test]
+fn downloaded_contents_follow_get_contents_property_order() {
+    let contents = inspect(&sample_archive(b'0', false)).unwrap();
+    let report = contents.as_object().unwrap();
+    let keys = report.keys().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "name",
+            "version",
+            "size",
+            "unpackedSize",
+            "shasum",
+            "integrity",
+            "filename",
+            "files",
+            "entryCount",
+            "bundled",
+        ]
+    );
 }
 
 // npm/cli 7acc3775 lib/utils/tar.js getContents and node-tar parse.js:

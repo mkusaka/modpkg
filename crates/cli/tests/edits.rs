@@ -3031,3 +3031,150 @@ fn lock_only_reports_workspace_policy_on_stderr() {
         assert!(!root.join("node_modules/a").exists());
     }
 }
+
+// npm/cli 7acc3775 strict-allow-scripts-preflight.js and Arborist
+// unreviewed-scripts.js review the full inventory before workspace diffing.
+#[test]
+fn workspace_selection_only_filters_post_diff_script_reports() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","workspaces":["packages/*"]});
+    let b = json!({"name":"b","version":"1.0.0","dependencies":{"lib":"file:../../lib"}});
+    let lib = json!({"name":"lib","version":"1.0.0","scripts":{"install":"echo fixture"}});
+    manifest(root, app);
+    let a = json!({"name":"a","version":"1.0.0"});
+    manifest(&root.join("packages/a"), a);
+    manifest(&root.join("packages/b"), b);
+    manifest(&root.join("lib"), lib);
+    let seed = ["install", "--package-lock-only", "--ignore-scripts"];
+    run(root, &seed, true);
+    for action in ["install", "ci"] {
+        for mode in ["--package-lock-only", "--dry-run", "--no-dry-run"] {
+            let mut args = vec![action, mode, "--workspace=a", "--json"];
+            if mode != "--no-dry-run" {
+                let out = run(root, &args, true);
+                let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+                if mode == "--package-lock-only" {
+                    let entry = &body["unreviewedScripts"][0];
+                    assert_eq!(entry["name"], "lib");
+                    assert_eq!(entry["version"], "1.0.0");
+                    let scripts = &entry["scripts"];
+                    assert_eq!(scripts["install"], "echo fixture");
+                } else {
+                    assert!(body.get("unreviewedScripts").is_none(), "{body}");
+                }
+            }
+            let lock = fs::read(root.join("package-lock.json")).unwrap();
+            args.push("--strict-allow-scripts");
+            let out = run(root, &args, false);
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["error"]["code"], "ESTRICTALLOWSCRIPTS", "{args:?}");
+            assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+            assert!(!root.join("node_modules/a").exists());
+            assert!(!root.join("node_modules/lib").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 reify-finish.js always calls checkAllowScripts on
+// actualTree. No ADD or CHANGE action is needed for the report.
+#[test]
+fn unchanged_install_still_reports_unreviewed_scripts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","dependencies":{"canvas":"1.1.0"}});
+    manifest(root, app);
+    registry(root, "canvas");
+    run(root, &["install", "--ignore-scripts"], true);
+    let lock = fs::read(root.join("package-lock.json")).unwrap();
+    for ignore in [false, true, false] {
+        let mut args = vec!["install", "--json"];
+        if ignore {
+            args.push("--ignore-scripts");
+        }
+        let out = run(root, &args, true);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["added"], 0);
+        assert_eq!(body["changed"], 0);
+        if ignore {
+            assert!(body.get("unreviewedScripts").is_none(), "{body}");
+        } else {
+            let scripts = body["unreviewedScripts"].as_array().unwrap();
+            assert_eq!(scripts.len(), 1);
+            assert_eq!(scripts[0]["name"], "canvas");
+            assert_eq!(scripts[0]["scripts"]["postinstall"], "node hook.js");
+        }
+    }
+    let out = run(root, &["install"], true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let label = "canvas@1.1.0 (postinstall: node hook.js)";
+    assert_eq!(stderr.matches(label).count(), 1, "{stderr}");
+    assert!(!root.join("node_modules/canvas/ran").exists());
+    assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+// expands {workspaces} from explicit selectors and the implicit member cwd.
+#[test]
+fn owner_install_hooks_render_workspace_user_agent_after_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = root.join("a");
+    let app = json!({
+        "name":"app","version":"1.0.0","workspaces":["a"],
+        "scripts":{"preinstall":"node agent.js","postinstall":"node agent.js"}
+    });
+    manifest(root, app);
+    manifest(&member, json!({"name":"a","version":"1.0.0"}));
+    let hook = r#"const e = process.env
+const line = e.npm_lifecycle_event + '=' + e.npm_config_user_agent
+require('fs').appendFileSync('events', line + '\n')"#;
+    fs::write(root.join("agent.js"), hook).unwrap();
+    let events = root.join("events");
+    let seed = ["install", "--package-lock-only", "--ignore-scripts"];
+    run(root, &seed, true);
+    for (cwd, action, flag, selected) in [
+        (root, "install", None, false),
+        (root, "install", Some("--workspace=a"), true),
+        (root, "ci", Some("--workspaces"), true),
+        (root, "ci", Some("--no-workspaces"), false),
+        (member.as_path(), "ci", None, true),
+    ] {
+        fs::write(&events, "").unwrap();
+        let mut args = vec![action, "--dry-run", "--user-agent=scope/{workspaces}"];
+        args.extend(flag);
+        run(cwd, &args, true);
+        let actual = fs::read_to_string(&events).unwrap();
+        let expected = format!("preinstall=scope/{selected}\npostinstall=scope/{selected}\n");
+        assert_eq!(actual, expected, "{args:?}");
+    }
+}
+
+// npm/cli 7acc3775 rebuild.js filters by package name after nopt has
+// consumed the user-agent template. A selector still affects the child env.
+#[test]
+fn rebuild_user_agent_operand_is_not_a_package_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({
+        "name":"app","workspaces":["member"],
+        "dependencies":{"probe":"1.1.0"},"allowScripts":{"probe":true}
+    });
+    manifest(root, app);
+    let member = json!({"name":"member","version":"1.0.0"});
+    manifest(&root.join("member"), member);
+    let hook = "require('fs').writeFileSync('agent',process.env.npm_config_user_agent)";
+    let install = format!("node -e \"{hook}\"");
+    seed_registry(root, "probe", json!({"scripts":{"install":install}}));
+    run(root, &["install", "--ignore-scripts"], true);
+    let dir = root.join("node_modules/probe");
+    for workspace in [false, true] {
+        let mut args = vec!["rebuild", "probe", "--user-agent", "scope/{workspaces}"];
+        if workspace {
+            args.push("--workspace=member");
+        }
+        run(root, &args, true);
+        let actual = fs::read_to_string(dir.join("agent")).unwrap();
+        assert_eq!(actual, format!("scope/{workspace}"));
+    }
+}

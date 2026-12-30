@@ -2558,17 +2558,30 @@ fn check_repaired_group(sibling: bool, save: bool, force: bool) {
 #[test]
 fn repaired_peer_group_keeps_both_providers_pending_children() {
     for direct in [false, true] {
-        check_repaired_children(direct);
+        check_repaired_children(direct, "a", false);
+        // With z sorted last, both j and k have already been visited.
+        // Repeat with their ordinary children pinned at the project root.
+        check_repaired_children(direct, "z", false);
+        check_repaired_children(direct, "z", true);
     }
 }
 
-fn check_repaired_children(direct: bool) {
-    let root = json!({"dependencies":{"a":"1"}});
+fn check_repaired_children(direct: bool, plugin: &str, pinned: bool) {
+    let mut root = json!({"dependencies":{(plugin):"1"}});
+    if plugin == "z" {
+        root["dependencies"]["b"] = json!("1");
+    }
+    if pinned {
+        root["dependencies"]["old"] = json!("1");
+        root["dependencies"]["d"] = json!("1");
+    }
     let tree = Arborist::build_ideal_tree(root, |edge| {
         let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
         match edge.name.as_str() {
-            "a" => {
-                pkg["dependencies"] = json!({"b":"1"});
+            "a" | "z" => {
+                if plugin == "a" {
+                    pkg["dependencies"] = json!({"b":"1"});
+                }
                 pkg["peerDependencies"] = json!({"k":"2"});
                 pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
             }
@@ -2591,7 +2604,7 @@ fn check_repaired_children(direct: bool) {
     })
     .unwrap();
     let lock = tree.lockfile_v3().unwrap();
-    let old_flag = if direct { "" } else { "peer" };
+    let old_flag = if direct || pinned { "" } else { "peer" };
     for (owner, child, flag) in [
         ("node_modules/k", "fresh", "extraneous"),
         ("node_modules/b/node_modules/k", "old", old_flag),
@@ -2653,5 +2666,226 @@ fn direct_advisory_can_displace_a_later_ordinary_leaf() {
                 assert_eq!(rows[top], json!({"version":"1.0.0"}));
             }
         }
+    }
+}
+
+// npm/cli 7acc3775 #8726, PlaceDep.replaceOldDep. Three consumers
+// share the same private provider after retirement. An ordinary
+// declaration on their owner changes the peer flag, not the layout.
+#[test]
+fn direct_advisory_moves_all_consumers_of_a_shared_private_provider() {
+    for advisory in ["", "j", "x", "y"] {
+        check_shared_private_provider(advisory);
+    }
+}
+
+fn check_shared_private_provider(advisory: &str) {
+    let root = json!({"dependencies":{"a":"1"}});
+    for direct in [false, true] {
+        let tree = Arborist::new(".")
+            .with_strict_peer_deps(true)
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                match edge.name.as_str() {
+                    "a" => {
+                        pkg["dependencies"] = json!({"b":"1"});
+                        pkg["peerDependencies"] = json!({"k":"2"});
+                        pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                    }
+                    "b" => {
+                        pkg["dependencies"] = json!({"j":"1","x":"1","y":"1"});
+                        if direct {
+                            pkg["dependencies"]["k"] = json!("1");
+                        }
+                    }
+                    "j" | "x" | "y" => {
+                        pkg["peerDependencies"] = json!({"k":"1"});
+                        if edge.name == advisory {
+                            pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                        }
+                    }
+                    "k" => {}
+                    _ => panic!("{edge:?}"),
+                }
+                Ok(pkg)
+            })
+            .unwrap();
+        let private = "node_modules/b/node_modules/k";
+        let provider = tree.inventory.get(private).unwrap();
+        assert_eq!(provider.version(), "1.0.0");
+        let flags = tree.calc_dep_flags(Default::default());
+        assert_eq!(flags[private].peer, !direct);
+        assert!(!flags[private].optional && !flags[private].extraneous);
+        assert!(flags["node_modules/k"].extraneous);
+        for name in ["j", "x", "y"] {
+            let slot = format!("node_modules/b/node_modules/{name}");
+            let edge = &tree.inventory.get(&slot).unwrap().edges_out["k"];
+            assert_eq!(edge.to.as_deref(), Some(private));
+            assert!(tree.edge_valid(edge));
+        }
+    }
+}
+
+// npm/cli 7acc3775 #8726 and calc-dep-flags.js. Once the losing
+// group has been restored, its dev and optional flags come from
+// its own branch, independently of the direct advisory at the root.
+#[test]
+fn restored_private_provider_inherits_only_its_own_branch_flags() {
+    for (field, branch, dev, optional) in [
+        ("devDependencies", "a", false, false),
+        ("devDependencies", "b", true, false),
+        ("optionalDependencies", "a", false, false),
+        ("optionalDependencies", "b", false, true),
+    ] {
+        let other = if branch == "a" { "b" } else { "a" };
+        let root = json!({"dependencies":{(other):"1"},(field):{(branch):"1"}});
+        check_restored_flags(root, false, false, dev, optional);
+    }
+    for optional in [false, true] {
+        let root = json!({"dependencies":{"a":"1","b":"1"}});
+        check_restored_flags(root.clone(), optional, false, false, optional);
+        check_restored_flags(root, optional, true, false, optional);
+    }
+}
+
+fn check_restored_flags(
+    root: serde_json::Value,
+    child_optional: bool,
+    pinned: bool,
+    dev: bool,
+    optional: bool,
+) {
+    let tree = Arborist::new(".")
+        .with_strict_peer_deps(true)
+        .build_ideal_tree_at(root, None, &[], |edge| {
+            let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+            match edge.name.as_str() {
+                "a" => {
+                    pkg["peerDependencies"] = json!({"k":"2"});
+                    pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                }
+                "b" => {
+                    let field = if child_optional {
+                        "optionalDependencies"
+                    } else {
+                        "dependencies"
+                    };
+                    pkg[field] = json!({"j":"1"});
+                    if pinned {
+                        pkg["optionalDependencies"]["k"] = json!("1");
+                    }
+                }
+                "j" => pkg["peerDependencies"] = json!({"k":"1"}),
+                "k" => {}
+                _ => panic!("{edge:?}"),
+            }
+            Ok(pkg)
+        })
+        .unwrap();
+    let flags = tree.calc_dep_flags(Default::default());
+    assert!(flags["node_modules/k"].extraneous);
+    let provider = flags["node_modules/b/node_modules/k"];
+    assert_eq!(provider.dev, dev);
+    assert_eq!(provider.optional, optional);
+    assert_eq!(provider.peer, !pinned);
+    assert!(!provider.extraneous);
+}
+
+// npm/cli 7acc3775 PlaceDep.replaceOldDep and #8726. The owner
+// initially resolves 1. A later advisory selects 2 or 3. Only the
+// requests that reject that selected version need private slots.
+#[test]
+fn advisory_moves_only_requests_that_reject_the_selected_version() {
+    let root = json!({"dependencies":{"a":"1"}});
+    for pin in ["*", "1 || 2"] {
+        for version in ["2.0.0", "3.0.0"] {
+            let tree = Arborist::new(".")
+                .with_strict_peer_deps(true)
+                .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+                    match edge.name.as_str() {
+                        "a" => {
+                            pkg["dependencies"] = json!({"b":"1"});
+                            pkg["peerDependencies"] = json!({"k":"2 || 3"});
+                            pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                        }
+                        "b" => pkg["dependencies"] = json!({"j":"1","k":pin}),
+                        "j" => pkg["peerDependencies"] = json!({"k":"1 || 3"}),
+                        "k" if edge.spec == "2 || 3" => pkg["version"] = json!(version),
+                        "k" => {}
+                        _ => panic!("{edge:?}"),
+                    }
+                    Ok(pkg)
+                })
+                .unwrap();
+            let top = "node_modules/k";
+            let inner = "node_modules/b/node_modules/k";
+            let move_plugin = version == "2.0.0";
+            let split = move_plugin || pin != "*";
+            assert_eq!(tree.inventory.get(top).unwrap().version(), version);
+            assert_eq!(tree.inventory.get(inner).is_some(), split);
+            let prefix = if move_plugin { "node_modules/b/" } else { "" };
+            let slot = format!("{prefix}node_modules/j");
+            let edge = &tree.inventory.get(&slot).unwrap().edges_out["k"];
+            assert_eq!(edge.to.as_deref(), Some(if move_plugin { inner } else { top }));
+            assert!(tree.edge_valid(edge));
+            let flags = tree.calc_dep_flags(Default::default());
+            assert_eq!(flags[top].extraneous, move_plugin);
+            assert_eq!(flags[top].peer, split);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet and #8726. The owner declares an
+// advisory peer and its child requires an incompatible version.
+// The child cannot introduce a private provider inside that owner.
+#[test]
+fn direct_advisory_and_child_share_the_only_eligible_provider() {
+    use modpkg_arborist::InstallStrategy::{Hoisted, Nested, Shallow};
+
+    for strategy in [Hoisted, Nested, Shallow] {
+        for child in ["j", "x"] {
+            for save in [false, true] {
+                check_advisory_owner(strategy, child, save);
+            }
+        }
+    }
+}
+
+fn check_advisory_owner(strategy: modpkg_arborist::InstallStrategy, child: &str, save: bool) {
+    let root = json!({"dependencies":{"a":"1"}});
+    for (strict, force) in [(false, false), (true, false), (true, true)] {
+        let result = Arborist::new(".")
+            .with_install_strategy(strategy)
+            .with_save(save)
+            .with_strict_peer_deps(strict)
+            .with_force_peer_deps(force)
+            .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                match edge.name.as_str() {
+                    "a" => {
+                        pkg["dependencies"] = json!({(child):"1"});
+                        pkg["peerDependencies"] = json!({"k":"2"});
+                        pkg["peerDependenciesMeta"] = json!({"k":{"optional":true}});
+                    }
+                    "j" | "x" => pkg["peerDependencies"] = json!({"k":"1"}),
+                    "k" => {}
+                    _ => panic!("{edge:?}"),
+                }
+                Ok(pkg)
+            });
+        if strict && !force {
+            assert_eq!(result.unwrap_err().code, "ERESOLVE");
+            continue;
+        }
+        let tree = result.unwrap();
+        let host = tree.inventory.get("node_modules/k").unwrap();
+        assert_eq!(host.version(), if save { "2.0.0" } else { "1.0.0" });
+        assert_eq!(tree.inventory.query("name", Some("k")).count(), 1);
+        let owner = tree.inventory.get("node_modules/a").unwrap();
+        let plugin = tree.inventory.query("name", Some(child)).next().unwrap();
+        assert_eq!(tree.edge_valid(&owner.edges_out["k"]), save);
+        assert_eq!(tree.edge_valid(&plugin.edges_out["k"]), !save);
+        assert!(tree.calc_dep_flags(Default::default())["node_modules/k"].peer);
     }
 }

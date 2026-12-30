@@ -128,6 +128,54 @@ impl Tree {
                 })
     }
 
+    // #loadPeerSet: a package and its own child cannot split an
+    // advisory and a mandatory peer by nesting the latter provider
+    // inside the advisory consumer. Return true only for the losing
+    // edge, so a repair and the resulting warning stay distinct.
+    pub(crate) fn project_advisory_conflict(&self, edge: &Edge) -> bool {
+        if !edge.peer() || edge.override_key.is_some() || self.edge_valid(edge) {
+            return false;
+        }
+        let Some(target) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return false;
+        };
+        if target.in_node_modules() != Some("")
+            || target.target.is_some()
+            || target.name != target.package_name()
+            || !target.edges_out.is_empty()
+            || target.edges_in.len() != 2
+            || self.inventory.nodes[""].has_overrides()
+        {
+            return false;
+        }
+        let Some((from, key)) = target.edges_in.iter().find(|(from, _)| from != &edge.from) else {
+            return false;
+        };
+        let other = &self.inventory.nodes[from].edges_out[key];
+        let (parent, child) = if edge.optional() {
+            (edge, other)
+        } else {
+            (other, edge)
+        };
+        if parent.kind != EdgeType::PeerOptional
+            || child.kind != EdgeType::Peer
+            || other.override_key.is_some()
+            || !self.edge_valid(other)
+            || modpkg_node_semver::intersects(&edge.spec, &other.spec) != Ok(false)
+        {
+            return false;
+        }
+        let plugin = &self.inventory.nodes[&child.from];
+        self.sole_owner(plugin).is_some_and(|owner| {
+            owner.location == parent.from
+                && owner.target.is_none()
+                && plugin.target.is_none()
+                && self
+                    .sole_owner(owner)
+                    .is_some_and(|root| root.location.is_empty())
+        })
+    }
+
     // A direct project dependency takes precedence over the peer request
     // of its own transitive dependency.
     pub(super) fn project_peer_wins(&self, edge: &Edge) -> bool {

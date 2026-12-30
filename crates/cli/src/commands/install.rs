@@ -862,7 +862,9 @@ pub(super) fn install_with_config(
     // owner can generate local dependencies. The remaining hooks run only
     // after successful reification and publication of any lockfile.
     let owner_hooks = if run_hooks {
-        let scripts = super::ci::script_arborist_with_history(&cfg, script_command, history)?;
+        let selected = selection.workspace_prefix.is_some();
+        let scripts =
+            super::ci::script_arborist_for_selection(&cfg, script_command, history, selected)?;
         let options = super::ci::options(&cfg, true);
         if project_manifest["scripts"]["preinstall"]
             .as_str()

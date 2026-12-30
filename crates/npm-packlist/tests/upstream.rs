@@ -100,6 +100,28 @@ fn large_steps_include_the_start_and_skip_intermediate_files() {
     assert_eq!(files, expected);
 }
 
+// npm/cli 7acc3775 npm-packlist processPackage and ignore-walk expand
+// adjacent ranges and ranges next to ordinary comma alternatives.
+#[test]
+fn adjacent_ranges_apply_to_files_and_ignore_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let stems = ["a1", "a2", "a3", "b1", "b2", "c1", "c2", "a10", "b10"];
+    for stem in stems {
+        fs::write(root.join(format!("{stem}.js")), "").unwrap();
+    }
+    let pkg = serde_json::json!({"files":["{a..b}{1..2}.js"]});
+    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    let expected = ["a1.js", "a2.js", "b1.js", "b2.js", "package.json"];
+    assert_eq!(files, expected);
+
+    let rules = "{a,b}{3..10}.js\nc{1..2}.js\n";
+    fs::write(root.join(".npmignore"), rules).unwrap();
+    let kept = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    assert_eq!(kept, files);
+}
+
 // npm/cli 7acc3775 npm-packlist processPackage and ignore-walk use
 // minimatch brace expansions, retaining padding and the starting endpoint.
 #[test]

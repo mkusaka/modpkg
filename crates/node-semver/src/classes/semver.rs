@@ -23,35 +23,41 @@ pub(crate) fn number(s: &str, loose: bool) -> Result<u64, Error> {
         .filter(|n| *n <= MAX_SAFE_INTEGER)
         .ok_or(InvalidVersion)
 }
+fn check_identifier(part: &str, pre: bool, loose: bool) -> Result<(), Error> {
+    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(InvalidVersion);
+    }
+    if pre && part.bytes().all(|b| b.is_ascii_digit()) {
+        // SemVer.inc validates each component with safeRe. The strict
+        // numeric form has one initial digit before \d*.
+        if part.len() > MAX_LENGTH + usize::from(!loose)
+            || (!loose && part.len() > 1 && part.starts_with('0'))
+        {
+            return Err(InvalidVersion);
+        }
+    } else if pre
+        && part.len() > crate::MAX_SAFE_BUILD_LENGTH
+        && crate::internal::identifiers::identifier_len(part, true) != part.len()
+    {
+        return Err(InvalidVersion);
+    }
+    Ok(())
+}
+
 fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
     s.split('.')
         .map(|part| {
-            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                return Err(InvalidVersion);
-            }
-            if pre && part.bytes().all(|b| b.is_ascii_digit()) {
-                // SemVer.inc validates each component with safeRe. The
-                // strict numeric form has one initial digit before \d*.
-                if part.len() > MAX_LENGTH + usize::from(!loose)
-                    || (!loose && part.len() > 1 && part.starts_with('0'))
-                {
-                    return Err(InvalidVersion);
-                }
-                // Only zero-padded loose identifiers can change spelling.
-                // Larger values remain strings, retaining their padding.
-                if loose
-                    && part.len() > 1
-                    && part.starts_with('0')
-                    && let Ok(n) = number(part, true)
-                    && n < MAX_SAFE_INTEGER
-                {
-                    return Ok(n.to_string());
-                }
-            } else if pre
-                && part.len() > crate::MAX_SAFE_BUILD_LENGTH
-                && crate::internal::identifiers::identifier_len(part, true) != part.len()
+            check_identifier(part, pre, loose)?;
+            // Only zero-padded loose identifiers can change spelling.
+            // Larger values remain strings, retaining their padding.
+            if pre
+                && loose
+                && part.len() > 1
+                && part.starts_with('0')
+                && let Ok(n) = number(part, true)
+                && n < MAX_SAFE_INTEGER
             {
-                return Err(InvalidVersion);
+                return Ok(n.to_string());
             }
             Ok(part.to_owned())
         })
@@ -296,7 +302,9 @@ impl SemVer {
                 return Err(InvalidVersion);
             }
             if !id.is_empty() {
-                identifiers(id, true, options.loose)?;
+                for part in id.split('.') {
+                    check_identifier(part, true, options.loose)?;
+                }
             }
         }
         match release {
@@ -358,18 +366,21 @@ impl SemVer {
                     pre.push(start.into());
                 }
                 if !id.is_empty() {
-                    let parts: Vec<String> = id.split('.').map(String::from).collect();
-                    // node-semver's isPrereleaseIdentifier compares each
-                    // part numerically when both are digits. Keep the input
-                    // spelling only when starting a different sequence.
-                    let matches = pre
-                        .get(..parts.len())
-                        .is_some_and(|prefix| cmp_ids(prefix, &parts).is_eq());
-                    let numeric = pre.get(parts.len()).is_some_and(|s| numeric_base(s));
+                    // Compare borrowed components numerically. A matching
+                    // sequence keeps its spelling and needs no new strings.
+                    let parts = id.split('.');
+                    let count = parts.clone().count();
+                    let matches = pre.get(..count).is_some_and(|prefix| {
+                        prefix
+                            .iter()
+                            .zip(parts.clone())
+                            .all(|(a, b)| crate::compare_identifiers(a, b).is_eq())
+                    });
+                    let numeric = pre.get(count).is_some_and(|s| numeric_base(s));
                     if skip > 1 || !matches || !numeric {
-                        state.grouped_parts = parts.len();
+                        state.grouped_parts = count;
                         state.numeric = None;
-                        *pre = parts;
+                        *pre = parts.map(String::from).collect();
                         if base.is_some() {
                             pre.push(start.into());
                         }
@@ -382,6 +393,25 @@ impl SemVer {
             _ => return Err(InvalidVersion),
         }
         Ok(())
+    }
+}
+
+// npm/node-semver 10745038 test/functions/inc.js "increment versions test"
+// and classes/semver.js isPrereleaseIdentifier, including a loose numeric part.
+#[test]
+fn dotted_identifiers_keep_matching_spelling_and_reset_different_sequences() {
+    let options = Options {
+        loose: true,
+        ..Default::default()
+    };
+    for (raw, expected) in [
+        ("1.2.3-dev.1.4", "1.2.3-dev.1.5"),
+        ("1.2.3-dev.1.foo", "1.2.3-dev.01.0"),
+        ("1.2.3-dev.1.2.foo", "1.2.3-dev.1.3.foo"),
+        ("1.2.3-dev.1.9007199254740991", "1.2.3-dev.01.0"),
+    ] {
+        let next = crate::inc_with(raw, "prerelease", options, "dev.01", Some(false));
+        assert_eq!(next.as_deref(), Some(expected));
     }
 }
 

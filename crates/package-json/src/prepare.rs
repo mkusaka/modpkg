@@ -43,17 +43,37 @@ pub(super) fn warn_bin_refs(
     let Some(bins) = data["bin"].as_object() else {
         return;
     };
-    // JS for-in visits integer keys first, even if they follow
-    // named commands in the input manifest.
-    let mut entries: Vec<_> = bins.iter().collect();
-    entries.sort_by_key(|(key, _)| crate::normalize::object_key_index(key));
-    for target in entries.into_iter().filter_map(|(_, path)| path.as_str()) {
+    // All callers run normalize_bin first. It already orders integer
+    // keys before named commands, including after basename changes.
+    for target in bins.values().filter_map(Value::as_str) {
         // A directories.bin glob may also return directories.
         // binRefs only reports missing paths and never executes them.
         if local(root, Path::new(target)).is_none() {
             warn(id, format!("No bin file found at {target}"));
         }
     }
+}
+
+// npm/package-json v8.0.0 test/prepare.js "missing" and normalize.js
+// binRefs visit each key in for-in order, even if targets repeat.
+#[test]
+fn bin_refs_follow_normalized_numeric_names_and_keep_duplicate_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut data = json!({
+        "bin":{"foo":"./shared","10":"ten","dir/2":"two","other":"shared"}
+    });
+    crate::normalize::normalize_bin(&mut data, None, None).unwrap();
+    let mut logs = Vec::new();
+    warn_bin_refs(tmp.path(), &data, "pkg@", |_, msg| logs.push(msg));
+    assert_eq!(
+        logs,
+        [
+            "No bin file found at two",
+            "No bin file found at ten",
+            "No bin file found at shared",
+            "No bin file found at shared",
+        ]
+    );
 }
 
 // fs.readFile(..., 'utf8') replaces malformed bytes in documentation.

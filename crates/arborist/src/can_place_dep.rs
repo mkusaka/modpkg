@@ -226,8 +226,14 @@ impl CanPlaceDep {
             return if keep { Keep } else { Conflict };
         }
         let try_replace = compare(dep.version(), current.version()).is_ok_and(|ord| ord.is_ge());
-        let can_replace =
-            (try_replace || dedupe) && tree.can_replace_with(&current.location, dep, &[]);
+        let repair = edge.kind == crate::EdgeType::PeerOptional
+            && edge.to.as_deref() == Some(current.location.as_str())
+            && dep.edges_out.is_empty()
+            && dep.name == dep.package_name()
+            && tree.satisfied_by(edge, dep)
+            && tree.project_advisory_conflict(edge);
+        let can_replace = (try_replace || dedupe)
+            && (repair || tree.can_replace_with(&current.location, dep, &[]));
         if try_replace && can_replace {
             return Replace;
         }

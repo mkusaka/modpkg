@@ -184,6 +184,31 @@ fn global_upgrade_replaces_only_its_own_stale_link() {
     }
 }
 
+// npm/bin-links v7.0.1 test/get-paths.js and lib/get-paths.js:
+// each command precedes its Windows shims, with numeric keys first.
+#[test]
+fn planned_shims_stay_grouped_by_normalized_command() {
+    use modpkg_bin_links::Platform;
+
+    let path = "/src/node_modules/@scope/pkg";
+    let pkg = json!({"bin":{"tool.js":"cli.js","10":"a","2":"b"}});
+    let windows = Platform::Windows
+        .rendered_paths(path, &pkg, false, false)
+        .unwrap();
+    let posix = Platform::Posix
+        .rendered_paths(path, &pkg, false, false)
+        .unwrap();
+    assert_eq!(windows.len(), 9);
+    assert_eq!(posix.len(), 3);
+    for (index, key) in ["2", "10", "tool.js"].iter().enumerate() {
+        let base = format!(r"\src\node_modules\.bin\{key}");
+        assert_eq!(windows[index * 3], base);
+        assert_eq!(windows[index * 3 + 1], format!("{base}.cmd"));
+        assert_eq!(windows[index * 3 + 2], format!("{base}.ps1"));
+        assert_eq!(posix[index], format!("/src/node_modules/.bin/{key}"));
+    }
+}
+
 // npm/bin-links v7.0.1 test/get-paths.js, posix/global/top:
 // "both", "nobin", and "badman", including compressed and nested pages.
 #[test]

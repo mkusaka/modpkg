@@ -66,11 +66,44 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
 // globSync expands brace ranges in either direction. When only the
 // last digit or ASCII letter changes, one class covers the entire range.
 fn brace_range(pattern: &str) -> Option<String> {
-    let (prefix, rest) = pattern.split_once('{')?;
-    let (range, suffix) = rest.split_once('}')?;
-    if prefix.contains(['[', ']', '}']) || suffix.contains(['{', '}']) {
+    if !pattern.contains('{') || !pattern.contains("..") {
         return None;
     }
+    // Keep independent alternatives in glob syntax. Bound the product
+    // of generated alternatives without constructing their Cartesian list.
+    let mut rest = pattern;
+    let mut result = String::with_capacity(pattern.len());
+    let mut remaining = 128usize;
+    let mut changed = false;
+    while let Some((prefix, body)) = rest.split_once('{') {
+        let (range, suffix) = body.split_once('}')?;
+        if prefix.contains(['[', ']', '}']) || range.contains('{') {
+            return None;
+        }
+        result.push_str(prefix);
+        if range.contains(',') {
+            result.push('{');
+            result.push_str(range);
+            result.push('}');
+        } else {
+            let replacement = sequence(range)?;
+            remaining /= 1 + replacement.matches(',').count();
+            if remaining == 0 {
+                return None;
+            }
+            result.push_str(&replacement);
+            changed = true;
+        }
+        rest = suffix;
+    }
+    if !changed || rest.contains('}') {
+        return None;
+    }
+    result.push_str(rest);
+    Some(result)
+}
+
+fn sequence(range: &str) -> Option<String> {
     let mut parts = range.split("..");
     let start = parts.next()?;
     let end = parts.next()?;
@@ -106,7 +139,7 @@ fn brace_range(pattern: &str) -> Option<String> {
         } else {
             0
         };
-        let mut out = prefix.to_owned();
+        let mut out = String::new();
         if count > 1 {
             out.push('{');
         }
@@ -121,7 +154,6 @@ fn brace_range(pattern: &str) -> Option<String> {
         if count > 1 {
             out.push('}');
         }
-        out.push_str(suffix);
         return Some(out);
     }
     let &[b] = end.strip_prefix(common)?.as_bytes() else {
@@ -142,7 +174,7 @@ fn brace_range(pattern: &str) -> Option<String> {
         .filter(|c| c.abs_diff(a).is_multiple_of(step))
         .map(char::from)
         .collect();
-    Some(format!("{prefix}{common}[{choices}]{suffix}"))
+    Some(format!("{common}[{choices}]"))
 }
 
 pub fn bins(pkg: &Value) -> Vec<String> {

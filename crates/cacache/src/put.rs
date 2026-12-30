@@ -102,13 +102,43 @@ pub fn put(cache: &Path, key: &str, data: &[u8], options: PutOptions<'_>) -> io:
     index(cache, key, options, result, Some(data))
 }
 
+// A successful stream must match its declared size. Avoid buffering a
+// prefix of a known oversized entry that the LRU could never accept.
+// Unknown lengths still use the running size check below.
+fn memo_buffer(options: &PutOptions<'_>) -> Option<Vec<u8>> {
+    let limit = crate::memoization::CAPACITY as u64;
+    (options.memo.is_some() && options.size.is_none_or(|n| n <= limit)).then(Vec::new)
+}
+
+// npm/cli 7acc3775 cacache/lib/memoization.js maxSize, and
+// npm/cacache test/content/write.js size mismatch before publication.
+#[test]
+fn oversized_streams_skip_buffering_but_still_validate_length() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut memo = crate::memoization::Memo::default();
+    let mut options = PutOptions {
+        memo: Some(&mut memo),
+        ..Default::default()
+    };
+    assert!(memo_buffer(&options).is_some());
+    let limit = crate::memoization::CAPACITY as u64;
+    options.size = Some(limit);
+    assert!(memo_buffer(&options).is_some());
+    options.size = Some(limit + 1);
+    assert!(memo_buffer(&options).is_none());
+    let error = put_stream(tmp.path(), "key", &b"small"[..], options).unwrap_err();
+    assert!(error.to_string().contains("EBADSIZE"));
+    let item = crate::entry_index::info(tmp.path(), "key").unwrap();
+    assert!(item.is_none());
+}
+
 pub fn put_stream(
     cache: &Path,
     key: &str,
     input: impl Read,
     options: PutOptions<'_>,
 ) -> io::Result<Integrity> {
-    let mut data = options.memo.is_some().then(Vec::new);
+    let mut data = memo_buffer(&options);
     let result = crate::content::write::write_stream_observed(
         cache,
         input,

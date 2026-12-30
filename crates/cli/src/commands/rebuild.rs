@@ -35,7 +35,7 @@ fn global_settings(flags: &[String]) -> Result<(Config, PathBuf), String> {
                 continue;
             }
             "production" | "optional" if value == Some("null") => (key, "null"),
-            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" => (
+            "prefix" | "script-shell" | "allow-scripts" | "node-gyp" | "user-agent" => (
                 key,
                 value
                     .or_else(|| iter.next().map(String::as_str))
@@ -155,6 +155,7 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
                 arg.as_str(),
                 "--node-gyp"
                     | "--loglevel"
+                    | "--user-agent"
                     | "--script-shell"
                     | "--only"
                     | "--also"
@@ -218,7 +219,12 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
         let policy = policy(&cfg, &root, Mode::Global)?;
         let explicit = cfg.source("dangerously-allow-all-scripts") == Some(Source::Cli)
             && cfg.get("dangerously-allow-all-scripts") == Some("true");
-        let env = super::script_env::script_env(&cfg, &root, "rebuild");
+        let custom = cfg.source("user-agent").is_some_and(|s| s != Source::Default);
+        let env = if custom && cfg.get("ignore-scripts") != Some("true") {
+            super::script_env::script_env_for_selection(&cfg, &root, "rebuild", false)
+        } else {
+            super::script_env::script_env(&cfg, &root, "rebuild")
+        };
         modpkg_arborist::Arborist::new(&root)
             .with_allow_all_scripts(explicit)
             .with_global_scripts()
@@ -230,7 +236,8 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
                 cfg.get("foreground-scripts") == Some("true"),
             )
     } else {
-        super::ci::script_arborist(&cfg, "rebuild")?
+        let workspace = !names.is_empty();
+        super::ci::script_arborist_for_selection(&cfg, "rebuild", None, workspace)?
     };
     let options = super::ci::options(&cfg, false);
     let selected = |node: &modpkg_arborist::Node, bundled: bool| {

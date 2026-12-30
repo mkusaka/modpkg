@@ -275,7 +275,7 @@ fn normalize_list(
     let writable = existing.is_none_or(|d| !present(d) || d.is_object() || d.is_array());
     let mut valid = 0;
     let mut deps = Fields::new();
-    for item in items {
+    let result = items.iter().try_for_each(|item| -> Result<(), String> {
         if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
             valid += 1;
             if bundle && !has_dependency(name) && !deps.contains_key(name) {
@@ -303,7 +303,8 @@ fn normalize_list(
                 change!(changes, "Invalid bundleDependencies member: {display}");
             }
         }
-    }
+        Ok(())
+    });
     let filtered = valid != items.len();
     if bundle && valid > 0 {
         // npm initializes a missing or falsy dependencies field only when
@@ -323,6 +324,9 @@ fn normalize_list(
             }
         }
     }
+    // Array.filter assigns the new list only on success, but dependencies
+    // inferred in earlier callbacks remain visible if interpolation throws.
+    result?;
     // Keep the original list intact until any diagnostic conversions
     // have succeeded. Retain moves the strings without cloning their data.
     if filtered && let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) {
@@ -718,6 +722,27 @@ fn list_errors_only_coerce_values_used_in_diagnostics() {
     normalize_keywords(fields, Some(&mut changes)).unwrap();
     assert_eq!(fields["keywords"], json!(["kept"]));
     assert_eq!(changes, ["keywords should be an array of strings"]);
+}
+
+// npm/package-json v8.0.0 normalize-data.js fixBundleDependenciesField,
+// extending test/normalize-data.js "invalid entry" to a throwing diagnostic.
+#[test]
+fn bundle_errors_keep_only_dependencies_inferred_before_the_failure() {
+    let members = json!(["a", "b", {"toString":1}, "c"]);
+    for (initial, first) in [(json!(false), "*"), (json!({"a":"1"}), "1")] {
+        let mut data = json!({"bundleDependencies":members,"dependencies":initial});
+        let fields = data.as_object_mut().unwrap();
+        let mut changes = Vec::new();
+        let error = normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap_err();
+        assert_eq!(error, "Cannot convert object to primitive value");
+        assert_eq!(fields["bundleDependencies"], members);
+        assert_eq!(fields["dependencies"], json!({"a":first,"b":"*"}));
+        let mut expected = vec!["Non-dependency in bundleDependencies: b"];
+        if first == "*" {
+            expected.insert(0, "Non-dependency in bundleDependencies: a");
+        }
+        assert_eq!(changes, expected);
+    }
 }
 
 // npm/package-json v8.0.0 test/normalize-data.js fixFilesField and

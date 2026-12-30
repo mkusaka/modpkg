@@ -1455,6 +1455,11 @@ impl Arborist {
             .map(|(node, scripts)| {
                 let source = crate::script_allowed::PolicySource::from_node(&node.package);
                 let mut item = source.trusted_display(&node.package);
+                // load-virtual.js fills a missing name from the folder.
+                // Keep this display fallback out of script policy checks.
+                if item["name"].is_null() && !node.unnamed_local {
+                    item["name"] = node.package_name().into();
+                }
                 item["path"] = node.location.as_str().into();
                 item["scripts"] = scripts.into();
                 item
@@ -1518,7 +1523,9 @@ impl Arborist {
             // Workspace targets and the links themselves are owner-managed.
             let linked_target =
                 !loc.is_empty() && targets.contains(loc) && !workspaces.contains(loc);
-            if self.outside_selection(loc)
+            // npm/cli strict preflight and lock-only reporting inspect the
+            // whole ideal tree. Workspace filtering belongs to the diff.
+            if (!before_diff && self.outside_selection(loc))
                 || loc.is_empty()
                 || workspaces.contains(loc)
                 || (skip_extraneous && flags[loc].extraneous && !linked_target)

@@ -724,11 +724,13 @@ impl Arborist {
                 if tree.inventory.iter().len() < previous_size {
                     visited.retain(|(loc, _, _)| tree.inventory.get(loc).is_some());
                 }
-                if let Some(owner) = requests.restore_peers(&mut tree) {
+                if let Some(owners) = requests.restore_peers(&mut tree) {
                     visited.retain(|(loc, _, peers)| {
-                        (*peers || loc != &owner) && tree.inventory.get(loc).is_some()
+                        (*peers || !owners.contains(loc)) && tree.inventory.get(loc).is_some()
                     });
-                    pending.push(owner);
+                    for owner in owners {
+                        pending.push(owner);
+                    }
                 }
                 if tree.inventory.nodes[&placed].target.is_some() {
                     // A cycle link refers to an ancestor already processed.

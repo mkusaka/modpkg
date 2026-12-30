@@ -210,11 +210,44 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
 // minimatch expands brace ranges in either direction. When only the
 // last digit or ASCII letter changes, one class covers the entire range.
 fn brace_range(pattern: &str) -> Option<String> {
-    let (prefix, rest) = pattern.split_once('{')?;
-    let (range, suffix) = rest.split_once('}')?;
-    if prefix.contains(['[', ']', '}']) || suffix.contains(['{', '}']) {
+    if !pattern.contains('{') || !pattern.contains("..") {
         return None;
     }
+    // Keep independent alternatives in glob syntax. Bound the product
+    // of generated alternatives without constructing their Cartesian list.
+    let mut rest = pattern;
+    let mut result = String::with_capacity(pattern.len());
+    let mut remaining = 128usize;
+    let mut changed = false;
+    while let Some((prefix, body)) = rest.split_once('{') {
+        let (range, suffix) = body.split_once('}')?;
+        if prefix.contains(['[', ']', '}']) || range.contains('{') {
+            return None;
+        }
+        result.push_str(prefix);
+        if range.contains(',') {
+            result.push('{');
+            result.push_str(range);
+            result.push('}');
+        } else {
+            let replacement = sequence(range)?;
+            remaining /= 1 + replacement.matches(',').count();
+            if remaining == 0 {
+                return None;
+            }
+            result.push_str(&replacement);
+            changed = true;
+        }
+        rest = suffix;
+    }
+    if !changed || rest.contains('}') {
+        return None;
+    }
+    result.push_str(rest);
+    Some(result)
+}
+
+fn sequence(range: &str) -> Option<String> {
     let mut parts = range.split("..");
     let start = parts.next()?;
     let end = parts.next()?;
@@ -250,7 +283,7 @@ fn brace_range(pattern: &str) -> Option<String> {
         } else {
             0
         };
-        let mut out = prefix.to_owned();
+        let mut out = String::new();
         if count > 1 {
             out.push('{');
         }
@@ -265,7 +298,6 @@ fn brace_range(pattern: &str) -> Option<String> {
         if count > 1 {
             out.push('}');
         }
-        out.push_str(suffix);
         return Some(out);
     }
     let &[b] = end.strip_prefix(common)?.as_bytes() else {
@@ -286,7 +318,7 @@ fn brace_range(pattern: &str) -> Option<String> {
         .filter(|c| c.abs_diff(a).is_multiple_of(step))
         .map(char::from)
         .collect();
-    Some(format!("{prefix}{common}[{choices}]{suffix}"))
+    Some(format!("{common}[{choices}]"))
 }
 
 impl Pattern {
@@ -1109,6 +1141,29 @@ mod tests {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
             }
         }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js glob and
+    // minimatch combine independent sequences in the same path component.
+    #[test]
+    fn adjacent_ranges_and_alternatives_keep_workspace_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["a1", "a2", "a3", "b1", "b2", "c1", "c2", "a10", "b10"];
+        let mut lock = workspace_fixture(root, &names);
+        for (patterns, expected) in [
+            (json!(["{a..b}{1..2}"]), vec!["a1", "a2", "b1", "b2"]),
+            (json!(["{a,b}{1..2}", "!b{2..3}"]), vec!["a1", "a2", "b1"]),
+            (json!(["{a..b}{9..10}"]), vec!["a10", "b10"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+        assert!(super::brace_range("{0..99}{0..99}").is_none());
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js virtual

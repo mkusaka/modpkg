@@ -551,32 +551,33 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             .map(|(_, _, key, manifest)| (key.clone(), manifest))
     };
     let (listing, manifest) = selected.ok_or_else(target_error)?;
-    let mut result = manifest.clone();
-    if let Some(v) = result["version"].as_str()
-        && avoided(v)
-    {
-        if !o.avoid_strict {
-            result["_shouldAvoid"] = true.into();
-        } else {
-            let loose = Options {
-                avoid_strict: false,
-                ..o.clone()
-            };
-            for (major, target) in [(false, format!("^{v}")), (true, "*".into())] {
-                let (key, mut next) = pick(pack, &target, &loose)?;
-                if next["_shouldAvoid"] != true {
-                    next["_outsideDependencyRange"] = true.into();
-                    next["_isSemVerMajor"] = major.into();
-                    return Ok((key, next));
-                }
-            }
-            return Err(error(
-                "ETARGET",
-                format!("No avoidable versions for {label}"),
-            ));
+    let Some(v) = manifest["version"].as_str().filter(|v| avoided(v)) else {
+        return Ok((listing, manifest.clone()));
+    };
+    if !o.avoid_strict {
+        let mut result = manifest.clone();
+        result["_shouldAvoid"] = true.into();
+        return Ok((listing, result));
+    }
+    // Strict selection discards the initial record. Borrow its version
+    // instead of copying the entire manifest before trying alternatives.
+    let loose = Options {
+        avoid_strict: false,
+        ..o.clone()
+    };
+    let caret = format!("^{v}");
+    for (major, target) in [(false, caret.as_str()), (true, "*")] {
+        let (key, mut next) = pick(pack, target, &loose)?;
+        if next["_shouldAvoid"] != true {
+            next["_outsideDependencyRange"] = true.into();
+            next["_isSemVerMajor"] = major.into();
+            return Ok((key, next));
         }
     }
-    Ok((listing, result))
+    Err(error(
+        "ETARGET",
+        format!("No avoidable versions for {label}"),
+    ))
 }
 pub fn pick_manifest(packument: &Value, wanted: &str, options: &Options) -> Result<Value, Error> {
     pick_manifest_with_key(packument, wanted, options).map(|(_, value)| value)

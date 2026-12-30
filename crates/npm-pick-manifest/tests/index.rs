@@ -347,6 +347,35 @@ fn avoid() {
     assert_eq!(err.message, "No avoidable versions for vulny");
     assert_eq!(err.avoid.as_deref(), Some("<3.0.0"));
 }
+
+// npm/npm-pick-manifest 32e5062c lib/index.js avoidStrict runs before
+// normalizeBin. Only the final choice contributes bin data and flags.
+#[test]
+fn strict_avoid_normalizes_only_the_replacement() {
+    let mut p = versions(&["1.0.0", "1.1.0", "2.0.0"]);
+    p["name"] = "demo".into();
+    p["versions"]["1.0.0"]["bin"] = json!([false]);
+    p["versions"]["1.1.0"]["bin"] = json!(["bin/one"]);
+    p["versions"]["2.0.0"]["bin"] = json!(["bin/two"]);
+    let original = p.clone();
+    for (avoid, version, bin, major) in [
+        ("1.0.0", "1.1.0", "one", false),
+        ("1.x", "2.0.0", "two", true),
+    ] {
+        let opts = Options {
+            avoid: Some(avoid.into()),
+            avoid_strict: true,
+            ..Default::default()
+        };
+        let result = pick_manifest(&p, "1.0.0", &opts).unwrap();
+        assert_eq!(result["version"], version);
+        assert_eq!(result["bin"], json!({(bin):format!("bin/{bin}")}));
+        assert_eq!(result["_outsideDependencyRange"], true);
+        assert_eq!(result["_isSemVerMajor"], major);
+        assert_eq!(p, original);
+    }
+}
+
 // npm/npm-pick-manifest 32e5062c test/index.js "normalize package bins"
 // and npm-normalize-package-bin v6.0.0 normalizeArray.
 #[test]

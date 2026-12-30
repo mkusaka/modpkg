@@ -169,6 +169,15 @@ impl PeerSet {
 }
 
 impl Tree {
+    // #8726: only a direct advisory on a fresh, editable tree can
+    // displace an already valid transitive group in PlaceDep.
+    pub(crate) fn repair_direct_advisory(&self, edge: &Edge, source: &Node) -> bool {
+        edge.kind == crate::EdgeType::PeerOptional
+            && self.original.is_none()
+            && !self.trust_optional_peers
+            && source.edges_in.first().is_some_and(|(from, _)| from.is_empty())
+    }
+
     // A required peer group can constrain a broad selection before its
     // consumer has been processed. Finish these groups before a root
     // consumer with only optional peers or a disjunction chooses a version.
@@ -403,6 +412,9 @@ impl Tree {
     pub(super) fn overridden_peer(&self, edge: &Edge) -> bool {
         if !edge.peer() || edge.override_key.is_some() {
             return false;
+        }
+        if edge.kind == crate::EdgeType::Peer && self.project_advisory_conflict(edge) {
+            return true;
         }
         let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
             return self.project_peer_wins(edge);
@@ -674,10 +686,14 @@ impl crate::Arborist {
         {
             return Ok(true);
         }
-        if !tree.accepted_peer_override(edge) {
+        let strict = self.strict_peer_conflicts();
+        let advisory = strict
+            && edge.kind == crate::EdgeType::PeerOptional
+            && tree.project_advisory_conflict(edge);
+        if !advisory && !tree.accepted_peer_override(edge) {
             return Ok(false);
         }
-        if self.strict_peer_conflicts() {
+        if strict {
             return Err(Error::new(
                 "ERESOLVE",
                 format!(
