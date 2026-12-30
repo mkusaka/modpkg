@@ -66,8 +66,9 @@ pub(super) fn append_listing(contents: &mut Value, mut files: Vec<Value>) {
     contents["bundled"] = Value::Array(bundled.into_iter().map(Value::String).collect());
 }
 
-// Git archives commonly begin with a global PAX comment. Accept only
-// metadata that cannot change member paths, sizes, modes or link targets.
+// Git archives commonly begin with a global PAX comment. node-tar's
+// Pax.encodeBody also writes stat identifiers and a character set label.
+// Accept only metadata that cannot change paths, sizes, modes or links.
 fn read_global_metadata<R: Read>(entry: &mut tar::Entry<'_, R>) -> io::Result<()> {
     if entry.size() > 1024 * 1024 || entry.header().as_bytes()[157] != 0 {
         return Err(Error::other("invalid global tar metadata"));
@@ -86,7 +87,21 @@ fn read_global_metadata<R: Read>(entry: &mut tar::Entry<'_, R>) -> io::Result<()
             || length.parse::<usize>().ok() != Some(line.len())
             || !matches!(
                 key,
-                "comment" | "mtime" | "atime" | "ctime" | "uid" | "gid" | "uname" | "gname"
+                "comment"
+                    | "mtime"
+                    | "atime"
+                    | "ctime"
+                    | "uid"
+                    | "gid"
+                    | "uname"
+                    | "gname"
+                    | "charset"
+                    | "dev"
+                    | "ino"
+                    | "nlink"
+                    | "SCHILY.dev"
+                    | "SCHILY.ino"
+                    | "SCHILY.nlink"
             )
         {
             return Err(Error::other("unsupported global tar metadata"));
@@ -129,6 +144,20 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
         let kind = entry.header().entry_type();
         if kind.is_pax_global_extensions() {
             read_global_metadata(&mut entry)?;
+            continue;
+        }
+        // A type-5 root directory need not end in a slash. It denotes
+        // the same member as package/ for duplicate detection, but
+        // getContents strips only the literal package/ prefix.
+        if kind.is_dir() && entry.path_bytes().as_ref() == b"package" {
+            if entry.size() != 0
+                || entry.header().as_bytes()[157] != 0
+                || !names.insert(String::new())
+            {
+                return Err(Error::other("invalid archive entry"));
+            }
+            let mode = tar_mode(entry.header())?;
+            files.push(listing_entry("package".into(), 0, mode));
             continue;
         }
         let path = std::str::from_utf8(&entry.path_bytes())
@@ -289,6 +318,44 @@ fn archive_manifest_accepts_one_initial_bom_without_changing_file_sizes() {
     }
 }
 
+// npm/cli 7acc3775 lib/utils/tar.js getContents counts the root
+// directory as an entry and removes only a prefix ending in a slash.
+#[test]
+fn bare_package_directory_keeps_its_listing_name() {
+    fn archive(kind: tar::EntryType, duplicate: bool) -> Vec<u8> {
+        let mut tar = tar::Builder::new(Vec::new());
+        for path in ["package", "package/"] {
+            let mut header = tar::Header::new_ustar();
+            header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+            header.set_entry_type(kind);
+            header.set_mode(0o755);
+            header.set_size(0);
+            header.set_cksum();
+            tar.append(&header, io::empty()).unwrap();
+            if !duplicate {
+                break;
+            }
+        }
+        let body = br#"{"name":"demo","version":"1.0.0"}"#;
+        let mut header = tar::Header::new_ustar();
+        header.set_path("package/package.json").unwrap();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append(&header, &body[..]).unwrap();
+        tar.into_inner().unwrap()
+    }
+    let data = archive(tar::EntryType::Directory, false);
+    let contents = inspect(&data).unwrap();
+    assert_eq!(contents["entryCount"], 2);
+    assert_eq!(contents["unpackedSize"], 33);
+    let files = contents["files"].as_array().unwrap();
+    assert!(files.contains(&json!({"path":"package","size":0,"mode":0o755})));
+    assert!(inspect(&archive(tar::EntryType::Directory, true)).is_err());
+    assert!(inspect(&archive(tar::EntryType::Regular, false)).is_err());
+}
+
 // npm/cli 7acc3775 node-tar header.js and lib/utils/tar.js getContents
 // preserve the trailing slash in the listing even for a legacy directory.
 #[test]
@@ -375,7 +442,28 @@ fn global_pax_comments_are_not_pack_files() {
         let readme = packed.packed_text("README").unwrap();
         assert_eq!(readme.as_deref(), Some("docs"));
     }
-    for body in ["10 size=9\n", "12 mode=777\n", "99 comment=bad\n"] {
+    // npm/cli 7acc3775 node_modules/tar/dist/commonjs/pax.js
+    // Pax.encodeBody for a global header with stat metadata.
+    let metadata = concat!(
+        "17 SCHILY.dev=22\n",
+        "17 SCHILY.ino=42\n",
+        "18 SCHILY.nlink=1\n",
+        "17 charset=UTF-8\n",
+        "14 comment=ok\n",
+    );
+    let contents = inspect(&archive("pax_global_header", metadata)).unwrap();
+    assert_eq!(contents["files"], expected["files"]);
+    assert_eq!(contents["entryCount"], 2);
+    assert_eq!(contents["unpackedSize"], 37);
+
+    for body in [
+        "10 size=9\n",
+        "12 mode=777\n",
+        "99 comment=bad\n",
+        "15 path=README\n",
+        "19 linkpath=README\n",
+        "17 SCHILY.size=9\n",
+    ] {
         assert!(inspect(&archive("pax_global_header", body)).is_err());
     }
 }

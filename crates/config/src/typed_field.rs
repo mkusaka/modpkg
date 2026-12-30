@@ -34,7 +34,7 @@ fn expanded_year(s: &str) -> Option<i64> {
     let (year, tail) = s.split_at_checked(7)?;
     if year == "-000000"
         || !year[1..].bytes().all(|b| b.is_ascii_digit())
-        || !tail.is_empty() && !tail.starts_with(['-', 'T', 't', 'Z', 'z'])
+        || !matches!(tail, "" | "Z" | "z") && !tail.starts_with(['-', 'T', 't'])
     {
         return None;
     }
@@ -48,8 +48,53 @@ fn expanded_year(s: &str) -> Option<i64> {
 // V8 also accepts a calendar date and clock separated by a space.
 // Only translate explicit time zones, keeping host-local dates out of
 // registry cutoffs. A T-separated ISO clock cannot use these zone names.
+fn clock_field(s: &str) -> bool {
+    (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+// Legacy clocks can use unpadded fields and an explicit half-day marker.
+// Convert just the clock before applying the existing ISO calendar checks.
+fn legacy_clock(clock: &str, half_day: Option<u8>) -> Option<String> {
+    let (hour, tail) = clock.split_once(':')?;
+    let (minute, tail) = tail.split_at(tail.find(':').unwrap_or(tail.len()));
+    if !clock_field(hour) || !clock_field(minute) {
+        return None;
+    }
+    let mut hour = hour.parse::<u8>().ok()?;
+    if let Some(offset) = half_day {
+        if hour > 12 {
+            return None;
+        }
+        hour = hour % 12 + offset;
+    }
+    let Some(rest) = tail.strip_prefix(':') else {
+        return Some(format!("{hour:02}:{minute:0>2}"));
+    };
+    let (second, fraction) = rest.split_at(rest.find('.').unwrap_or(rest.len()));
+    if !clock_field(second) {
+        return None;
+    }
+    // Legacy clocks truncate milliseconds before checking 24:00.
+    if let Some(digits) = fraction.strip_prefix('.')
+        && (digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let fraction = &fraction[..fraction.len().min(4)];
+    Some(format!("{hour:02}:{minute:0>2}:{second:0>2}{fraction}"))
+}
+
 fn spaced_clock(date: &str, time: &str) -> Option<i64> {
-    let time = time.trim_ascii_start();
+    // Legacy clocks can end in a display label after an explicit zone.
+    let time = time.trim_ascii();
+    let time = if let Some((time, label)) = time.split_once(" (") {
+        if label.strip_suffix(')')?.contains(['(', ')']) {
+            return None;
+        }
+        time
+    } else {
+        time
+    };
     let end = time.find(|c: char| !c.is_ascii_digit() && !matches!(c, ':' | '.'))?;
     let (clock, suffix) = time.split_at(end);
     // A named zone alone means midnight. A bare numeric offset still
@@ -64,6 +109,29 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
     };
     let mut zone = suffix.trim_ascii_start();
     let separated = end == 0 || zone.len() < suffix.len();
+    let mut half_day = None;
+    if end != 0 && separated {
+        while let Some((marker, rest)) = zone.split_at_checked(2) {
+            if !rest.starts_with(['+', '-']) && rest.trim_ascii_start().len() == rest.len() {
+                break;
+            }
+            half_day = Some(if marker.eq_ignore_ascii_case("AM") {
+                0
+            } else if marker.eq_ignore_ascii_case("PM") {
+                12
+            } else {
+                break;
+            });
+            zone = rest.trim_ascii_start();
+        }
+    }
+    let normalized;
+    let clock = if half_day.is_none() && clock.len() == 5 && clock.as_bytes()[2] == b':' {
+        clock
+    } else {
+        normalized = legacy_clock(clock, half_day)?;
+        normalized.as_str()
+    };
     if separated
         && let Some((name, offset)) = zone.split_at_checked(3)
         && (name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC"))
@@ -107,8 +175,7 @@ fn spaced_clock(date: &str, time: &str) -> Option<i64> {
         None if digits.len() <= 2 => (digits, "00"),
         None => digits.split_at(digits.len() - 2),
     };
-    let field = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
-    if !field(hours) || !field(minutes) {
+    if !clock_field(hours) || !clock_field(minutes) {
         return None;
     }
     timestamp(&format!("{date}T{clock}{sign}{hours:0>2}:{minutes:0>2}"))
@@ -136,18 +203,28 @@ fn date_string(s: &str) -> Option<i64> {
     }
     let day = NaiveDate::parse_from_str(day, "%b %d %Y").ok()?;
     let time = tail.strip_prefix(' ')?;
-    let time = if let Some((time, label)) = time.split_once(" (") {
-        if label.strip_suffix(')')?.contains(['(', ')']) {
-            return None;
-        }
-        time
-    } else {
-        time
-    };
     spaced_clock(&day.to_string(), time)
 }
 
 pub fn timestamp(s: &str) -> Option<i64> {
+    // With a terminal Z and no other fields, V8 treats years 0..99
+    // as legacy numbers. Bare ISO years without Z retain their year.
+    if matches!(s.len(), 5 | 8)
+        && let Some(year) = s.strip_suffix(['Z', 'z'])
+        && let Some(short) = year.strip_prefix("+0000").or(year.strip_prefix("00"))
+        && short.len() == 2
+        && short.bytes().all(|b| b.is_ascii_digit())
+    {
+        let n = short.parse::<u32>().ok()?;
+        let (year, month) = match n {
+            1..=12 => (2001, n),
+            13..=31 => return None,
+            0 | 32..=49 => (2000 + n as i32, 1),
+            _ => (1900 + n as i32, 1),
+        };
+        let day = NaiveDate::from_ymd_opt(year, month, 1)?;
+        return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
+    }
     if matches!(s.as_bytes().get(3), Some(b' ' | b','))
         && let Some(ms) = date_string(s)
     {
@@ -293,6 +370,12 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         ("2024-05-01 01:02:03.456 -0330", "2024-05-01T04:32:03.456Z"),
         ("2024-05-01 01:02 utc", "2024-05-01T01:02Z"),
         ("2024-05-01 01:02 UT", "2024-05-01T01:02Z"),
+        ("2024-05-01 01:02 pm EST", "2024-05-01T18:02Z"),
+        ("2024-05-01 1:02 PM GMT+0300", "2024-05-01T10:02Z"),
+        ("2024-05-01 12:01 AM GMT", "2024-05-01T00:01Z"),
+        ("2024-05-01 1:2:3 PST", "2024-05-01T09:02:03Z"),
+        ("2024-05-01 12:30 AM+0300", "2024-04-30T21:30Z"),
+        ("2024-05-01 24:00:00.0001Z", "2024-05-02T00:00Z"),
         ("2024-01-01 01:00 EDT", "2024-01-01T05:00Z"),
         ("2024-01-01 01:00 cdt", "2024-01-01T06:00Z"),
         ("2024-05-01 23:00 PST", "2024-05-02T07:00Z"),
@@ -320,7 +403,11 @@ fn before_accepts_spaced_clocks_with_explicit_zones() {
         "2024-05-01 01:02 -3:60",
         "2024-05-01 01:02 +12345",
         "2024-05-01 01:02PST",
+        "2024-05-01 01:02PM GMT",
+        "2024-05-01 13:00 PM UTC",
+        "2024-05-01 12:01:00.000.2Z",
         "2024-05-01T01:02 PST",
+        "2024-05-01T01:02Z (UTC)",
         "2024-05-01 01:02 CET",
         "2024-05-01 01:02 UTCZ",
         "2024-05-01 24:00:01Z",
@@ -345,6 +432,9 @@ fn before_reads_the_numeric_offset_from_date_strings() {
         "Tue, 01 Jan 2024 01:02:03 GMT",
         "Wed, 01 Jan 2024 10:02:03 +0900",
         "Mon, 31 Dec 2023 17:02:03 -0800",
+        "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
+        "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
+        "2024-01-01 01:02:03Z (UTC)",
         "Sun Jan 01 2024 10:02:03 GMT+0900",
     ] {
         assert_eq!(timestamp(raw), Some(ms), "{raw}");
@@ -359,6 +449,11 @@ fn before_reads_the_numeric_offset_from_date_strings() {
 fn before_expanded_years_clip_after_applying_the_zone() {
     for (raw, ms) in [
         ("+010000", 253_402_300_800_000),
+        ("0000Z", 946_684_800_000),
+        ("+000012z", 1_007_164_800_000),
+        ("0050Z", -631_152_000_000),
+        ("+010000Z", 253_402_300_800_000),
+        ("-000001z", -62_198_755_200_000),
         ("+010000-02-29T00:00Z", 253_407_398_400_000),
         ("+275760-09-13T01:00+01:00", 8_640_000_000_000_000),
         ("-271821-04-20T00:00Z", -8_640_000_000_000_000),
@@ -367,6 +462,8 @@ fn before_expanded_years_clip_after_applying_the_zone() {
         assert_eq!(timestamp(raw), Some(ms), "{raw}");
     }
     for raw in [
+        "+000013Z",
+        "0031Z",
         "+275760-09-13T00:00:00.001Z",
         "-271821-04-19T23:59:59.999Z",
         "-000000-01-01T00:00Z",

@@ -264,17 +264,16 @@ impl Partial {
         let mut precision = 0;
         let mut parts = s.splitn(3, '.');
         for (idx, part) in parts.by_ref().enumerate() {
-            let field_len = part.len();
             let part = if idx == 2 {
                 let width = match part.as_bytes().first() {
                     Some(b'x' | b'X' | b'*') => 1,
-                    _ => part.bytes().take_while(u8::is_ascii_digit).count(),
+                    _ => super::semver::patch_width(part, o.loose),
                 };
                 let (patch, suffix) = part.split_at(width);
                 // XRANGEPLAIN accepts prerelease suffixes on wildcard patches.
                 // Validate the suffix even though expansion drops it.
                 if !suffix.is_empty() {
-                    SemVer::parse_with(&format!("0.0.0{suffix}"), o)?;
+                    super::semver::check_range_suffix(suffix, o.loose)?;
                 }
                 patch
             } else {
@@ -288,12 +287,7 @@ impl Partial {
             if idx != precision && !plain_xrange {
                 // These captures are never converted to SemVer components.
                 // Only enforce XRANGEIDENTIFIER's syntax and regex limits.
-                // A loose patch may spill into a hyphenless prerelease.
-                let max = match (o.loose, idx) {
-                    (false, _) => crate::MAX_LENGTH + 1,
-                    (true, 2) if field_len == part.len() => 2 * crate::MAX_LENGTH,
-                    _ => crate::MAX_LENGTH,
-                };
+                let max = crate::MAX_LENGTH + usize::from(!o.loose);
                 if part.is_empty()
                     || part.len() > max
                     || !part.bytes().all(|b| b.is_ascii_digit())
@@ -943,6 +937,58 @@ mod tests {
         }
         for invalid in ["1.x.9007199254740992", "^1.x.07", "^1.x.", "~x.xyz"] {
             assert!(Range::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    // npm/node-semver 10745038 classes/range.js replaceXRange,
+    // replaceTilde and replaceCaret discard valid wildcard suffixes.
+    #[test]
+    fn wildcard_suffixes_limit_each_identifier_before_discarding() {
+        let letters = "a".repeat(251);
+        let digits = "9".repeat(257);
+        for loose in [false, true] {
+            let options = Options {
+                loose,
+                ..Default::default()
+            };
+            let parse = |raw: &str| Range::parse_with(raw, options);
+            for (prefix, expected) in [
+                ("1.2.x", ">=1.2.0 <1.3.0-0"),
+                ("~1.2.x", ">=1.2.0 <1.3.0-0"),
+                ("^1.x.0", ">=1.0.0 <2.0.0-0"),
+            ] {
+                let range = parse(&format!("{prefix}-{letters}.rc.2")).unwrap();
+                assert_eq!(range.format(), expected);
+                assert!(parse(&format!("{prefix}-{letters}a")).is_err());
+                assert_eq!(parse(&format!("{prefix}-{digits}")).is_ok(), !loose);
+                assert_eq!(parse(&format!("{prefix}{letters}")).is_ok(), loose);
+            }
+            assert!(parse(&format!("1.2.3-{letters}")).is_err());
+            assert!(parse(&format!("^1.2.3-{letters}")).is_err());
+        }
+    }
+
+    // npm/node-semver 10745038 internal/re.js XRANGEPLAINLOOSE allows
+    // a final patch digit to start the discarded prerelease after an X.
+    #[test]
+    fn discarded_loose_patches_can_start_a_dotted_prerelease() {
+        let options = Options {
+            loose: true,
+            ..Default::default()
+        };
+        for raw in ["~1.x.34.beta", "^1.x.34.5", "~1.x.99.rc.2"] {
+            assert!(Range::parse(raw).is_err());
+            let parsed = Range::parse_with(raw, options).unwrap();
+            assert_eq!(parsed.format(), ">=1.0.0 <2.0.0-0");
+        }
+        for raw in ["~1.x.3.beta", "^1.x.34..5", "~1.x.99."] {
+            assert!(Range::parse_with(raw, options).is_err());
+        }
+        for suffix in ["a", "-a", ".a"] {
+            let raw = format!("~1.x.{}{suffix}", "9".repeat(512));
+            assert!(Range::parse_with(&raw, options).is_ok());
+            let raw = format!("~1.x.{}{suffix}", "9".repeat(513));
+            assert!(Range::parse_with(&raw, options).is_err());
         }
     }
 

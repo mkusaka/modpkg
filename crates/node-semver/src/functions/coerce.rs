@@ -1,4 +1,4 @@
-use crate::{Options, SemVer};
+use crate::{MAX_SAFE_COMPONENT_LENGTH, Options, SemVer};
 pub fn coerce(text: &str) -> Option<SemVer> {
     coerce_with(text, Options::default(), false)
 }
@@ -19,8 +19,11 @@ pub fn coerce_with(text: &str, o: Options, rtl: bool) -> Option<SemVer> {
             } else {
                 break;
             };
-            let n = text[pos..].bytes().take_while(u8::is_ascii_digit).count();
-            if !(1..=16).contains(&n) {
+            // One extra digit suffices to reject the entire component.
+            // The outer scan already skips positions within a digit run.
+            let digits = text[pos..].bytes().take(MAX_SAFE_COMPONENT_LENGTH + 1);
+            let n = digits.take_while(u8::is_ascii_digit).count();
+            if !(1..=MAX_SAFE_COMPONENT_LENGTH).contains(&n) {
                 break;
             }
             end = pos + n;
@@ -111,6 +114,24 @@ pub fn coerce_input(
             coerce_with(&text, options, rtl).map(Cow::Owned)
         }
         _ => None,
+    }
+}
+
+// npm/node-semver 10745038 internal/re.js COERCEPLAIN and
+// test/functions/coerce.js: a long run is never split into new captures.
+#[test]
+fn oversized_components_leave_adjacent_candidates_intact() {
+    for len in [17, 8192] {
+        let digits = "1".repeat(len);
+        for (raw, left, right) in [
+            (format!("2.{digits}.3.4"), "2.0.0", "3.4.0"),
+            (format!("2.3.{digits}.4.5"), "2.3.0", "4.5.0"),
+            (format!("{digits}.2.3.4"), "2.3.4", "2.3.4"),
+        ] {
+            assert_eq!(coerce(&raw).unwrap().to_string(), left);
+            let rtl = coerce_with(&raw, Options::default(), true).unwrap();
+            assert_eq!(rtl.to_string(), right);
+        }
     }
 }
 

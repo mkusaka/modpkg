@@ -382,6 +382,22 @@ fn valued_options_follow_pacote_truthiness() {
     assert_eq!(output, Some(json!("\"just a string\"")));
 }
 
+// npm/pacote v22.0.1 test/bin.js "resolve foo@bar --long" and
+// bin/index.js run project manifest properties before rendering.
+#[test]
+fn long_resolution_omits_missing_fields_but_keeps_explicit_nulls() {
+    let args = options(&["resolve", "foo@bar", "--long"]);
+    let output = run(&args, false, |cmd, spec| {
+        assert_eq!(cmd, Command::Manifest);
+        assert_eq!(spec, "foo@bar");
+        let manifest = json!({"_from":"foo@bar", "extra":1, "_resolved":null});
+        Ok(Some(manifest))
+    })
+    .unwrap();
+    let expected = "{\n  \"resolved\": null,\n  \"from\": \"foo@bar\"\n}";
+    assert_eq!(output.as_ref().and_then(Value::as_str), Some(expected));
+}
+
 // npm/pacote v22.0.1 test/bin.js "main" and bin/index.js pretty():
 // a piped object and an explicit --json both use JSON.stringify(..., 0, 2).
 #[test]

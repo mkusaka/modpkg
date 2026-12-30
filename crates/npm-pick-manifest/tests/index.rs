@@ -414,6 +414,34 @@ fn avoid() {
     assert_eq!(err.avoid.as_deref(), Some("<3.0.0"));
 }
 
+// npm/npm-pick-manifest 32e5062c lib/index.js avoidStrict checks
+// truthiness on the initial result and again on each fallback.
+#[test]
+fn strict_avoid_observes_existing_markers_on_each_candidate() {
+    let mut p = versions(&["1.0.0", "1.1.0", "2.0.0"]);
+    let opts = Options {
+        avoid_strict: true,
+        ..Default::default()
+    };
+    p["versions"]["1.0.0"]["_shouldAvoid"] = json!("marked");
+    assert_eq!(version(&p, "1.0.0", &Options::default()), "1.0.0");
+    for (marker, expected) in [
+        (json!(false), "1.1.0"),
+        (json!(0), "1.1.0"),
+        (json!(""), "1.1.0"),
+        (json!("marked"), "2.0.0"),
+        (json!({}), "2.0.0"),
+    ] {
+        p["versions"]["1.1.0"]["_shouldAvoid"] = marker;
+        let result = pick_manifest(&p, "1.0.0", &opts).unwrap();
+        assert_eq!(result["version"], expected);
+        assert_eq!(result["_isSemVerMajor"], expected == "2.0.0");
+    }
+    p["dist-tags"] = json!({"latest":"1.0.0"});
+    let err = pick_manifest(&p, "*", &opts).unwrap_err();
+    assert_eq!(err.code, "ETARGET");
+}
+
 // npm/npm-pick-manifest 32e5062c lib/index.js avoidStrict runs before
 // normalizeBin. Only the final choice contributes bin data and flags.
 #[test]

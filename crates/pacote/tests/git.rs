@@ -52,8 +52,13 @@ fn pins_branches_tags_and_ranges() {
     git(d, &["tag", "-a", "v1.0.0", "-m", "annotated"]);
     let second = commit(d, r#"{"name":"example","version":"2.0.0"}"#);
     git(d, &["tag", "release-v2.0.0"]);
+    // npm/pacote v22.0.1 test/git.js "basic stuff": distinguish HEAD
+    // from a release range by putting the latest branch on the older tag.
+    git(d, &["branch", "latest", &first]);
     for (selector, expected) in [
         ("", &second),
+        ("#semver:", &second),
+        ("#semver:*", &first),
         ("#main", &second),
         ("#v1.0.0", &first),
         ("#semver:^1.0.0", &first),
@@ -602,7 +607,14 @@ fn regular_first_parent_reference() {
     let pkg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(pkg["version"], "1.0.0");
 
-    for selector in ["HEAD~4", "HEAD~129", "HEAD~65536", "HEAD~1~1"] {
+    // npm/pacote v22.0.1 test/git.js "fetch a weird ref" uses HEAD~3.
+    // The one-parent aliases resolve without passing expressions to Git.
+    for (selector, index) in [("HEAD~", 2), ("HEAD^", 2), ("HEAD^1", 2), ("HEAD^0", 3)] {
+        let request = spec(&format!("{url}#{selector}"));
+        let pinned = resolve(&cfg, &request).unwrap();
+        assert_eq!(pinned, format!("{url}#{}", commits[index]), "{selector}");
+    }
+    for selector in ["HEAD~4", "HEAD~129", "HEAD~65536", "HEAD~1~1", "HEAD^2"] {
         let bad = spec(&format!("{url}#{selector}"));
         let error = resolve(&cfg, &bad).unwrap_err();
         assert!(error.starts_with("EGITPATHSPEC"), "{selector}: {error}");

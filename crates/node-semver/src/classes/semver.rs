@@ -63,24 +63,44 @@ fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
         })
         .collect()
 }
-pub(super) fn split_patch(tail: &str, loose: bool) -> Result<(&str, Option<&str>), Error> {
-    let mut width = tail.bytes().take_while(u8::is_ascii_digit).count();
+
+pub(super) fn patch_width(tail: &str, loose: bool) -> usize {
+    // In a loose wildcard range any digits past the numeric capture
+    // are part of a hyphenless prerelease, even before a letter.
+    let limit = if loose { MAX_LENGTH } else { usize::MAX };
+    let digits = tail.bytes().take(limit);
+    let mut width = digits.take_while(u8::is_ascii_digit).count();
     // LOOSEPLAIN allows a prerelease without a separator. A dot after
     // multiple digits makes the final digit its first identifier.
     if loose && width > 1 && tail[width..].starts_with('.') {
         width -= 1;
     }
-    let (patch, pre) = tail.split_at(width);
+    width
+}
+
+pub(super) fn split_patch(tail: &str, loose: bool) -> Result<(&str, Option<&str>), Error> {
+    let (patch, pre) = tail.split_at(patch_width(tail, loose));
     if pre.is_empty() {
         return Ok((patch, None));
     }
-    let value = pre
-        .strip_prefix('-')
+    Ok((patch, Some(prerelease_text(pre, loose)?)))
+}
+
+fn prerelease_text(pre: &str, loose: bool) -> Result<&str, Error> {
+    pre.strip_prefix('-')
         // In loose mode a hyphen alone can be an identifier.
         .filter(|rest| !loose || !rest.is_empty() && !rest.starts_with('.'))
         .or(loose.then_some(pre))
-        .ok_or(InvalidVersion)?;
-    Ok((patch, Some(value)))
+        .ok_or(InvalidVersion)
+}
+
+// XRANGEPLAIN validates each identifier before expansion discards it.
+// Only the resulting comparators are subject to the full version limit.
+pub(super) fn check_range_suffix(pre: &str, loose: bool) -> Result<(), Error> {
+    for part in prerelease_text(pre, loose)?.split('.') {
+        check_identifier(part, true, loose)?;
+    }
+    Ok(())
 }
 
 impl SemVer {

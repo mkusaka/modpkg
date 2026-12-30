@@ -179,6 +179,21 @@ fn search(flat: &mut Options, key: &str, value: &Value) {
             v => *v = Value::Array(vec![v.take(), value]),
         }
     }
+    // Object.keys on querystring.parse places canonical array indices
+    // ahead of ordinary names. Sort only after decoding and grouping so
+    // duplicate fields keep their value order.
+    let order = |key: &str| {
+        if key.starts_with('+') || key.len() > 1 && key.starts_with('0') {
+            u32::MAX
+        } else {
+            key.parse::<u32>().unwrap_or(u32::MAX)
+        }
+    };
+    if !opts.keys().map(|key| order(key)).is_sorted() {
+        let mut pairs: Vec<_> = opts.into_iter().collect();
+        pairs.sort_by_key(|(key, _)| order(key));
+        opts = pairs.into_iter().collect();
+    }
     search["opts"] = Value::Object(opts);
 }
 
@@ -644,6 +659,23 @@ mod tests {
             "":"unnamed","blank":""
         });
         assert_eq!(flat["search"]["opts"], expected);
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "search options", extending querystring.parse to decoded index keys.
+    #[test]
+    fn search_indices_precede_ordinary_keys_without_reordering_values() {
+        let query = concat!(
+            "letters=abc&10=first&%32=two&10=again&01=literal",
+            "&+3=space&4294967295=last&0=zero",
+        );
+        let mut flat = Options::new();
+        search(&mut flat, "searchopts", &json!(query));
+        let opts = flat["search"]["opts"].as_object().unwrap();
+        let keys: Vec<_> = opts.keys().map(String::as_str).collect();
+        let expected = ["0", "2", "10", "letters", "01", " 3", "4294967295"];
+        assert_eq!(keys, expected);
+        assert_eq!(opts["10"], json!(["first", "again"]));
     }
 
     // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js

@@ -9,6 +9,63 @@ fn point_latest_at_head() {
     assert_eq!(r.dist_tags["HEAD"], "69.42.0");
     assert_eq!(r.dist_tags["latest"], "69.42.0");
 }
+
+// npm/git v8.0.0 test/lines-to-revs.js "check the revs", extending
+// the shaList consistency checks to numeric branch and tag aliases.
+#[test]
+fn numeric_aliases_precede_other_refs_in_each_revision_list() {
+    let sha = "a".repeat(40);
+    let lines = [
+        "HEAD",
+        "refs/tags/10",
+        "refs/tags/2",
+        "refs/heads/1",
+        "refs/heads/01",
+        "refs/heads/4294967295",
+    ]
+    .map(|name| format!("{sha}\t{name}"))
+    .join("\n");
+    let revs = lines_to_revs(&lines);
+    let expected = [
+        "1",
+        "2",
+        "10",
+        "HEAD",
+        "refs/tags/10",
+        "refs/tags/2",
+        "refs/heads/1",
+        "01",
+        "refs/heads/01",
+        "4294967295",
+        "refs/heads/4294967295",
+    ];
+    let keys: Vec<_> = revs.refs.keys().map(String::as_str).collect();
+    assert_eq!(keys, expected);
+    assert_eq!(revs.shas[sha.as_str()], expected);
+}
+
+// npm/git v8.0.0 test/lines-to-revs.js "check the revs" and
+// lib/lines-to-revs.js linesToRevsReducer: the first match is validated once.
+#[test]
+fn version_tags_require_a_complete_suffix_before_loose_parsing() {
+    let sha = "a".repeat(40);
+    let long = "x".repeat(300);
+    for (tag, expected) in [
+        ("release-v1.2.3-".to_owned(), None),
+        ("release-v1.2.3+".to_owned(), None),
+        ("release-v1.2.3--".to_owned(), Some("1.2.3--")),
+        ("1.2.3.4".to_owned(), Some("2.3.4")),
+        (format!("v1.2.3-{long}-2.0.0"), None),
+        (format!("v1.2.3+{long}.2.0.0"), None),
+        (format!("{long}-v2.1.1"), Some("2.1.1")),
+    ] {
+        let revs = lines_to_revs(&format!("{sha}\trefs/tags/{tag}"));
+        assert!(revs.refs.contains_key(&tag));
+        let version = revs.versions.keys().next().map(String::as_str);
+        assert_eq!(version, expected, "{tag}");
+    }
+}
+
 #[test]
 fn check_revs() {
     let r = lines_to_revs(SECOND);

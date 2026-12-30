@@ -124,6 +124,58 @@ fn empty_extglob_alternatives_survive_files_and_ignore_translation() {
     }
 }
 
+// npm/cli 7acc3775 globSync and ignore-walk minimatch both consume
+// empty extglobs before a literal component, even after a slash.
+#[test]
+fn empty_extglob_prefixes_keep_literal_filenames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "abc.js":"", "keep.js":"", "src":{"abc.js":""}
+        }),
+    );
+    for group in ["@()", "?()", "@(|)"] {
+        let rule = format!("{group}abc.js");
+        let nested = format!("src/{rule}");
+        let pkg = serde_json::json!({"files":[rule, nested]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["abc.js", "src/abc.js", "package.json"]);
+
+        fs::write(root.join(".npmignore"), rule).unwrap();
+        let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        assert_eq!(files, ["keep.js", "package.json"]);
+    }
+}
+
+// npm/cli 7acc3775 ignore-walk onReadIgnoreFile uses minimatch for
+// both empty choices in one rule, including a later negation.
+#[test]
+fn optional_ignore_suffixes_combine_before_the_next_rule() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let variants = ["pkg.js", "pkg.min.js", "pkg.js.map", "pkg.min.js.map"];
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in variants {
+        fs::write(root.join(name), "").unwrap();
+    }
+    let list = |rules: &str| {
+        fs::write(root.join(".npmignore"), rules).unwrap();
+        modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap()
+    };
+    for rule in [
+        "pkg{,.min}.js{,.map}",
+        "pkg{.min,}.js{.map,}",
+        "pkg?(.min).js?(.map)",
+        "pkg?(.min).js?(.map|.txt)",
+    ] {
+        assert_eq!(list(rule), ["package.json"]);
+        let files = list(&format!("*.js\n*.map\n!{rule}\npkg.min.js.map"));
+        assert_eq!(files, ["pkg.js", "pkg.min.js", "package.json", "pkg.js.map"]);
+    }
+}
+
 // npm/cli 7acc3775 ignore-walk uses minimatch brace expansion,
 // including empty alternatives in negative rules.
 #[test]
@@ -245,6 +297,22 @@ fn large_steps_include_the_start_and_skip_intermediate_files() {
     let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
     let expected = ["i1.js", "i301.js", "i601.js", "ia.js", "package.json"];
     assert_eq!(files, expected);
+}
+
+// npm/cli 7acc3775 brace-expansion expandSequence clamps zero
+// steps before choosing a direction, including across digit widths.
+#[test]
+fn zero_step_ranges_select_adjacent_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "v8.js", "v9.js", "v10.js", "v11.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for rule in ["v{9..10..0}.js", "v{10..9..-0}.js"] {
+        let pkg = serde_json::json!({"files":[rule]});
+        let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths, ["v10.js", "v9.js", "package.json"]);
+    }
 }
 
 // npm/cli 7acc3775 brace-expansion expandSequence: a padded step
@@ -657,6 +725,77 @@ fn literal_file_entries_with_braces_do_not_select_unbraced_siblings() {
         let pkg = serde_json::json!({"files":[name]});
         let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
         assert_eq!(files, [name, "package.json"]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 processPackage applies globSync to
+// combined classes and extglobs on positive and negative entries.
+#[test]
+fn file_classes_and_extglobs_share_a_segment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in ["p1", "p1a", "p1b", "p2", "p2a", "p2b", "pa1", "pb2"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    let files = ["p[12]@(a|b)", "!p[12]?(a)", "p@(a|b)[12]"];
+    let pkg = serde_json::json!({"files":files});
+    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(files, ["p1b", "p2b", "pa1", "pb2", "package.json"]);
+}
+
+// npm/cli 7acc3775 minimatch braceExpand runs before class matching
+// for npm-packlist processPackage's globSync calls.
+#[test]
+fn file_sequences_after_character_classes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in ["p1a", "p2a", "p1b", "p2b", "p3a", "p1a..b"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    for rule in ["p[12]{a..b}", "p[!3]{a..b}", "p[1-2]{b..a}"] {
+        let pkg = serde_json::json!({"files":[rule]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["p1a", "p1b", "p2a", "p2b", "package.json"]);
+    }
+}
+
+// npm/cli 7acc3775 brace-expansion preserves dollar-prefixed
+// groups during globSync expansion of the files field.
+#[test]
+fn dollar_prefixed_file_groups_are_literal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for name in ["${1..2}", "${a,b}", "${v}1", "${v}2", "$1", "$2", "$a"] {
+        fs::write(root.join(name), "").unwrap();
+    }
+    for (rule, expected) in [
+        ("${1..2}", vec!["${1..2}", "package.json"]),
+        ("${a,b}", vec!["${a,b}", "package.json"]),
+        ("${v}{1..2}", vec!["${v}1", "${v}2", "package.json"]),
+    ] {
+        let pkg = serde_json::json!({"files":[rule]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, expected);
+    }
+}
+
+// npm/cli 7acc3775 brace-expansion rejects mixed endpoints and
+// non-numeric strides before globSync interprets the files field.
+#[test]
+fn malformed_ranges_keep_the_braces_in_file_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for range in ["1..x", "1...3", "one..two", "1..3..x"] {
+        let literal = format!("index{{{range}}}.js");
+        fs::write(root.join(&literal), "").unwrap();
+        fs::write(root.join(format!("index{range}.js")), "").unwrap();
+        let pkg = serde_json::json!({"files":[literal]});
+        let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths, [literal.as_str(), "package.json"]);
     }
 }
 

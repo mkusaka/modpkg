@@ -68,8 +68,18 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
         return Ok(format!("git+{remote}#{committish}"));
     }
     let refs = revs(&remote, c.offline()).map_err(|e| e.to_string())?;
-    if spec.git_range.is_none()
-        && let Some(raw) = committish.strip_prefix("HEAD~")
+    // GitFetcher only consults release tags for a truthy gitRange.
+    // An explicit empty #semver: still resolves the repository HEAD.
+    let git_range = spec.git_range.as_deref().filter(|s| !s.is_empty());
+    // Omitted first-parent counts mean one. Translate only these
+    // equivalent spellings to the existing bounded numeric operation.
+    let first_parent = match committish {
+        "HEAD~" | "HEAD^" | "HEAD^1" => Some("1"),
+        "HEAD^0" => Some("0"),
+        _ => committish.strip_prefix("HEAD~"),
+    };
+    if git_range.is_none()
+        && let Some(raw) = first_parent
     {
         let missing = "EGITPATHSPEC: no matching reference";
         if !raw.bytes().all(|b| b.is_ascii_digit()) {
@@ -81,7 +91,7 @@ pub fn resolve(c: &Config, spec: &PackageSpec) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
         return Ok(format!("git+{remote}#{sha}"));
     }
-    let doc = if let Some(range) = &spec.git_range {
+    let doc = if let Some(range) = git_range {
         let mut pack = json!({"versions":{},"dist-tags":{}});
         for v in refs.versions.keys() {
             pack["versions"][v] = json!({"version":v});

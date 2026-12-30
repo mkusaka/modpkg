@@ -65,6 +65,24 @@ const TIME_CLIP: u64 = 8_640_000_000_000_000;
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // With a terminal Z and no other fields, V8 treats years 0..99
+    // as legacy numbers. Bare ISO years without Z retain their year.
+    if matches!(date.len(), 5 | 8)
+        && let Some(year) = date.strip_suffix(['Z', 'z'])
+        && let Some(short) = year.strip_prefix("+0000").or(year.strip_prefix("00"))
+        && short.len() == 2
+        && short.bytes().all(|b| b.is_ascii_digit())
+    {
+        let n = short.parse::<u32>().ok()?;
+        let (year, month) = match n {
+            1..=12 => (2001, n),
+            13..=31 => return None,
+            0 | 32..=49 => (2000 + n as i32, 1),
+            _ => (1900 + n as i32, 1),
+        };
+        let day = NaiveDate::from_ymd_opt(year, month, 1)?;
+        return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
+    }
     if date.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
         && let Some(ms) = js_date_string(date)
     {
@@ -91,7 +109,7 @@ fn publication_time(date: &str) -> Option<i64> {
         let (year, tail) = date.split_at_checked(7)?;
         if year == "-000000"
             || !year[1..].bytes().all(|b| b.is_ascii_digit())
-            || !matches!(tail.as_bytes().first(), None | Some(b'-' | b'T' | b't'))
+            || !matches!(tail, "" | "Z" | "z") && !tail.starts_with(['-', 'T', 't'])
         {
             return None;
         }
@@ -148,17 +166,19 @@ fn publication_time(date: &str) -> Option<i64> {
 // Date.prototype.toString includes a local display name in parentheses.
 // The explicit GMT offset, not that name or the host time zone, determines
 // the instant. Date.parse also ignores a mismatched day of the week.
-fn js_date_string(date: &str) -> Option<i64> {
+fn without_zone_label(date: &str) -> Option<&str> {
     let date = date.trim_ascii_end();
-    let date = if let Some((stamp, label)) = date.split_once(" (") {
-        let label = label.strip_suffix(')')?;
-        if label.contains(['(', ')']) {
+    if let Some((stamp, label)) = date.split_once(" (") {
+        if label.strip_suffix(')')?.contains(['(', ')']) {
             return None;
         }
-        stamp
-    } else {
-        date
-    };
+        return Some(stamp);
+    }
+    Some(date)
+}
+
+fn js_date_string(date: &str) -> Option<i64> {
+    let date = without_zone_label(date)?;
     let (weekday, rest) = date.split_once(' ')?;
     let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let name = weekday.strip_suffix(',').unwrap_or(weekday);
@@ -202,6 +222,9 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
         "Tue, 01 Jan 2024 01:02:03 GMT",
         "Wed, 01 Jan 2024 10:02:03 +0900",
         "Mon, 31 Dec 2023 17:02:03 -0800",
+        "2024-01-01 10:02:03 GMT+0900 (Japan Standard Time)",
+        "2023/12/31 17:02:03 -0800 (Pacific Standard Time)",
+        "2024-01-01 01:02:03Z (UTC)",
     ] {
         pack["time"]["2.0.0"] = date.into();
         for (before, expected) in [(ms - 1, "1.0.0"), (ms, "2.0.0")] {
@@ -219,6 +242,7 @@ fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
 // A space-separated date can have an offset directly on the clock.
 // Leave T-separated ISO strings to the stricter two-digit field parser.
 fn legacy_clock_zone(rest: &str) -> Option<(&str, std::borrow::Cow<'_, str>)> {
+    let rest = without_zone_label(rest)?;
     let (clock, token) = rest.rsplit_once(|c: char| c.is_ascii_whitespace())?;
     if let Some(zone) = legacy_zone(token, !clock.trim_ascii().is_empty()) {
         return Some((clock, zone));
@@ -392,6 +416,11 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
 fn expanded_years_shift_whole_gregorian_cycles_before_clipping() {
     for (date, expected) in [
         ("+010000", 253_402_300_800_000),
+        ("0000Z", 946_684_800_000),
+        ("+000012z", 1_007_164_800_000),
+        ("0050Z", -631_152_000_000),
+        ("+010000Z", 253_402_300_800_000),
+        ("-000001z", -62_198_755_200_000),
         ("+010000-02-29T12:00-0400", 253_407_456_000_000),
         ("-000001-01-01T00:00Z", -62_198_755_200_000),
         ("-000004-02-29", -62_288_352_000_000),
@@ -402,6 +431,8 @@ fn expanded_years_shift_whole_gregorian_cycles_before_clipping() {
     }
     for invalid in [
         "-000000-01-01T00:00Z",
+        "+000013Z",
+        "0031Z",
         "+275760-09-13T00:00:00.001Z",
         "-271821-04-19T23:59:59.999Z",
     ] {
@@ -687,6 +718,41 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             format!("No matching version found for {label}@{wanted}{suffix}."),
         )
     };
+    // avoidStrict checks the result of a loose selection, including any
+    // pre-existing truthy marker. The default tag shortcut skips decoration
+    // but still participates in this outer check.
+    let finish = |listing: String, manifest: &Value, decorate: bool| {
+        let version = manifest["version"].as_str();
+        let flagged = decorate && version.is_some_and(avoided);
+        let replace = o.avoid_strict && (flagged || truthy(&manifest["_shouldAvoid"]));
+        if !replace {
+            let mut result = manifest.clone();
+            if flagged {
+                result["_shouldAvoid"] = true.into();
+            }
+            return Ok((listing, result));
+        }
+        let v = version.ok_or_else(target_error)?;
+        // Strict selection discards the initial record. Borrow its version
+        // instead of copying the entire manifest before trying alternatives.
+        let loose = Options {
+            avoid_strict: false,
+            ..o.clone()
+        };
+        let caret = format!("^{v}");
+        for (major, target) in [(false, caret.as_str()), (true, "*")] {
+            let (key, mut next) = pick(pack, target, &loose)?;
+            if !truthy(&next["_shouldAvoid"]) {
+                next["_outsideDependencyRange"] = true.into();
+                next["_isSemVerMajor"] = major.into();
+                return Ok((key, next));
+            }
+        }
+        Err(error(
+            "ETARGET",
+            format!("No avoidable versions for {label}"),
+        ))
+    };
     let mut request = std::borrow::Cow::Borrowed(wanted);
     let mut exact = None;
     match spec.kind {
@@ -751,7 +817,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             && !deprecated(m)
             && !staged.get(v).is_some_and(truthy)
         {
-            return Ok((v.to_string(), m.clone()));
+            return finish(v.to_string(), m, false);
         }
         let mut entries = versions
             .iter()
@@ -814,33 +880,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             .map(|(_, _, key, manifest)| (key.clone(), manifest))
     };
     let (listing, manifest) = selected.ok_or_else(target_error)?;
-    let Some(v) = manifest["version"].as_str().filter(|v| avoided(v)) else {
-        return Ok((listing, manifest.clone()));
-    };
-    if !o.avoid_strict {
-        let mut result = manifest.clone();
-        result["_shouldAvoid"] = true.into();
-        return Ok((listing, result));
-    }
-    // Strict selection discards the initial record. Borrow its version
-    // instead of copying the entire manifest before trying alternatives.
-    let loose = Options {
-        avoid_strict: false,
-        ..o.clone()
-    };
-    let caret = format!("^{v}");
-    for (major, target) in [(false, caret.as_str()), (true, "*")] {
-        let (key, mut next) = pick(pack, target, &loose)?;
-        if next["_shouldAvoid"] != true {
-            next["_outsideDependencyRange"] = true.into();
-            next["_isSemVerMajor"] = major.into();
-            return Ok((key, next));
-        }
-    }
-    Err(error(
-        "ETARGET",
-        format!("No avoidable versions for {label}"),
-    ))
+    finish(listing, manifest, true)
 }
 pub fn pick_manifest(packument: &Value, wanted: &str, options: &Options) -> Result<Value, Error> {
     pick_manifest_with_key(packument, wanted, options).map(|(_, value)| value)

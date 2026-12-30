@@ -85,7 +85,7 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
     if !pattern.contains("@(") && !pattern.contains("?(") {
         return None;
     }
-    if pattern.contains(['[', ']', '{', '}']) {
+    if pattern.contains(['{', '}']) {
         return None;
     }
     let mut result = String::with_capacity(pattern.len());
@@ -93,17 +93,20 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
         let optional = prefix.ends_with('?');
         let prefix = prefix.strip_suffix(['@', '?'])?;
         let (body, suffix) = rest.split_once(')')?;
-        if prefix.contains(')') || body.contains(['(', '/', ',']) || body.contains("**") {
+        // Keep classes outside the group intact. Do not expand a
+        // parenthesis in a class or split its literal pipe into arms.
+        if prefix.contains(')')
+            || prefix.rsplit(']').next()?.contains('[')
+            || body.contains(['(', '/', ',', '[', ']'])
+            || body.contains("**")
+        {
             return None;
         }
         result.push_str(prefix);
         if body.trim_matches('|').is_empty() {
             // Removing an empty inline group must not expose a leading
             // rule marker or turn two independent stars into a globstar.
-            if result.is_empty()
-                || result.ends_with('/')
-                || result.ends_with('*') && suffix.starts_with('*')
-            {
+            if !can_omit_group(&result, suffix) {
                 return None;
             }
             pattern = suffix;
@@ -174,15 +177,25 @@ fn brace_range(pattern: &str) -> Option<String> {
     let mut changed = false;
     while let Some((prefix, body)) = rest.split_once('{') {
         let (range, suffix) = body.split_once('}')?;
-        if prefix.contains(['[', ']', '}']) || range.contains('{') {
+        // A closed character class before this group is independent.
+        // Do not rewrite a brace inside a class such as [{].
+        let in_class = prefix.rsplit(']').next()?.contains('[');
+        if in_class || prefix.contains('}') || range.contains('{') {
             return None;
         }
         result.push_str(prefix);
-        if range.contains(',') {
+        // A dollar prefix protects just this group in brace-expansion.
+        // A later sequence still expands after the closing brace.
+        if prefix.ends_with('$') {
+            result.push_str("[{]");
+            result.push_str(range);
+            result.push_str("[}]");
+            changed = true;
+        } else if range.contains(',') {
             result.push('{');
             result.push_str(range);
             result.push('}');
-        } else if literal_tail || !range.contains("..") {
+        } else if literal_tail || !sequence_body(range) {
             // brace-expansion stops at a singleton unless a later
             // comma group restarts expansion. A preceding sequence
             // stays expanded, even when the rest is literal.
@@ -209,6 +222,22 @@ fn brace_range(pattern: &str) -> Option<String> {
     Some(result)
 }
 
+// brace-expansion leaves mixed endpoints, words and invalid strides
+// inside literal braces. Keep that distinct from a valid range which
+// exceeded the expansion limit.
+fn sequence_body(range: &str) -> bool {
+    let Some((start, rest)) = range.split_once("..") else {
+        return false;
+    };
+    let (end, step) = rest.split_once("..").unwrap_or((rest, "1"));
+    let number = |s: &str| {
+        let s = s.strip_prefix('-').unwrap_or(s);
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    let letter = |s: &str| s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic();
+    number(step) && (number(start) && number(end) || letter(start) && letter(end))
+}
+
 fn sequence(range: &str) -> Option<String> {
     let mut parts = range.split("..");
     let start = parts.next()?;
@@ -217,8 +246,9 @@ fn sequence(range: &str) -> Option<String> {
     if stride.len() > 15 || stride.contains('+') {
         return None;
     }
-    let step = stride.parse::<i64>().ok()?.abs();
-    if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
+    // brace-expansion's expandSequence clamps zero strides to one.
+    let step = stride.parse::<i64>().ok()?.abs().max(1);
+    if parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
         return None;
     }
     let (common, last) = start.split_at(start.len().checked_sub(1)?);
@@ -471,8 +501,8 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
             escaped = format!("\\{line}");
             line = &escaped;
         }
-        // GitignoreBuilder drops empty brace alternatives. Emit a
-        // single optional group as two adjacent rules of the same sign.
+        // GitignoreBuilder drops empty brace alternatives. Keep each
+        // variant adjacent to its siblings with the original rule sign.
         let ranged;
         let translated;
         if !line.contains('\\') {
@@ -483,16 +513,32 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
                 translated = file_pattern_groups(line);
                 line = translated.as_deref().unwrap_or(line);
             }
-            let optional = optional_ignore(line).or_else(|| optional_brace(line));
-            if let Some([without, with]) = optional {
-                add_ignore_rule(builder, &without)?;
-                add_ignore_rule(builder, &with)?;
-                continue;
-            }
+            add_ignore_variants(builder, line, 7)?;
+        } else {
+            add_ignore_rule(builder, line)?;
         }
-        add_ignore_rule(builder, line)?;
     }
     Ok(())
+}
+
+// Seven binary choices produce at most 128 rules, matching the bound
+// for numeric sequences. Emit leaves directly instead of collecting
+// the product of optional suffixes such as pkg{,.min}.js{,.map}.
+fn add_ignore_variants(
+    builder: &mut GitignoreBuilder,
+    line: &str,
+    remaining: u8,
+) -> io::Result<()> {
+    if remaining > 0
+        && let Some(arms) = optional_ignore(line).or_else(|| optional_brace(line))
+    {
+        for arm in arms {
+            add_ignore_variants(builder, &arm, remaining - 1)?;
+        }
+        Ok(())
+    } else {
+        add_ignore_rule(builder, line)
+    }
 }
 
 // An optional prefix can start a filename when omitting it still
@@ -547,7 +593,6 @@ fn optional_ignore(line: &str) -> Option<[String; 2]> {
     let (prefix, rest) = line.split_once("?(")?;
     let (body, suffix) = rest.split_once(')')?;
     if !can_omit_group(prefix, suffix)
-        || suffix.contains("?(")
         || line.strip_prefix('!').unwrap_or(line).contains(['!', '#'])
         || !body
             .bytes()
@@ -557,7 +602,9 @@ fn optional_ignore(line: &str) -> Option<[String; 2]> {
     }
     let with = file_pattern_groups(&line.replacen("?(", "@(", 1))?;
     let mut without = format!("{prefix}{suffix}");
-    if without.contains("@(") {
+    // Translate any later optional groups on both arms. The resulting
+    // empty brace alternatives share the same bounded expansion budget.
+    if without.contains("@(") || without.contains("?(") {
         without = file_pattern_groups(&without)?;
     }
     Some([without, with])

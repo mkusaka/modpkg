@@ -165,8 +165,19 @@ fn extglob_segment(mut segment: &str, result: &mut String) -> Option<()> {
         return None;
     }
     let simple = |s: &str| {
-        s.chars()
-            .all(|c| c.is_alphanumeric() || "-_.*?@".contains(c))
+        // Preserve complete classes beside an extglob. An unmatched
+        // bracket could put the opening parenthesis inside the class.
+        let mut class = false;
+        for c in s.chars() {
+            match c {
+                '[' if !class => class = true,
+                ']' if class => class = false,
+                '!' | '^' if class => {}
+                _ if c.is_alphanumeric() || "-_.*?@".contains(c) => {}
+                _ => return false,
+            }
+        }
+        !class
     };
     while let Some((before, rest)) = segment.split_once('(') {
         let optional = before.ends_with('?');
@@ -247,15 +258,25 @@ fn brace_range(pattern: &str) -> Option<String> {
     let mut changed = false;
     while let Some((prefix, body)) = rest.split_once('{') {
         let (range, suffix) = body.split_once('}')?;
-        if prefix.contains(['[', ']', '}']) || range.contains('{') {
+        // A closed character class before this group is independent.
+        // Do not rewrite a brace inside a class such as [{].
+        let in_class = prefix.rsplit(']').next()?.contains('[');
+        if in_class || prefix.contains('}') || range.contains('{') {
             return None;
         }
         result.push_str(prefix);
-        if range.contains(',') {
+        // A dollar prefix protects just this group in brace-expansion.
+        // A later sequence still expands after the closing brace.
+        if prefix.ends_with('$') {
+            result.push_str("[{]");
+            result.push_str(range);
+            result.push_str("[}]");
+            changed = true;
+        } else if range.contains(',') {
             result.push('{');
             result.push_str(range);
             result.push('}');
-        } else if literal_tail || !range.contains("..") {
+        } else if literal_tail || !sequence_body(range) {
             // brace-expansion stops at a singleton unless a later
             // comma group restarts expansion. A preceding sequence
             // stays expanded, even when the rest is literal.
@@ -282,6 +303,22 @@ fn brace_range(pattern: &str) -> Option<String> {
     Some(result)
 }
 
+// brace-expansion leaves mixed endpoints, words and invalid strides
+// inside literal braces. Keep that distinct from a valid range which
+// exceeded the expansion limit.
+fn sequence_body(range: &str) -> bool {
+    let Some((start, rest)) = range.split_once("..") else {
+        return false;
+    };
+    let (end, step) = rest.split_once("..").unwrap_or((rest, "1"));
+    let number = |s: &str| {
+        let s = s.strip_prefix('-').unwrap_or(s);
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    let letter = |s: &str| s.len() == 1 && s.as_bytes()[0].is_ascii_alphabetic();
+    number(step) && (number(start) && number(end) || letter(start) && letter(end))
+}
+
 fn sequence(range: &str) -> Option<String> {
     let mut parts = range.split("..");
     let start = parts.next()?;
@@ -290,8 +327,9 @@ fn sequence(range: &str) -> Option<String> {
     if stride.len() > 15 || stride.contains('+') {
         return None;
     }
-    let step = stride.parse::<i64>().ok()?.abs();
-    if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
+    // brace-expansion's expandSequence clamps zero strides to one.
+    let step = stride.parse::<i64>().ok()?.abs().max(1);
+    if parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
         return None;
     }
     let (common, last) = start.split_at(start.len().checked_sub(1)?);
@@ -1316,6 +1354,8 @@ mod tests {
             ("p{1..601..300}", vec!["p1", "p301", "p601"]),
             ("p{3..1..-300}", vec!["p3"]),
             ("p{a..b..300}", vec!["pa"]),
+            ("p{3..1..0}", vec!["p1", "p2", "p3"]),
+            ("p{a..b..-0}", vec!["pa", "pb"]),
         ] {
             lock["packages"][""]["workspaces"] = json!([pattern]);
             let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
@@ -1411,6 +1451,89 @@ mod tests {
             let cached = map_virtual(&lock, root).unwrap();
             for result in [disk, cached] {
                 assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses
+    // minimatch for classes beside one-of and optional groups.
+    #[test]
+    fn workspace_classes_and_extglobs_share_a_segment() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p1", "p1a", "p1b", "p2", "p2a", "p2b", "pa1", "pb2"];
+        let mut lock = workspace_fixture(root, &names);
+        for (rule, expected) in [
+            ("p[12]@(a|b)", vec!["p1a", "p1b", "p2a", "p2b"]),
+            ("p[12]?(a)", vec!["p1", "p1a", "p2", "p2a"]),
+            ("p@(a|b)[12]", vec!["pa1", "pb2"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([rule]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 minimatch braceExpand runs before class matching.
+    // Disk paths are sorted, while virtual paths retain the lock order.
+    #[test]
+    fn workspace_sequences_after_character_classes_preserve_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p1a", "p2a", "p1b", "p2b", "p3a", "p1a..b"];
+        let mut lock = workspace_fixture(root, &names);
+        for rule in ["p[12]{a..b}", "p[!3]{a..b}", "p[1-2]{b..a}"] {
+            lock["packages"][""]["workspaces"] = json!([rule]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            let paths = disk.into_keys().collect::<Vec<_>>();
+            assert_eq!(paths, ["p1a", "p1b", "p2a", "p2b"]);
+            let keys = cached.into_keys().collect::<Vec<_>>();
+            assert_eq!(keys, ["p1a", "p2a", "p1b", "p2b"]);
+        }
+    }
+
+    // npm/cli 7acc3775 brace-expansion preserves dollar-prefixed
+    // groups in both glob and minimatch without consuming later ranges.
+    #[test]
+    fn dollar_prefixed_workspace_groups_are_literal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["${1..2}", "${a,b}", "${v}1", "${v}2", "$1", "$2", "$a"];
+        let mut lock = workspace_fixture(root, &names);
+        for (rule, expected) in [
+            ("${1..2}", vec!["${1..2}"]),
+            ("${a,b}", vec!["${a,b}"]),
+            ("${v}{1..2}", vec!["${v}1", "${v}2"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([rule]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 brace-expansion's isNumericSequence and
+    // isAlphaSequence checks apply to both disk and lockfile matches.
+    #[test]
+    fn malformed_ranges_keep_the_braces_in_workspace_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for range in ["1..x", "1...3", "one..two", "1..3..x"] {
+            let literal = format!("pkg{{{range}}}");
+            let sibling = format!("pkg{range}");
+            let mut lock = workspace_fixture(root, &[&literal, &sibling]);
+            lock["packages"][""]["workspaces"] = json!([literal]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.len(), 1);
+                assert_eq!(result[&literal], root.join(&literal));
             }
         }
     }

@@ -49,6 +49,24 @@ fn line_to_rev_doc(line: &str) -> Option<RevDoc> {
     })
 }
 
+// Match the three captured digit runs before invoking semver.valid.
+// A suffix separator needs at least one following character. Checking
+// only three runs keeps scanning linear even for a long dotted tag.
+fn tag_suffix(candidate: &str) -> Option<&str> {
+    let mut rest = candidate;
+    for field in 0..3 {
+        if field != 0 {
+            rest = rest.strip_prefix('.')?;
+        }
+        let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if tail.len() == rest.len() {
+            return None;
+        }
+        rest = tail;
+    }
+    Some(rest)
+}
+
 // Extract the numeric suffix from tags such as release-v1.2.3.
 fn version(tag: &str) -> Option<String> {
     let mut digit = false;
@@ -59,19 +77,14 @@ fn version(tag: &str) -> Option<String> {
             continue;
         }
         let candidate = &tag[i..];
-        if candidate.len() > 256 {
+        let Some(suffix) = tag_suffix(candidate) else {
+            continue;
+        };
+        if !matches!(suffix.as_bytes(), [] | [b'-' | b'+', _, ..]) {
             continue;
         }
-        let core = candidate.split(['-', '+']).next()?;
-        let mut parts = core.split('.');
-        if !(0..3).all(|_| {
-            parts
-                .next()
-                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        }) || parts.next().is_some()
-        {
-            continue;
-        }
+        // An oversized match still consumes the suffix. Do not retry a
+        // shorter version embedded in its prerelease or build metadata.
         return SemVer::parse_with(
             candidate,
             Options {
@@ -111,6 +124,18 @@ pub fn lines_to_revs(lines: &str) -> Revs {
                 alias.sha = sha;
             }
         }
+    }
+    // shaList enumerates Object.keys(refs). Short branch and tag names
+    // can be array indices, while their refs/ aliases stay in input order.
+    let order = |name: &str| {
+        if name.starts_with('+') || name.len() > 1 && name.starts_with('0') {
+            u32::MAX
+        } else {
+            name.parse::<u32>().unwrap_or(u32::MAX)
+        }
+    };
+    if !result.refs.keys().map(|name| order(name)).is_sorted() {
+        result.refs.sort_by(|a, _, b, _| order(a).cmp(&order(b)));
     }
     for (key, doc) in &result.refs {
         result

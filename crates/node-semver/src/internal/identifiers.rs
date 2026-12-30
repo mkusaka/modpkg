@@ -65,6 +65,14 @@ fn identifier_prefix(s: &str, prerelease: bool, limit: usize) -> usize {
 pub fn compare_identifiers(a: &str, b: &str) -> Ordering {
     let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match (numeric(a), numeric(b)) {
+        // Up to 15 digits every integer is exactly representable in JS.
+        // Compare significant widths and then digits for ordinary build
+        // and prerelease fields. Keep Number rounding for longer strings.
+        (true, true) if a.len().max(b.len()) < crate::MAX_SAFE_COMPONENT_LENGTH => {
+            let a = a.trim_start_matches('0');
+            let b = b.trim_start_matches('0');
+            a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+        }
         (true, true) => a
             .parse::<f64>()
             .unwrap()
@@ -102,6 +110,8 @@ mod tests {
     fn compare_and_reverse() {
         for (a, b) in [
             ("1", "2"),
+            ("0009", "10"),
+            ("999999999999999", "1000000000000000"),
             ("alpha", "beta"),
             ("0", "beta"),
             ("\u{10000}", "\u{e000}"),
@@ -109,9 +119,16 @@ mod tests {
             assert_eq!(compare_identifiers(a, b), Ordering::Less);
             assert_eq!(rcompare_identifiers(a, b), Ordering::Greater);
         }
-        for x in ["0", "1"] {
-            assert_eq!(compare_identifiers(x, x), Ordering::Equal);
-            assert_eq!(rcompare_identifiers(x, x), Ordering::Equal);
+        for (a, b) in [
+            ("0", "0"),
+            ("1", "1"),
+            ("000", "0"),
+            ("01", "1"),
+            ("9007199254740992", "9007199254740993"),
+            ("9999999999999999", "10000000000000000"),
+        ] {
+            assert_eq!(compare_identifiers(a, b), Ordering::Equal);
+            assert_eq!(rcompare_identifiers(a, b), Ordering::Equal);
         }
     }
 }

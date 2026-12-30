@@ -109,6 +109,24 @@ mod tests {
         }
     }
 
+    // npm/bin-links v7.0.1 test/fix-bin.js "fix windows hashbang"
+    // and "dont fix non-windows hashbang file": the first CRLF must
+    // follow a nonempty command and fit entirely in the 2048-byte read.
+    #[test]
+    fn hashbang_detection_stops_at_the_first_read_boundary() {
+        for (width, convert) in [(0, false), (1, true), (2044, true), (2045, false)] {
+            let command = "a".repeat(width);
+            let source = format!("#!{command}\r\nconsole.log('é')\r\n");
+            let (_tmp, file) = fixture(&source);
+            fix_bin_with_mode(&file, Some(0o755)).unwrap();
+            if convert {
+                check(&file, &source.replacen("\r\n", "\n", 1));
+            } else {
+                check(&file, &source);
+            }
+        }
+    }
+
     #[test]
     fn failed_read() {
         let (_tmp, file) = fixture(DOS);

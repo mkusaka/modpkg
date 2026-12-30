@@ -169,14 +169,20 @@ pub fn run(
     let request = command(conf)?;
     let spec = conf["_"][1].as_str().ok_or("missing package spec")?;
     let value = if request == Command::Resolve && truthy(&conf["long"]) {
-        let manifest = fetch(Command::Manifest, spec)?.ok_or("missing manifest")?;
-        let mut info = json!({});
-        for key in ["resolved", "integrity", "from"] {
-            if let Some(v) = manifest.get(format!("_{key}")) {
-                info[key] = v.clone();
+        let mut manifest = fetch(Command::Manifest, spec)?.ok_or("missing manifest")?;
+        // Move only the three public fields in declaration order. A
+        // missing value is omitted by JSON.stringify, unlike null.
+        let mut info = serde_json::Map::with_capacity(3);
+        for (source, key) in [
+            ("_resolved", "resolved"),
+            ("_integrity", "integrity"),
+            ("_from", "from"),
+        ] {
+            if let Some(value) = manifest.get_mut(source) {
+                info.insert(key.into(), value.take());
             }
         }
-        info
+        Value::Object(info)
     } else if let Some(value) = fetch(request, spec)? {
         value
     } else {
