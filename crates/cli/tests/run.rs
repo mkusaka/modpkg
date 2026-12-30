@@ -3103,4 +3103,82 @@ console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
         &["--preid=rc", "--preid=", "--tag-version-prefix=v"],
         r#"["start",null,null]"#,
     );
+    check(
+        &[
+            "--no-preid",
+            "--no-tag-version-prefix",
+            "false",
+            "--",
+            "--no-preid",
+        ],
+        r#"["start","false","true","--no-preid"]"#,
+    );
+    check(
+        &["--preid", "--", "--preid"],
+        r#"["start","true",null,"--preid"]"#,
+    );
+    check(
+        &["--preid", "-", "--tag-version-prefix", "--silent"],
+        r#"["start","-",""]"#,
+    );
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "default env, start, and
+// restart scripts" and workspaces/config/lib/definitions/definitions.js.
+// Only the nested start consumes these switches before its own separator.
+#[test]
+fn restart_exports_confirmation_and_display_overrides_only_to_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"scripts":{
+        "stop":"node args.cjs","start":"node args.cjs","postrestart":"node args.cjs"
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_lifecycle_event, e.npm_config_yes, e.npm_config_progress,
+  e.npm_config_unicode, e.npm_config_workspaces_update]
+console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("args.cjs"), script).unwrap();
+    let check = |args: &[&str], start: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in ["yes", "progress", "unicode", "workspaces_update"] {
+            let key = format!("npm_config_{key}");
+            cmd.env_remove(&key).env_remove(key.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("LC_ALL", "C")
+            .args(["restart", "--silent", "--"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let lines = text.lines().collect::<Vec<_>>();
+        let stop = r#"["stop",null,null,null,null]"#;
+        let post = r#"["postrestart",null,null,null,null]"#;
+        assert_eq!(lines, [stop, start, post]);
+    };
+    check(
+        &[
+            "-y",
+            "--progress",
+            "--unicode",
+            "--no-workspaces-update",
+            "--",
+            "--no",
+        ],
+        r#"["start","true","true","true","","--no"]"#,
+    );
+    check(
+        &["-n", "--no-progress", "--no-unicode"],
+        r#"["start","",null,null,null]"#,
+    );
+    check(
+        &["--yes", "--no-yes", "null", "tail"],
+        r#"["start",null,null,null,null,"tail"]"#,
+    );
+    check(&["--no", "false"], r#"["start","true",null,null,null]"#);
 }

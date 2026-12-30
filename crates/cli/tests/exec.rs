@@ -503,6 +503,9 @@ fn exec_consumes_project_switches_between_child_operands() {
         &["--audit=false", "--no-fund", "--no-update-notifier"],
         &["--save-exact", "--ignore-scripts", "true"],
         &["--global-style=false", "--no-legacy-bundling"],
+        &["--allow-same-version", "--no-git-tag-version"],
+        &["-m", "release %s", "--tag-version-prefix=rel"],
+        &["--preid", "rc", "--sign-git-tag"],
     ] {
         let mut args = vec!["tool", "one"];
         args.extend_from_slice(flags);
@@ -2230,4 +2233,59 @@ fn exec_checks_archive_policies_before_cache_resolution_or_calls() {
     let out = run(root, &["--offline", "tool", "--", "--allow-file=none"]);
     assert_eq!(out.status.code(), Some(7), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stdout).contains("--allow-file=none"));
+}
+
+// npm/cli 7acc3775 lib/commands/exec.js and node_modules/nopt/lib/nopt-lib.js.
+// Extend test/lib/commands/exec.js with valid call-only release configuration.
+#[test]
+fn exec_forwards_release_configuration_without_executing_a_version_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let before = r#"{"name":"demo","version":"1.0.0"}"#;
+    fs::write(root.join("package.json"), before).unwrap();
+    let probe = r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_preid, e.npm_config_tag_version_prefix,
+  e.npm_config_allow_same_version, e.npm_config_git_tag_version]))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .env("HOME", root)
+        .env("USERPROFILE", root)
+        .args([
+            "--no-git-tag-version",
+            "--preid",
+            "rc",
+            "exec",
+            "--offline",
+            "--allow-same-version",
+            "--tag-version-prefix=rel",
+            "-m",
+            "release %s",
+            "-c",
+            "node probe.cjs",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout.trim(), r#"["rc","rel","true",""]"#);
+    let out = run(
+        root,
+        &[
+            "--no-preid",
+            "--no-tag-version-prefix",
+            "-c",
+            "node probe.cjs",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.starts_with(r#"["false","false","#), "{stdout}");
+    let out = run(root, &["-c", "node probe.cjs", "--preid", "--"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.starts_with(r#"["true","#), "{stdout}");
+    let saved = fs::read_to_string(root.join("package.json")).unwrap();
+    assert_eq!(saved, before);
+    assert!(!root.join("package-lock.json").exists());
 }

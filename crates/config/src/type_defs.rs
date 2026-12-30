@@ -35,8 +35,12 @@ pub(crate) fn platform_path(value: &str, home: &Path, cwd: &Path, windows: bool)
     } else {
         cwd.join(value)
     };
-    // Node's path.resolve is lexical. Do not canonicalize through symlinks
-    // or require intermediate directories to exist.
+    normalize_path(&path)
+}
+
+// Both path.resolve and path.join are lexical. Do not canonicalize
+// through symlinks or require intermediate directories to exist.
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for part in path.components() {
         match part {

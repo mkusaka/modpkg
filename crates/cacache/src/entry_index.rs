@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{self, Error, ErrorKind, Result, Write},
+    io::{self, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 pub(crate) use write::line;
@@ -79,10 +79,42 @@ pub fn bucket_entries(path: &Path) -> Result<Vec<Value>> {
 }
 
 fn latest(path: &Path, key: &str) -> Result<Option<Value>> {
-    let data = existing_bucket(path)?;
+    let mut file = match fs::File::open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let len = file.metadata()?.len();
+    latest_in(&mut file, len, key)
+}
+
+const BUCKET_TAIL: usize = 64 * 1024;
+
+fn latest_in(file: &mut (impl Read + Seek), len: u64, key: &str) -> Result<Option<Value>> {
+    // Appended records normally supersede everything before them. Start
+    // at the last chunk and only trust records after a complete delimiter.
+    let start = len.saturating_sub(BUCKET_TAIL as u64);
+    let mut data = Vec::with_capacity((len - start) as usize);
+    if start != 0 {
+        file.seek(SeekFrom::Start(start))?;
+        file.read_to_end(&mut data)?;
+        if let Some(split) = data.iter().position(|&b| b == b'\n')
+            && let Some(entry) = latest_record(&data[split + 1..], key)?
+        {
+            return Ok(Some(entry));
+        }
+        // A record can exceed the window, or the tail can contain only
+        // unrelated or incomplete entries. Retry on the same open handle.
+        file.rewind()?;
+        data.clear();
+    }
+    file.read_to_end(&mut data)?;
+    latest_record(&data, key)
+}
+
+fn latest_record(data: &[u8], key: &str) -> Result<Option<Value>> {
     // find() only needs the last valid matching record, including a
     // tombstone. Avoid decoding superseded versions of the same entry.
-    for record in records(&data).rev() {
+    for record in records(data).rev() {
         let entry = record?;
         if entry["key"] == key {
             return Ok(Some(entry));
@@ -430,6 +462,49 @@ mod test {
         fs::write(private, tombstone).unwrap();
         assert!(find(root, key).unwrap().is_none());
         assert!(!ls(root).unwrap().contains_key(key));
+    }
+
+    // npm/cacache v21.0.1 lib/entry-index.js find and test/entry-index.js
+    // "find: error on parsing json data", across a partial bucket window.
+    #[test]
+    fn bucket_tail_reads_skip_history_and_fall_back_for_split_records() {
+        struct Counted {
+            inner: io::Cursor<Vec<u8>>,
+            bytes: usize,
+        }
+        impl Read for Counted {
+            fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
+                let count = self.inner.read(buf)?;
+                self.bytes += count;
+                Ok(count)
+            }
+        }
+        impl Seek for Counted {
+            fn seek(&mut self, pos: SeekFrom) -> Result<u64> {
+                self.inner.seek(pos)
+            }
+        }
+        let history = "a".repeat(BUCKET_TAIL * 2);
+        let first = line(&json!({"key":"k","time":1,"metadata":history})).unwrap();
+        let last = line(&json!({"key":"k","time":2,"integrity":null})).unwrap();
+        let other = line(&json!({"key":"other","time":3})).unwrap();
+        for (tail, time) in [(last.as_str(), 2), ("", 1)] {
+            let data = format!("{first}{tail}{other}\npartial\t{{").into_bytes();
+            let len = data.len();
+            let mut file = Counted {
+                inner: io::Cursor::new(data),
+                bytes: 0,
+            };
+            let found = latest_in(&mut file, len as u64, "k").unwrap().unwrap();
+            assert_eq!(found["time"], time);
+            if time == 2 {
+                assert_eq!(file.bytes, BUCKET_TAIL);
+                assert!(found["integrity"].is_null());
+            } else {
+                assert!(file.bytes >= len);
+                assert_eq!(found["metadata"], history);
+            }
+        }
     }
 
     #[test]

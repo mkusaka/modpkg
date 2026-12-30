@@ -749,7 +749,12 @@ pub(super) fn install_with_config(
         }
     }
     flags.extend(missing_choice);
-    let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
+    let config_root = missing.unwrap_or(Path::new("."));
+    let cfg = if cmd == "init" {
+        super::ci::workspace_update_config(&flags, config_root)?
+    } else {
+        config_at(&flags, config_root)?
+    };
     super::workspaces::report_ignored_config(&cfg, ignored_config);
     // Workspace init already reported the invoking command's settings.
     if cmd != "init" {

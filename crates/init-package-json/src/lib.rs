@@ -386,6 +386,43 @@ pub fn prepare_with_input(
     finalize(dir, pkg)
 }
 
+// init-package-json's extras run normalizeData before optional dependency
+// deduplication. The prompt and infer_init_metadata already handled name,
+// version, description, keywords and people. Move only the remaining fields
+// through the shared normalizer, retaining existing manifest key positions.
+fn normalize_metadata(dir: &Path, data: &mut Value) -> Result<(), String> {
+    const FIELDS: [&str; 12] = [
+        "repositories",
+        "repository",
+        "modules",
+        "files",
+        "man",
+        "bugs",
+        "bundledDependencies",
+        "bundleDependencies",
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "homepage",
+    ];
+    let fields = data.as_object_mut().ok_or("Expected a package object")?;
+    let mut partial = PackageJson::create(dir);
+    for key in FIELDS {
+        if let Some(value) = fields.get_mut(key) {
+            partial.content[key] = value.take();
+        }
+    }
+    partial.normalize_steps(&["normalizeData"], None)?;
+    for key in FIELDS {
+        if let Some(value) = partial.content.get_mut(key) {
+            fields.insert(key.into(), value.take());
+        } else {
+            fields.shift_remove(key);
+        }
+    }
+    Ok(())
+}
+
 fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
     pkg.normalize_steps(&["bundleDependencies", "scriptpath", "bin"], None)?;
     pkg.infer_init_metadata(dir)?;
@@ -397,7 +434,7 @@ fn finalize(dir: &Path, mut pkg: PackageJson) -> Result<PackageJson, String> {
         .and_then(modpkg_node_semver::valid)
         .ok_or("Invalid version")?;
     data["version"] = version.into();
-    repository::normalize(dir, data)?;
+    normalize_metadata(dir, data)?;
     let obj = data.as_object_mut().unwrap();
     for field in ["_id", "gitHead", "readme", "readmeFilename"] {
         obj.shift_remove(field);

@@ -410,7 +410,7 @@ fn flatten_with(
                 }
                 let Some(days) = val
                     .as_f64()
-                    .or_else(|| val.as_str()?.parse().ok())
+                    .or_else(|| crate::typed_field::number(val.as_str()?)?.as_f64())
                     .filter(|d| d.is_finite() && *d >= 0.0)
                 else {
                     continue;
@@ -437,8 +437,12 @@ fn flatten_with(
                 let Some(dir) = val.as_str().map(Path::new) else {
                     continue;
                 };
+                // Standalone flatten() also accepts relative cache paths.
+                // path.join normalizes them without resolving against cwd.
+                let dir = crate::type_defs::normalize_path(dir);
+                flat.insert("cache".into(), json!(dir.join("_cacache")));
                 flat.insert("npxCache".into(), json!(dir.join("_npx")));
-                ("cache", json!(dir.join("_cacache")))
+                ("tufCache", json!(dir.join("_tuf")))
             }
             "cache-max" if val.as_f64().is_some_and(|n| n <= 0.0) => ("preferOnline", json!(true)),
             "cache-min" if val.as_f64().is_some_and(|n| n >= 9999.0) => {

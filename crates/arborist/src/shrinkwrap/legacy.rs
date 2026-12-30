@@ -56,7 +56,8 @@ impl super::Shrinkwrap {
         })?;
         // Shrinkwrap.#loadAll detects legacy data from the tables, even
         // under newer headers. Decide before take_packages moves the map.
-        let legacy = document["packages"].is_null() && document["dependencies"].is_object();
+        let legacy = document["packages"].is_null()
+            && (document["dependencies"].is_object() || document["dependencies"].is_array());
         let header = document["lockfileVersion"].as_u64();
         if let Some(version) = header.filter(|&v| v > MAX_LOCKFILE_VERSION) {
             return Err(Error::new(
@@ -81,6 +82,9 @@ impl super::Shrinkwrap {
                 document["lockfileVersion"] = json!(3);
             }
         }
+        if legacy {
+            normalize_inspected_legacy(&mut document);
+        }
         let (mut lock, raw) = Self::from_document(root, document)?;
         if legacy {
             let mut pending = vec![(String::new(), &raw)];
@@ -88,12 +92,21 @@ impl super::Shrinkwrap {
                 let Some(deps) = entry["dependencies"].as_object() else {
                     continue;
                 };
-                for (name, dep) in deps {
+                let start = pending.len();
+                for (name, dep) in crate::node::declaration_entries(deps) {
                     let location = child_location(&parent, name);
                     let Some(meta) = lock.packages.get_mut(&location) else {
                         continue;
                     };
                     if meta["link"] == true {
+                        // #loadAll projects child records below the
+                        // directory target. Never descend through a
+                        // synthetic link to an installed package slot.
+                        if let Some(target) = meta["resolved"].as_str().filter(|loc| {
+                            !loc.is_empty() && !loc.split('/').any(|part| part == "node_modules")
+                        }) {
+                            pending.push((target.to_owned(), dep));
+                        }
                         continue;
                     }
                     // loadVirtual runs #assignBundles only for an original
@@ -106,9 +119,54 @@ impl super::Shrinkwrap {
                     project_legacy_entry(root, name, dep, meta);
                     pending.push((location, dep));
                 }
+                pending[start..].reverse();
             }
         }
         Ok(lock)
+    }
+}
+
+// #metaFromLock tests truthiness before #fixDependencies classifies
+// requires and #assignBundles visits children. Keep this coercion local
+// to inspection so malformed flags cannot affect installation policy.
+fn normalize_inspected_legacy(document: &mut Value) {
+    let mut pending = vec![document];
+    while let Some(parent) = pending.pop() {
+        // #loadAll and #fixDependencies enumerate array indices as
+        // ordinary package names. Move the entries into the object
+        // form expected by the v1 reader, without cloning subtrees.
+        for key in ["dependencies", "requires"] {
+            if let Some(Value::Array(entries)) = parent.get_mut(key) {
+                let names = std::mem::take(entries)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, entry)| (index.to_string(), entry))
+                    .collect();
+                parent[key] = Value::Object(names);
+            }
+        }
+        let Some(children) = parent.get_mut("dependencies").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for child in children.values_mut() {
+            let Some(fields) = child.as_object_mut() else {
+                continue;
+            };
+            for flag in ["dev", "optional", "bundled"] {
+                if let Some(value) = fields.get_mut(flag) {
+                    if crate::node::truthy(value) {
+                        *value = Value::Bool(true);
+                    } else {
+                        fields.shift_remove(flag);
+                    }
+                }
+            }
+            if fields.contains_key("dependencies")
+                || fields.get("requires").is_some_and(Value::is_array)
+            {
+                pending.push(child);
+            }
+        }
     }
 }
 
@@ -132,27 +190,33 @@ fn project_legacy_entry(root: &Path, name: &str, raw: &Value, meta: &mut Value) 
         finish_projection(meta, projected);
         return;
     };
-    // The migration has already moved a Git pin out of version. Preserve
-    // that resolution, but never project the original request as a field.
-    let git_pin = spec.kind == Kind::Git
-        && raw["version"].is_string()
-        && meta["version"].is_null()
-        && meta["resolved"].is_string()
-        && raw["integrity"].is_null();
-    if !git_pin
-        && !matches!(
-            spec.kind,
-            Kind::Version | Kind::Range | Kind::Tag | Kind::Remote | Kind::Alias | Kind::File
-        )
+    // #metaFromLock uses the parsed request even for hosted shortcuts
+    // that do not carry a git: prefix. Keep this projection independent
+    // from the exact archive pin used during installation.
+    if spec.kind == Kind::Git
+        && crate::node::truthy(&raw["version"])
+        && !crate::node::truthy(&raw["integrity"])
     {
+        let request = Value::String(spec.raw_spec);
+        projected["resolved"] = json!(crate::consistent_resolve::consistent_resolve(
+            Some(&request),
+            root,
+            None,
+            false,
+        ));
+        finish_projection(meta, projected);
+        return;
+    }
+    if !matches!(
+        spec.kind,
+        Kind::Version | Kind::Range | Kind::Tag | Kind::Remote | Kind::Alias | Kind::File
+    ) {
         return;
     }
     if integrity.is_none() && spec.registry == Some(true) && crate::node::truthy(&raw["version"]) {
         projected["version"] = raw["version"].clone();
     }
-    if git_pin {
-        projected["resolved"] = meta["resolved"].take();
-    } else if matches!(spec.kind, Kind::Remote | Kind::File) {
+    if matches!(spec.kind, Kind::Remote | Kind::File) {
         if let Some(fetch) = spec.fetch_spec.as_deref() {
             let local;
             let url = if spec.kind == Kind::File {
@@ -343,7 +407,7 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
     }
     packages.insert(String::new(), root);
     let mut directory_targets = HashSet::new();
-    let mut bundled_children = HashMap::new();
+    let mut bundled_children: HashMap<String, Vec<&String>> = HashMap::new();
     let mut pending = vec![(String::new(), data)];
     while let Some((parent, entry)) = pending.pop() {
         let Some(deps) = entry.get("dependencies") else {
@@ -352,6 +416,7 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         let deps = deps
             .as_object()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Invalid legacy dependencies"))?;
+        let start = pending.len();
         let mut bundle_roots = Vec::new();
         for (name, dep) in crate::node::declaration_entries(deps) {
             let loc = child_location(&parent, name);
@@ -408,15 +473,34 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                     }
                 }
             }
-            if let Some(alias) = dep["version"].as_str().and_then(|v| v.strip_prefix("npm:")) {
-                let (real, version) = alias
-                    .rsplit_once('@')
+            if let Some(raw) = dep["version"].as_str().filter(|v| v.starts_with("npm:")) {
+                // npm-package-arg distinguishes a scope marker from a
+                // version separator and supplies "*" for bare aliases.
+                let (real, version) = resolve(Some(name), raw, Path::new("."))
+                    .ok()
+                    .and_then(|spec| spec.sub_spec)
+                    .and_then(|alias| alias.name.zip(alias.fetch_spec))
                     .ok_or_else(|| Error::new("EINVALIDLOCK", "Invalid alias"))?;
                 meta.insert("name".into(), real.into());
                 meta.insert("version".into(), version.into());
             }
-            if let Some(source) = dep["version"].as_str().filter(|v| v.starts_with("file:")) {
-                let path = &source["file:".len()..];
+            // A legacy local spec need not have a file: prefix.
+            // Apply the same path validation and manifest-based read
+            // authorization as an explicitly prefixed local dependency.
+            let raw = dep["version"].as_str().unwrap_or_default();
+            let relative;
+            let source = if raw.starts_with("./")
+                && crate::spec_from_lock::spec_from_lock(name, dep, Path::new("."))
+                    .is_some_and(|spec| {
+                        matches!(spec.kind, Kind::Directory | Kind::File) && spec.raw_spec == raw
+                    })
+            {
+                relative = format!("file:{raw}");
+                relative.as_str()
+            } else {
+                raw
+            };
+            if let Some(path) = source.strip_prefix("file:") {
                 if !is_tarball(source) {
                     // A legacy alias may point at another, independently
                     // declared top-level slot. Do not synthesize an empty
@@ -477,6 +561,11 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                         }
                         directory_targets.insert(target.clone());
                         packages.insert(target.clone(), member);
+                    }
+                    // The target record is shared, but each alias can
+                    // supply further children. A later child declaration
+                    // at the same location supersedes the earlier one.
+                    if !target.is_empty() && dep.get("dependencies").is_some() {
                         pending.push((target, dep));
                     }
                     continue;
@@ -511,8 +600,13 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
             packages.insert(loc.clone(), Value::Object(meta));
             pending.push((loc, dep));
         }
+        // Process each branch in declaration order despite the LIFO stack.
+        pending[start..].reverse();
+        if let Some(previous) = bundled_children.get_mut(&parent) {
+            previous.retain(|name| !deps.contains_key(*name));
+        }
         if !bundle_roots.is_empty() {
-            bundled_children.insert(parent, bundle_roots);
+            bundled_children.entry(parent).or_default().extend(bundle_roots);
         }
     }
     let mut archive_children: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -556,7 +650,10 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                 if parent.is_empty() {
                     break None;
                 }
-                parent = parent.rsplit_once("/node_modules/").map_or("", |(p, _)| p);
+                // #resolveMetaNode walks filesystem ancestors, not just
+                // package parents. A nested directory link can inherit
+                // an outer directory's dependency before the root copy.
+                parent = parent.rsplit_once('/').map_or("", |(p, _)| p);
             };
             let field = if dep.is_some_and(|target| target["optional"] == true)
                 && packages[&loc]["optional"] != true
@@ -794,7 +891,7 @@ impl Tree {
                 stack.push(Frame {
                     target,
                     name: &node.name,
-                    entry: self.legacy_entry(packages, node, depender, omit_resolved, flags)?,
+                    entry: self.legacy_entry(packages, node, depender, omit_resolved, flags),
                     dependencies: Map::new(),
                     children: installed(target).iter(),
                 });
@@ -826,7 +923,7 @@ impl Tree {
         depender: &crate::Node,
         omit_resolved: bool,
         flags: Option<&indexmap::IndexMap<&str, crate::Flags>>,
-    ) -> Result<Value, Error> {
+    ) -> Value {
         let location = node.location.as_str();
         let meta = &packages[location];
         let mut legacy = json!({});
@@ -894,9 +991,7 @@ impl Tree {
             } else if node.name != node.package_name() {
                 // Node.version reads the current package, including
                 // edits made after this alias was first indexed.
-                let version = node.package["version"]
-                    .as_str()
-                    .ok_or_else(|| Error::new("EINVALIDLOCK", location))?;
+                let version = node.version();
                 legacy["version"] = format!("npm:{}@{version}", node.package_name()).into();
             } else if let Some(v) = meta.get("version") {
                 legacy["version"] = v.clone();
@@ -950,7 +1045,7 @@ impl Tree {
             requires.sort_keys();
             legacy["requires"] = Value::Object(requires);
         }
-        Ok(legacy)
+        legacy
     }
 
     fn legacy_dependencies(
@@ -999,7 +1094,7 @@ impl Tree {
                 .and_then(|t| self.inventory.get(t))
                 .unwrap_or(node);
             let mut legacy =
-                self.legacy_entry(packages, node, depender, omit_resolved, Some(flags))?;
+                self.legacy_entry(packages, node, depender, omit_resolved, Some(flags));
             if let Some(mut nested) = (!depender.location.is_empty())
                 .then(|| children.shift_remove(&depender.location))
                 .flatten()
@@ -1147,6 +1242,78 @@ mod tests {
         }
     }
 
+    // npm 11.21.3 shrinkwrap.js #loadAll. The first file link owns the
+    // target record, but both links contribute to the physical children.
+    #[test]
+    fn repeated_legacy_directory_links_project_each_child_in_order() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("lib")).unwrap();
+        fs::write(root.join("lib/package.json"), r#"{"name":"lib"}"#).unwrap();
+        let data = json!({
+            "lockfileVersion":1,"requires":true,"dependencies":{
+                "a":{"version":"file:lib","dependencies":{
+                    "alias":{"version":"npm:first@1.0.0"},
+                    "src":{"version":"owner/project#main"}
+                }},
+                "b":{"version":"file:lib","dependencies":{
+                    "alias":{"version":"npm:second@1.0.0"},
+                    "extra":{"version":"2.0.0"}
+                }}
+            }
+        });
+        let parsed = Shrinkwrap::from_json(data.clone()).unwrap();
+        let alias = "lib/node_modules/alias";
+        assert_eq!(parsed.packages[alias]["name"], "second");
+        assert_eq!(parsed.packages["lib/node_modules/extra"]["version"], "2.0.0");
+        fs::write(root.join("package-lock.json"), data.to_string()).unwrap();
+        let inspected = Shrinkwrap::load_for_inspection(root).unwrap();
+        assert_eq!(inspected.packages[alias]["version"], "npm:second@1.0.0");
+        assert_eq!(
+            inspected.packages["lib/node_modules/src"]["resolved"],
+            "git+ssh://git@github.com/owner/project.git#main"
+        );
+        assert_eq!(
+            inspected.packages["lib/node_modules/extra"]["version"],
+            "2.0.0"
+        );
+    }
+
+    // npm 11.21.3 shrinkwrap.js #metaFromLock checks spec.type, not
+    // the file: prefix. A local tarball is still an archive, not a link.
+    #[test]
+    fn legacy_relative_directories_share_prefixed_link_validation() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let read = |version: &str| {
+            Shrinkwrap::from_json(json!({
+                "lockfileVersion":1,"requires":true,
+                "dependencies":{"pkg":{"version":version}}
+            }))
+        };
+        for version in ["./pkg", "./pkg/", "./nested/child"] {
+            let actual = read(version).unwrap();
+            let expected = read(&format!("file:{version}")).unwrap();
+            assert_eq!(actual.packages, expected.packages);
+            assert_eq!(actual.packages["node_modules/pkg"]["link"], true);
+        }
+        for (path, version) in [("pkg.tgz", None), ("vendor/pkg-1.2.3.tgz", Some("1.2.3"))] {
+            let archive = read(&format!("./{path}")).unwrap();
+            let expected = read(&format!("file:{path}")).unwrap();
+            assert_eq!(archive.packages, expected.packages);
+            let pkg = &archive.packages["node_modules/pkg"];
+            assert!(pkg.get("link").is_none());
+            assert_eq!(pkg["resolved"], format!("file:{path}"));
+            assert_eq!(pkg["version"].as_str(), version);
+        }
+        assert_eq!(read("./../pkg").unwrap_err().code, "EINVALIDLOCATION");
+    }
+
     #[test]
     fn legacy_equal_depth_requests_compare_the_final_package_path() {
         use crate::{Arborist, Shrinkwrap};
@@ -1268,6 +1435,188 @@ mod tests {
             if version == 2 {
                 assert_eq!(data["packages"][slot]["version"], "2.0.0");
             }
+        }
+
+        // npm 11.21.3 #buildLegacyLockfile uses Node.version, whose
+        // fallback is the empty string. Keep the trailing alias separator.
+        let package = &mut tree.inventory.nodes[slot].package;
+        package.as_object_mut().unwrap().shift_remove("version");
+        for version in [1, 2] {
+            let data = tree.lockfile_with_version(Some(version)).unwrap();
+            assert_eq!(data["dependencies"]["alias"]["version"], "npm:real@");
+            if version == 2 {
+                assert_eq!(data["packages"][slot], json!({"name":"real"}));
+            }
+        }
+    }
+
+    // npm 11.21.3 loadVirtual on a v1 lock, lib/shrinkwrap.js #metaFromLock.
+    // With integrity, a bare alias projects the target and wildcard range.
+    // Without integrity, inspection keeps the original registry request.
+    #[test]
+    fn bare_legacy_aliases_distinguish_scope_and_version_separators() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for target in ["real", "@scope/real"] {
+            for suffix in ["", "@", "@*"] {
+                let raw = format!("npm:{target}{suffix}");
+                let mut data = json!({
+                    "lockfileVersion":1,"requires":true,
+                    "dependencies":{"alias":{"version":raw}}
+                });
+                let slot = "node_modules/alias";
+                let file = root.join("package-lock.json");
+                std::fs::write(&file, data.to_string()).unwrap();
+                let plain = Shrinkwrap::load_for_inspection(root).unwrap();
+                assert_eq!(plain.packages[slot]["version"], raw);
+                assert!(plain.packages[slot].get("name").is_none());
+
+                data["dependencies"]["alias"]["integrity"] = json!("sha512-AA==");
+                std::fs::write(&file, data.to_string()).unwrap();
+                let inspected = Shrinkwrap::load_for_inspection(root).unwrap();
+                assert_eq!(inspected.packages[slot]["name"], target);
+                assert_eq!(inspected.packages[slot]["version"], "*");
+            }
+        }
+    }
+
+    // npm 11.21.3 loadVirtual on a v1 lock with nested dependencies.
+    // Coercion must happen before a child's requires type is selected.
+    #[test]
+    fn inspected_legacy_flags_classify_requests_before_projection() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("package-lock.json");
+        for (flag, raw, field) in [
+            ("dev", json!("false"), "devDependencies"),
+            ("dev", json!([]), "devDependencies"),
+            ("optional", json!(1), "optionalDependencies"),
+            ("optional", json!(0), "dependencies"),
+            ("bundled", json!({}), "dependencies"),
+        ] {
+            let data = json!({
+                "lockfileVersion":1,"requires":true,
+                "dependencies":{"parent":{
+                    "version":"1.0.0","requires":{"child":"1"},
+                    "dependencies":{"child":{"version":"1.0.0",(flag):raw}}
+                }}
+            });
+            std::fs::write(&file, data.to_string()).unwrap();
+            let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+            let parent = &lock.packages["node_modules/parent"];
+            let child = &lock.packages["node_modules/parent/node_modules/child"];
+            assert_eq!(parent[field]["child"], "1", "{flag}={raw}");
+            if flag == "bundled" {
+                assert_eq!(parent["bundleDependencies"], json!(["child"]));
+                assert_eq!(child["inBundle"], true);
+            } else if field == "dependencies" {
+                assert!(child.get(flag).is_none());
+            } else {
+                assert_eq!(child[flag], true);
+            }
+        }
+    }
+
+    // npm 11.21.3 #loadAll and #fixDependencies apply Object.entries
+    // to v1 dependency tables and enumerate numeric requires keys.
+    #[test]
+    fn legacy_inspection_enumerates_numeric_entries_and_requests() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("package-lock.json");
+        let children = json!([{"version":"1.0.0","optional":true},{"version":"2.0.0"}]);
+        for nested in [false, true] {
+            let mut data = json!({"lockfileVersion":1,"requires":true,"dependencies":children});
+            let base = if nested {
+                data["dependencies"] = json!({"parent":{
+                    "version":"1.0.0","requires":["1","2"],"dependencies":children
+                }});
+                "node_modules/parent/node_modules"
+            } else {
+                "node_modules"
+            };
+            std::fs::write(&file, data.to_string()).unwrap();
+            let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+            assert_eq!(lock.packages[&format!("{base}/0")]["optional"], true);
+            assert_eq!(lock.packages[&format!("{base}/1")]["version"], "2.0.0");
+            if nested {
+                let parent = &lock.packages["node_modules/parent"];
+                assert_eq!(parent["optionalDependencies"], json!({"0":"1"}));
+                assert_eq!(parent["dependencies"], json!({"1":"2"}));
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 shrinkwrap.js #metaFromLock calls consistentResolve.
+    // This revision preserves explicit HTTPS. npm 11.21.3 chooses SSH for
+    // the same unauthenticated HTTPS request, but agrees on shortcuts.
+    #[test]
+    fn inspected_legacy_git_shortcuts_use_the_parsed_resolution() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("package-lock.json");
+        let ssh = "git+ssh://git@github.com/owner/project.git#main";
+        let https = "git+https://github.com/owner/project.git#main";
+        let other = "git+https://example.com/owner/project.git#main";
+        for (raw, resolved) in [
+            ("owner/project#main", ssh),
+            ("github:owner/project#main", ssh),
+            ("git://github.com/owner/project#main", ssh),
+            ("git+ssh://git@github.com/owner/project#main", ssh),
+            ("git+https://github.com/owner/project#main", https),
+            (other, other),
+        ] {
+            let data = json!({
+                "lockfileVersion":1,"requires":true,
+                "dependencies":{"pkg":{"version":raw}}
+            });
+            std::fs::write(&file, data.to_string()).unwrap();
+            let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+            let pkg = &lock.packages["node_modules/pkg"];
+            assert_eq!(pkg["resolved"], resolved, "{raw}");
+            assert!(pkg.get("version").is_none(), "{raw}");
+        }
+    }
+
+    // npm 11.21.3 #fixDependencies and #resolveMetaNode on two nested
+    // directory links. The closer physical provider wins over a root pin.
+    #[test]
+    fn legacy_requests_follow_directory_ancestors_between_link_targets() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        for (flag, field) in [
+            ("dev", "devDependencies"),
+            ("optional", "optionalDependencies"),
+        ] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":1,"requires":true,
+                "dependencies":{
+                    "child":{"version":"2.0.0"},
+                    "outer":{
+                        "version":"file:packages/outer","requires":{"child":"1"},
+                        "dependencies":{"child":{"version":"1.0.0",(flag):true}}
+                    },
+                    "inner":{
+                        "version":"file:packages/outer/inner","requires":{"plugin":"1"},
+                        "dependencies":{"plugin":{"version":"1.0.0","requires":{"child":"1"}}}
+                    }
+                }
+            }))
+            .unwrap();
+            let plugin = &lock.packages["packages/outer/inner/node_modules/plugin"];
+            assert_eq!(plugin[field]["child"], "1");
+            assert!(plugin.get("dependencies").is_none());
+            assert_eq!(lock.packages["node_modules/child"]["version"], "2.0.0");
         }
     }
 

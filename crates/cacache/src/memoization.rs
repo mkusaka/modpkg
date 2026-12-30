@@ -132,7 +132,11 @@ impl Memo {
     }
 
     pub fn cached_digest(&mut self, cache: &Path, sri: &Integrity) -> Option<Arc<[u8]>> {
-        Some(self.lookup(cache, &sri.to_string(), true)?.data.clone())
+        self.cached_digest_key(cache, &sri.to_string())
+    }
+
+    pub(crate) fn cached_digest_key(&mut self, cache: &Path, key: &str) -> Option<Arc<[u8]>> {
+        Some(self.lookup(cache, key, true)?.data.clone())
     }
 
     pub fn info(&mut self, cache: &Path, key: &str) -> Result<Option<Value>> {

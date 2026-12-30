@@ -20,6 +20,22 @@ pub(super) fn excluded(name: Option<&str>, patterns: &[&str]) -> Result<bool, St
         if name == pattern {
             return Ok(true);
         }
+        // A non-matching literal package name needs no glob compilation.
+        if !pattern.contains(['*', '?', '[', '{', '}', '\\']) {
+            continue;
+        }
+        // Minimatch preserves braces without a list or sequence. Do not
+        // let a one-arm group exempt a different, unbraced package name.
+        let literal;
+        let pattern = if pattern.contains(['{', '}'])
+            && !pattern.contains([',', '[', ']', '\\'])
+            && !pattern.contains("..")
+        {
+            literal = pattern.replace('{', "[{]").replace('}', "[}]");
+            literal.as_str()
+        } else {
+            pattern
+        };
         // Leading ! and # are literals. A wildcard must not span a scope slash.
         let matcher = GlobBuilder::new(pattern)
             .literal_separator(true)
@@ -71,6 +87,20 @@ mod tests {
         assert!(!excluded(Some("@myorg/utils"), &["*"]).unwrap());
         assert!(excluded(Some("lodash"), &["lo*"]).unwrap());
         assert!(!excluded(Some("react"), &["@myorg/*", "lodash"]).unwrap());
+    }
+
+    // npm/cli 7acc3775 workspaces/arborist/test/release-age-exclude.js
+    // "matches glob patterns", with literal braces and noext enabled.
+    #[test]
+    fn non_expanding_braces_do_not_exempt_unbraced_names() {
+        for pattern in ["{core}", "c{or}e", "co{}re", "{cor*}", "core{"] {
+            assert!(!excluded(Some("core"), &[pattern]).unwrap(), "{pattern}");
+        }
+        let name = Some("@demo/core");
+        assert!(!excluded(name, &["@demo/{core}"]).unwrap());
+        assert!(!excluded(name, &["@demo/+(core|ui)"]).unwrap());
+        assert!(excluded(name, &["other", "@demo/{core,ui}"]).unwrap());
+        assert!(excluded(name, &["other", "@demo/core"]).unwrap());
     }
 
     #[test]

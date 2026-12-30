@@ -289,7 +289,12 @@ impl Tree {
     // Private slots, unresolved peer groups and overrides need separate placement.
     // The root dependency itself stays put, including any private or
     // cyclic descendants. Only the edge out of the moving package changes.
-    fn shared_root_dependencies(&self, node: &crate::Node) -> bool {
+    fn shared_root_dependencies(
+        &self,
+        node: &crate::Node,
+        paths: &[String],
+        retired: &mut Vec<String>,
+    ) -> bool {
         use crate::EdgeType::{Optional, Prod};
 
         node.errors.is_empty()
@@ -328,40 +333,104 @@ impl Tree {
                     && !to.inert()
                     && to.package["inBundle"] != true
                     && self.edge_valid(edge)
-                    && (!edge.peer() || self.fixed_peer_provider(to))
                     && self.registry_package_names(to) == [edge.name.as_str()]
+                    && (!edge.peer()
+                        || self.fixed_peer_provider(to, node)
+                        || edge.optional() && self.retire_advisory_leaf(to, paths, retired))
             })
+    }
+
+    // During dedupe, #problemEdges does not request an optional peer
+    // merely because the old copy of a plugin could see it. Limit this
+    // to a unique leaf used only by the moving group and the root.
+    fn retire_advisory_leaf(
+        &self,
+        provider: &crate::Node,
+        paths: &[String],
+        retired: &mut Vec<String>,
+    ) -> bool {
+        if retired.contains(&provider.location) {
+            return true;
+        }
+        let source = &provider.package["resolved"];
+        if provider.version.is_none()
+            || self.in_dependency_bundle(provider)
+            || !(source.is_null()
+                || source
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://")))
+            || provider.override_context.is_some()
+            || !provider.edges_out.is_empty()
+            || self.inventory.query("name", Some(&provider.name)).count() != 1
+            || !provider.edges_in.iter().all(|(from, key)| {
+                let owner = &self.inventory.nodes[from];
+                let edge = &owner.edges_out[key];
+                !owner.bundles(key)
+                    && (from.is_empty() || paths.contains(from))
+                    && edge.kind == crate::EdgeType::PeerOptional
+                    && edge.override_key.is_none()
+                    && self.edge_valid(edge)
+            })
+        {
+            return false;
+        }
+        let location = provider.location.as_str();
+        let prefix = format!("{location}/");
+        if self
+            .inventory
+            .iter()
+            .any(|(p, n)| p.starts_with(&prefix) || n.target.as_deref() == Some(location))
+        {
+            return false;
+        }
+        retired.push(provider.location.clone());
+        true
     }
 
     // npm dedupe can move a plugin while its peer stays at root.
     // A direct root dependency can also anchor the provider through
     // its own valid request. An advisory alone cannot keep it alive.
-    fn fixed_peer_provider(&self, provider: &crate::Node) -> bool {
-        use crate::EdgeType::{Dev, Optional, Peer, Prod};
+    fn fixed_peer_provider(&self, provider: &crate::Node, plugin: &crate::Node) -> bool {
+        use crate::EdgeType::{Dev, Optional, Peer, PeerOptional, Prod};
 
         let root = &self.inventory.nodes[""];
-        let fixes = |pin: &crate::Edge| {
-            matches!(pin.kind, Prod | Dev | Optional | Peer)
-                && pin.to.as_deref() == Some(provider.location.as_str())
-                && self.edge_valid(pin)
-        };
         if let Some(pin) = root.placement_edge(&provider.name) {
-            return pin.name == provider.name && fixes(pin);
+            if pin.name != provider.name
+                || pin.to.as_deref() != Some(provider.location.as_str())
+                || !self.edge_valid(pin)
+            {
+                return false;
+            }
+            if pin.kind != PeerOptional {
+                return matches!(pin.kind, Prod | Dev | Optional | Peer);
+            }
         }
-        provider.edges_in.iter().any(|(from, key)| {
-            let owner = &self.inventory.nodes[from];
-            owner.in_node_modules() == Some("")
-                && owner.target.is_none()
-                && !owner.inert()
-                && owner.override_context.is_none()
-                && !owner.bundles(key)
-                && root.edges_out.get(&owner.name).is_some_and(|direct| {
-                    direct.kind == Prod
-                        && direct.to.as_deref() == Some(from.as_str())
-                        && self.edge_valid(direct)
-                })
-                && fixes(&owner.edges_out[key])
-        })
+        let anchored = |node: &crate::Node| {
+            node.edges_in.iter().any(|(from, key)| {
+                let owner = &self.inventory.nodes[from];
+                let request = &owner.edges_out[key];
+                owner.in_node_modules() == Some("")
+                    && owner.target.is_none()
+                    && !owner.inert()
+                    && owner.override_context.is_none()
+                    && !owner.bundles(key)
+                    && root.edges_out.get(&owner.name).is_some_and(|direct| {
+                        matches!(direct.kind, Prod | Dev | Optional | Peer)
+                            && direct.to.as_deref() == Some(from.as_str())
+                            && self.edge_valid(direct)
+                    })
+                    && matches!(request.kind, Prod | Optional | Peer)
+                    && self.edge_valid(request)
+            })
+        };
+        // A required peer travels with the promoted plugin. Its provider
+        // stays reachable even if the root declaration is only advisory.
+        anchored(provider)
+            || plugin
+                .edges_out
+                .get(&provider.name)
+                .is_some_and(|edge| edge.kind == Peer)
+                && anchored(plugin)
     }
 
     fn hoist_registry_packages(&mut self, shared: bool) -> Result<(usize, usize, usize), Error> {
@@ -401,10 +470,12 @@ impl Tree {
             };
             // Earlier groups can change which provider is visible. Check
             // the active graph before each move, including every consumer.
+            let mut retired = Vec::new();
             if paths.iter().any(|path| {
                 self.inventory.get(path).is_none_or(|n| {
                     n.package != first.package
-                        || !n.edges_out.is_empty() && !self.shared_root_dependencies(n)
+                        || !n.edges_out.is_empty()
+                            && !self.shared_root_dependencies(n, &paths, &mut retired)
                 })
             }) {
                 continue;
@@ -445,6 +516,7 @@ impl Tree {
             let promoted = crate::Node::new(&target, first.package.clone())?;
             let old: Vec<_> = paths
                 .iter()
+                .chain(&retired)
                 .chain(replacing.then_some(&target))
                 .filter_map(|p| self.inventory.delete(p))
                 .collect();
@@ -466,7 +538,7 @@ impl Tree {
             }
             added += usize::from(!replacing);
             changed += usize::from(replacing);
-            removed += paths.len();
+            removed += paths.len() + retired.len();
         }
         Ok((added, removed, changed))
     }

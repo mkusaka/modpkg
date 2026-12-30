@@ -269,13 +269,41 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
     }
 }
 
+// ECMAScript enumerates canonical array indices before other keys.
+// The maximum u32 is not an index, so it serves as the stable last rank.
+fn property_order(name: &str) -> u32 {
+    if !name.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        || name.len() > 1 && name.starts_with('0')
+    {
+        u32::MAX
+    } else {
+        name.parse().unwrap_or(u32::MAX)
+    }
+}
+
 // npm/cli 7acc3775 jsonparse.js NUMBER3 preserves a digit-only token as
 // a string when Number(token).toString() changes its spelling. Limit this
 // correction to integers whose exact digits serde_json retained.
-fn preserve_integer_ids(value: &mut Value) {
+fn normalize_selected(value: &mut Value) {
     match value {
-        Value::Array(items) => items.iter_mut().for_each(preserve_integer_ids),
-        Value::Object(map) => map.values_mut().for_each(preserve_integer_ids),
+        Value::Array(items) => items.iter_mut().for_each(normalize_selected),
+        Value::Object(map) => {
+            // Reorder only completed subtrees, never the stream of
+            // selected properties. Ordinary objects stay in place.
+            let mut previous = 0;
+            let mut sorted = true;
+            for (name, child) in map.iter_mut() {
+                let order = property_order(name);
+                sorted &= order >= previous;
+                previous = order;
+                normalize_selected(child);
+            }
+            if !sorted {
+                let mut entries: Vec<_> = std::mem::take(map).into_iter().collect();
+                entries.sort_by_key(|(name, _)| property_order(name));
+                map.extend(entries);
+            }
+        }
         Value::Number(number) => {
             if let Some(id) = number.as_u64().filter(|&n| n > (1_u64 << 53)) {
                 let digits = id.to_string();
@@ -423,6 +451,35 @@ fn fixed_array_indices_keep_exact_spelling_and_numeric_callback_paths() {
     select_reader(input.as_slice(), &path, |_, _| panic!("unexpected key")).unwrap();
 }
 
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue gives
+// mapJSON a completed JS object, but emits child selections as parsed.
+#[test]
+fn object_indices_are_ordered_only_inside_selected_subtrees() {
+    let input = br#"{"row":{"name":"r","10":"x","2":"y","01":"z","sub":{"b":0,"2":10}}}"#;
+    let expected = r#"{"2":"y","10":"x","name":"r","01":"z","sub":{"2":10,"b":0}}"#;
+    let mut rows = Vec::new();
+    map_json_reader(
+        input.as_slice(),
+        &[Selector::Key("row")],
+        |row, _| {
+            assert_eq!(row.to_string(), expected);
+            row
+        },
+        |row| rows.push(row),
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].to_string(), expected);
+
+    let mut names = Vec::new();
+    let children = [Selector::Key("row"), Selector::Any];
+    select_reader(input.as_slice(), &children, |path, _| {
+        names.push(path[1].clone());
+    })
+    .unwrap();
+    assert_eq!(names, ["name", "10", "2", "01", "sub"]);
+}
+
 // npm-registry-fetch v20.0.1 lib/json-stream.js onValue processes
 // each selected property as it arrives, even with repeated object keys.
 #[test]
@@ -529,7 +586,7 @@ fn map_reader<R: io::Read>(
                 if v.is_number() && eof.get() {
                     return;
                 }
-                preserve_integer_ids(&mut v);
+                normalize_selected(&mut v);
                 // JSONStream's onToken only publishes a truthy document root.
                 // A selected child, in contrast, can be false, zero or empty.
                 if truthy(&v) {
@@ -541,7 +598,7 @@ fn map_reader<R: io::Read>(
                 path,
                 keys: &mut keys,
                 emit: &mut |keys, mut value, key| {
-                    preserve_integer_ids(&mut value);
+                    normalize_selected(&mut value);
                     let mut mapped = map(value, keys);
                     if mapped.is_null() {
                         return;

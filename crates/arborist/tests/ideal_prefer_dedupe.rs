@@ -325,3 +325,139 @@ fn duplicate_plugins_preserve_shared_provider_flags() {
         }
     }
 }
+
+// npm 11.21.3 Arborist.dedupe({dryRun:true, packageLockOnly:true}).
+// A required peer can be the only reason a provider stays in the root.
+// The root's own optional peer does not change that provider's flags.
+#[test]
+fn duplicate_plugins_keep_their_only_required_peer_provider() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    for advisory in [false, true] {
+        let plugin = json!({"version":"1.0.0","peerDependencies":{"host":"1"}});
+        let mut packages = json!({
+            "":{"dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/a/node_modules/plugin":plugin,
+            "node_modules/b/node_modules/plugin":plugin,
+            "node_modules/host":{"version":"1.0.0"}
+        });
+        if advisory {
+            packages[""]["peerDependencies"] = json!({"host":"1"});
+            packages[""]["peerDependenciesMeta"] = json!({"host":{"optional":true}});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        assert_eq!(tree.hoist_with_changes().unwrap(), (1, 2, 0));
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = &plugin.edges_out["host"];
+        assert_eq!(peer.to.as_deref(), Some("node_modules/host"));
+        assert!(tree.edge_valid(peer));
+        let flags = tree.calc_dep_flags(Flags::default());
+        assert_eq!(
+            flags["node_modules/host"],
+            Flags {
+                peer: true,
+                ..Default::default()
+            }
+        );
+    }
+}
+
+// npm 11.21.3 Arborist.dedupe({dryRun:true, packageLockOnly:true}).
+// The two consumers can themselves come exclusively from a non-prod
+// root section. The peer provider stays pinned through the plugin.
+#[test]
+fn duplicate_plugins_retain_providers_for_non_prod_owners() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    for field in ["devDependencies", "optionalDependencies", "peerDependencies"] {
+        let plugin = json!({"version":"1.0.0","peerDependencies":{"host":"1"}});
+        let packages = json!({
+            "":{(field):{"a":"1","b":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/a/node_modules/plugin":plugin,
+            "node_modules/b/node_modules/plugin":plugin,
+            "node_modules/host":{"version":"1.0.0"}
+        });
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        assert_eq!(tree.hoist_with_changes().unwrap(), (1, 2, 0));
+        let flags = tree.calc_dep_flags(Flags::default());
+        let plugin = Flags {
+            dev: field == "devDependencies",
+            optional: field == "optionalDependencies",
+            peer: field == "peerDependencies",
+            ..Default::default()
+        };
+        assert_eq!(flags["node_modules/plugin"], plugin);
+        let mut host = plugin;
+        host.peer = true;
+        assert_eq!(flags["node_modules/host"], host);
+    }
+}
+
+// npm 11.21.3 Arborist.dedupe({dryRun:true}), with and without
+// packageLockOnly. Advisory peers don't pull a provider into the new set.
+#[test]
+fn duplicate_plugins_drop_an_exclusively_advisory_provider() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for advisory in [false, true] {
+        let plugin = json!({
+            "version":"1.0.0","peerDependencies":{"host":"1"},
+            "peerDependenciesMeta":{"host":{"optional":true}}
+        });
+        let mut packages = json!({
+            "":{"dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+            "node_modules/a/node_modules/plugin":plugin,
+            "node_modules/b/node_modules/plugin":plugin,
+            "node_modules/host":{"version":"1.0.0"}
+        });
+        if advisory {
+            packages[""]["peerDependencies"] = json!({"host":"1"});
+            packages[""]["peerDependenciesMeta"] = json!({"host":{"optional":true}});
+        }
+        let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+        let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+        assert_eq!(tree.hoist_with_changes().unwrap(), (1, 3, 0));
+        assert!(tree.inventory.get("node_modules/host").is_none());
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        assert!(plugin.edges_out["host"].to.is_none());
+        assert!(tree.edge_valid(&plugin.edges_out["host"]));
+    }
+}
+
+// A failed trial promotion restores the plugin copies and their provider.
+#[test]
+fn advisory_provider_survives_a_rejected_plugin_move() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let plugin = json!({
+        "version":"1.0.0","peerDependencies":{"host":"1"},
+        "peerDependenciesMeta":{"host":{"optional":true}}
+    });
+    let packages = json!({
+        "":{"dependencies":{"a":"1","b":"1","plugin":"2"}},
+        "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+        "node_modules/b":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+        "node_modules/a/node_modules/plugin":plugin,
+        "node_modules/b/node_modules/plugin":plugin,
+        "node_modules/host":{"version":"1.0.0"}
+    });
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+    let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+    assert_eq!(tree.hoist_with_changes().unwrap(), (0, 0, 0));
+    assert!(tree.inventory.get("node_modules/plugin").is_none());
+    let host = tree.inventory.get("node_modules/host").unwrap();
+    assert_eq!(host.edges_in.len(), 2);
+    for owner in ["a", "b"] {
+        let path = format!("node_modules/{owner}/node_modules/plugin");
+        let plugin = tree.inventory.get(&path).unwrap();
+        assert_eq!(plugin.edges_out["host"].to.as_deref(), Some("node_modules/host"));
+    }
+}

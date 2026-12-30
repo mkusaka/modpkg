@@ -66,6 +66,35 @@ pub(super) fn append_listing(contents: &mut Value, mut files: Vec<Value>) {
     contents["bundled"] = Value::Array(bundled.into_iter().map(Value::String).collect());
 }
 
+// Git archives commonly begin with a global PAX comment. Accept only
+// metadata that cannot change member paths, sizes, modes or link targets.
+fn read_global_metadata<R: Read>(entry: &mut tar::Entry<'_, R>) -> io::Result<()> {
+    if entry.size() > 1024 * 1024 || entry.header().as_bytes()[157] != 0 {
+        return Err(Error::other("invalid global tar metadata"));
+    }
+    let mut body = String::new();
+    entry.read_to_string(&mut body)?;
+    if body.len() as u64 != entry.size() {
+        return Err(Error::other("incomplete global tar metadata"));
+    }
+    for line in body.split_inclusive('\n') {
+        let Some((length, field)) = line.split_once(' ') else {
+            return Err(Error::other("invalid global tar metadata"));
+        };
+        let key = field.split_once('=').map_or("", |(key, _)| key);
+        if !line.ends_with('\n')
+            || length.parse::<usize>().ok() != Some(line.len())
+            || !matches!(
+                key,
+                "comment" | "mtime" | "atime" | "ctime" | "uid" | "gid" | "uname" | "gname"
+            )
+        {
+            return Err(Error::other("unsupported global tar metadata"));
+        }
+    }
+    Ok(())
+}
+
 pub fn inspect(data: &[u8]) -> io::Result<Value> {
     inspect_manifest(data).map(|(contents, _)| contents)
 }
@@ -87,19 +116,28 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
             entry => entry?,
         };
         let kind = entry.header().entry_type();
+        if kind.is_pax_global_extensions() {
+            read_global_metadata(&mut entry)?;
+            continue;
+        }
         let path = std::str::from_utf8(&entry.path_bytes())
             .ok()
             .and_then(|s| s.strip_prefix("package/"))
             .ok_or_else(|| Error::other("invalid archive path"))?
             .to_string();
-        let component_path = if kind.is_dir() {
+        // Old tar writers used a trailing slash on a file header for
+        // directories. Only accept that spelling without a body or link.
+        let file = data_file(entry.header());
+        let empty_file = file && kind.is_file() && entry.size() == 0;
+        let legacy_dir = empty_file && (path.is_empty() || path.ends_with('/'));
+        let directory = kind.is_dir() || legacy_dir;
+        let component_path = if directory {
             path.strip_suffix('/').unwrap_or(&path)
         } else {
             &path
         };
-        let root = kind.is_dir() && path.is_empty();
-        let file = data_file(entry.header());
-        if !(file || kind.is_dir())
+        let root = directory && path.is_empty();
+        if !(file || directory)
             || path.contains(['\\', ':'])
             || path.chars().any(char::is_control)
             || (!root
@@ -183,6 +221,10 @@ impl crate::Archive {
         let decoder = tar_reader(&self.data)?.take(1024 * 1024 * 1024);
         for entry in tar::Archive::new(decoder).entries()? {
             let mut entry = entry?;
+            if entry.header().entry_type().is_pax_global_extensions() {
+                read_global_metadata(&mut entry)?;
+                continue;
+            }
             if entry.path_bytes().as_ref() != wanted.as_bytes() {
                 continue;
             }
@@ -234,6 +276,41 @@ fn archive_manifest_accepts_one_initial_bom_without_changing_file_sizes() {
     }
 }
 
+// npm/cli 7acc3775 node-tar header.js and lib/utils/tar.js getContents
+// preserve the trailing slash in the listing even for a legacy directory.
+#[test]
+fn empty_regular_headers_can_represent_directories() {
+    fn archive(dir: &str, data: &str) -> Vec<u8> {
+        let mut tar = tar::Builder::new(Vec::new());
+        let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+        for (path, body) in [
+            ("package/", ""),
+            ("package/package.json", pkg),
+            (dir, data),
+            ("package/node_modules/pkg/index.js", "ok"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_mode(0o755);
+            header.set_size(body.len() as u64);
+            header.set_cksum();
+            tar.append(&header, body.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap()
+    }
+    let dir = "package/node_modules/pkg/";
+    let contents = inspect(&archive(dir, "")).unwrap();
+    assert_eq!(contents["entryCount"], 4);
+    assert_eq!(contents["bundled"], json!(["pkg"]));
+    let files = contents["files"].as_array().unwrap();
+    for path in ["", "node_modules/pkg/"] {
+        assert!(files.contains(&json!({"path":path,"size":0,"mode":0o755})));
+    }
+    assert!(inspect(&archive(dir, "x")).is_err());
+    assert!(inspect(&archive("package/node_modules/pkg//", "")).is_err());
+}
+
 #[cfg(test)]
 fn sample_archive(flag: u8, with_target: bool) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
@@ -250,6 +327,43 @@ fn sample_archive(flag: u8, with_target: bool) -> Vec<u8> {
         tar.append_data(&mut header, path, body.as_bytes()).unwrap();
     }
     tar.into_inner().unwrap()
+}
+
+// npm/cli 7acc3775 node-tar parse.js emits GlobalExtendedHeader as
+// metadata, leaving it out of lib/utils/tar.js getContents.
+#[test]
+fn global_pax_comments_are_not_pack_files() {
+    fn archive(path: &str, body: &str) -> Vec<u8> {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        header.set_entry_type(tar::EntryType::new(b'g'));
+        header.set_mode(0o644);
+        header.set_size(body.len() as u64);
+        tar.append_data(&mut header, path, body.as_bytes()).unwrap();
+        let mut data = tar.into_inner().unwrap();
+        data.truncate(1024);
+        data.extend(sample_archive(b'0', false));
+        data
+    }
+    let expected = inspect(&sample_archive(b'0', false)).unwrap();
+    let comment = "52 comment=0123456789012345678901234567890123456789\n";
+    for path in ["pax_global_header", "package/README"] {
+        let data = archive(path, comment);
+        let (contents, manifest) = inspect_manifest(&data).unwrap();
+        assert_eq!(contents["entryCount"], 2);
+        assert_eq!(contents["files"], expected["files"]);
+        assert_eq!(contents["unpackedSize"], expected["unpackedSize"]);
+        let packed = crate::Archive {
+            contents,
+            manifest,
+            data,
+        };
+        let readme = packed.packed_text("README").unwrap();
+        assert_eq!(readme.as_deref(), Some("docs"));
+    }
+    for body in ["10 size=9\n", "12 mode=777\n", "99 comment=bad\n"] {
+        assert!(inspect(&archive("pax_global_header", body)).is_err());
+    }
 }
 
 // npm/cli 7acc3775 lib/utils/tar.js getContents returns the same ordered

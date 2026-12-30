@@ -553,22 +553,34 @@ impl PackageJson {
         let data = &mut self.content;
         let gyp = needs_gyp_probe(data);
         let describe = data["description"].as_str().is_none_or(str::is_empty);
-        let readme = describe && data["readme"].as_str().is_none_or(str::is_empty);
+        let readme = describe && !crate::normalize::present(&data["readme"]);
         let files = preparation_files(root, gyp, readme)?;
         if gyp {
             infer_gypfile(data, &files, None);
         }
         fill_types(root, data)?;
         if describe {
+            // A truthy non-string bypasses the default-input.js prompt, so
+            // fixDescriptionField has no empty prompt answer to restore.
+            let invalid = crate::normalize::present(&data["description"]);
+            if invalid && let Some(fields) = data.as_object_mut() {
+                fields.shift_remove("description");
+            }
             let from_disk;
             let text = if readme {
                 from_disk = readme_file(&files).and_then(|name| read_doc(root, name));
                 from_disk.as_deref()
             } else {
-                data["readme"].as_str()
+                let source = data["readme"]
+                    .as_str()
+                    .ok_or("description.trim is not a function")?;
+                Some(source)
             };
             if let Some(text) = text.filter(|s| *s != "ERROR: No README data found!") {
-                data["description"] = crate::normalize::description(text).into();
+                let description = crate::normalize::description(text);
+                if !invalid || !description.is_empty() {
+                    data["description"] = description.into();
+                }
             }
         }
         if let Some(fields) = data.as_object_mut() {

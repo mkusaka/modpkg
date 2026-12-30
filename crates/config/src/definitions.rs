@@ -422,6 +422,8 @@ mod environment {
     }
 }
 
+// npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+// "cache", including the third directory in definitions.js cache.flatten.
 #[test]
 fn cache() {
     let home = Path::new("~");
@@ -435,10 +437,19 @@ fn cache() {
         Path::new("~/npm-cache")
     );
     assert_eq!(cache_path(&env, home, false), Path::new("~/.npm"));
-    let mut input = serde_json::Map::from_iter([("cache".into(), json!("/some/cache/value"))]);
     let mut flat = serde_json::Map::new();
-    crate::flatten(&mut input, &mut flat);
-    let root = Path::new("/some/cache/value");
-    assert_eq!(flat["cache"], json!(root.join("_cacache")));
-    assert_eq!(flat["npxCache"], json!(root.join("_npx")));
+    for (dir, expected) in [
+        ("/some/cache/value", "/some/cache/value"),
+        ("override", "override"),
+        ("./a//b/../cache/", "a/cache"),
+        ("../a/../cache", "../cache"),
+        ("a/..", ""),
+    ] {
+        let mut input = serde_json::Map::from_iter([("cache".into(), json!(dir))]);
+        crate::flatten(&mut input, &mut flat);
+        let root: std::path::PathBuf = Path::new(expected).components().collect();
+        assert_eq!(flat["cache"], json!(root.join("_cacache")));
+        assert_eq!(flat["npxCache"], json!(root.join("_npx")));
+        assert_eq!(flat["tufCache"], json!(root.join("_tuf")));
+    }
 }

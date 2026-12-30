@@ -409,3 +409,68 @@ fn init_keeps_a_missing_workspace_operand_separate_from_the_delimiter() {
         assert!(!root.join("package-lock.json").exists());
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js "no args -- yes", extending
+// init-package-json's extras with @npmcli/package-json normalize-data.js
+// fixFilesField, fixManField and fixBundleDependenciesField.
+#[test]
+fn init_repairs_package_metadata_before_deduplicating_optional_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let original = json!({
+        "name": "app",
+        "files": ["abc", false, "", 42, "abc"],
+        "modules": {"demo": "abc"},
+        "man": "foo.1",
+        "bundleDependencies": ["a", false, "", "b", "opt"],
+        "dependencies": {"a": "^2.0.0", "bad": 42},
+        "devDependencies": ["tool@2"],
+        "optionalDependencies": ["opt@1"],
+        "custom": {"policy": false},
+    });
+    let path = root.join("package.json");
+    fs::write(&path, original.to_string()).unwrap();
+    invoke(root, &["-y"], true);
+    let pkg = read(root, "package.json");
+    assert_eq!(pkg["files"], json!(["abc", "abc"]));
+    assert!(pkg.get("modules").is_none());
+    assert_eq!(pkg["man"], json!(["foo.1"]));
+    assert_eq!(pkg["bundleDependencies"], json!(["a", "b", "opt"]));
+    assert_eq!(pkg["dependencies"], json!({"a":"^2.0.0", "b":"*"}));
+    assert_eq!(pkg["devDependencies"], json!({"tool":"2"}));
+    assert_eq!(pkg["optionalDependencies"], json!({"opt":"1"}));
+    assert_eq!(pkg["custom"], original["custom"]);
+    let saved = fs::read(&path).unwrap();
+    invoke(root, &["-y"], true);
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/init-package-json.js
+// restores the prompt answer after normalize-data.js fixDescriptionField.
+#[test]
+fn init_reads_manifest_readme_only_when_deriving_a_description() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let input = r#"{"name":"demo","readme":42}"#;
+    fs::write(&path, input).unwrap();
+    fs::write(root.join("README.md"), "Disk fallback").unwrap();
+    let out = invoke(root, &["-y"], false);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let message = "description.trim is not a function";
+    assert!(stderr.contains(message), "{stderr}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), input);
+    for (description, readme, expected) in [
+        (json!("Existing"), json!(42), Some("Existing")),
+        (json!(42), json!(false), Some("Disk fallback")),
+        (json!({}), json!("# Header\n\nHello"), Some("Hello")),
+        (json!(true), json!("# Only a header"), None),
+    ] {
+        let data = json!({"name":"demo","description":description,"readme":readme});
+        fs::write(&path, data.to_string()).unwrap();
+        invoke(root, &["-y"], true);
+        let pkg = read(root, "package.json");
+        assert_eq!(pkg.get("description").cloned(), expected.map(Value::from));
+        assert!(pkg.get("readme").is_none());
+    }
+}

@@ -865,19 +865,25 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
         // Only the implicit start is another CLI invocation. Consume its
         // exec and version operands before the inner argument separator.
-        if crate::utils::cmd_list::version_operand(flag)
-            || matches!(flag, "--package" | "--call" | "-c")
-        {
-            let value = inline
-                .map(str::to_owned)
-                .or_else(|| it.next_if(|arg| !arg.starts_with('-')))
-                .unwrap_or_default();
-            let (key, default) = match flag {
+        let next = it.peek().map(String::as_str);
+        let version = crate::utils::cmd_list::version_value(flag, inline, next);
+        if let Some((key, value, width)) = version {
+            let value = value.to_owned();
+            if width == 2 {
+                let _ = it.next();
+            }
+            let (key, default) = match key {
                 "--preid" => ("npm_config_preid", ""),
                 "--tag-version-prefix" => ("npm_config_tag_version_prefix", "v"),
                 _ => continue,
             };
             release.insert(key, (default, value));
+            continue;
+        }
+        if matches!(flag, "--package" | "--call" | "-c") {
+            if inline.is_none() {
+                let _ = it.next_if(|arg| !arg.starts_with('-'));
+            }
             continue;
         }
         if matches!(flag, "--omit" | "--include") {
@@ -925,10 +931,31 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             continue;
         }
         let key = flag.strip_prefix("--no-").or(flag.strip_prefix("--"));
+        // npm's yes option defaults to null. An explicit false is exported
+        // as an empty string, while null resets earlier nested answers.
+        let yes = matches!(flag, "--yes" | "--no-yes" | "-y" | "--no" | "-n");
+        let reset = yes && inline.is_none() && it.next_if(|v| v == "null").is_some();
+        if reset || (yes && inline == Some("null")) {
+            let name = "npm_config_yes";
+            exported.remove(name);
+            if flags.env.contains_key(name) || std::env::var_os(name).is_some() {
+                flags.env.insert(name.into(), String::new());
+            }
+            continue;
+        }
         // The nested CLI checks even explicitly disabled save types for
         // conflicts before starting any of the start lifecycle scripts.
         let _ = super::install::checked_save_type(flag, &mut save_type)?;
         let export = match key {
+            _ if yes => Some("npm_config_yes"),
+            Some("allow-same-version") => Some("npm_config_allow_same_version"),
+            Some("commit-hooks") => Some("npm_config_commit_hooks"),
+            Some("git-tag-version") => Some("npm_config_git_tag_version"),
+            Some("sign-git-commit") => Some("npm_config_sign_git_commit"),
+            Some("sign-git-tag") => Some("npm_config_sign_git_tag"),
+            Some("progress") => Some("npm_config_progress"),
+            Some("unicode") => Some("npm_config_unicode"),
+            Some("workspaces-update") => Some("npm_config_workspaces_update"),
             Some("ignore-scripts" | "if-present") => None,
             Some("foreground-scripts") => Some("npm_config_foreground_scripts"),
             Some("all") => Some("npm_config_all"),
@@ -996,7 +1023,8 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
                 continue;
             }
         };
-        let enabled = value != flag.starts_with("--no-");
+        let negated = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
+        let enabled = value != negated;
         if let Some(name) = export {
             exported.insert(name, enabled);
         } else if key == Some("ignore-scripts") {
@@ -1014,11 +1042,21 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             flags.env.insert(key.into(), value);
         }
     }
+    let mut display = None;
     for (key, enabled) in exported {
         // npm's default-on switches export false as an empty string.
         // Returning to true only needs an override for a lower config
         // layer. An empty variable from the outer CLI stays inherited.
         let default_on = match key {
+            "npm_config_commit_hooks" => Some("commit-hooks"),
+            "npm_config_git_tag_version" => Some("git-tag-version"),
+            "npm_config_workspaces_update" => Some("workspaces-update"),
+            "npm_config_progress" | "npm_config_unicode" => {
+                let option = key.trim_start_matches("npm_config_");
+                let layers = display.get_or_insert_with(|| flags.config.display_layers());
+                let defaults = &layers[&modpkg_config::Source::Default];
+                (defaults[option].as_bool() == Some(true)).then_some(option)
+            }
             "npm_config_package_lock" => Some("package-lock"),
             "npm_config_format_package_lock" => Some("format-package-lock"),
             "npm_config_save" => Some("save"),
@@ -1039,6 +1077,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             }
         }
         if default_on.is_some()
+            || key == "npm_config_yes"
             || enabled
             || flags.env.contains_key(key)
             || std::env::var_os(key).is_some()

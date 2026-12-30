@@ -1685,15 +1685,31 @@ fn preflight_npm(cfg: &Config, specs: &[&String]) -> Result<(), String> {
         return Ok(());
     };
     let arg = npa(spec, Path::new(".")).map_err(super::install::argument_error)?;
-    if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Version) {
-        return Ok(());
-    }
-    let request = if spec.as_str() == "npm" {
-        cfg.get("tag").unwrap_or("latest")
-    } else {
-        arg.raw_spec.as_str()
+    // install.js calls pacote.manifest for the first explicit npm request,
+    // including local sources and registry aliases. Do not stage a link or
+    // extract an archive before the self-update check has succeeded.
+    let target = arg.sub_spec.as_deref().unwrap_or(&arg);
+    let package = match target.kind {
+        Kind::Directory => {
+            super::install::check_root_source(cfg, target)?;
+            let source = target.fetch_spec.as_deref().ok_or("Missing directory")?;
+            super::pkg::load_manifest(Path::new(source), false)?.content
+        }
+        Kind::File => {
+            super::install::check_root_source(cfg, target)?;
+            modpkg_pacote::file::global_manifest(Path::new("."), &target.raw_spec)?
+        }
+        Kind::Tag | Kind::Range | Kind::Version => {
+            let request = if spec.as_str() == "npm" {
+                cfg.get("tag").unwrap_or("latest")
+            } else {
+                target.raw_spec.as_str()
+            };
+            let name = target.name.as_deref().ok_or("Missing package name")?;
+            modpkg_pacote::registry::manifest(cfg, name, request)?
+        }
+        _ => return Ok(()),
     };
-    let package = modpkg_pacote::registry::manifest(cfg, "npm", request)?;
     super::run_script::engines::check(&package, cfg, false, true)
 }
 

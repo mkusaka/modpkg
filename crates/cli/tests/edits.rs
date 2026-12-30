@@ -3264,3 +3264,58 @@ fn install_keeps_owner_hooks_when_only_exec_options_are_present() {
     assert_eq!(read(root, "package.json"), pkg);
     assert!(!root.join("node_modules").exists());
 }
+
+// npm/cli 7acc3775 test/lib/commands/install.js "npm i -g npm engines
+// check failure" and "failure forced override" also apply to explicit
+// npm@file: requests and aliases resolved by pacote.manifest.
+#[test]
+fn global_npm_self_update_checks_local_and_aliased_manifests_before_reify() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    manifest(&root.join("a"), json!({"name":"a","version":"1.0.0"}));
+    let pkg = json!({"name":"npm","version":"1.0.0","engines":{"node":"<1"}});
+    manifest(&root.join("source"), pkg);
+    run(root, &["pack", "./source", "--ignore-scripts"], true);
+    seed_registry(root, "other", json!({"engines":{"node":"<1"}}));
+    let base = [
+        "install",
+        "-g",
+        "--prefix",
+        prefix.to_str().unwrap(),
+        "--ignore-scripts",
+    ];
+    let directory = "npm@file:./source";
+    let archive = "npm@file:./npm-1.0.0.tgz";
+    for spec in [directory, archive, "npm@npm:other@1.0.0"] {
+        for flag in ["--no-engine-strict", "--package-lock-only", "--dry-run"] {
+            let mut args = base.to_vec();
+            args.extend(["./a", spec, flag]);
+            let out = run(root, &args, false);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("EBADENGINE"), "{args:?} {err}");
+            assert!(!modules.join("npm").exists());
+            assert!(!modules.join("a").exists());
+        }
+    }
+    for (spec, flag, expected) in [
+        (directory, "--allow-directory=none", "EALLOWDIRECTORY"),
+        (archive, "--allow-file=none", "EALLOWFILE"),
+    ] {
+        let mut args = base.to_vec();
+        args.extend([spec, flag]);
+        let out = run(root, &args, false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{args:?} {err}");
+        assert!(!err.contains("EBADENGINE"), "{err}");
+    }
+    let mut args = base.to_vec();
+    args.extend([directory, "--force"]);
+    let out = run(root, &args, true);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let warning = "Forcing global npm install with incompatible version 1.0.0";
+    assert_eq!(err.matches(warning).count(), 1, "{err}");
+    assert!(modules.join("npm/package.json").is_file());
+}

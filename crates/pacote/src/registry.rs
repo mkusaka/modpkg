@@ -29,15 +29,16 @@ fn cutoff(c: &Config, name: &str, now: i64) -> Result<Option<i64>, String> {
     if days == "null" {
         return Ok(None);
     }
-    let days = days
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v >= 0.0)
+    let days = modpkg_config::typed_field::number(days)
+        .and_then(|n| n.as_f64())
+        .filter(|v| *v >= 0.0)
         .ok_or("invalid min-release-age")?;
     if days == 0.0 {
         return Ok(None);
     }
-    Ok(Some(now.saturating_sub((days * 86_400_000.0) as i64)))
+    // Match Config::flat_at and Date's final millisecond truncation.
+    // Truncating the elapsed duration first admits a newer release.
+    Ok(Some((now as f64 - 86_400_000.0 * days) as i64))
 }
 
 fn integrity(dist: &Value) -> Result<String, String> {
@@ -703,6 +704,42 @@ mod tests {
             let (key, selected) = pick_manifest_with_key(&pack, "*", &options).unwrap();
             assert_eq!(key, expected);
             assert_eq!(selected["version"], expected);
+        }
+    }
+
+    // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
+    // flattens min-release-age into the same before used for registry picks.
+    #[test]
+    fn registry_release_cutoffs_match_flat_config_before_selecting_a_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), tmp.path().display().to_string()),
+            ("PREFIX".into(), tmp.path().display().to_string()),
+        ]);
+        let now = 1_690_000_000_000;
+        let pack = json!({
+            "name":"demo", "dist-tags":{"latest":"1.1.0"},
+            "versions":{"1.0.0":{"version":"1.0.0"},"1.1.0":{"version":"1.1.0"}},
+            "time":{"1.1.0":"2023-07-22T04:26:40.000Z"}
+        });
+        for (raw, expected) in [
+            ("1e-8", "1.0.0"),
+            ("1.00000001", "1.0.0"),
+            ("0.125000001", "1.0.0"),
+            ("1e-12", "1.1.0"),
+            ("0x2", "1.0.0"),
+            ("0", "1.1.0"),
+        ] {
+            let cli = BTreeMap::from([("min-release-age".into(), raw.into())]);
+            let config = Config::load_from(tmp.path(), &env, &cli, None).unwrap();
+            let before = cutoff(&config, "demo", now).unwrap();
+            assert_eq!(config.flat_at(now)["before"], json!(before), "{raw}");
+            let options = Options {
+                before,
+                ..Default::default()
+            };
+            let (key, _) = pick_manifest_with_key(&pack, "*", &options).unwrap();
+            assert_eq!(key, expected, "{raw}");
         }
     }
 

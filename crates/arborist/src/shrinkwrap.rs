@@ -412,17 +412,14 @@ fn bundle_metadata(pkg: &Value) -> Option<Value> {
         .unwrap_or(&pkg["bundledDependencies"]);
     let fields = match declaration {
         Value::Array(items) if !items.is_empty() => return Some(declaration.clone()),
-        Value::Object(map) => map,
-        Value::Bool(true) => pkg["dependencies"].as_object()?,
+        Value::Object(_) => declaration,
+        Value::Bool(true) => &pkg["dependencies"],
         _ => return None,
     };
-    if fields.is_empty() {
-        return None;
-    }
-    let names = crate::node::declaration_entries(fields)
-        .map(|(name, _)| Value::String(name.clone()))
+    let names: Vec<_> = crate::node::dependency_entries(fields)
+        .map(|(name, _)| Value::String(name.into_owned()))
         .collect();
-    Some(Value::Array(names))
+    (!names.is_empty()).then_some(Value::Array(names))
 }
 
 fn meaningful(value: &Value) -> bool {
@@ -531,7 +528,7 @@ impl Shrinkwrap {
         // npm Node.isTop checks the package parent, not the path alone.
         // A partial lock may only have a filesystem ancestor. Standalone
         // metadata has no inventory to distinguish these orphaned slots.
-        if pkg["devDependencies"].is_object()
+        if crate::node::truthy(&pkg["devDependencies"])
             && !node.is_in_store()
             && tree.map_or_else(
                 || node.in_node_modules().is_none(),
@@ -567,15 +564,7 @@ impl Shrinkwrap {
         }
         // PackageJson.syncNormalize expands bundleDependencies first, then
         // removes exact optional names from the production declaration.
-        if let (Some(optional), Some(deps)) = (
-            pkg["optionalDependencies"].as_object(),
-            meta.get_mut("dependencies").and_then(Value::as_object_mut),
-        ) {
-            deps.retain(|name, _| !optional.contains_key(name));
-            if deps.is_empty() {
-                meta.shift_remove("dependencies");
-            }
-        }
+        dedupe_optional_metadata(&mut meta, &pkg["optionalDependencies"]);
         meta.sort_keys();
         // Move npm's priority fields to the front without allocating a
         // second map or rebuilding the owned key strings for each node.
@@ -587,6 +576,35 @@ impl Shrinkwrap {
             }
         }
         Ok(Value::Object(meta))
+    }
+}
+
+fn dedupe_optional_metadata(meta: &mut Map<String, Value>, optional: &Value) {
+    if !optional.is_object() && !optional.is_array() {
+        return;
+    }
+    let empty = match meta.get_mut("dependencies") {
+        Some(Value::Object(deps)) => {
+            deps.retain(|name, _| crate::node::dependency_metadata(optional, name).is_none());
+            deps.is_empty()
+        }
+        Some(Value::Array(deps)) => {
+            // JavaScript delete leaves a hole, serialized as null. Removing
+            // the item would renumber every later dependency.
+            let mut retained = false;
+            for (index, value) in deps.iter_mut().enumerate() {
+                if crate::node::dependency_metadata(optional, &index.to_string()).is_some() {
+                    *value = Value::Null;
+                } else {
+                    retained = true;
+                }
+            }
+            !retained
+        }
+        _ => false,
+    };
+    if empty {
+        meta.shift_remove("dependencies");
     }
 }
 
@@ -886,6 +904,39 @@ mod projection {
                 let entry = &lock["packages"][slot];
                 assert_eq!(entry["version"], "1.0.0");
                 assert_eq!(entry.get("devDependencies").is_some(), !attached);
+            }
+        }
+    }
+
+    // npm 11.21.3 Shrinkwrap.metaFromNode and optionalDedupe retain
+    // array indices and empty dev groups only on top-level packages.
+    #[test]
+    fn numeric_optional_metadata_preserves_other_indices_and_top_dev_groups() {
+        use serde_json::json;
+
+        for (prod, optional, expected) in [
+            (json!(["1","2"]), json!(["3"]), Some(json!([null,"2"]))),
+            (json!(["1","2"]), json!({"1":"3"}), Some(json!(["1",null]))),
+            (json!(["1"]), json!(["3"]), None),
+            (
+                json!({"0":"1","1":"2","00":"4"}),
+                json!(["3"]),
+                Some(json!({"1":"2","00":"4"})),
+            ),
+        ] {
+            for (slot, dev) in [
+                ("", json!([])),
+                ("", json!(["1"])),
+                ("node_modules/dep", json!(["1"])),
+            ] {
+                let pkg = json!({
+                    "dependencies":prod,"optionalDependencies":optional,"devDependencies":dev
+                });
+                let node = crate::Node::new(slot, pkg).unwrap();
+                let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+                assert_eq!(meta.get("dependencies"), expected.as_ref());
+                assert_eq!(meta["optionalDependencies"], optional);
+                assert_eq!(meta.get("devDependencies"), slot.is_empty().then_some(&dev));
             }
         }
     }

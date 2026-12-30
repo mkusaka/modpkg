@@ -25,36 +25,47 @@ fn decode(input: &str) -> Option<String> {
         .map(|s| s.into_owned())
 }
 
-fn is_github_shorthand(base: &str) -> bool {
+fn is_github_shorthand(base: &str, hash: &str) -> bool {
+    // lib/from-url.js looks for the first slash anywhere, but only the
+    // second slash before the fragment can prevent shorthand recognition.
+    let mut slashes = base.matches('/');
+    if slashes.next().is_none() && !hash.contains('/') {
+        return false;
+    }
     // JavaScript /\s/ includes BOM but excludes NEXT LINE.
     let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
     !base.starts_with(['.', '/'])
         && !base.ends_with('/')
         && !base.contains(['@', ':'])
         && !base.contains(space)
-        && base.matches('/').count() == 1
+        && slashes.next().is_none()
 }
 
 pub fn from_url(input: &str) -> Option<GitHost> {
     let (base, hash) = input.split_at(input.find('#').unwrap_or(input.len()));
     // Most npm registry selectors cannot specify a host. Shortcuts need
     // a slash or a colon, bare SSH needs @, and URL schemes need a colon.
-    if !base.contains(['/', ':', '@']) {
+    if !base.contains(['/', ':', '@']) && !hash.contains('/') {
         return None;
     }
-    let shortcut = if is_github_shorthand(base) {
+    let shortcut = if is_github_shorthand(base, hash) {
         Some(("github", base))
     } else {
         base.split_once(':')
     };
-    // For explicit :// URLs the URL parser lowercases the protocol
-    // before the shortcut lookup. Keep opaque prefixes case-sensitive.
     if let Some((prefix, path)) = shortcut
-        && let Some(&(provider, domain)) = HOSTS.iter().find(|(key, _)| {
-            *key == prefix || (path.starts_with("//") && prefix.eq_ignore_ascii_case(key))
-        })
+        && let Some(&(provider, domain)) = HOSTS
+            .iter()
+            .find(|(key, _)| prefix.eq_ignore_ascii_case(key))
     {
-        return shortcut_host(path, hash, provider, domain);
+        if prefix == provider || path.starts_with("//") {
+            return shortcut_host(path, hash, provider, domain);
+        }
+        // correctProtocol only knows lowercase shortcuts. Without an @
+        // it inserts // before URL parsing folds the protocol to lowercase.
+        if !input.contains('@') {
+            return shortcut_host(&format!("//{path}"), hash, provider, domain);
+        }
     }
     let url = parse_host_url(input)?;
     let hostname = url.host_str()?;
@@ -227,6 +238,25 @@ fn registry_selectors_skip_host_parsing_but_keep_shorthand_and_ssh() {
     }
 }
 
+// npm/hosted-git-info v10.1.1 test/github.js "extreme shorthand",
+// extended to the firstSlash and secondSlashOnlyAfterHash boundaries.
+#[test]
+fn shorthand_can_have_its_first_slash_in_the_fragment() {
+    let reference = "lk/br@nch.t#st:^1.0.0-pre.4";
+    for (base, user) in [("foo/bar", Some("foo")), ("bar", None)] {
+        let host = from_url(&format!("{base}#{reference}")).unwrap();
+        assert_eq!(host.user.as_deref(), user);
+        assert_eq!(host.project, "bar");
+        assert_eq!(host.committish.as_deref(), Some(reference));
+        assert_eq!(host.representation, "shortcut");
+    }
+    let host = from_url("bar.git#one/two/three").unwrap();
+    assert_eq!(host.to_string(), "github:null/bar#one/two/three");
+    for input in ["bar#one", "foo/#a/b", "./bar#a/b", "a/b/c#d/e"] {
+        assert!(from_url(input).is_none(), "{input}");
+    }
+}
+
 // npm/hosted-git-info v10.1.1 lib/from-url.js, decodeURIComponent
 // runs before stripping exactly one case-sensitive shortcut suffix.
 #[test]
@@ -269,6 +299,22 @@ fn hierarchical_shortcuts_exclude_the_authority_and_normalize_dot_segments() {
         assert_eq!(host.representation, "shortcut");
         assert!(host.auth.is_none());
         assert!(host.fetch_spec().is_none());
+    }
+}
+
+// npm/hosted-git-info v10.1.1 lib/parse-url.js correctProtocol,
+// followed by the shortcut lookup in lib/from-url.js.
+#[test]
+fn mixed_case_shortcuts_are_repaired_before_parsing() {
+    for (input, expected) in [
+        ("github:org/pkg", "github:org/pkg"),
+        ("GITHUB:org/pkg", "github:null/pkg"),
+        ("GitHub:/org/pkg", "github:org/pkg"),
+        ("GitLab:org/group/repo", "gitlab:group/repo"),
+        ("GIST:org/1234", "gist:1234"),
+        ("SOURCEHUT:~org/foo", "sourcehut:null/foo"),
+    ] {
+        assert_eq!(from_url(input).unwrap().to_string(), expected, "{input}");
     }
 }
 

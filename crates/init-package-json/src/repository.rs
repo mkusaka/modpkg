@@ -1,7 +1,5 @@
 //! Local origin discovery from default-input.js. Do not invoke Git or
 //! propagate credentials from checkout URLs into the generated manifest.
-use modpkg_package_json::PackageJson;
-use serde_json::Value;
 use std::{fs, path::Path};
 
 pub(super) fn origin(root: &Path) -> Result<Option<String>, String> {
@@ -52,29 +50,4 @@ fn safe_origin(url: &str) -> Option<String> {
         return None;
     }
     Some(url)
-}
-
-pub(super) fn normalize(dir: &Path, data: &mut Value) -> Result<(), String> {
-    const FIELDS: [&str; 4] = ["repositories", "repository", "bugs", "homepage"];
-    if FIELDS.iter().all(|key| data.get(*key).is_none()) {
-        return Ok(());
-    }
-    // normalizeData derives missing links from a hosted repository. Limit
-    // repairs to these fields and keep existing keys in their original order.
-    let mut partial = PackageJson::create(dir);
-    for key in FIELDS {
-        if let Some(value) = data.get(key) {
-            partial.content[key] = value.clone();
-        }
-    }
-    partial.normalize_steps(&["normalizeData"], None)?;
-    let fields = data.as_object_mut().ok_or("Expected a package object")?;
-    for key in FIELDS {
-        if let Some(value) = partial.content.get_mut(key) {
-            fields.insert(key.into(), value.take());
-        } else {
-            fields.shift_remove(key);
-        }
-    }
-    Ok(())
 }

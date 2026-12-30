@@ -192,9 +192,9 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             if let Some(target) = target {
                 *target = enabled;
             }
-            if name == Some("force") || flag == "-f" {
-                cli_flags.insert("force".into(), enabled.to_string());
-            } else if let Some(key) = forwarded_key {
+            // npm exposes explicit switches to all release hooks, including
+            // those that also set an option on the version operation itself.
+            if let Some(key) = name.or((flag == "-f").then_some("force")) {
                 cli_flags.insert(key.into(), enabled.to_string());
             }
             continue;

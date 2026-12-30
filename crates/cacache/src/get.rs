@@ -51,14 +51,17 @@ pub fn get_by_digest_with_size(
     cache: &Path,
     sri: &Integrity,
     size: Option<u64>,
-    mut memo: Option<&mut Memo>,
+    memo: Option<&mut Memo>,
 ) -> io::Result<Arc<[u8]>> {
-    if let Some(hit) = memo.as_mut().and_then(|m| m.cached_digest(cache, sri)) {
+    let mut memo = memo.map(|m| (m, sri.to_string()));
+    if let Some((m, key)) = &mut memo
+        && let Some(hit) = m.cached_digest_key(cache, key)
+    {
         return Ok(hit);
     }
     let data: Arc<[u8]> = crate::read_with_size(cache, sri, size)?.into();
-    if let Some(memo) = memo {
-        memo.store(cache, &sri.to_string(), None, data.clone());
+    if let Some((memo, key)) = memo {
+        memo.store(cache, &key, None, data.clone());
     }
     Ok(data)
 }
@@ -109,6 +112,8 @@ pub fn stream_with_size<'a>(
     let entry = entry_index::info(cache, key)?
         .ok_or_else(|| Error::new(ErrorKind::NotFound, "ENOTCACHED"))?;
     let sri = Integrity::parse(entry["integrity"].as_str().unwrap_or_default())?;
+    // Named reads already carry their digest key in the index entry.
+    let memo = memo.map(|m| (m, String::new()));
     open(cache, &sri, Some(entry), size, memo)
 }
 pub fn stream_by_digest<'a>(
@@ -124,9 +129,12 @@ pub fn stream_by_digest_with_size<'a>(
     cache: &Path,
     sri: &Integrity,
     size: Option<u64>,
-    mut memo: Option<&'a mut Memo>,
+    memo: Option<&'a mut Memo>,
 ) -> io::Result<CacheRead<'a>> {
-    if let Some(hit) = memo.as_mut().and_then(|m| m.cached_digest(cache, sri)) {
+    let mut memo = memo.map(|m| (m, sri.to_string()));
+    if let Some((m, key)) = &mut memo
+        && let Some(hit) = m.cached_digest_key(cache, key)
+    {
         return Ok(CacheRead {
             input: Box::new(Cursor::new(hit)),
             entry: None,
@@ -141,7 +149,7 @@ fn open<'a>(
     sri: &Integrity,
     entry: Option<Value>,
     size: Option<u64>,
-    memo: Option<&'a mut Memo>,
+    memo: Option<(&'a mut Memo, String)>,
 ) -> io::Result<CacheRead<'a>> {
     let (input, digest, length) = crate::content::read::with_content_sri(sri, |hash| {
         let path = crate::content_path(cache, hash);
@@ -165,10 +173,10 @@ fn open<'a>(
     // A verified stream of this size cannot fit in the memo. Avoid
     // retaining a capacity-sized prefix while still verifying every byte.
     let memo = memo.filter(|_| size <= CAPACITY as u64);
-    let save = memo.map(|memo| Save {
+    let save = memo.map(|(memo, digest)| Save {
         cache: cache.to_owned(),
         memo,
-        digest: sri.to_string(),
+        digest,
         data: vec![],
     });
     Ok(CacheRead {
@@ -295,6 +303,32 @@ mod tests {
         assert!(crate::get_by_digest(cache, &sri, None).is_err());
         let hit = memo.by_digest(cache, &sri).unwrap();
         assert!(Arc::ptr_eq(&hit, &data));
+    }
+
+    // npm/cacache v21.0.1 test/get.js "memoizes data on stream read".
+    // A named stream populates both memo keys. A digest stream only
+    // populates its own key, even when both rely on the same disk bytes.
+    #[test]
+    fn completed_streams_reuse_the_original_memo_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let sri = crate::put(cache, "key", b"data", Default::default()).unwrap();
+        for named in [true, false] {
+            let mut memo = Memo::default();
+            let mut reader = if named {
+                stream(cache, "key", Some(&mut memo))
+            } else {
+                stream_by_digest(cache, &sri, Some(&mut memo))
+            }
+            .unwrap();
+            io::copy(&mut reader, &mut io::sink()).unwrap();
+            drop(reader);
+            assert_eq!(memo.cached(cache, "key").is_some(), named);
+            let digest = memo.cached_digest(cache, &sri).unwrap();
+            let hit = memo.by_digest(cache, &sri).unwrap();
+            assert!(Arc::ptr_eq(&hit, &digest));
+            assert_eq!(&*hit, b"data");
+        }
     }
 
     // npm/cacache v21.0.1 test/get.js, "basic stream get" and

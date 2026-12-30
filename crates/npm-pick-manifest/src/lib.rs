@@ -65,6 +65,11 @@ const TIME_CLIP: u64 = 8_640_000_000_000_000;
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    if date.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        && let Some(ms) = js_date_string(date)
+    {
+        return Some(ms);
+    }
     // V8 also accepts slash-separated legacy dates with an explicit
     // zone. Keep the ISO-only T separator and two-digit years out.
     let slash_date;
@@ -134,6 +139,67 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let suffix = if prefix == 4 { "-01-01" } else { "-01" };
     publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+// Date.prototype.toString includes a local display name in parentheses.
+// The explicit GMT offset, not that name or the host time zone, determines
+// the instant. Date.parse also ignores a mismatched day of the week.
+fn js_date_string(date: &str) -> Option<i64> {
+    let date = date.trim_ascii_end();
+    let date = if let Some((stamp, label)) = date.split_once(" (") {
+        let label = label.strip_suffix(')')?;
+        if label.contains(['(', ')']) {
+            return None;
+        }
+        stamp
+    } else {
+        date
+    };
+    let (weekday, rest) = date.split_once(' ')?;
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    if !days.iter().any(|s| s.eq_ignore_ascii_case(weekday)) {
+        return None;
+    }
+    let (day, rest) = rest.split_at_checked(11)?;
+    if day.get(7..)?.starts_with("00") {
+        return None;
+    }
+    let day = NaiveDate::parse_from_str(day, "%b %d %Y").ok()?;
+    let (clock, zone) = rest.strip_prefix(' ')?.split_once(' ')?;
+    let zone = legacy_zone(zone, true)?;
+    let iso = legacy_time(&day.to_string(), clock, &zone)?;
+    publication_timestamp(&iso)
+}
+
+// npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
+// option to do date-based cutoffs" with Date.toString release times.
+#[test]
+fn date_strings_use_the_recorded_offset_at_an_inclusive_cutoff() {
+    use serde_json::json;
+
+    let ms = timestamp("2024-01-01T01:02:03Z").unwrap();
+    let mut pack = json!({
+        "name":"demo",
+        "dist-tags":{"latest":"2.0.0"},
+        "versions":{"1.0.0":{"version":"1.0.0"},"2.0.0":{"version":"2.0.0"}},
+        "time":{"1.0.0":"2023-12-01T00:00:00Z"}
+    });
+    for date in [
+        "Mon Jan 01 2024 10:02:03 GMT+0900 (Japan Standard Time)",
+        "Sun Dec 31 2023 17:02:03 GMT-0800 (Pacific Standard Time)",
+        "Tue Jan 01 2024 01:02:03 GMT+0000 (Coordinated Universal Time)",
+    ] {
+        pack["time"]["2.0.0"] = date.into();
+        for (before, expected) in [(ms - 1, "1.0.0"), (ms, "2.0.0")] {
+            let options = Options {
+                before: Some(before),
+                ..Options::default()
+            };
+            let picked = pick_manifest(&pack, "*", &options).unwrap();
+            assert_eq!(picked["version"], expected, "{date}");
+        }
+    }
+    assert_eq!(publication_time("2024-01-01T01:02:03Z (UTC)"), None);
 }
 
 // A space-separated date can have an offset directly on the clock.
@@ -400,14 +466,60 @@ fn zoned_time(minute: &str, seconds: &str, zone: &str) -> Option<i64> {
     timestamp(&format!("{minute}{seconds}{zone}"))
 }
 
-fn engine_ok(manifest: &Value, o: &Options) -> bool {
-    modpkg_npm_install_checks::engine_compatible(
+// Adjacent releases often declare identical engines. Keep one borrowed
+// result per selection, scoped to its Node and npm versions.
+fn engine_ok<'a>(manifest: &'a Value, o: &Options, last: &mut Option<(&'a Value, bool)>) -> bool {
+    if o.node_version.is_none() && o.npm_version.is_none() {
+        return true;
+    }
+    let Some(engines) = manifest.get("engines") else {
+        return true;
+    };
+    if let Some((previous, result)) = *last
+        && previous == engines
+    {
+        return result;
+    }
+    let result = modpkg_npm_install_checks::engine_compatible(
         manifest,
         o.npm_version.as_deref(),
         o.node_version.as_deref(),
         false,
-    )
+    );
+    *last = Some((engines, result));
+    result
 }
+
+// npm/npm-pick-manifest 32e5062c test/index.js "prefers versions that
+// satisfy the engines requirement", with repeated Node and npm ranges.
+#[test]
+fn repeated_engine_requirements_are_local_to_one_selection() {
+    use serde_json::json;
+
+    let mut pack = json!({"name":"demo","dist-tags":{"latest":"1.4.0"},"versions":{}});
+    for i in 0..6 {
+        let version = format!("1.{i}.0");
+        let node = if i < 4 { ">=10" } else { ">=14" };
+        let npm = if i < 2 { ">=6" } else { ">=8" };
+        let engines = json!({"node":node,"npm":npm});
+        pack["versions"][&version] = json!({"name":"demo","version":version,"engines":engines});
+    }
+    for (node, npm, expected) in [
+        ("12.0.0", "6.0.0", "1.1.0"),
+        ("12.0.0", "8.0.0", "1.3.0"),
+        ("14.0.0", "8.0.0", "1.4.0"),
+        ("9.0.0", "8.0.0", "1.5.0"),
+    ] {
+        let options = Options {
+            node_version: Some(node.into()),
+            npm_version: Some(npm.into()),
+            ..Options::default()
+        };
+        let chosen = pick_manifest(&pack, "1.x", &options).unwrap();
+        assert_eq!(chosen["version"], expected);
+    }
+}
+
 fn deprecated(m: &Value) -> bool {
     truthy(&m["deprecated"])
 }
@@ -595,6 +707,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
         // A wildcard may select even a prerelease default without a
         // range test. Build the range only if that shortcut fails.
         let range = std::cell::LazyCell::new(|| Range::parse_with(&request, LOOSE).ok());
+        let mut last_engine = None;
         let fits_default = |v: &str| {
             if request == "*" {
                 return !avoided(v);
@@ -611,7 +724,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
             && let Some(m) = versions.get(v)
             && m.is_object()
             && before(v)
-            && engine_ok(m, o)
+            && engine_ok(m, o, &mut last_engine)
             && !deprecated(m)
             && !staged.get(v).is_some_and(truthy)
         {
@@ -652,7 +765,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
                 if !manifest.is_object() || !range.test(&version) {
                     return None;
                 }
-                let engine = engine_ok(manifest, o);
+                let engine = engine_ok(manifest, o, &mut last_engine);
                 let fresh = !deprecated(manifest);
                 let rank = (
                     !avoid.as_ref().is_some_and(|r| r.test(&version)),

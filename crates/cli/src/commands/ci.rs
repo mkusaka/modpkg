@@ -93,15 +93,25 @@ pub fn config(args: &[String]) -> Result<modpkg_config::Config, String> {
 }
 
 pub(super) fn config_at(args: &[String], root: &Path) -> Result<modpkg_config::Config, String> {
-    config_for_install(args, root, BTreeMap::new())
+    config_for_install(args, root, BTreeMap::new(), true)
+}
+
+// init.js invokes update-workspaces.js directly, without dispatching a
+// second command. Revalidate the effective config but only warn once.
+pub(super) fn workspace_update_config(
+    args: &[String],
+    root: &Path,
+) -> Result<modpkg_config::Config, String> {
+    config_for_install(args, root, BTreeMap::new(), false)
 }
 
 fn config_for_install(
     args: &[String],
     root: &Path,
     cli: BTreeMap<String, String>,
+    report_unknown: bool,
 ) -> Result<modpkg_config::Config, String> {
-    let cfg = config_from_flags(args, root, cli)?;
+    let cfg = load_flags(args, root, cli, report_unknown)?;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         super::config::report_dependency_sources(&cfg);
     }
@@ -116,13 +126,22 @@ pub(super) fn global_config(
     if let Some(path) = prefix {
         cli.insert("prefix".into(), path.to_owned());
     }
-    config_for_install(args, Path::new("."), cli)
+    config_for_install(args, Path::new("."), cli, true)
 }
 
 pub(super) fn config_from_flags(
     args: &[String],
     root: &Path,
+    cli: BTreeMap<String, String>,
+) -> Result<modpkg_config::Config, String> {
+    load_flags(args, root, cli, true)
+}
+
+fn load_flags(
+    args: &[String],
+    root: &Path,
     mut cli: BTreeMap<String, String>,
+    report_unknown: bool,
 ) -> Result<modpkg_config::Config, String> {
     let mut unknown = vec![];
     let mut typed = super::script_env::TypedOptions::default();
@@ -217,6 +236,11 @@ pub(super) fn config_from_flags(
             if matches!(
                 positive,
                 "legacy-peer-deps"
+                    | "allow-same-version"
+                    | "commit-hooks"
+                    | "git-tag-version"
+                    | "sign-git-commit"
+                    | "sign-git-tag"
                     | "legacy-bundling"
                     | "global-style"
                     | "strict-peer-deps"
@@ -340,7 +364,11 @@ pub(super) fn config_from_flags(
     cfg.arborist_defaults(root.join("package.json").is_file(), |msg| {
         eprintln!("mod warn {msg}");
     });
-    crate::base_cmd::validate_cli(&cfg, &unknown, |message| eprintln!("mod warn {message}"))?;
+    crate::base_cmd::validate_cli(&cfg, &unknown, |message| {
+        if report_unknown {
+            eprintln!("mod warn {message}");
+        }
+    })?;
     if !matches!(
         cfg.get("allow-directory"),
         None | Some("all" | "root" | "none")

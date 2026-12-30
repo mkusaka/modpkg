@@ -1156,3 +1156,56 @@ fn explicit_version_config_paths_control_release_defaults() {
     assert!(!root.join("marker").exists());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("unknown-demo"));
 }
+
+// npm/cli 7acc3775 workspaces/libnpmversion/test/version.js "same version,
+// is allowed" and workspaces/config/lib/set-envs.js. Release switches are
+// configuration for other lifecycle commands too, never positional data.
+#[test]
+fn release_flags_reach_version_run_restart_and_install_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = json!({
+        "name":"demo","version":"1.0.0",
+        "scripts":{"version":"node probe.cjs","start":"node probe.cjs","install":"node probe.cjs"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let probe = r#"const e = process.env
+const row = [e.npm_config_allow_same_version, e.npm_config_git_tag_version,
+  e.npm_config_commit_hooks, e.npm_config_sign_git_commit, e.npm_config_sign_git_tag,
+  e.npm_config_save, e.npm_config_workspaces_update, e.npm_config_package_lock]
+require('fs').writeFileSync('observed', JSON.stringify([...row, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("probe.cjs"), probe).unwrap();
+    for command in ["version", "run", "restart", "install"] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("npm_config_offline", "true");
+        if command == "restart" {
+            cmd.args(["restart", "--silent", "--", "--no-git-tag-version"]);
+        } else {
+            cmd.args(["--no-git-tag-version", command, "--silent"]);
+            if command == "version" {
+                cmd.arg("1.0.0");
+            } else if command == "run" {
+                cmd.arg("version");
+            }
+        }
+        let out = cmd
+            .args([
+                "--allow-same-version",
+                "--no-commit-hooks",
+                "--sign-git-commit",
+                "--sign-git-tag",
+                "--no-save",
+                "--no-workspaces-update",
+                "--no-package-lock",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{command}: {out:?}");
+        let expected = json!(["true", "", "", "true", "true", "", "", ""]);
+        assert_eq!(read(root, "observed"), expected, "{command}");
+        fs::remove_file(root.join("observed")).unwrap();
+    }
+}

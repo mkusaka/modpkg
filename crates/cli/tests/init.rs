@@ -2556,3 +2556,38 @@ fn init_author_urls_use_the_normalized_href_from_each_config_source() {
         assert_eq!(read(&root)["author"], expected, "{source}");
     }
 }
+
+// npm/cli 7acc3775 test/lib/base-cmd.js "validateCli warns (does not throw)
+// for unknown file configs" and its strict-npmrc and loglevel variants.
+// lib/commands/init.js invokes update-workspaces.js without a second dispatch.
+#[test]
+fn workspace_update_reports_unknown_project_settings_once() {
+    for (flag, count, success) in [
+        ("--loglevel=warn", 1, true),
+        ("--loglevel=error", 0, true),
+        ("--strict-npmrc", 1, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let original = r#"{"name":"root"}"#;
+        fs::write(root.join("package.json"), original).unwrap();
+        fs::write(root.join(".npmrc"), "unknown-init-key=private-value\n").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("npm_config_loglevel", "warn")
+            .args(["init", "-y", "-w", "member", "--offline", flag])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{flag}: {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(stderr.matches("unknown-init-key").count(), count, "{stderr}");
+        assert!(!stderr.contains("private-value"), "{stderr}");
+        assert_eq!(root.join("member/package.json").exists(), success);
+        assert_eq!(root.join("package-lock.json").exists(), success);
+        if !success {
+            assert!(stderr.contains("EUNKNOWNCONFIG"), "{stderr}");
+            let manifest = fs::read_to_string(root.join("package.json")).unwrap();
+            assert_eq!(manifest, original);
+        }
+    }
+}

@@ -223,6 +223,9 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
         || matches!(
             flag,
             "--tag"
+                | "--preid"
+                | "--tag-version-prefix"
+                | "--message"
                 | "--allow-directory"
                 | "--allow-file"
                 | "--allow-remote"
@@ -329,6 +332,11 @@ fn exec_config_switch(key: &str) -> bool {
     matches!(
         key,
         "progress"
+            | "allow-same-version"
+            | "commit-hooks"
+            | "git-tag-version"
+            | "sign-git-commit"
+            | "sign-git-tag"
             | "foreground-scripts"
             | "if-present"
             | "init-private"
@@ -465,7 +473,9 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
             let _ = tail.nth(width - 1);
             continue;
         }
-        if let Some((flag, width)) = negated_script_string(tail.as_slice(), false) {
+        let option = version_assignment(tail.as_slice())
+            .or_else(|| negated_script_string(tail.as_slice(), false));
+        if let Some((flag, width)) = option {
             args.push(flag);
             let _ = tail.nth(width - 1);
             continue;
@@ -758,6 +768,41 @@ pub(crate) fn version_operand(arg: &str) -> bool {
     matches!(arg, "--message" | "-m" | "--preid" | "--tag-version-prefix")
 }
 
+// nopt String options leave another switch for the next iteration. A
+// literal separator also stays in argv, but supplies true instead of "".
+fn version_assignment(args: &[String]) -> Option<(String, usize)> {
+    let raw = args.first()?.as_str();
+    let (key, inline) = raw
+        .split_once('=')
+        .map_or((raw, None), |(key, value)| (key, Some(value)));
+    let (key, value, width) = version_value(key, inline, args.get(1).map(String::as_str))?;
+    Some((format!("{key}={value}"), width))
+}
+
+pub(crate) fn version_value<'a>(
+    flag: &str,
+    inline: Option<&'a str>,
+    next: Option<&'a str>,
+) -> Option<(&'static str, &'a str, usize)> {
+    let key = match flag {
+        "--message" | "-m" | "--no-message" => "--message",
+        "--preid" | "--no-preid" => "--preid",
+        "--tag-version-prefix" | "--no-tag-version-prefix" => "--tag-version-prefix",
+        _ => return None,
+    };
+    let (value, width) = if flag.starts_with("--no-") {
+        negated_value(inline, next)?
+    } else {
+        match (inline, next) {
+            (Some(value), _) => (value, 1),
+            (None, Some("--")) => ("true", 1),
+            (None, Some(value)) if value == "-" || !value.starts_with('-') => (value, 2),
+            _ => ("", 1),
+        }
+    };
+    Some((key, value, width))
+}
+
 pub(crate) fn release_operand(arg: &str) -> bool {
     matches!(
         arg,
@@ -976,6 +1021,11 @@ fn project_boolean(flag: &str) -> bool {
                     | "diff-text"
                     | "description"
                     | "desc"
+                    | "allow-same-version"
+                    | "commit-hooks"
+                    | "git-tag-version"
+                    | "sign-git-commit"
+                    | "sign-git-tag"
                     | "save-exact"
                     | "save-bundle"
                     | "save-optional"
@@ -1419,15 +1469,18 @@ fn negated_script_string(args: &[String], init: bool) -> Option<(String, usize)>
     if !template && !field && !matches!(key, "scope" | "tag" | "user-agent" | "save-prefix") {
         return None;
     }
-    let next = args.get(1).map(String::as_str);
-    let (value, separate) = match (inline, next) {
-        (None, Some("false")) => ("true", true),
-        (None, Some("true")) => ("false", true),
-        (None | Some("true"), _) => ("false", false),
-        (Some("false"), _) => ("true", false),
-        _ => return None,
-    };
-    Some((format!("--{key}={value}"), 1 + usize::from(separate)))
+    let (value, width) = negated_value(inline, args.get(1).map(String::as_str))?;
+    Some((format!("--{key}={value}"), width))
+}
+
+fn negated_value(inline: Option<&str>, next: Option<&str>) -> Option<(&'static str, usize)> {
+    match (inline, next) {
+        (None, Some("false")) => Some(("true", 2)),
+        (None, Some("true")) => Some(("false", 2)),
+        (None | Some("true"), _) => Some(("false", 1)),
+        (Some("false"), _) => Some(("true", 1)),
+        _ => None,
+    }
 }
 
 fn bind_negated_script_string(args: &mut Vec<String>, index: usize, init: bool) {
@@ -1893,7 +1946,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && !read
         && !install
         && !run
-        && family != Some("version")
+        && !matches!(family, Some("version" | "exec"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -2130,7 +2183,15 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             // Keep exec and version configuration out of dependency
             // requests and the arguments passed to lifecycle scripts.
             let exec_value = matches!(args[end].as_str(), "--package" | "--call" | "-c");
-            if (install || run) && (exec_value || version_operand(&args[end])) {
+            if (install || run || command == "exec")
+                && let Some((flag, width)) = version_assignment(&args[end..])
+            {
+                args[end] = flag;
+                if width == 2 {
+                    args.remove(end + 1);
+                }
+            }
+            if (install || run) && exec_value {
                 let value = if args.get(end + 1).is_some_and(|arg| !arg.starts_with('-')) {
                     args.remove(end + 1)
                 } else if args[end] == "--package" {

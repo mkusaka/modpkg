@@ -33,14 +33,9 @@ pub(super) fn names(pkg: &Value) -> Result<Vec<String>, Error> {
                 .map(|(name, _)| name.clone())
                 .collect())
         }
-        Value::Bool(true) => Ok(pkg["dependencies"]
-            .as_object()
-            .map(|map| {
-                crate::node::declaration_entries(map)
-                    .map(|(name, _)| name.clone())
-                    .collect()
-            })
-            .unwrap_or_default()),
+        Value::Bool(true) => Ok(crate::node::dependency_entries(&pkg["dependencies"])
+            .map(|(name, _)| name.into_owned())
+            .collect()),
         Value::Null | Value::Bool(false) => Ok(vec![]),
         _ => Err(invalid("Invalid bundleDependencies")),
     }
@@ -607,7 +602,9 @@ impl Node {
             .get("bundleDependencies")
             .unwrap_or(&self.package["bundledDependencies"]);
         match fields {
-            Value::Bool(true) => self.package["dependencies"].get(name).is_some(),
+            Value::Bool(true) => {
+                crate::node::dependency_metadata(&self.package["dependencies"], name).is_some()
+            }
             Value::Array(list) => list.iter().any(|item| item == name),
             Value::Object(map) => map.contains_key(name),
             _ => false,
@@ -715,6 +712,26 @@ mod tests {
                 let invalid = json!({(field):{(key):true}});
                 assert_eq!(super::names(&invalid).unwrap_err().code, "EINVALIDBUNDLE");
             }
+        }
+    }
+
+    // npm 11.21.3 PackageJson.syncNormalize expands bundleDependencies
+    // before optionalDedupe deletes the matching production declaration.
+    #[test]
+    fn true_bundle_keeps_numeric_names_before_optional_deduplication() {
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            let pkg = json!({
+                "name":"project","dependencies":["1","2"],
+                "optionalDependencies":["3"],(field):true
+            });
+            assert_eq!(super::names(&pkg).unwrap(), ["0", "1"]);
+            let node = crate::Node::new("", pkg).unwrap();
+            assert!(node.bundles("0"));
+            assert!(node.bundles("1"));
+            assert!(!node.bundles("01"));
+            let meta = Shrinkwrap::meta_from_node(&node, Default::default()).unwrap();
+            assert_eq!(meta["bundleDependencies"], json!(["0","1"]));
+            assert_eq!(meta["dependencies"], json!([null,"2"]));
         }
     }
 
