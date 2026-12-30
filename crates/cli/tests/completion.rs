@@ -132,6 +132,15 @@ fn installed_names_with_explicit_global_prefix() {
     };
     assert_eq!(complete(&[]), "@scope/tool -g\nproject\n");
     assert_eq!(complete(&["--global"]), "@scope/tool\n");
+    // npm/cli 7acc3775 test/lib/utils/installed-shallow.js, global set/unset.
+    // nopt consumes a separate boolean before counting remaining operands.
+    for flag in ["--global", "-g"] {
+        assert_eq!(complete(&[flag, "false", "project"]), complete(&[]));
+        assert_eq!(complete(&[flag, "true", "project"]), "@scope/tool\n");
+    }
+    assert_eq!(complete(&["--no-global", "false"]), "@scope/tool\n");
+    assert_eq!(complete(&["--no-global=false"]), "@scope/tool\n");
+    assert_eq!(complete(&["--no-global", "true"]), complete(&[]));
     assert_eq!(complete(&["project", "other"]), "");
 }
 

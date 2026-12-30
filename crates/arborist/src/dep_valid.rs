@@ -163,6 +163,7 @@ impl Node {
                 .strip_prefix("file:")
                 .is_some_and(|t| self.directory_valid(t, false, false)),
             Kind::File => {
+                let resolved = resolved.filter(|url| !url.is_empty());
                 self.target.is_none()
                     && spec
                         .save_spec

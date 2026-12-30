@@ -133,6 +133,25 @@ fn deprecated(m: &Value) -> bool {
     truthy(&m["deprecated"])
 }
 
+fn js_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Object(_) => "[object Object]".into(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                if item.is_null() {
+                    String::new()
+                } else {
+                    js_text(item)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        other => other.to_string(),
+    }
+}
+
 fn truthy(value: &Value) -> bool {
     match value {
         Value::String(s) => !s.is_empty(),
@@ -183,11 +202,16 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     // npm's isBefore skips the cutoff for missing or empty release dates.
     // A nonempty invalid date still fails Date.parse(date) <= Infinity
     // when there is no cutoff. A configured cutoff includes its exact ms.
-    let before = |v: &str| match pack["time"][v].as_str() {
-        Some(date) if !date.is_empty() => {
-            publication_time(date).is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
+    let before = |v: &str| {
+        let date = &pack["time"][v];
+        if !truthy(date) {
+            return true;
         }
-        _ => true,
+        let parsed = match date {
+            Value::String(text) => publication_time(text),
+            other => publication_time(&js_text(other)),
+        };
+        parsed.is_some_and(|ms| o.before.is_none_or(|limit| ms <= limit))
     };
     let avoid = o.avoid.as_deref().filter(|s| !s.is_empty()).and_then(|s| {
         Range::parse_with(
@@ -356,27 +380,9 @@ pub fn pick_manifest_with_key(
         && truthy(&policy["versions"][version])
     {
         let name = packument["name"].as_str().unwrap_or("undefined");
-        fn policy_text(value: &Value) -> String {
-            match value {
-                Value::String(text) => text.clone(),
-                Value::Object(_) => "[object Object]".into(),
-                Value::Array(items) => items
-                    .iter()
-                    .map(|item| {
-                        if item.is_null() {
-                            String::new()
-                        } else {
-                            policy_text(item)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(","),
-                other => other.to_string(),
-            }
-        }
         let message = policy
             .get("message")
-            .map(policy_text)
+            .map(js_text)
             .unwrap_or_else(|| "undefined".into());
         return Err(Error {
             code: "E403",

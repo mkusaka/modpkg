@@ -116,3 +116,21 @@ fn serialized_requests_use_the_parsed_source() {
     assert!(!kid.dep_valid_request(&inconsistent, Some("*"), &mut errors));
     assert_eq!(errors[0]["message"], "Inconsistent dependency type");
 }
+
+// npm/cli 7acc3775 test/dep-valid.js: "probably the same-ish, hopefully"
+// and "too uncertain, nope". An empty resolution is also falsy in tarballValid.
+#[test]
+fn legacy_tarball_request_only_fills_a_missing_resolution() {
+    let mut package = json!({"_requested":{"saveSpec":"file:tarball.tgz"}});
+    let valid = |pkg| {
+        Node::new("node_modules/kid", pkg)
+            .unwrap()
+            .dep_valid("./tarball.tgz")
+    };
+    assert!(valid(package.clone()));
+    package["resolved"] = json!("");
+    assert!(valid(package.clone()));
+    package["resolved"] = json!("file:other.tgz");
+    assert!(!valid(package));
+    assert!(!valid(json!({})));
+}

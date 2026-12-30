@@ -79,12 +79,18 @@ pub(super) fn complete(previous: &[String], prefix: &str) -> Result<bool, String
         .or_else(|| env::var_os("NPM_CONFIG_PREFIX"))
         .or_else(|| env::var_os("PREFIX"))
         .map(PathBuf::from);
-    let mut args = previous[2..].iter();
+    let mut args = previous[2..].iter().peekable();
     let mut remain = 2;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--global" | "--global=true" | "-g" => global = true,
-            "--no-global" | "--global=false" => global = false,
+            "--global" | "--no-global" | "-g" => {
+                let enabled = args
+                    .next_if(|s| matches!(s.as_str(), "true" | "false"))
+                    .is_none_or(|s| s == "true");
+                global = enabled != (arg == "--no-global");
+            }
+            "--global=true" | "--no-global=false" | "-g=true" => global = true,
+            "--global=false" | "--no-global=true" | "-g=false" => global = false,
             "--prefix" => base = args.next().map(PathBuf::from),
             "--depth" => depth = Some(args.next().map_or("1", String::as_str)),
             s if s.starts_with("--prefix=") => base = Some(s[9..].into()),
