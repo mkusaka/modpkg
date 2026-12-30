@@ -4833,7 +4833,15 @@ def repair(root, command, registry):
                    cwd=root, check=True, timeout=30, stdout=subprocess.PIPE)
     assert json.loads((root / "package.json").read_text()) == manifest
     assert json.loads((root / "node_modules/multi/package.json").read_text())["version"] == "1.0.1"
-    return json.loads(path.read_text())
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    fixed = snapshot(root)
+    assert "node_modules/.package-lock.json" in fixed
+    subprocess.run(command + ["ci", "--offline", "--registry", registry, "--no-audit",
+                              "--no-fund", "--cache", str(root / "cache"), "--ignore-scripts"],
+                   cwd=root, check=True, timeout=30, stdout=subprocess.PIPE)
+    replay = snapshot(root)
+    assert replay == fixed, (fixed, replay)
+    return json.loads(path.read_text()), fixed, replay
 
 
 def pack(root, command):
@@ -5109,10 +5117,22 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     expected = repair(Path(d) / "npm-repair", oracle, registry)
     found = repair(Path(d) / "mod-repair", [binary], registry)
     assert found == expected, (found, expected)
+    print("Matched audit fix and offline replay including all installed files and both locks")
     expected = filtered_update(Path(d) / "npm-filtered", oracle, registry)
     found = filtered_update(Path(d) / "mod-filtered", [binary], registry)
     assert found == expected, (found, expected)
     print("Matched npm workspace ranges for all four filtered updates")
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    installs = {}
+
+    def compare_install(label, project, step):
+        state = snapshot(project)
+        assert "node_modules/.package-lock.json" in state, (label, step)
+        if label == "npm":
+            installs[step] = state
+        else:
+            assert state == installs[step], (step, state, installs[step])
+
     for label, command in [("npm", oracle), ("mod", [binary])]:
         project = Path(d) / (label + "-omit-resolved")
         project.mkdir()
@@ -5129,12 +5149,15 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
             reference = saved
         else:
             assert saved == reference, (saved, reference)
+        compare_install(label, project, "omit resolved install")
         # Prime the metadata representation requested by ci separately from install.
         subprocess.run(command + ["ci"] + options, cwd=project, check=True,
                        timeout=30, stdout=subprocess.PIPE)
+        compare_install(label, project, "omit resolved ci")
         subprocess.run(command + ["ci", "--offline"] + options, cwd=project, check=True,
                        timeout=30, stdout=subprocess.PIPE)
         assert json.loads(path.read_text()) == saved
+        compare_install(label, project, "omit resolved offline")
     # Distribution fields may both be absent in an npm-generated lock.
     for label, command in [("npm", oracle), ("mod", [binary])]:
         project = Path(d) / (label + "-minimal")
@@ -5151,6 +5174,8 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
                            check=True, timeout=30, stdout=subprocess.PIPE)
             assert path.read_text() == json.dumps(lock)
             assert json.loads((project / "node_modules/multi/package.json").read_text())["version"] == "1.0.0"
+            compare_install(label, project, ("minimal", *extra))
+    print("Matched installed files and both locks in six installs with missing distribution metadata")
     # An explicit global prefix owns top-level bins. Exercise both
     # implementations independently without writing into the user's prefix.
     global_bins = {}

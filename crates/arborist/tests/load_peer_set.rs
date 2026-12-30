@@ -2001,3 +2001,55 @@ fn an_unresolvable_displaced_optional_peer_reports_the_registry_error() {
         assert_eq!(result.unwrap_err().code, "ETARGET");
     }
 }
+
+// npm/cli 7acc3775 #loadPeerSet and npm/arborist #325. Three consumers
+// can share a peer. Required peers take precedence even when an optional
+// peer sorts first, including under --no-save.
+#[test]
+fn a_shared_peer_can_displace_the_ordinary_sibling_for_an_entire_group() {
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    for (required, save) in [
+        ("", true),
+        ("all", true),
+        ("b", true),
+        ("y", true),
+        ("b", false),
+        ("y", false),
+    ] {
+        for strict in [false, true] {
+            let result = Arborist::new(".")
+                .with_save(save)
+                .with_strict_peer_deps(strict)
+                .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    if edge.name == "a" {
+                        return Ok(json!({
+                            "name":"a","version":"1.0.0",
+                            "dependencies":{"b":"1","x":"1","y":"1","j":"1"}
+                        }));
+                    }
+                    if edge.name == "j" {
+                        return Ok(json!({"name":"j","version":format!("{}.0.0",edge.spec)}));
+                    }
+                    let optional = required != "all" && required != edge.name;
+                    Ok(sibling_peer_package(edge, &edge.name, optional))
+                });
+            if strict && !required.is_empty() {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let top = tree.inventory.get("node_modules/j").unwrap();
+            assert_eq!(top.version(), "2.0.0");
+            assert_eq!(top.edges_in.len(), 3);
+            assert_eq!(tree.inventory.query("name", Some("j")).count(), 2);
+            let flags = tree.calc_dep_flags(Default::default())["node_modules/j"];
+            assert!(flags.peer);
+            assert_eq!(flags.optional, required.is_empty());
+            assert_eq!(flags.extraneous, required.is_empty());
+            for name in ["b", "x", "y"] {
+                let node = tree.inventory.get(&format!("node_modules/{name}")).unwrap();
+                assert!(tree.edge_valid(&node.edges_out["j"]));
+            }
+        }
+    }
+}

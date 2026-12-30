@@ -7,6 +7,11 @@ use modpkg_node_semver::Range;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+struct SiblingPlacement {
+    moves: BTreeMap<String, String>,
+    optional_provider: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct PeerSet {
     manifests: HashMap<(String, String), Value>,
@@ -221,16 +226,16 @@ impl Tree {
     fn split_ordinary_provider(
         &self,
         owner: &Node,
-        location: &str,
-    ) -> Option<BTreeMap<String, String>> {
+        peers: &VecDeque<String>,
+        start: usize,
+    ) -> Option<SiblingPlacement> {
         use crate::can_place_dep::child_location;
         use crate::EdgeType::{Optional, Prod};
 
         let root = self.root()?;
-        let consumer = self.inventory.get(location)?;
+        let consumer = self.inventory.get(&peers[start])?;
         let peer = consumer.edges_out.values().find(|edge| edge.peer())?;
         let request = owner.edges_out.get(&peer.name)?;
-        let sibling = owner.edges_out.get(&consumer.name)?;
         let provider = self.inventory.get(request.to.as_deref()?)?;
         let ordinary = |node: &Node| {
             node.target.is_none()
@@ -248,51 +253,71 @@ impl Tree {
         };
         if self.original.is_some()
             || owner.bundles(&peer.name)
-            || owner.bundles(&consumer.name)
             || !ordinary(owner)
-            || !ordinary(consumer)
             || !ordinary(provider)
-            || consumer.edges_in.len() != 1
-            || !consumer
-                .edges_out
-                .values()
-                .all(|edge| edge.name == peer.name || pending(edge))
             || !provider.edges_out.values().all(pending)
             || provider.in_node_modules() != Some("")
-            || peer.to != request.to
             || !matches!(request.kind, Prod | Optional)
-            || !matches!(sibling.kind, Prod | Optional)
-            || sibling.to.as_deref() != Some(location)
             || !self.edge_valid(request)
-            || !self.edge_valid(sibling)
-            || self.edge_valid(peer)
             || root.edges_out.contains_key(&peer.name)
-            || root.edges_out.contains_key(&consumer.name)
             || modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
-            || provider
-                .edges_in
-                .iter()
-                .any(|(from, _)| from != &owner.location && from != location)
-            || !self.links_in(location).is_empty()
             || !self.links_in(&provider.location).is_empty()
         {
             return None;
         }
+        // All incoming edges must be accounted for by this single
+        // placement step. Other ranges belong to the group walk below.
+        let mut sources = HashSet::from([owner.location.as_str()]);
         let mut moves = BTreeMap::new();
+        let mut optional = true;
+        for location in peers.iter().skip(start) {
+            let node = self.inventory.get(location)?;
+            let sibling = owner.edges_out.get(&node.name)?;
+            let edge = node.edges_out.get(&peer.name)?;
+            if !sources.insert(location.as_str())
+                || !ordinary(node)
+                || owner.bundles(&node.name)
+                || node.edges_in.len() != 1
+                || !node
+                    .edges_out
+                    .values()
+                    .all(|dep| dep.name == peer.name || pending(dep))
+                || !edge.peer()
+                || edge.spec != peer.spec
+                || edge.to != request.to
+                || self.edge_valid(edge)
+                || !matches!(sibling.kind, Prod | Optional)
+                || sibling.to.as_deref() != Some(location.as_str())
+                || !self.edge_valid(sibling)
+                || root.edges_out.contains_key(&node.name)
+                || !self.links_in(location).is_empty()
+            {
+                return None;
+            }
+            // A single required consumer makes this provider required
+            // even if an optional consumer happened to sort first.
+            optional &= edge.optional();
+            if node.in_node_modules() == Some(owner.location.as_str()) {
+                moves.insert(location.clone(), child_location("", &node.name));
+            } else if node.in_node_modules() != Some("") {
+                return None;
+            }
+        }
+        if provider.edges_in.len() != sources.len() {
+            return None;
+        }
         // #8726: no-save still hoists the consumer but leaves its
         // advisory peer invalid unless an explicit edit requests repair.
-        if !peer.optional() || !self.trust_optional_peers {
+        if !optional || !self.trust_optional_peers {
             moves.insert(
                 provider.location.clone(),
                 child_location(&owner.location, &provider.name),
             );
         }
-        if consumer.in_node_modules() == Some(owner.location.as_str()) {
-            moves.insert(location.to_owned(), child_location("", &consumer.name));
-        } else if consumer.in_node_modules() != Some("") {
-            return None;
-        }
-        Some(moves)
+        Some(SiblingPlacement {
+            moves,
+            optional_provider: optional.then(|| peer.name.clone()),
+        })
     }
 
     // npm/arborist #325: two consumers placed in the same dependency step
@@ -319,26 +344,20 @@ impl Tree {
         let Some(source) = self.inventory.get(parent) else {
             return Ok(false);
         };
-        if peers.len() - start == 1 {
-            let Some(moves) = self.split_ordinary_provider(source, &peers[start]) else {
-                return Ok(false);
-            };
-            let consumer = &self.inventory.nodes[&peers[start]];
-            let optional = consumer
-                .edges_out
-                .values()
-                .find(|edge| edge.kind == crate::EdgeType::PeerOptional)
-                .map(|edge| edge.name.clone());
-            if strict && optional.is_none() {
+        if let Some(grouping) = self.split_ordinary_provider(source, peers, start) {
+            if strict && grouping.optional_provider.is_none() {
                 return Err(Error::new("ERESOLVE", "could not resolve"));
             }
-            if !self.relocate_peer_set(moves, peers, pending) {
+            if !self.relocate_peer_set(grouping.moves, peers, pending) {
                 return Ok(false);
             }
-            if let Some(name) = optional.filter(|_| !self.trust_optional_peers) {
+            if let Some(name) = grouping.optional_provider.filter(|_| !self.trust_optional_peers) {
                 group.displaced.insert(peers[start].clone(), name);
             }
             return Ok(true);
+        }
+        if peers.len() - start == 1 {
+            return Ok(false);
         }
         if peers.len() - start == 2 {
             for (inner, outer) in [(start, start + 1), (start + 1, start)] {

@@ -57,7 +57,13 @@ pub fn entries<T>(
             let mut entries = Vec::<(&str, &str)>::new();
             for value in a.iter().filter_map(Value::as_str) {
                 let separator = |c| c == '/' || (windows && c == '\\');
-                let basename = value.trim_end_matches(separator);
+                // path.win32.basename strips a drive prefix before the
+                // array reduction. Keep the original target for validation.
+                let path = match value.as_bytes() {
+                    [drive, b':', ..] if windows && drive.is_ascii_alphabetic() => &value[2..],
+                    _ => value,
+                };
+                let basename = path.trim_end_matches(separator);
                 let key = basename.rsplit(separator).next().unwrap_or_default();
                 if let Some((_, target)) = entries.iter_mut().find(|(name, _)| *name == key) {
                     *target = value;
@@ -97,6 +103,22 @@ fn portable(value: &str) -> Option<Value> {
         path.push('/');
     }
     Some(Value::String(path))
+}
+
+// npm/npm-normalize-package-bin v6.0.0 lib/index.js normalizeArray
+// resolves duplicate basenames before normalizeObject sanitizes key colons.
+#[test]
+fn windows_array_basenames_drop_drive_prefixes_before_duplicate_resolution() {
+    for (target, windows, expected) in [
+        ("C:bin", true, "dir/bin"),
+        ("x:bin", true, "dir/bin"),
+        ("1:bin", true, "1:bin"),
+        ("C:bin", false, "C:bin"),
+    ] {
+        let pkg = serde_json::json!({"bin":["bin", target, "dir/bin"]});
+        let bins = entries(&pkg, windows, |s| Some(s.to_owned()));
+        assert_eq!(bins, [("bin".to_owned(), expected.to_owned())]);
+    }
 }
 
 /// Normalize in place without changing the position of the bin field.

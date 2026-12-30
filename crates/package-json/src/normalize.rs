@@ -166,7 +166,13 @@ fn normalize_bin_field(
             let mut map = Map::new();
             for path in paths.iter().filter_map(Value::as_str) {
                 let sep = |c| c == '/' || (cfg!(windows) && c == '\\');
-                let key = path.trim_end_matches(sep).rsplit(sep).next().unwrap_or("");
+                // Node's win32 basename skips an initial drive letter
+                // during the array reduction, before key sanitization.
+                let source = match path.as_bytes() {
+                    [d, b':', ..] if cfg!(windows) && d.is_ascii_alphabetic() => &path[2..],
+                    _ => path,
+                };
+                let key = source.trim_end_matches(sep).rsplit(sep).next().unwrap_or("");
                 map.insert(key.into(), path.into());
             }
             map
@@ -211,6 +217,18 @@ fn normalize_bin_field(
         data["bin"] = ordered_bins(bins);
     }
     Ok(())
+}
+
+// npm/package-json v8.0.0 lib/normalize.js normalizePackageBin uses
+// path.basename before secureAndUnixifyPath. Only ASCII letters name drives.
+#[test]
+fn bin_arrays_resolve_windows_drive_aliases_before_sanitizing_keys() {
+    let drive = if cfg!(windows) { "dir/bin" } else { "C/bin" };
+    for (target, expected) in [("C:bin", drive), ("1:bin", "1/bin")] {
+        let mut data = json!({"bin":["bin",target,"dir/bin"]});
+        normalize_bin_field(&mut data, None).unwrap();
+        assert_eq!(data["bin"], json!({"bin":expected}));
+    }
 }
 
 fn ordered_bins(mut bins: Map<String, Value>) -> Value {
