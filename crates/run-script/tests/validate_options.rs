@@ -72,6 +72,25 @@ fn invalid_options() {
     }
 }
 
+// npm/run-script v11.0.0 test/validate-options.js "invalid stdio":
+// accepted arrays are passed through make-spawn-args to child_process.spawn.
+#[test]
+fn omitted_and_null_descriptors_default_to_pipes() {
+    for stdio in [
+        json!([]),
+        json!([null]),
+        json!(["pipe", null]),
+        json!([null, "pipe", null]),
+    ] {
+        let input = json!({"event":"test","path":".","stdio":stdio});
+        assert!(!RunOptions::try_from(&input).unwrap().inherit);
+    }
+    for stdio in [json!(["inherit"]), json!(["pipe", null, null, "pipe"])] {
+        let input = json!({"event":"test","path":".","stdio":stdio});
+        assert!(RunOptions::try_from(&input).is_err());
+    }
+}
+
 #[test]
 fn validated_native_fields() {
     let input = json!({

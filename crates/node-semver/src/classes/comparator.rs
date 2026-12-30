@@ -16,6 +16,17 @@ pub(crate) fn split_operator(s: &str) -> (&'static str, &str) {
     ("", s)
 }
 impl Comparator {
+    /// Reuse a parsed bound when loose mode agrees. ANY has no bound
+    /// or parser state to rebuild. The enclosing range owns prerelease policy.
+    pub fn from_comparator(value: &Self, options: Options) -> Result<Cow<'_, Self>, Error> {
+        if let Some(bound) = &value.semver
+            && bound.options.loose != options.loose
+        {
+            return Self::parse_with(&value.to_string(), options).map(Cow::Owned);
+        }
+        Ok(Cow::Borrowed(value))
+    }
+
     pub fn parse_with(s: &str, o: Options) -> Result<Self, Error> {
         let s = s.trim_matches(whitespace);
         let (operator, v) = split_operator(s);
@@ -143,6 +154,34 @@ fn zero_bound_intersections_distinguish_the_lowest_prerelease() {
             assert_eq!(upper.intersects(&cmp, options), expected, "{spec}");
         }
     }
+}
+
+// npm/node-semver 10745038 test/classes/comparator.js "comparator testing".
+#[test]
+fn parsed_comparators_rebuild_only_when_loose_mode_changes() {
+    let strict = Options::default();
+    let loose = Options {
+        loose: true,
+        ..strict
+    };
+    let cmp = Comparator::parse_with(">=1.2.3", strict).unwrap();
+    for opts in [strict, loose] {
+        let copy = Comparator::from_comparator(&cmp, opts).unwrap();
+        assert!(copy.test_str("1.2.4", opts));
+        assert!(!copy.test_str("not a version string", opts));
+        assert_eq!(std::ptr::eq(copy.as_ref(), &cmp), !opts.loose);
+    }
+    let cmp = Comparator::parse_with(">=01.02.03+build", loose).unwrap();
+    let pre = Options {
+        include_prerelease: true,
+        ..loose
+    };
+    let same = Comparator::from_comparator(&cmp, pre).unwrap();
+    assert!(std::ptr::eq(same.as_ref(), &cmp));
+    assert_eq!(same.semver.as_ref().unwrap().build, ["build"]);
+    let rebuilt = Comparator::from_comparator(&cmp, strict).unwrap();
+    assert_eq!(rebuilt.to_string(), ">=1.2.3");
+    assert!(rebuilt.semver.as_ref().unwrap().build.is_empty());
 }
 
 // npm/node-semver 10745038 test/ranges/intersects.js "intersect comparators"

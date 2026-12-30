@@ -240,19 +240,32 @@ impl PackageJson {
         if !self.content.is_object() {
             return Err("Can not update without content. Please load or create".into());
         }
-        // orderDeps uses Object.keys even for legacy arrays. Unlike
-        // fixDependencies, update retains the indices and values rather
-        // than interpreting each string as a package specifier.
+        // orderDeps uses Object.keys on truthy values. Unlike
+        // fixDependencies, update retains indexed entries rather than
+        // interpreting each string as a package specifier.
         let mut ordered = std::borrow::Cow::Borrowed(changes);
         for key in update_dependencies::TYPES {
-            if let Some(items) = changes[key].as_array() {
-                let entries = items
+            let value = &changes[key];
+            if !normalize::present(value) {
+                continue;
+            }
+            let entries = match value {
+                Value::Array(items) => items
                     .iter()
                     .enumerate()
                     .map(|(i, item)| (i.to_string(), item.clone()))
-                    .collect();
-                ordered.to_mut()[key] = Value::Object(entries);
-            }
+                    .collect(),
+                // Only split when every UTF-16 unit is representable as
+                // a Rust string. Otherwise keep the original value.
+                Value::String(s) if s.chars().all(|c| c.len_utf16() == 1) => s
+                    .chars()
+                    .enumerate()
+                    .map(|(i, c)| (i.to_string(), Value::String(c.to_string())))
+                    .collect(),
+                Value::Bool(_) | Value::Number(_) => Map::new(),
+                _ => continue,
+            };
+            ordered.to_mut()[key] = Value::Object(entries);
         }
         let changes = ordered.as_ref();
         let mut next = self.content.clone();
@@ -414,6 +427,22 @@ mod tests {
         assert_eq!(pkg.content["devDependencies"], dev);
         assert!(pkg.content.get("peerDependencies").is_none());
         assert_eq!(edits["dependencies"], json!(["a", "b"]));
+    }
+
+    // npm/package-json v8.0.0 lib/update-dependencies.js orderDeps
+    // and emptyDepType use JS truthiness before enumerating the keys.
+    #[test]
+    fn update_enumerates_truthy_scalar_dependency_sections() {
+        let original = json!({"dependencies":{"x":"1"}});
+        for value in [json!(false), json!(0), json!(""), Value::Null] {
+            let mut pkg = PackageJson::from_content(original.clone()).unwrap();
+            pkg.update(&json!({"dependencies":value})).unwrap();
+            assert_eq!(pkg.content, original);
+        }
+        let mut pkg = PackageJson::from_content(original).unwrap();
+        let edits = json!({"dependencies":true,"devDependencies":-1,"peerDependencies":"aé"});
+        pkg.update(&edits).unwrap();
+        assert_eq!(pkg.content, json!({"peerDependencies":{"0":"a","1":"é"}}));
     }
 
     // @npmcli/package-json v8.0.0 lib/index.js save() uses JSON.stringify.

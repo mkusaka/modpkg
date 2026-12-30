@@ -995,6 +995,7 @@ pub(super) fn reify_selected(
         .with_ideal_directories(ideal.as_ref())
         .with_install_links(cfg.get("install-links") == Some("true"))
         .with_install_strategy(install_strategy)
+        .with_omit_registry_resolved(cfg.get("omit-lockfile-registry-resolved") == Some("true"))
         .with_strict_peer_deps(strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));

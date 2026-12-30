@@ -1,4 +1,4 @@
-use crate::{Error, Options, SemVer, VersionInput, compare_input, compare_with};
+use crate::{Error, Options, SemVer, VersionInput, compare_input};
 use std::cmp::Ordering;
 pub fn cmp(a: &str, op: &str, b: &str) -> Result<bool, Error> {
     cmp_with(a, op, b, Options::default())
@@ -31,11 +31,17 @@ pub fn cmp_input<'a>(
     })
 }
 pub fn compare_loose(a: &str, b: &str) -> Result<Ordering, Error> {
+    compare_loose_input(a, b)
+}
+pub fn compare_loose_input<'a>(
+    a: impl Into<VersionInput<'a>>,
+    b: impl Into<VersionInput<'a>>,
+) -> Result<Ordering, Error> {
     let o = Options {
         loose: true,
         include_prerelease: false,
     };
-    compare_with(a, b, o)
+    compare_input(a, b, o)
 }
 pub fn compare_build(a: &str, b: &str) -> Result<Ordering, Error> {
     compare_build_with(a, b, Options::default())
@@ -59,7 +65,14 @@ pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
     rcompare_with(a, b, Options::default())
 }
 pub fn rcompare_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
-    compare_with(b, a, options)
+    rcompare_input(a, b, options)
+}
+pub fn rcompare_input<'a>(
+    a: impl Into<VersionInput<'a>>,
+    b: impl Into<VersionInput<'a>>,
+    options: Options,
+) -> Result<Ordering, Error> {
+    compare_input(b, a, options)
 }
 fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
     list: &[T],
@@ -150,6 +163,28 @@ pub fn lte(a: &str, b: &str) -> Result<bool, Error> {
 }
 pub fn lte_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
     cmp_with(a, "<=", b, options)
+}
+
+// npm/node-semver 10745038 test/functions/compare-loose.js "strict vs loose
+// version numbers" and test/functions/rcompare.js "rcompare", mixing inputs.
+#[test]
+fn reverse_and_loose_comparisons_accept_parsed_versions() {
+    for (raw, strict) in [
+        ("=1.2.3", "1.2.3"),
+        ("01.02.03", "1.2.3"),
+        ("1.2.3-beta.01", "1.2.3-beta.1"),
+        ("   =1.2.3", "1.2.3"),
+        ("1.2.3foo", "1.2.3-foo"),
+    ] {
+        let parsed = SemVer::parse(strict).unwrap();
+        assert_eq!(compare_loose_input(raw, &parsed), Ok(Ordering::Equal));
+        assert_eq!(compare_loose_input(&parsed, raw), Ok(Ordering::Equal));
+    }
+    let parsed = SemVer::parse("1.0.0+0").unwrap();
+    let opts = Options::default();
+    assert_eq!(rcompare_input(&parsed, "1.0.0", opts), Ok(Ordering::Equal));
+    assert_eq!(rcompare_input(&parsed, "1.0.1", opts), Ok(Ordering::Greater));
+    assert_eq!(rcompare_input("1.0.1", &parsed, opts), Ok(Ordering::Less));
 }
 
 // npm/node-semver 10745038 test/functions/{eq,neq,gt,gte,lt,lte}.js,

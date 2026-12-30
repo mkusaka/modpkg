@@ -23,6 +23,22 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js processPackage expands
+// files entries with globSync before applying the negation prefix.
+#[test]
+fn file_ranges_select_and_exclude_in_both_directions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["package.json", "i1.js", "i2.js", "i3.js", "ia.js", "ib.js"] {
+        fs::write(root.join(name), "{}").unwrap();
+    }
+    for pattern in ["i{1..3}.js", "i{3..1}.js"] {
+        let pkg = serde_json::json!({"files":[pattern,"!i{3..2}.js","i{a..b}.js"]});
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["i1.js", "ia.js", "ib.js", "package.json"]);
+    }
+}
+
 // npm/npm-packlist v11.3.0 processPackage, non-expanding brace forms.
 #[test]
 fn literal_file_entries_with_braces_do_not_select_unbraced_siblings() {

@@ -94,6 +94,7 @@ pub struct Arborist {
     locked_directories: Option<std::collections::HashMap<String, String>>,
     install_strategy: InstallStrategy,
     lockfile_version: Option<u64>,
+    omit_registry_resolved: bool,
     registry: Option<url::Url>,
     replace_registry_host: Option<String>,
     linked: bool,
@@ -122,6 +123,13 @@ impl Default for Arborist {
 }
 
 impl Arborist {
+    /// Omit registry URLs only from serialized hidden metadata. The
+    /// resolver and extractor must retain the verified source identity.
+    pub fn with_omit_registry_resolved(mut self, enabled: bool) -> Self {
+        self.omit_registry_resolved = enabled;
+        self
+    }
+
     /// Supply the resolved CLI policy for preflight and rebuild without
     /// persisting environment or npmrc values in the project or its lock.
     pub fn with_script_policy(mut self, policy: serde_json::Value) -> Self {
@@ -354,6 +362,7 @@ impl Arborist {
             locked_directories: None,
             install_strategy: InstallStrategy::default(),
             lockfile_version: None,
+            omit_registry_resolved: false,
             registry: None,
             replace_registry_host: None,
             linked: false,

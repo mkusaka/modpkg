@@ -1060,6 +1060,7 @@ fn exec_forwards_public_lock_options_while_keeping_the_hidden_lock() {
         ("--lockfile-version=1", 1),
         ("--lockfile-version=2", 2),
         ("--no-format-package-lock", 3),
+        ("--omit-lockfile-registry-resolved", 3),
     ] {
         let tmp = fixture("create-demo");
         let root = tmp.path();
@@ -1089,12 +1090,112 @@ fn exec_forwards_public_lock_options_while_keeping_the_hidden_lock() {
             continue;
         }
         let raw = fs::read_to_string(path).unwrap();
-        assert_eq!(raw.lines().count() == 1, version == 3);
+        let compact = flag == "--no-format-package-lock";
+        assert_eq!(raw.lines().count() == 1, compact);
         let public: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(public["name"], "0f988b02c716464a");
         assert_eq!(public["lockfileVersion"], version);
         assert_eq!(public.get("dependencies").is_some(), version < 3);
         assert_eq!(public.get("packages").is_some(), version > 1);
         assert_eq!(hidden["name"], public["name"]);
+        if version == 3 {
+            let omit = flag == "--omit-lockfile-registry-resolved";
+            for lock in [public, hidden] {
+                let node = &lock["packages"]["node_modules/create-demo"];
+                assert_eq!(node.get("resolved").is_none(), omit);
+                assert!(node["integrity"].is_string());
+            }
+        }
     }
+}
+
+#[test]
+fn exec_saves_dependency_types_only_in_the_cache() {
+    // npm/cli 7acc3775 libnpmexec reifies resolved IDs with save:true and
+    // the requested save type. The caller's dependency maps stay untouched.
+    for (flag, section, marker) in [
+        ("--save-dev", "devDependencies", "dev"),
+        ("--save-optional", "optionalDependencies", "optional"),
+        ("--save-peer", "peerDependencies", "peer"),
+        ("--save-bundle", "dependencies", "inBundle"),
+    ] {
+        let tmp = fixture("create-demo");
+        let root = tmp.path();
+        let original = fs::read(root.join("package.json")).unwrap();
+        let args = [
+            "exec",
+            "--yes",
+            "--ignore-scripts",
+            flag,
+            "--package=create-demo@next",
+            "--call",
+            "echo invoked > marker",
+        ];
+        run(root, &args, true);
+        assert!(root.join("marker").is_file());
+        assert_eq!(fs::read(root.join("package.json")).unwrap(), original);
+        assert!(!root.join("package-lock.json").exists());
+        let install = root.join("cache/_npx/0f988b02c716464a");
+        let read = |file: &str| {
+            let data = fs::read(install.join(file)).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&data).unwrap()
+        };
+        let pkg = read("package.json");
+        assert_eq!(pkg[section]["create-demo"], "^1.0.0");
+        if section != "dependencies" {
+            assert!(pkg.get("dependencies").is_none());
+        } else {
+            assert_eq!(pkg["bundleDependencies"], json!(["create-demo"]));
+        }
+        let public = read("package-lock.json");
+        let owner = &public["packages"][""];
+        assert_eq!(owner[section], pkg[section]);
+        if marker == "optional" {
+            assert_eq!(owner["dependencies"]["create-demo"], "1.0.0");
+        }
+        for lock in [public, read("node_modules/.package-lock.json")] {
+            let node = &lock["packages"]["node_modules/create-demo"];
+            assert_eq!(node[marker], true, "{flag}: {node}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_creates_locks_with_the_umask_and_preserves_a_private_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // npm/cli 7acc3775 shrinkwrap.js save uses fs.writeFile. Compare
+    // against a regular file in the same directory under the same umask.
+    let tmp = fixture("create-demo");
+    let root = tmp.path();
+    let args = [
+        "exec",
+        "--yes",
+        "--ignore-scripts",
+        "--package=create-demo@next",
+        "--call",
+        "echo invoked > marker",
+    ];
+    run(root, &args, true);
+    let install = root.join("cache/_npx/0f988b02c716464a");
+    let lock = install.join("package-lock.json");
+    let reference = install.join("reference");
+    fs::write(&reference, "").unwrap();
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&lock), mode(&reference));
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut compact = args.to_vec();
+    compact.insert(1, "--no-format-package-lock");
+    let original = fs::read(&lock).unwrap();
+    run(root, &compact, true);
+    assert_eq!(fs::read(&lock).unwrap(), original);
+
+    // Force a fresh reify under the original cache key.
+    let modules = install.join("node_modules");
+    fs::rename(modules, root.join("previous")).unwrap();
+    run(root, &compact, true);
+    assert_eq!(mode(&lock), 0o600);
+    let contents = fs::read_to_string(lock).unwrap();
+    assert_eq!(contents.lines().count(), 1);
 }

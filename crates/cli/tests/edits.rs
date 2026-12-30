@@ -2103,3 +2103,39 @@ fn global_directory_platform_checks_precede_publication() {
     assert!(modules.join("a/package.json").is_file());
     assert!(modules.join("b/package.json").is_file());
 }
+
+#[test]
+fn omitted_registry_urls_apply_to_the_hidden_lock_without_changing_ci_input() {
+    // npm/cli 7acc3775 reify.js commits the ideal metadata to the hidden
+    // lock too. npm ci still reads the resolved URL from the public lock.
+    for cmd in ["install", "ci"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pkg = json!({"name":"app","dependencies":{"alpha":"1.1.0"}});
+        manifest(root, pkg);
+        seed_registry(root, "alpha", json!({}));
+        let public = root.join("package-lock.json");
+        let before = if cmd == "ci" {
+            run(root, &["install", "--ignore-scripts"], true);
+            let lock = read(root, "package-lock.json");
+            assert!(lock["packages"]["node_modules/alpha"]["resolved"].is_string());
+            Some(fs::read(&public).unwrap())
+        } else {
+            None
+        };
+        let args = [cmd, "--ignore-scripts", "--omit-lockfile-registry-resolved"];
+        run(root, &args, true);
+        let hidden = read(root, "node_modules/.package-lock.json");
+        let entry = &hidden["packages"]["node_modules/alpha"];
+        assert!(entry.get("resolved").is_none(), "{hidden}");
+        assert!(entry["integrity"].is_string());
+        assert_eq!(entry["version"], "1.1.0");
+        if let Some(original) = before {
+            assert_eq!(fs::read(&public).unwrap(), original);
+        } else {
+            let lock = read(root, "package-lock.json");
+            let entry = &lock["packages"]["node_modules/alpha"];
+            assert!(entry.get("resolved").is_none(), "{lock}");
+        }
+    }
+}

@@ -18,6 +18,28 @@ fn normalized(s: &str) -> String {
         .to_owned()
 }
 
+// globSync expands simple brace ranges in either direction. Compile
+// a single ASCII range as a character class without enumerating paths.
+fn brace_range(pattern: &str) -> Option<String> {
+    let (prefix, rest) = pattern.split_once('{')?;
+    let (range, suffix) = rest.split_once('}')?;
+    let &[a, b'.', b'.', b] = range.as_bytes() else {
+        return None;
+    };
+    if prefix.contains(['[', ']', '}']) || suffix.contains(['{', '}']) {
+        return None;
+    }
+    if !(a.is_ascii_digit() && b.is_ascii_digit()
+        || a.is_ascii_lowercase() && b.is_ascii_lowercase()
+        || a.is_ascii_uppercase() && b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let first = char::from(a.min(b));
+    let last = char::from(a.max(b));
+    Some(format!("{prefix}[{first}-{last}]{suffix}"))
+}
+
 pub fn bins(pkg: &Value) -> Vec<String> {
     match &pkg["bin"] {
         // A string bin derives its key from the declared package name.
@@ -402,6 +424,9 @@ fn walk(
                 && !pattern.contains("..")
             {
                 pattern = pattern.replace('{', "[{]").replace('}', "[}]");
+            }
+            if let Some(range) = brace_range(&pattern) {
+                pattern = range;
             }
             if !pattern.is_empty() {
                 // npm-packlist v11 treats malformed globs as matching nothing.

@@ -4,6 +4,7 @@ use crate::{
     strict_allow_scripts_preflight::{self, Candidate, GraphFacts, Policy},
     with_lock,
 };
+use modpkg_arborist::add_rm_pkg_deps::{self, SaveType};
 use modpkg_arborist::{Arborist, Edge, Error, Node, ReifyOptions};
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
@@ -94,10 +95,28 @@ fn save_lock(
         return Ok(());
     }
     let mut lock = tree
-        .lockfile_for_install(options.lockfile_version, false)
+        .lockfile_for_install(options.lockfile_version, options.omit_registry_resolved)
         .map_err(io::Error::other)?;
     if let Some(packages) = lock.get_mut("packages") {
-        packages[""] = json!({"dependencies": manifest["dependencies"]});
+        let section = options.save_type.unwrap_or(SaveType::Prod).section();
+        let mut owner = json!({});
+        if let Some(bundled) = manifest.get("bundleDependencies") {
+            owner["bundleDependencies"] = bundled.clone();
+        }
+        // libnpmexec adds resolved manifest IDs to Arborist. The optional
+        // production mirror in the lock retains those exact versions.
+        if options.save_type == Some(SaveType::Optional)
+            && let Some(deps) = manifest[section].as_object()
+        {
+            for name in deps.keys() {
+                let slot = format!("node_modules/{name}");
+                if let Some(version) = packages.get(&slot).and_then(|p| p.get("version")) {
+                    owner["dependencies"][name] = version.clone();
+                }
+            }
+        }
+        owner[section] = manifest[section].clone();
+        packages[""] = owner;
     }
     write_formatted(dir, "package-lock.json", &lock, options.compact)
 }
@@ -108,9 +127,9 @@ pub(super) fn write_lock(dir: &Path, name: &str, lock: &Value) -> io::Result<()>
 
 fn write_formatted(dir: &Path, name: &str, lock: &Value, compact: bool) -> io::Result<()> {
     let path = dir.join(name);
-    let original = match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() => fs::read(&path)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+    let (original, permissions) = match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => (fs::read(&path)?, Some(meta.permissions())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (Vec::new(), None),
         _ => return Err(io::Error::other("Expected ordinary cache lockfile")),
     };
     let text = if compact {
@@ -120,9 +139,27 @@ fn write_formatted(dir: &Path, name: &str, lock: &Value, compact: bool) -> io::R
     }
     .map_err(io::Error::other)?;
     if text.as_bytes() != original {
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        // Match fs.writeFile for a new lock while keeping an existing
+        // lock's permissions. Never replace a path created after inspection.
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".exec-lock-");
+        #[cfg(unix)]
+        if permissions.is_none() {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o666));
+        }
+        let mut file = builder.tempfile_in(dir)?;
         file.write_all(text.as_bytes())?;
-        file.persist(path).map_err(|error| error.error)?;
+        if let Some(permissions) = permissions {
+            let meta = path.symlink_metadata()?;
+            if !meta.is_file() || fs::read(&path)? != original {
+                return Err(io::Error::other("Cache lockfile changed during save"));
+            }
+            file.as_file().set_permissions(permissions)?;
+            file.persist(path).map_err(|error| error.error)?;
+        } else {
+            file.persist_noclobber(path).map_err(|error| error.error)?;
+        }
     }
     Ok(())
 }
@@ -147,8 +184,11 @@ impl PeerOptions {
 #[derive(Clone, Copy, Default)]
 pub struct CommandOptions {
     pub peers: PeerOptions,
+    pub save_type: Option<SaveType>,
+    pub bundle: bool,
     pub skip_lock: bool,
     pub compact: bool,
+    pub omit_registry_resolved: bool,
     pub lockfile_version: Option<u64>,
 }
 
@@ -257,7 +297,8 @@ impl RegistryCache<'_> {
         if packages.is_empty() {
             return Err("No registry packages supplied".into());
         }
-        let mut root = json!({"private":true,"dependencies":{},"_npx":{"packages":packages}});
+        let mut root = json!({"private":true,"_npx":{"packages":packages}});
+        let section = options.save_type.unwrap_or(SaveType::Prod).section();
         let mut names = Vec::new();
         let mut refresh_range = false;
         for raw in packages {
@@ -277,7 +318,12 @@ impl RegistryCache<'_> {
                 return Err("Invalid registry package request".into());
             }
             refresh_range |= spec.kind == Kind::Range && spec.raw_spec != "*";
-            root["dependencies"][&name] = spec.raw_spec.into();
+            add_rm_pkg_deps::add(
+                &mut root,
+                &[(&name, &spec.raw_spec)],
+                options.save_type,
+                options.bundle,
+            );
             names.push(name);
         }
         let key = cache_key(packages);
@@ -297,8 +343,16 @@ impl RegistryCache<'_> {
         let install = std::path::absolute(&install).map_err(|e| e.to_string())?;
         // Exec uses the invoking configuration for both preflight and
         // rebuild. The persistent cache manifest is never an approval source.
+        let mut saved = json!({});
+        saved[section] = json!({});
+        if let Some(bundled) = root.get("bundleDependencies") {
+            saved["bundleDependencies"] = bundled.clone();
+        }
+        saved["_npx"] = root["_npx"].clone();
         let arb = options.peers.apply(Arborist::new(&install));
-        let arb = arb.with_script_policy(self.policy.allow_scripts.clone());
+        let arb = arb
+            .with_omit_registry_resolved(options.omit_registry_resolved)
+            .with_script_policy(self.policy.allow_scripts.clone());
         let mut tree = arb
             .build_ideal_tree_with_bundles(root, None, &[], fetch, &mut extract)
             .map_err(|e| e.to_string())?;
@@ -307,7 +361,6 @@ impl RegistryCache<'_> {
         }
         // npm saves ranges for the selected versions. The original specs
         // remain in _npx.packages and determine the cache directory.
-        let mut saved = json!({"dependencies":{},"_npx":{"packages":packages}});
         let ids = names
             .iter()
             .map(|name| {
@@ -320,7 +373,7 @@ impl RegistryCache<'_> {
                     .as_deref()
                     .and_then(modpkg_node_semver::valid)
                     .ok_or("Invalid registry version")?;
-                saved["dependencies"][name] = format!("{save_prefix}{version}").into();
+                saved[section][name] = format!("{save_prefix}{version}").into();
                 Ok(format!("{name}@{version}"))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -374,14 +427,14 @@ impl RegistryCache<'_> {
             // intact even when today's CLI flags would save differently.
             if reuse && !refresh_range {
                 for name in &names {
-                    let previous = &manifest.content["dependencies"][name];
+                    let previous = &manifest.content[section][name];
                     let node = tree.inventory.get(&format!("node_modules/{name}"));
                     if let Some(version) = node.and_then(|node| node.version.as_deref())
                         && let Some(range) = previous.as_str()
                         && range.ends_with(version)
                         && modpkg_node_semver::satisfies(version, range)
                     {
-                        saved["dependencies"][name] = previous.clone();
+                        saved[section][name] = previous.clone();
                     }
                 }
             }
@@ -433,7 +486,13 @@ impl RegistryCache<'_> {
             if lost.load(Ordering::Acquire) {
                 return Err(io::Error::other("ECOMPROMISED"));
             }
-            save_lock(&install, &installed, &manifest.content, options)?;
+            // npm skips reify on an exact hit. Use the ordinary renderer
+            // to keep the original bytes when the verified graph matches.
+            let mut output = options;
+            if reuse && !refresh_range {
+                output.compact = false;
+            }
+            save_lock(&install, &installed, &manifest.content, output)?;
             consume(&install, &names, cached_alias).map_err(io::Error::other)
         })
         .map_err(|e| e.to_string())

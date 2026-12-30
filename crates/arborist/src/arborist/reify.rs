@@ -550,6 +550,9 @@ impl Arborist {
         let declared = workspace::workspace_paths(root);
         let inert = tree.inert(options)?;
         let mut hidden = tree.hidden_lockfile()?;
+        if self.omit_registry_resolved {
+            tree.omit_registry_urls(&mut hidden);
+        }
         if self.linked {
             let base = self.path.canonicalize().map_err(io_error)?;
             let layout = tree.isolated_tree_with_options(&base, options, &inert)?;
@@ -2252,6 +2255,9 @@ impl Arborist {
         }
         if !skipped_patches.is_empty() {
             self.recover_patches(&mut tree, &mut hidden, skipped_patches)?;
+        }
+        if self.omit_registry_resolved {
+            tree.omit_registry_urls(&mut hidden);
         }
         // npm ci copies the lock header verbatim, even when packages[""]
         // disagrees. A normal install derives a fresh header from the project.

@@ -143,14 +143,17 @@ impl TryFrom<&Value> for RunOptions {
             _ => {}
         }
         if let Some(stdio) = options.get("stdio") {
-            let mode = |name: &str| {
-                stdio == name
-                    || stdio
-                        .as_array()
-                        .is_some_and(|a| a.len() == 3 && a.iter().all(|v| v == name))
-            };
-            result.inherit = mode("inherit");
-            if !result.inherit && !mode("pipe") {
+            result.inherit = stdio == "inherit"
+                || stdio
+                    .as_array()
+                    .is_some_and(|a| a.len() == 3 && a.iter().all(|v| v == "inherit"));
+            // Node defaults missing and null descriptors 0..=2 to pipes.
+            // Mixed modes and additional descriptors need richer spawn options.
+            let piped = stdio == "pipe"
+                || stdio
+                    .as_array()
+                    .is_some_and(|a| a.len() <= 3 && a.iter().all(|v| v.is_null() || v == "pipe"));
+            if !result.inherit && !piped {
                 return Err(STDIO);
             }
         }

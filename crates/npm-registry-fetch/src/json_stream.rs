@@ -49,6 +49,8 @@ pub enum Selector<'a> {
     /// An absent property name in a dynamically assembled selector.
     Undefined,
     Test(fn(&str) -> bool),
+    /// Like a JS function selector, receive a numeric index or a string key.
+    TestKey(fn(&Value) -> bool),
 }
 
 // Keep the string path for existing consumers, recording only array
@@ -93,6 +95,10 @@ impl Selection<'_, '_> {
             Selector::Index(n) => Some(*n) == index,
             Selector::Any | Selector::EmitKey => true,
             Selector::Test(test) => test(name),
+            Selector::TestKey(test) => match index {
+                Some(i) => test(&Value::from(i)),
+                None => test(&Value::String(name.clone())),
+            },
             // In a dotted string path the second recursive marker is an object
             // and matches one child when tested by the first marker.
             Selector::Recursive => true,

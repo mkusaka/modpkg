@@ -585,7 +585,7 @@ fn cached(
     implicit: bool,
     run: impl FnOnce(&std::path::Path, &[String], Option<String>) -> Result<i32, String>,
 ) -> Result<i32, String> {
-    use modpkg_arborist::Error;
+    use modpkg_arborist::{Error, add_rm_pkg_deps::SaveType};
     use modpkg_libnpmexec::{
         cache::{CommandOptions, Prompt, RegistryCache},
         strict_allow_scripts_preflight::Policy,
@@ -623,10 +623,21 @@ fn cached(
     } else {
         None
     };
+    let save_type = [
+        ("save-dev", SaveType::Dev),
+        ("save-optional", SaveType::Optional),
+        ("save-peer", SaveType::Peer),
+        ("save-prod", SaveType::Prod),
+    ]
+    .into_iter()
+    .find_map(|(key, kind)| (cfg.get(key) == Some("true")).then_some(kind));
     let options = CommandOptions {
         peers: peer_options(cfg),
+        save_type,
+        bundle: cfg.get("save-bundle") == Some("true"),
         skip_lock: cfg.get("package-lock") == Some("false"),
         compact: cfg.get("format-package-lock") == Some("false"),
+        omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
         lockfile_version: super::ci::lockfile_version(cfg)?,
     };
     cache.with_verified_command_options(

@@ -297,7 +297,7 @@ impl Arborist {
         if !ancient {
             // A provider referenced only by optional peers would be
             // pruned before #findHoistableNode can see the conflict.
-            if self.save
+            if !tree.trust_optional_peers
                 && self.install_strategy == crate::InstallStrategy::Hoisted
                 && tree.original.is_some()
             {
@@ -306,7 +306,7 @@ impl Arborist {
                     prefer_dedupe: self.prefer_dedupe,
                     explicit_request: false,
                 };
-                mutated |= tree.promote_root_peer_pins(policy, update_names)?;
+                mutated |= tree.promote_root_peer_pins(policy, update_names, lock, &self.removals)?;
             }
             tree.prune_for_install(true);
         }

@@ -25,6 +25,24 @@ fn zero_item_streams_accept_empty_chunks_and_json_whitespace() {
     assert!(select_chunks(document, &[], |_, _| panic!()).is_err());
 }
 
+// npm/npm-registry-fetch v20.0.1 lib/json-stream.js check(x, y) calls
+// function selectors with the parser key, coercing only for string matches.
+#[test]
+fn function_selectors_distinguish_indices_from_string_keys() {
+    use serde_json::Value;
+
+    for (selector, expected) in [
+        (Selector::TestKey(Value::is_number), json!([1, 2])),
+        (Selector::TestKey(Value::is_string), json!([3, 4])),
+        (Selector::Key("0"), json!([1, 3])),
+    ] {
+        let chunks = [Chunk::Buffer(br#"[1,2]{"0":3,"1":4}"#)];
+        let mut items = Vec::new();
+        select_chunks(chunks, &[selector], |_, v| items.push(v)).unwrap();
+        assert_eq!(json!(items), expected);
+    }
+}
+
 // npm/npm-registry-fetch v20.0.1 lib/json-stream.js #onValue constructs
 // actualPath from the parser stack before mapJSON and emitKey.
 #[test]

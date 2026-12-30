@@ -1340,20 +1340,31 @@ fn unrelated_update_keeps_the_optional_peer_promotion() {
         }))
         .unwrap();
         let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
-        let arb = Arborist::new(".").with_named_update(true);
-        let mut requests = Vec::new();
-        let tree = arb
-            .build_ideal_tree_at(root, Some(&current), &["other".into()], |edge| {
-                requests.push(format!("{}@{}", edge.name, edge.spec));
-                Ok(json!({"name":"other","version":"1.1.0"}))
-            })
-            .unwrap();
-        assert_eq!(requests, ["other@1"]);
-        let other = tree.inventory.get("node_modules/other").unwrap();
-        assert_eq!(other.version(), "1.1.0");
-        let util = tree.inventory.get("node_modules/util").unwrap();
-        assert_eq!(util.version(), "2.0.0");
-        assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+        // npm/cli 7acc3775 #8726. save=false skips optional peer
+        // repairs only without an explicit tree mutation.
+        for save in [false, true] {
+            let arb = Arborist::new(".").with_named_update(true).with_save(save);
+            let unchanged = arb
+                .build_ideal_tree_at(root.clone(), Some(&current), &[], |_| {
+                    panic!("unexpected registry lookup")
+                })
+                .unwrap();
+            let nested = "node_modules/b/node_modules/util";
+            assert_eq!(unchanged.inventory.get(nested).is_some(), !save);
+            let mut requests = Vec::new();
+            let tree = arb
+                .build_ideal_tree_at(root.clone(), Some(&current), &["other".into()], |edge| {
+                    requests.push(format!("{}@{}", edge.name, edge.spec));
+                    Ok(json!({"name":"other","version":"1.1.0"}))
+                })
+                .unwrap();
+            assert_eq!(requests, ["other@1"]);
+            let other = tree.inventory.get("node_modules/other").unwrap();
+            assert_eq!(other.version(), "1.1.0");
+            let util = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(util.version(), "2.0.0");
+            assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+        }
     }
 }
 
@@ -1631,12 +1642,19 @@ fn direct_peer_conflicts_compare_the_only_matching_private_pin() {
 
 // npm/cli 7acc3775 #findHoistableNode and #pruneFailedOptional.
 // npm 11.21.3 reuses the nested provider before resolving its missing
-// optional child. The child can be installed or fail at the new slot.
+// child. Its failure propagates to the nearest optional boundary.
 #[test]
-fn optional_peer_promotion_queues_missing_optional_children_at_the_new_slot() {
+fn optional_peer_promotion_queues_missing_children_at_the_new_slot() {
     use modpkg_arborist::Shrinkwrap;
 
-    for field in ["dependencies", "optionalDependencies"] {
+    for (field, child) in [
+        ("dependencies", "dependencies"),
+        ("dependencies", "optionalDependencies"),
+        ("dependencies", "peerDependencies"),
+        ("optionalDependencies", "dependencies"),
+        ("optionalDependencies", "optionalDependencies"),
+        ("optionalDependencies", "peerDependencies"),
+    ] {
         for available in [false, true] {
             let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
             let nested = "node_modules/b/node_modules/util";
@@ -1649,13 +1667,13 @@ fn optional_peer_promotion_queues_missing_optional_children_at_the_new_slot() {
                         "peerDependenciesMeta":{"util":{"optional":true}}
                     },
                     "node_modules/util":{"version":"1.0.0"},
-                    (nested):{"version":"2.0.0","optionalDependencies":{"ch":"1"}}
+                    (nested):{"version":"2.0.0",(child):{"ch":"1"}}
                 }
             }))
             .unwrap();
             let prior = Arborist::load_from_shrinkwrap(lock, None).unwrap();
             let slot = "node_modules/util";
-            let tree = Arborist::build_ideal_tree_with_lock(root, Some(&prior), |edge| {
+            let result = Arborist::build_ideal_tree_with_lock(root, Some(&prior), |edge| {
                 assert_eq!(edge.name, "ch");
                 assert_eq!(edge.from, slot);
                 if available {
@@ -1663,13 +1681,20 @@ fn optional_peer_promotion_queues_missing_optional_children_at_the_new_slot() {
                 } else {
                     Err(modpkg_arborist::Error::new("ENOTCACHED", "offline"))
                 }
-            })
-            .unwrap();
+            });
+            let optional = field == "optionalDependencies";
+            let optional_child = child == "optionalDependencies";
+            if !available && !optional && !optional_child {
+                assert_eq!(result.unwrap_err().code, "ENOTCACHED");
+                continue;
+            }
+            let tree = result.unwrap();
             let provider = tree.inventory.get(slot).unwrap();
             assert_eq!(provider.version(), "2.0.0");
-            assert!(!provider.inert());
+            assert_eq!(provider.inert(), !available && !optional_child);
             assert!(tree.inventory.get(nested).is_none());
-            let target = if available {
+            let peer = child == "peerDependencies";
+            let target = if available || peer {
                 "node_modules/ch"
             } else {
                 "node_modules/util/node_modules/ch"
@@ -1677,8 +1702,57 @@ fn optional_peer_promotion_queues_missing_optional_children_at_the_new_slot() {
             assert_eq!(provider.edges_out["ch"].to.as_deref(), Some(target));
             assert_eq!(tree.inventory.get(target).unwrap().inert(), !available);
             let flags = tree.calc_dep_flags(Default::default());
-            assert_eq!(flags[slot].optional, field == "optionalDependencies");
-            assert!(flags[target].optional);
+            assert_eq!(flags[slot].optional, optional);
+            assert_eq!(flags[target].optional, optional || optional_child);
+            assert_eq!(flags[target].peer, peer);
+        }
+    }
+}
+
+// npm/cli 7acc3775 #8726 and #9249. npm 11.21.3 queues a removed
+// direct plugin before pruning. An edit to package.json alone does
+// not request that pass, and removing the provider's owner frees it.
+#[test]
+fn explicit_removals_repair_only_independently_anchored_peers() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1","other":"1"}});
+    let nested = "node_modules/b/node_modules/util";
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":root,
+            "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+            "node_modules/other":{"version":"1.0.0"},
+            "node_modules/plugin":{
+                "version":"1.0.0","peerDependencies":{"util":"2"},
+                "peerDependenciesMeta":{"util":{"optional":true}}
+            },
+            "node_modules/util":{"version":"1.0.0"},
+            (nested):{"version":"2.0.0"}
+        }
+    }))
+    .unwrap();
+    let prior = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    for removed in ["plugin", "other", "b"] {
+        for explicit in [false, true] {
+            let mut live = root.clone();
+            live["dependencies"]
+                .as_object_mut()
+                .unwrap()
+                .shift_remove(removed);
+            let mut arb = Arborist::new(".").with_save(false);
+            if explicit {
+                arb = arb.with_removal(removed);
+            }
+            let tree = arb
+                .build_ideal_tree_at(live, Some(&prior), &[], |_| panic!("unexpected fetch"))
+                .unwrap();
+            let slot = "node_modules/util";
+            let kept = removed != "b";
+            assert_eq!(tree.inventory.get(slot).is_some(), kept && explicit);
+            assert_eq!(tree.inventory.get(nested).is_some(), kept && !explicit);
+            let deleted = format!("node_modules/{removed}");
+            assert!(tree.inventory.get(&deleted).is_none());
         }
     }
 }

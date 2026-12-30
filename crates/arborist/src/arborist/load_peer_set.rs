@@ -1000,10 +1000,35 @@ impl Tree {
         &mut self,
         policy: crate::CanPlaceDep,
         updates: &[String],
+        prior: Option<&Tree>,
+        removals: &HashSet<String>,
     ) -> Result<bool, Error> {
         let Some(root) = self.root() else {
             return Ok(false);
         };
+        // Explicit rm queues the old plugin before #fixDepFlags prunes
+        // it. A manifest edit alone does not schedule this visit. Keep
+        // its peer request only when no other path retains the plugin.
+        let removed: indexmap::IndexSet<_> = prior
+            .filter(|_| !removals.is_empty())
+            .and_then(Tree::root)
+            .into_iter()
+            .flat_map(|root| root.edges_out.values())
+            .filter(|edge| removals.contains(&edge.name))
+            .filter_map(|edge| {
+                let name = &edge.name;
+                let location = edge.to.as_deref()?;
+                let plugin = self.inventory.get(location)?;
+                (direct_peer_owner(edge)
+                    && prior?.edge_valid(edge)
+                    && !root.edges_out.contains_key(name)
+                    && plugin.in_node_modules() == Some("")
+                    && plugin.name == *name
+                    && plugin.target.is_none()
+                    && plugin.edges_in.is_empty())
+                .then_some(location)
+            })
+            .collect();
         // Optional peers of direct plugins can be the only incoming
         // edges even when the root itself has no peer declaration.
         let plugins = root
@@ -1013,13 +1038,14 @@ impl Tree {
             .filter_map(|edge| self.inventory.get(edge.to.as_deref()?));
         let slots: indexmap::IndexSet<_> = std::iter::once(root)
             .chain(plugins)
+            .chain(removed.iter().filter_map(|loc| self.inventory.get(loc)))
             .flat_map(|node| node.edges_out.values())
             .filter(|edge| edge.kind == crate::EdgeType::PeerOptional)
             .filter_map(|edge| edge.to.clone())
             .collect();
         let mut moved = false;
         for slot in slots {
-            let Some((peer, blocked)) = self.root_peer_conflict(&slot, updates) else {
+            let Some((peer, blocked)) = self.root_peer_conflict(&slot, updates, &removed) else {
                 continue;
             };
             if blocked {
@@ -1088,7 +1114,12 @@ impl Tree {
         .then_some(owner)
     }
 
-    fn root_peer_conflict(&self, slot: &str, updates: &[String]) -> Option<(Edge, bool)> {
+    fn root_peer_conflict(
+        &self,
+        slot: &str,
+        updates: &[String],
+        removed: &indexmap::IndexSet<&str>,
+    ) -> Option<(Edge, bool)> {
         let root = self.root()?;
         // #findHoistableNode is still allowed on unrelated updates.
         // Leave selected providers, plugins and owners to the resolver.
@@ -1225,7 +1256,13 @@ impl Tree {
         let mut conflict = None;
         let mut incompatible = false;
         for (from, key) in &current.edges_in {
-            let source = if from.is_empty() { root } else { direct(from)? };
+            let source = if from.is_empty() {
+                root
+            } else if current.edges_in.len() == 1 && removed.contains(from.as_str()) {
+                self.inventory.get(from).filter(|node| usable(node))?
+            } else {
+                direct(from)?
+            };
             let peer = source.edges_out.get(key)?;
             if peer.kind != crate::EdgeType::PeerOptional || !promotion_range(peer, name) {
                 return None;
@@ -1396,12 +1433,14 @@ impl Tree {
                         edge.peer() && (owner.location == node.location || top(&owner.location));
                     let Some(dep) = target else {
                         // Pre-prune promotion precedes the ordinary queue.
-                        // A missing optional child of the winner has no
-                        // binding to preserve. Resolve it at the new slot.
+                        // Resolve missing children of the winner at its new
+                        // slot. A required peer uses the adjacent root slot
+                        // only when the project has no request of its own.
                         if anchored
                             && node.location != slot
                             && owner.location == node.location
-                            && edge.kind == Optional
+                            && (matches!(edge.kind, Prod | Optional)
+                                || edge.kind == Peer && !root.edges_out.contains_key(&edge.name))
                             && edge.name != peer.name
                             && !owner.bundles(&edge.name)
                             && self.resolve("", &edge.name).is_none()

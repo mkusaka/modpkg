@@ -695,23 +695,27 @@ impl Tree {
         if version == 1 {
             lock.as_object_mut().unwrap().shift_remove("packages");
         } else if omit_registry_resolved {
-            // Node.isRegistryDependency examines every incoming spec, even
-            // unsatisfied ones. Fetch authorization uses a separate check.
-            for (loc, node) in self.inventory.iter() {
-                if node.target.is_none()
-                    && node.package["resolved"]
-                        .as_str()
-                        .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
-                    && self.is_registry_dependency(node)
-                {
-                    let entry = lock["packages"].get_mut(loc);
-                    if let Some(meta) = entry.and_then(Value::as_object_mut) {
-                        meta.shift_remove("resolved");
-                    }
+            self.omit_registry_urls(&mut lock);
+        }
+        Ok(lock)
+    }
+
+    pub(crate) fn omit_registry_urls(&self, lock: &mut Value) {
+        // Node.isRegistryDependency examines every incoming spec, even
+        // unsatisfied ones. Fetch authorization uses a separate check.
+        for (loc, node) in self.inventory.iter() {
+            if node.target.is_none()
+                && node.package["resolved"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("https://") || s.starts_with("http://"))
+                && self.is_registry_dependency(node)
+            {
+                let entry = lock["packages"].get_mut(loc);
+                if let Some(meta) = entry.and_then(Value::as_object_mut) {
+                    meta.shift_remove("resolved");
                 }
             }
         }
-        Ok(lock)
     }
 
     // The v2 packages table records physical locations. Its legacy tree
