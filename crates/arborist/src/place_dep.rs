@@ -270,11 +270,13 @@ impl Tree {
                     policy.check_with_peer_override(self, target, edge, dep, allow_override);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
-                        self.placement_child(parent, &peer.edge.name)
-                            .is_some_and(|provider| {
-                                !peer.satisfied_by(provider)
-                                    && !allow_override(&peer.edge, provider)
-                            })
+                        parent.is_empty() && peer.blocked_at_root
+                            || self
+                                .placement_child(parent, &peer.edge.name)
+                                .is_some_and(|provider| {
+                                    !peer.satisfied_by(provider)
+                                        && !allow_override(&peer.edge, provider)
+                                })
                     })
                 {
                     break;
@@ -303,7 +305,7 @@ impl Tree {
         }
         if best.is_none()
             && strategy == InstallStrategy::Hoisted
-            && edge.kind == crate::EdgeType::Peer
+            && edge.peer()
             && peer_constraints.is_empty()
         {
             if let Some(location) = self.replace_competing_peer(edge, dep, requests) {

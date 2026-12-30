@@ -90,6 +90,8 @@ pub(super) fn install_for(
 
 enum Refresh {
     None,
+    // Read-only first pass of a strict multi-package install.
+    Preflight,
     Upgrade(modpkg_node_semver::SemVer),
     Standalone,
     All,
@@ -106,6 +108,8 @@ fn install_tree(
     mut refresh: Refresh,
     mut report: Option<&mut Report>,
 ) -> Result<(String, bool), String> {
+    let preflight = matches!(refresh, Refresh::Preflight);
+    let dry = dry || preflight;
     if spec.is_empty() {
         return Err(super::help::usage_error("install", ""));
     }
@@ -163,7 +167,7 @@ fn install_tree(
         Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => {
             // A registry preview skips mkdir. npm resolves the physical
             // global root first and reports the first missing component.
-            if dry && !base.try_exists().map_err(io_error)? {
+            if dry && !preflight && !base.try_exists().map_err(io_error)? {
                 let mut missing = base;
                 while let Some(parent) = missing.parent() {
                     if parent.try_exists().map_err(io_error)? {
@@ -288,10 +292,13 @@ fn install_tree(
             extract,
         )
         .map_err(|e| e.to_string())?;
-    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+    if !preflight && !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         super::ci::warn_peer_overrides(&ideal);
     }
-    let options = super::ci::options(cfg, false);
+    let mut options = super::ci::options(cfg, false);
+    if preflight && let Some(policy) = &mut options.dependency_engines {
+        policy.warn = None;
+    }
     // A preview skips reification, including its transitive engine checks.
     // For real installs leave warnings to reify so each is printed once.
     if dry {
@@ -300,12 +307,8 @@ fn install_tree(
         // before reify, including global previews. Engine warnings were
         // already emitted by inert above.
         if link_project.is_none() && options.strict_allow_scripts && !options.ignore_scripts {
-            let mut review = options;
-            if let Some(policy) = &mut review.dependency_engines {
-                policy.warn = None;
-            }
             ideal
-                .preflight_scripts(&arb, review)
+                .preflight_scripts(&arb, options)
                 .map_err(|e| e.to_string())?;
         }
     } else if (cfg.get("engine-strict") == Some("true") || !matches!(refresh, Refresh::None))
@@ -880,7 +883,7 @@ fn install_tree(
             .map_err(|e| e.to_string())?;
         if let Some(output) = report {
             let entries = arb
-                .preview_script_details(&ideal, options)
+                .preview_script_details(&ideal, options, false)
                 .map_err(|e| e.to_string())?;
             output.scripts(base, entries);
         }
@@ -1669,7 +1672,7 @@ fn preflight_local(
     base: &Path,
     arg: &PackageSpec,
     check_error: &mut Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<serde_json::Value>, String> {
     super::install::check_root_source(cfg, arg)?;
     let manifest = match arg.kind {
         Kind::Directory => {
@@ -1685,13 +1688,14 @@ fn preflight_local(
             super::link::check(pkg["name"].as_str().ok_or("Missing package name")?)?;
             pkg
         }
-        Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => return Ok(()),
+        Kind::Tag | Kind::Range | Kind::Version | Kind::Alias => return Ok(None),
         _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
     };
     // #add must finish before #checkEngineAndPlatform. Keep the first
-    // failure while checking the rest of the local manifests. Previews
-    // can defer the check to install_tree without any publication.
-    if check_error.is_none() && cfg.get("dry-run") != Some("true") {
+    // failure while checking the rest of the local manifests. Strict
+    // script review also needs this ordering during previews.
+    let strict = cfg.get("strict-allow-scripts") == Some("true");
+    if check_error.is_none() && (strict || cfg.get("dry-run") != Some("true")) {
         if cfg.get("engine-strict") == Some("true") {
             *check_error = super::run_script::engines::check(&manifest, cfg, false, false).err();
         }
@@ -1699,6 +1703,43 @@ fn preflight_local(
             *check_error = super::link::check_host_platform(&manifest, cfg).err();
         }
     }
+    Ok(Some(manifest))
+}
+
+// Directory installs bypass the staged registry tree. Review every local
+// target before publishing the first link, even during a global preview.
+fn review_local_scripts(
+    cfg: &Config,
+    base: &Path,
+    nodes: &[serde_json::Value],
+    report: &mut Report,
+) -> Result<(), String> {
+    use crate::utils::resolve_allow_scripts::{Mode, policy};
+    use modpkg_arborist::install_scripts::get_install_scripts;
+    use modpkg_arborist::unreviewed_scripts::{collect_with, strict_error};
+    if nodes.is_empty() {
+        return Ok(());
+    }
+    let rules = policy(cfg, base, Mode::Global)?;
+    let pending = collect_with(Some(nodes), &rules, Default::default(), |node| {
+        let path = node["path"].as_str().map(Path::new);
+        get_install_scripts(&node["package"], None, Some(false), false, path)
+    });
+    if !pending.is_empty() && cfg.get("strict-allow-scripts") == Some("true") {
+        let hint = "Allow them with `--allow-scripts`, or bypass this check with `--dangerously-allow-all-scripts`.";
+        return Err(strict_error(&pending, Some(hint)).to_string());
+    }
+    let entries = pending
+        .into_iter()
+        .map(|entry| {
+            let pkg = &entry.node["package"];
+            json!({
+                "name":pkg["name"],"version":pkg["version"],
+                "path":entry.node["path"],"scripts":entry.scripts
+            })
+        })
+        .collect();
+    report.scripts(base, entries);
     Ok(())
 }
 
@@ -1709,10 +1750,15 @@ fn install_requests<'a>(
     specs: Vec<&'a String>,
     cfg: &Config,
     base: &Path,
+    report: &mut Report,
 ) -> Result<Vec<&'a String>, String> {
-    if specs.len() < 2 {
-        return Ok(specs);
-    }
+    let batch = specs.len() > 1;
+    let bypass = cfg.source("dangerously-allow-all-scripts") == Some(Source::Cli)
+        && cfg.get("dangerously-allow-all-scripts") == Some("true");
+    let review = !bypass && cfg.get("ignore-scripts") != Some("true");
+    let strict = cfg.get("strict-allow-scripts") == Some("true");
+    let mut nodes = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut requests = Vec::with_capacity(specs.len());
     let mut slots = std::collections::HashMap::<String, (usize, bool)>::new();
     let mut check_error = None;
@@ -1722,7 +1768,27 @@ fn install_requests<'a>(
         }
         let arg = npa(raw, Path::new(".")).map_err(super::install::argument_error)?;
         // A later platform mismatch must not mask a first manifest error.
-        preflight_local(cfg, base, &arg, &mut check_error)?;
+        let directory = arg.kind == Kind::Directory;
+        let local = if batch || (review && directory) {
+            preflight_local(cfg, base, &arg, &mut check_error)?
+        } else {
+            None
+        };
+        if review
+            && (directory || strict)
+            && let Some(pkg) = local
+            && let Some(source) = &arg.fetch_spec
+            && seen.insert(source.clone())
+        {
+            // Reuse the validated manifest. Local archives need a strict
+            // check before earlier requests publish, but get their regular
+            // report from the staged tree. Only directories have a path
+            // where binding.gyp may be inspected without extraction.
+            nodes.push(json!({
+                "root":{"path":base},"resolved":source,"path":directory.then_some(source),
+                "isRegistryDependency":false,"package":pkg
+            }));
+        }
         if let Some(name) = arg.name
             && matches!(
                 arg.kind,
@@ -1744,6 +1810,19 @@ fn install_requests<'a>(
     }
     if let Some(error) = check_error {
         return Err(error);
+    }
+    review_local_scripts(cfg, base, &nodes, report)?;
+    // npm/cli install.js preflights the entire ideal tree. Global installs
+    // stage requests separately, so review registry graphs and transitive
+    // archive dependencies before publishing any preceding request. Reify
+    // still verifies the selected graph and extracted payload on the real pass.
+    if batch && review && strict && cfg.get("dry-run") != Some("true") {
+        for spec in &requests {
+            let arg = npa(spec, Path::new(".")).map_err(super::install::argument_error)?;
+            if arg.kind != Kind::Directory {
+                install_tree(cfg, base, spec, true, None, Refresh::Preflight, None)?;
+            }
+        }
     }
     Ok(requests)
 }
@@ -1966,7 +2045,8 @@ pub(super) fn run_with_config(
     } else {
         let dry = cfg.get("dry-run") == Some("true");
         let mut check_error = None;
-        for spec in install_requests(specs, &cfg, &base)? {
+        let requests = install_requests(specs, &cfg, &base, &mut report)?;
+        for spec in requests {
             if let Err(error) = install_tree(
                 &cfg,
                 &base,

@@ -1,18 +1,18 @@
 //! PlaceDep.replaceOldDep for a competing peer set with one ordinary entry.
 use super::{child_location, Edge, Node, Requests, Tree};
-use crate::EdgeType::{Peer, Prod};
+use crate::EdgeType::{Peer, PeerOptional, Prod};
 
 pub(super) struct Retired {
     owner: String,
-    pair: [Node; 2],
+    nodes: [Option<Node>; 2],
 }
 
 impl Requests {
-    /// Reuse the two locked manifests when re-evaluating their owner. Both
-    /// nested slots were checked before retirement, with no intervening work.
+    /// Reuse the provider and any peer consumer when re-evaluating
+    /// their owner. All nested slots were checked before retirement.
     pub(crate) fn restore_peers(&mut self, tree: &mut Tree) -> Option<String> {
-        let Retired { owner, pair } = *self.need_evaluation.take()?;
-        for mut node in pair {
+        let Retired { owner, nodes } = *self.need_evaluation.take()?;
+        for mut node in nodes.into_iter().flatten() {
             node.location = child_location(&owner, &node.name);
             for edge in node.edges_out.values_mut() {
                 edge.from.clone_from(&node.location);
@@ -73,7 +73,7 @@ impl Tree {
         true
     }
 
-    // A mandatory peer cannot nest its provider. If all the incompatible
+    // A project peer cannot nest its provider. If all the incompatible
     // requests form one independently nestable set, retire that set and
     // schedule its entry for re-evaluation. Never move root declarations.
     pub(super) fn replace_competing_peer(
@@ -85,6 +85,13 @@ impl Tree {
         let root = self.root()?;
         let old = self.inventory.get(edge.to.as_deref()?)?;
         let incoming = self.inventory.get(&edge.from)?;
+        // #8726 revisits a direct advisory peer when a later branch
+        // introduces an incompatible provider. The incoming request
+        // can displace a private group during a fresh resolution.
+        let advisory = edge.kind == PeerOptional
+            && self.original.is_none()
+            && !self.trust_optional_peers
+            && incoming.edges_in.first()?.0.is_empty();
         if !root.package["overrides"].is_null()
             || !root.package["workspaces"].is_null()
             || root.edges_out.contains_key(&old.name)
@@ -92,11 +99,12 @@ impl Tree {
             || incoming.edges_out.get(&edge.name)? != edge
             || old.name != dep.name
             || edge.override_key.is_some()
-            || edge.kind != Peer
+            || !(edge.kind == Peer || advisory)
             || self.edge_valid(edge)
             || !self.satisfied_by(edge, dep)
-            || !old.edges_out.is_empty()
-            || !dep.edges_out.is_empty()
+            || !advisory && (!old.edges_out.is_empty() || !dep.edges_out.is_empty())
+            || !old.has_only_pending_dependencies()
+            || !dep.has_only_pending_dependencies()
             || !ordinary(old)
             || !ordinary(dep)
             || !self.has_plain_entry(incoming)
@@ -108,7 +116,7 @@ impl Tree {
         for (from, key) in &old.edges_in {
             let source = self.inventory.get(from)?;
             let request = source.edges_out.get(key)?;
-            if !matches!(request.kind, Peer | Prod)
+            if !(matches!(request.kind, Peer | Prod) || advisory && request == edge)
                 || request.override_key.is_some()
                 || modpkg_node_semver::Range::parse(&request.spec).is_err()
             {
@@ -126,23 +134,46 @@ impl Tree {
                 return None;
             }
         }
-        let consumer = losing?;
-        let [(from, _)] = consumer.edges_in.as_slice() else {
-            return None;
+        let owner = if let Some(consumer) = losing {
+            let [(from, _)] = consumer.edges_in.as_slice() else {
+                return None;
+            };
+            if !self.has_plain_entry(consumer)
+                || !advisory && consumer.edges_out.len() != 1
+                || !consumer.pending_peer_consumer(&old.name)
+            {
+                return None;
+            }
+            self.inventory.get(from)?
+        } else {
+            // #8726: a single ordinary request can introduce a
+            // conflicting provider without a peer consumer of its own.
+            if !advisory || old.edges_in.len() != 2 {
+                return None;
+            }
+            let (from, _) = old.edges_in.iter().find(|(from, _)| from != &edge.from)?;
+            let owner = self.inventory.get(from)?;
+            if !self.has_plain_entry(owner) {
+                return None;
+            }
+            owner
         };
-        let owner = self.inventory.get(from)?;
-        let provider = owner.edges_out.get(&old.name)?;
+        if let Some(provider) = owner.edges_out.get(&old.name) {
+            if provider.kind != Prod
+                || provider.to.as_deref() != Some(&old.location)
+                || !self.edge_valid(provider)
+                || self.satisfied_by(provider, dep)
+            {
+                return None;
+            }
+        } else if !advisory || old.edges_in.len() != 2 {
+            return None;
+        }
         if owner.location.is_empty()
             || owner.location == incoming.location
-            || !self.has_plain_entry(consumer)
-            || consumer.edges_out.len() != 1
-            || provider.kind != Prod
-            || provider.to.as_deref() != Some(&old.location)
-            || !self.edge_valid(provider)
-            || self.satisfied_by(provider, dep)
             || old.edges_in.iter().any(|(source, key)| {
-                source != from
-                    && source != &consumer.location
+                source != &owner.location
+                    && losing.is_none_or(|consumer| source != &consumer.location)
                     && !self.satisfied_by(&self.inventory.nodes[source].edges_out[key], dep)
             })
         {
@@ -151,11 +182,11 @@ impl Tree {
         // No other package can depend on these paths or acquire a new
         // shadowing provider below the owner.
         let subtree = format!("{}/", owner.location);
-        let retiring = [&old.location, &consumer.location];
+        let retiring = [Some(&old.location), losing.map(|node| &node.location)];
         if self.inventory.iter().any(|(path, node)| {
             path.starts_with(&subtree)
                 || node.target.as_deref() == Some(owner.location.as_str())
-                || retiring.iter().any(|loc| {
+                || retiring.iter().flatten().any(|loc| {
                     node.target.as_deref() == Some(loc.as_str())
                         || path
                             .strip_prefix(loc.as_str())
@@ -167,16 +198,17 @@ impl Tree {
 
         let owner = owner.location.clone();
         let location = old.location.clone();
-        let private = consumer.location.clone();
-        let next = Node::new(&location, dep.package.clone()).ok()?;
-        let pair = [
-            self.inventory.delete(&private).unwrap(),
-            self.inventory.delete(&location).unwrap(),
+        let private = losing.map(|node| node.location.clone());
+        let mut next = Node::new(&location, dep.package.clone()).ok()?;
+        next.requested_optional_peer = advisory;
+        let nodes = [
+            private.map(|path| self.inventory.delete(&path).unwrap()),
+            self.inventory.delete(&location),
         ];
         self.inventory.add(next);
         self.resolve_edges();
         requests.index = None;
-        requests.need_evaluation = Some(Box::new(Retired { owner, pair }));
+        requests.need_evaluation = Some(Box::new(Retired { owner, nodes }));
         Some(location)
     }
 }

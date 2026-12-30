@@ -1,7 +1,7 @@
 //! Rust port of npm-package-arg/lib/npa.js. See LICENSE and Cargo.toml.
 
 use modpkg_node_semver::{Options, Range, SemVer};
-use modpkg_validate_npm_package_name::validate;
+use modpkg_validate_npm_package_name::validate_legacy;
 use serde::Serialize;
 use std::{
     fmt,
@@ -142,14 +142,13 @@ impl PackageSpec {
     /// Attach or replace the package name without changing the original
     /// request. As in Result.setName, validate before mutating any field.
     pub fn set_name(&mut self, name: &str) -> Result<&mut Self, Error> {
-        let valid = validate(name);
-        if !valid.valid_for_old_packages {
+        if let Err(errors) = validate_legacy(name) {
             return Err(error(
                 "EINVALIDPACKAGENAME",
                 format!(
                     "Invalid package name \"{name}\" of package \"{}\": {}.",
                     self.raw,
-                    valid.errors.join("; ")
+                    errors.join("; ")
                 ),
             ));
         }
@@ -280,7 +279,7 @@ fn parse(
         (None, arg)
     } else if let Some((name, tail)) = split {
         (Some(name), if tail.len() == 1 { "*" } else { &tail[1..] })
-    } else if validate(arg).valid_for_old_packages {
+    } else if validate_legacy(arg).is_ok() {
         (Some(arg), "*")
     } else {
         (None, arg)
@@ -332,6 +331,14 @@ fn resolve_inner(
     };
     if let Some(name) = name {
         res.set_name(name)?;
+    }
+    // Bare package names and unversioned alias targets use "*". Neither
+    // this nor an explicitly empty selector needs hosted or SemVer parsing.
+    if matches!(spec, "*" | "") {
+        res.registry = Some(true);
+        res.fetch_spec = Some(spec.into());
+        res.kind = Kind::Range;
+        return Ok(res);
     }
     let scheme = protocol(spec).unwrap_or_default().to_ascii_lowercase();
     if scheme == "file"

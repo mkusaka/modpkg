@@ -1443,13 +1443,13 @@ impl Arborist {
     pub fn preview_script_details(
         &self,
         tree: &Tree,
-        mut options: ReifyOptions,
+        options: ReifyOptions,
+        lock_only: bool,
     ) -> Result<Vec<Value>, Error> {
-        // The caller already reported engine warnings during validation.
-        if let Some(policy) = &mut options.dependency_engines {
-            policy.warn = None;
+        if self.allow_all_scripts || options.ignore_scripts {
+            return Ok(Vec::new());
         }
-        let entries = self.collect_unreviewed_scripts(Some(tree), options, false, true)?;
+        let entries = self.review_scripts_at(tree, options, true, lock_only)?;
         Ok(entries
             .into_iter()
             .map(|(node, scripts)| {
@@ -1477,13 +1477,35 @@ impl Arborist {
         if self.allow_all_scripts || options.ignore_scripts && !include_when_ignored {
             return Ok(Vec::new());
         }
+        self.review_scripts_at(tree, options, skip_extraneous, true)
+    }
+
+    fn review_scripts_at<'a>(
+        &self,
+        tree: &'a Tree,
+        mut options: ReifyOptions,
+        skip_extraneous: bool,
+        before_diff: bool,
+    ) -> Result<Vec<ScriptEntry<'a>>, Error> {
         let project = tree
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing root"))?;
         let policy = &project.package["allowScripts"];
         let policy = self.script_policy.as_ref().unwrap_or(policy);
         let flags = tree.calc_dep_flags(Flags::default());
-        let inert = tree.inert_with_flags(options, &flags)?;
+        // Reviewing policy needs the same platform and engine decisions,
+        // but only the install validation pass emits non-fatal warnings.
+        if let Some(policy) = &mut options.dependency_engines {
+            policy.warn = None;
+        }
+        // npm/cli checks the ideal tree before diff.js marks omitted
+        // packages inert. Lock-only skips that diff, but failed optional
+        // dependencies are already inert at both review points.
+        let inert = if before_diff {
+            tree.checked_inert(options, &flags, super::reify::InertPhase::BeforeDiff)?
+        } else {
+            tree.inert_with_flags(options, &flags)?
+        };
         let mut unreviewed = Vec::new();
         let targets: std::collections::HashSet<_> = tree
             .inventory

@@ -293,7 +293,6 @@ impl Arborist {
         // Pre-requires locks have no transitive edges until inflation.
         // Pruning these entries first discards their exact versions.
         let ancient = tree.original.as_ref().is_some_and(|lock| lock.ancient);
-        let mut mutated = !update_names.is_empty();
         let mut deferred_slots = Vec::new();
         if !ancient {
             // A provider referenced only by optional peers would be
@@ -307,7 +306,7 @@ impl Arborist {
                     prefer_dedupe: self.prefer_dedupe,
                     explicit_request: false,
                 };
-                mutated |= tree.promote_root_peer_pins(
+                tree.promote_root_peer_pins(
                     policy,
                     update_names,
                     lock,
@@ -315,7 +314,7 @@ impl Arborist {
                     &mut deferred_slots,
                 )?;
             }
-            tree.prune_stale_except(true, false, &deferred_slots);
+            tree.prune_stale_except(true, false, &deferred_slots, false);
         }
         tree.inflate_legacy(update_names, &mut fetch, self.legacy_warnings);
         if ancient {
@@ -356,7 +355,6 @@ impl Arborist {
             }) {
                 tree.inventory.delete(&loc);
                 tree.resolve_edges();
-                mutated = true;
             }
         }
         let mut peers = super::load_peer_set::PeerSet::default();
@@ -415,7 +413,6 @@ impl Arborist {
                 {
                     tree.load_bundle(&from, extract, false, Some(&mut replacements), &mut loads)?;
                     requests = crate::place_dep::Requests::default();
-                    mutated = true;
                 }
             }
             let source = &tree.inventory.nodes[&from];
@@ -519,7 +516,7 @@ impl Arborist {
                     && tree.trust_optional_peers
                     && edge.kind == crate::EdgeType::PeerOptional
                     && !tree.can_narrow_private_pin(&edge)
-                    && !tree.shadows_project_pin(&edge)
+                    && (tree.original.is_some() || !tree.shadows_ancestor_pin(&edge))
                 {
                     continue;
                 }
@@ -549,7 +546,6 @@ impl Arborist {
                     if let Some(unpack) = &mut extract {
                         if tree.add_archive_link(&edge, unpack)? {
                             requests = crate::place_dep::Requests::default();
-                            mutated = true;
                             continue;
                         }
                     }
@@ -585,7 +581,6 @@ impl Arborist {
                     && tree.promote_optional_peer(&edge).is_some()
                 {
                     requests = crate::place_dep::Requests::default();
-                    mutated = true;
                     continue;
                 }
                 let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
@@ -737,7 +732,6 @@ impl Arborist {
                 }
                 if tree.inventory.nodes[&placed].target.is_some() {
                     // A cycle link refers to an ancestor already processed.
-                    mutated = true;
                     continue;
                 }
                 if !self.strict_peer_conflicts()
@@ -758,7 +752,6 @@ impl Arborist {
                 if displaced || explicit && edge.kind == crate::EdgeType::PeerOptional {
                     tree.inventory.nodes[&placed].requested_optional_peer = true;
                 }
-                mutated = true;
                 if !super::bundles::names(&tree.inventory.nodes[&placed].package)?.is_empty() {
                     if let Some(extract) = &mut extract {
                         tree.load_bundle(
@@ -856,10 +849,10 @@ impl Arborist {
         }
         drop(deps);
         let fix_flags = crate::timing::start("idealTree:fixDepFlags");
-        // build-ideal-tree.js #fixDepFlags resets flags and prunes extraneous
-        // nodes after mutating a tree loaded from disk. A fresh tree or an
-        // unchanged lock may still contain a nested optional peer provider.
-        tree.prune_for_install(tree.original.is_none() || !mutated);
+        // #initTree calls loadVirtual({ root }), marking the flags suspect
+        // even if the dependency pass made no edits. #fixDepFlags prunes
+        // extraneous peers on every lock replay, after resolving the group.
+        tree.prune_stale_except(tree.original.is_none(), false, &[], true);
         if let Some(prior) = lock.filter(|_| !updated.is_empty()) {
             tree.dedupe_updated_peers(prior)?;
         }
@@ -1172,9 +1165,9 @@ impl Tree {
     }
 
     // #loadPeerSet places a fresh consumer below an incompatible
-    // project pin. Even with save disabled, its empty private slot
-    // must isolate it from the project's version.
-    fn shadows_project_pin(&self, edge: &Edge) -> bool {
+    // ancestor. Even with save disabled, its empty private slot must
+    // isolate it from another branch or a required project peer.
+    fn shadows_ancestor_pin(&self, edge: &Edge) -> bool {
         use crate::EdgeType::{Dev, Optional, Prod};
 
         let Some((parent, _)) = edge.from.rsplit_once("/node_modules/") else {
@@ -1183,20 +1176,25 @@ impl Tree {
         let Some(owner) = self.inventory.get(parent) else {
             return false;
         };
-        let root = &self.inventory.nodes[""];
-        self.original.is_none()
-            && parent.starts_with("node_modules/")
+        let Some(provider) = edge.to.as_deref().and_then(|to| self.inventory.get(to)) else {
+            return false;
+        };
+        parent.starts_with("node_modules/")
             && owner.target.is_none()
             && !owner.edges_out.contains_key(&edge.name)
-            && !root.has_overrides()
-            && root.edges_out.get(&edge.name).is_some_and(|pin| {
-                matches!(pin.kind, Prod | Dev | Optional)
-                    && pin.to == edge.to
+            && !self.inventory.nodes[""].has_overrides()
+            && provider.target.is_none()
+            && provider.name == provider.package_name()
+            && !self.edge_valid(edge)
+            && self
+                .ancestry(parent)
+                .skip(1)
+                .any(|node| provider.in_node_modules() == Some(node.location.as_str()))
+            && provider.edges_in.iter().any(|(from, name)| {
+                let pin = &self.inventory.nodes[from].edges_out[name];
+                (matches!(pin.kind, Prod | Dev | Optional)
+                    || from.is_empty() && pin.kind == crate::EdgeType::Peer)
                     && self.edge_valid(pin)
-                    && !self.edge_valid(edge)
-                    // An overlap does not guarantee either selected
-                    // version can satisfy both requests. Hoisting has
-                    // already tried the actual candidate at this point.
                     && modpkg_node_semver::intersects(&pin.spec, &edge.spec).is_ok()
             })
     }
@@ -1311,7 +1309,7 @@ impl Tree {
         let (Some(lock), Some(to)) = (&self.original, edge.to.as_deref()) else {
             return false;
         };
-        if to != format!("node_modules/{}", edge.name) {
+        if to != format!("node_modules/{}", edge.name) && !self.shadows_ancestor_pin(edge) {
             return false;
         }
         let Some(old) = lock.packages.get(&edge.from) else {
@@ -1362,7 +1360,7 @@ impl Tree {
     }
 
     pub(super) fn prune_stale(&mut self, keep_optional_peers: bool, installed_only: bool) {
-        self.prune_stale_except(keep_optional_peers, installed_only, &[]);
+        self.prune_stale_except(keep_optional_peers, installed_only, &[], false);
     }
 
     fn prune_stale_except(
@@ -1370,6 +1368,7 @@ impl Tree {
         keep_optional_peers: bool,
         installed_only: bool,
         deferred: &[String],
+        preserve_flags: bool,
     ) {
         let stale: Vec<_> = self
             .flags_for_install(Flags::default(), keep_optional_peers)
@@ -1379,11 +1378,35 @@ impl Tree {
             .filter(|(loc, _)| !deferred.iter().any(|slot| slot == *loc))
             .map(|(loc, _)| loc.to_owned())
             .collect();
-        if !stale.is_empty() {
-            for loc in stale {
-                self.inventory.delete(&loc);
+        if stale.is_empty() {
+            return;
+        }
+        let mut removed = Vec::new();
+        for loc in stale {
+            if let Some(node) = self.inventory.delete(&loc) {
+                if preserve_flags && !keep_optional_peers {
+                    removed.extend(node.edges_in);
+                }
             }
-            self.resolve_edges();
+        }
+        self.resolve_edges();
+        // npm retains the flags calculated just before pruning. Keep
+        // the actual fallback edge visible for inspection without adding
+        // an optional path to the previously shadowed provider.
+        for (from, name) in removed {
+            let Some(source) = self.inventory.get(&from) else {
+                continue;
+            };
+            let edge = &source.edges_out[&name];
+            if edge.kind == crate::EdgeType::PeerOptional {
+                if let Some(to) = edge.to.clone() {
+                    self.inventory
+                        .pruned_peer_fallbacks
+                        .entry(from)
+                        .or_default()
+                        .push(to);
+                }
+            }
         }
     }
 }

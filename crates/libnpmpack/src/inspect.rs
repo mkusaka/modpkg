@@ -150,7 +150,7 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
         .as_str()
         .ok_or_else(|| Error::other("Could not read package.json from tarball"))?;
     let version = manifest["version"].as_str().unwrap_or_default();
-    if !modpkg_validate_npm_package_name::validate(name).valid_for_old_packages
+    if modpkg_validate_npm_package_name::validate_legacy(name).is_err()
         || modpkg_node_semver::valid(version).is_none()
         || version.contains(['/', ':', '\\'])
         || version.chars().any(char::is_control)
@@ -449,6 +449,25 @@ fn packed_documentation_replaces_invalid_utf8_without_rewriting_files() {
     }
     assert!(packed.packed_text("other").unwrap().is_none());
     assert_eq!(&packed.data[512..512 + body.len()], body);
+}
+
+// npm/cli 7acc3775 npm-package-arg/lib/npa.js setName uses validForOldPackages.
+#[test]
+fn archive_names_accept_legacy_warnings_but_reject_validation_errors() {
+    for (name, valid) in [("FS", true), ("@Org/MyPkg", true), ("bad name", false)] {
+        let mut tar = tar::Builder::new(Vec::new());
+        let raw = json!({"name":name,"version":"1.0.0"}).to_string();
+        let mut header = tar::Header::new_ustar();
+        header.set_mode(0o644);
+        header.set_size(raw.len() as u64);
+        tar.append_data(&mut header, "package/package.json", raw.as_bytes())
+            .unwrap();
+        let result = inspect(&tar.into_inner().unwrap());
+        assert_eq!(result.is_ok(), valid, "{name}");
+        if valid {
+            assert_eq!(result.unwrap()["name"], name);
+        }
+    }
 }
 
 // npm/cli 7acc3775 pack and pacote.manifest: minizlib trailer failures

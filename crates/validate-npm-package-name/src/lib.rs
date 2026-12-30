@@ -36,7 +36,22 @@ fn url_friendly(part: &str) -> bool {
 
 const PERIOD: &str = "name cannot start with a period";
 
+/// npm-package-arg consumes only validForOldPackages and errors.
+/// Keep the same ordered validation without producing unused warnings.
+pub fn validate_legacy(name: &str) -> Result<(), Vec<String>> {
+    let result = check(Input::Name(name), false);
+    if result.valid_for_old_packages {
+        Ok(())
+    } else {
+        Err(result.errors)
+    }
+}
+
 pub fn validate_input(input: Input<'_>) -> Validation {
+    check(input, true)
+}
+
+fn check(input: Input<'_>, report_warnings: bool) -> Validation {
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
     let name = match input {
@@ -80,22 +95,24 @@ pub fn validate_input(input: Input<'_>) -> Validation {
     if matches!(lower, "node_modules" | "favicon.ico") {
         errors.push(format!("{lower} is not a valid package name"));
     }
-    if is_builtin_module(lower) {
-        warnings.push(format!("{name} is a core module name"));
-    }
-    if name.len() > 214 && name.encode_utf16().count() > 214 {
-        warnings.push("name can no longer contain more than 214 characters".into());
-    }
-    if lower != name {
-        warnings.push("name can no longer contain capital letters".into());
-    }
-    if name
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .contains(['~', '\'', '!', '(', ')', '*'])
-    {
-        warnings.push(r#"name can no longer contain special characters ("~'!()*")"#.into());
+    if report_warnings {
+        if is_builtin_module(lower) {
+            warnings.push(format!("{name} is a core module name"));
+        }
+        if name.len() > 214 && name.encode_utf16().count() > 214 {
+            warnings.push("name can no longer contain more than 214 characters".into());
+        }
+        if lower != name {
+            warnings.push("name can no longer contain capital letters".into());
+        }
+        if name
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .contains(['~', '\'', '!', '(', ')', '*'])
+        {
+            warnings.push(r#"name can no longer contain special characters ("~'!()*")"#.into());
+        }
     }
     if !url_friendly(name) {
         let scoped = name
@@ -116,6 +133,22 @@ pub fn validate_input(input: Input<'_>) -> Validation {
         errors.push("name can only contain URL-friendly characters".into());
     }
     done(warnings, errors)
+}
+
+// npm/cli 7acc3775 npm-package-arg/lib/npa.js checks validForOldPackages
+// both when recognizing a bare name and when setting a named request.
+#[test]
+fn legacy_checks_skip_warnings_but_preserve_all_errors_in_order() {
+    for name in ["HTTP", "fs", "@scope/Name!", "mixed~case"] {
+        let result = validate(name);
+        assert!(result.valid_for_old_packages);
+        assert!(!result.warnings.is_empty());
+        assert!(validate_legacy(name).is_ok());
+    }
+    for name in ["", " .", ".bad name", "@a/.pkg", "node_modules", "-x"] {
+        let errors = validate_legacy(name).unwrap_err();
+        assert_eq!(errors, validate(name).errors);
+    }
 }
 
 // npm/cli 7acc3775 validate-npm-package-name/lib/index.js tests

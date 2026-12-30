@@ -39,10 +39,37 @@ pub(super) fn sort(files: &mut [Value]) {
         return;
     }
     let collator = LazyLock::force(&FILE_ORDER);
-    files.sort_by(|a, b| {
-        let (a, b) = (path(a), path(b));
-        lower(a).cmp(&lower(b)).then_with(|| collator.compare(a, b))
+    if files.len() < 32 {
+        files.sort_by(|a, b| {
+            let (a, b) = (path(a), path(b));
+            lower(a).cmp(&lower(b)).then_with(|| collator.compare(a, b))
+        });
+        return;
+    }
+
+    // Read each JSON path and its first UTF-16 unit once for larger archives.
+    let mut keys: Vec<_> = files
+        .iter()
+        .map(path)
+        .enumerate()
+        .map(|(i, name)| (lower(name), name, i))
+        .collect();
+    keys.sort_unstable_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| collator.compare(a.1, b.1))
+            .then_with(|| a.2.cmp(&b.2))
     });
+    let mut destination = vec![0; files.len()];
+    for (to, (_, _, from)) in keys.into_iter().enumerate() {
+        destination[from] = to;
+    }
+    for i in 0..files.len() {
+        while destination[i] != i {
+            let j = destination[i];
+            files.swap(i, j);
+            destination.swap(i, j);
+        }
+    }
 }
 #[test]
 fn upper_group_and_numeric_collation() {
@@ -64,6 +91,24 @@ fn consecutive_tarballs_keep_independent_stable_ties() {
         sort(&mut files);
         let expected = ["02", "2", "A3", "A03", "A20", a, b, "a10"];
         assert_eq!(files.each_ref().map(path), expected);
+    }
+}
+
+// npm/cli 7acc3775 lib/utils/tar.js getContents preserves tied entries.
+#[test]
+fn large_tarballs_keep_metadata_with_each_path() {
+    let mut files = Vec::new();
+    for i in (0..20).rev() {
+        for prefix in ["á0", "A", "a"] {
+            files.push(serde_json::json!({"path":format!("{prefix}{i}"), "size":i}));
+        }
+    }
+    sort(&mut files);
+    for i in 0..20 {
+        for (offset, prefix) in [(i, "A"), (20 + 2 * i, "á0"), (21 + 2 * i, "a")] {
+            assert_eq!(path(&files[offset]), format!("{prefix}{i}"));
+            assert_eq!(files[offset]["size"], i);
+        }
     }
 }
 

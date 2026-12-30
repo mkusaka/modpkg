@@ -41,11 +41,14 @@ pub fn outside_input<'a>(
             b.compare_npm(a)
         }
     };
-    let any = Comparator::parse_with(">=0.0.0", o)?;
+    static ANY: std::sync::LazyLock<Comparator> = std::sync::LazyLock::new(|| {
+        Comparator::parse_with(">=0.0.0", Options::default()).expect("valid wildcard bound")
+    });
+    let strict = std::cell::LazyCell::new(|| SemVer::from_version(&version, Options::default()));
     for set in &range.set {
         let mut iter = set
             .iter()
-            .map(|c| if c.semver.is_none() { &any } else { c });
+            .map(|c| if c.semver.is_none() { &ANY } else { c });
         let mut high = iter.next().ok_or(Error::InvalidRange)?;
         let mut low = high;
         for c in iter {
@@ -67,9 +70,9 @@ pub fn outside_input<'a>(
             continue;
         }
         let edge = low.semver.as_ref().ok_or(Error::InvalidRange)?;
-        let version = SemVer::from_version(&version, Options::default())?;
+        let version = strict.as_ref().map_err(Clone::clone)?;
         let edge = SemVer::from_version(edge, Options::default())?;
-        let ord = compare(&version, &edge);
+        let ord = compare(version, &edge);
         if ((low.operator.is_empty() || low.operator == direction) && !ord.is_gt())
             || (low.operator == inclusive && ord.is_lt())
         {
@@ -77,6 +80,23 @@ pub fn outside_input<'a>(
         }
     }
     Ok(true)
+}
+
+// npm/node-semver 10745038 ranges/outside.js, wildcard and strict edge checks.
+#[test]
+fn loose_outside_only_converts_the_version_at_a_strict_edge() {
+    let o = Options {
+        loose: true,
+        ..Default::default()
+    };
+    let loose = "01.02.03-09007199254740991";
+    assert_eq!(gtr_with(loose, "*", o), Ok(false));
+    assert_eq!(ltr_with(loose, "*", o), Ok(true));
+    assert_eq!(gtr_with(loose, "<1.0.0", o), Ok(true));
+    let either = "1.2.3 || 1.4.0";
+    assert_eq!(gtr_with(loose, either, o), Err(Error::InvalidVersion));
+    assert_eq!(gtr_with("02.00.03-beta", either, o), Ok(true));
+    assert_eq!(ltr_with("02.00.03-beta", either, o), Ok(false));
 }
 
 // npm/node-semver 10745038 ranges/outside.js retains the first

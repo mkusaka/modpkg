@@ -81,7 +81,11 @@ pub fn pick_options(config: &Config, name: &str) -> Result<Options, String> {
         .as_millis() as i64;
     Ok(Options {
         before: cutoff(config, name, now)?,
-        default_tag: config.get("tag").unwrap_or("latest").into(),
+        default_tag: config
+            .get("tag")
+            .filter(|s| !s.is_empty())
+            .unwrap_or("latest")
+            .into(),
         node_version: config.get("node-version").map(String::from),
         npm_version: config.get("npm-version").map(String::from),
         ..Default::default()
@@ -675,6 +679,33 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+
+    // npm/cli 7acc3775 pacote/lib/fetcher.js defaults a falsy defaultTag
+    // to latest before registry.js passes it to npm-pick-manifest.
+    #[test]
+    fn empty_registry_tag_prefers_latest_over_the_highest_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = BTreeMap::from([
+            ("HOME".into(), tmp.path().display().to_string()),
+            ("PREFIX".into(), tmp.path().display().to_string()),
+        ]);
+        let pack = json!({
+            "name":"demo", "dist-tags":{"latest":"1.0.0","beta":"2.0.0"},
+            "versions":{
+                "1.0.0":{"name":"demo","version":"1.0.0"},
+                "2.0.0":{"name":"demo","version":"2.0.0"}
+            }
+        });
+        for (tag, expected) in [("", "1.0.0"), ("beta", "2.0.0")] {
+            let cli = BTreeMap::from([("tag".into(), tag.into())]);
+            let config = Config::load_from(tmp.path(), &env, &cli, None).unwrap();
+            let options = pick_options(&config, "demo").unwrap();
+            let (key, selected) = pick_manifest_with_key(&pack, "*", &options).unwrap();
+            assert_eq!(key, expected);
+            assert_eq!(selected["version"], expected);
+        }
+    }
+
     #[test]
     fn source_order_and_exclusions() {
         let tmp = tempfile::tempdir().unwrap();

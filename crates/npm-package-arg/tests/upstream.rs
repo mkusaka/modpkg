@@ -3,6 +3,30 @@ use modpkg_npm_package_arg::{Kind, npa, resolve, to_purl};
 use serde_json::Value;
 use std::path::Path;
 
+// npm-package-arg e63b9418 lib/npa.js npa, resolve and fromRegistry.
+#[test]
+fn implicit_wildcards_and_empty_selectors_keep_their_original_spelling() {
+    let base = Path::new(".");
+    for (request, raw, spec) in [
+        (npa("pkg", base), "pkg", "*"),
+        (npa("pkg@", base), "pkg@", "*"),
+        (npa("@org/pkg", base), "@org/pkg", "*"),
+        (npa("", base), "", ""),
+        (resolve(Some("pkg"), "", base), "pkg@", ""),
+        (resolve(None, "*", base), "*", "*"),
+    ] {
+        let parsed = request.unwrap();
+        assert_eq!(parsed.raw, raw);
+        assert_eq!(parsed.raw_spec, spec);
+        assert_eq!(parsed.fetch_spec.as_deref(), Some(spec));
+        assert_eq!(parsed.registry, Some(true));
+        assert_eq!(parsed.kind, Kind::Range);
+    }
+    let alias = npa("x@npm:foo", base).unwrap();
+    assert_eq!(alias.kind, Kind::Alias);
+    assert_eq!(*alias.sub_spec.unwrap(), npa("foo", base).unwrap());
+}
+
 fn has(actual: &Value, expected: &Value, arg: &str) {
     if let Some(map) = expected.as_object() {
         for (field, value) in map {

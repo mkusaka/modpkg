@@ -115,13 +115,14 @@ impl Package {
         let version = manifest["version"].as_str().unwrap_or_default();
         // Explicit directory packing also supports unpublished names with
         // separators. Publication and downloaded manifests remain strict.
-        let valid = |s: &str| modpkg_validate_npm_package_name::validate(s).valid_for_old_packages;
-        let local_name = explicit_pack && name.contains(['/', '\\']) && valid(&flat_name(name));
+        let valid = |s: &str| modpkg_validate_npm_package_name::validate_legacy(s).is_ok();
+        let valid_name = valid(name)
+            || (explicit_pack && name.contains(['/', '\\']) && valid(&flat_name(name)));
         // A file: directory dependency is selected by its validated path.
         // It needs no release version for in-memory extraction. Explicit
         // packs still require one, and invalid declared versions never pass.
         let unversioned = dependency.is_some() && manifest.get("version").is_none();
-        if !(valid(name) || local_name)
+        if !valid_name
             || (!unversioned && modpkg_node_semver::valid(version).is_none())
             || version.contains(['/', '\\', ':'])
         {

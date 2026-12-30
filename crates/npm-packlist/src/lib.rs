@@ -76,7 +76,7 @@ fn brace_range(pattern: &str) -> Option<String> {
     let end = parts.next()?;
     let step = match parts.next() {
         None => 1,
-        Some(s) if !s.contains('+') => s.strip_prefix('-').unwrap_or(s).parse::<u8>().ok()?,
+        Some(s) if s.len() <= 15 && !s.contains('+') => s.parse::<i64>().ok()?.abs(),
         _ => return None,
     };
     if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
@@ -85,18 +85,22 @@ fn brace_range(pattern: &str) -> Option<String> {
     let (common, last) = start.split_at(start.len().checked_sub(1)?);
     // Crossing a decimal boundary needs alternatives instead of a
     // character class. Bound the expansion before allocating any names.
-    if (start.len() != end.len() || !end.starts_with(common))
+    if (start.starts_with('-') || start.len() != end.len() || !end.starts_with(common))
         && end.len() <= 15
-        && start.bytes().chain(end.bytes()).all(|b| b.is_ascii_digit())
+        && !start.starts_with('+')
+        && !end.starts_with('+')
     {
-        let a = start.parse::<u64>().ok()?;
-        let b = end.parse::<u64>().ok()?;
-        let stride = u64::from(step);
-        let count = 1 + a.abs_diff(b) / stride;
+        let a = start.parse::<i64>().ok()?;
+        let b = end.parse::<i64>().ok()?;
+        // Both endpoints are limited to 15 characters, including the sign.
+        let count = 1 + (a - b).abs() / step;
         if count > 128 {
             return None;
         }
-        let padded = |s: &str| s.len() > 1 && s.starts_with('0');
+        let padded = |s: &str| {
+            let digits = s.strip_prefix('-').unwrap_or(s);
+            digits.len() > 1 && digits.starts_with('0')
+        };
         let width = if padded(start) || padded(end) {
             start.len().max(end.len())
         } else {
@@ -110,7 +114,7 @@ fn brace_range(pattern: &str) -> Option<String> {
             if i > 0 {
                 out.push(',');
             }
-            let delta = i * stride;
+            let delta = i * step;
             let n = if a > b { a - delta } else { a + delta };
             out.push_str(&format!("{n:0width$}"));
         }
@@ -132,6 +136,8 @@ fn brace_range(pattern: &str) -> Option<String> {
     if !numbers && !letters {
         return None;
     }
+    // A stride wider than an ASCII class still selects its first endpoint.
+    let step = u8::try_from(step).unwrap_or(u8::MAX);
     let choices: String = (a.min(b)..=a.max(b))
         .filter(|c| c.abs_diff(a).is_multiple_of(step))
         .map(char::from)
@@ -179,39 +185,39 @@ enum Kind {
 }
 
 fn excluded(lower: &str, kind: Kind, required_doc: bool) -> bool {
-    if lower
-        .split('/')
-        .any(|p| matches!(p, ".npmrc" | ".git" | ".svn" | ".hg" | "cvs") || p.contains('*'))
-        || lower.starts_with("node_modules/")
-        || lower == "node_modules"
+    let mut parts = lower.split('/');
+    let root = parts.next().unwrap_or_default();
+    if root == "node_modules" {
+        return true;
+    }
+    // Strict exclusions apply to a root entry and its whole subtree.
+    if kind != Kind::NoManifest
+        && matches!(
+            root,
+            "package-lock.json"
+                | "npm-shrinkwrap.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
+                | "bun.lockb"
+                | "bun.lock"
+                | ".npm-extension.cjs"
+                | ".npm-extension.mjs"
+        )
     {
         return true;
     }
-    if kind == Kind::NoManifest {
-        return false;
-    }
-    if matches!(
-        // Strict exclusions apply to a root entry and its whole subtree.
-        lower.split('/').next().unwrap_or_default(),
-        "package-lock.json"
-            | "npm-shrinkwrap.json"
-            | "pnpm-lock.yaml"
-            | "yarn.lock"
-            | "bun.lockb"
-            | "bun.lock"
-            | ".npm-extension.cjs"
-            | ".npm-extension.mjs"
-    ) {
-        return true;
-    }
     // Strict root documents override default ignores such as *.orig.
-    if kind == Kind::Installed || required_doc {
-        return false;
-    }
+    let defaults = !required_doc && matches!(kind, Kind::Root | Kind::Link);
     // Each child PackWalker injects the default rules at its own root.
     // In particular, /build/config.gypi depends on the immediate parent.
     let mut parent = "";
-    for name in lower.split('/') {
+    for name in std::iter::once(root).chain(parts) {
+        if matches!(name, ".npmrc" | ".git" | ".svn" | ".hg" | "cvs") || name.contains('*') {
+            return true;
+        }
+        if !defaults {
+            continue;
+        }
         if matches!(name, "npm-debug.log" | ".ds_store" | ".lock-wscript")
             || parent == "archived-packages"
             || parent == "build" && name == "config.gypi"
@@ -443,6 +449,36 @@ fn relative_key(raw: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+fn patch_paths(pkg: &Value, kind: Kind) -> Vec<String> {
+    if kind != Kind::Root {
+        return Vec::new();
+    }
+    // npm-packlist uses Object.values on any object, including arrays.
+    let declared = &pkg["patchedDependencies"];
+    // Object.values enumerates array-index properties before the remaining
+    // keys. Keep declaration order for all other names, including "01".
+    let mut entries: Vec<_> = declared.as_object().into_iter().flatten().collect();
+    entries.sort_by_key(|(key, _)| {
+        if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
+            u32::MAX
+        } else {
+            key.parse::<u32>().unwrap_or(u32::MAX)
+        }
+    });
+    entries
+        .into_iter()
+        .map(|(_, value)| value)
+        .chain(declared.as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        // A single root marker anchors an exclusion to the package,
+        // never to the host filesystem. Discard remaining rooted paths.
+        .map(|s| s.strip_prefix(['/', '\\']).unwrap_or(s))
+        .filter(|s| !s.is_empty() && !s.starts_with(['/', '\\']) && !s.contains(':'))
+        .map(normalized)
+        .filter(|s| !s.split('/').any(|part| part == ".."))
+        .collect()
+}
+
 fn walk(
     root: &Path,
     pkg: &Value,
@@ -466,31 +502,7 @@ fn walk(
     }
     required.sort_unstable();
     required.dedup();
-    // npm-packlist uses Object.values on any object, including arrays.
-    let declared = &pkg["patchedDependencies"];
-    // Object.values enumerates array-index properties before the remaining
-    // keys. Keep declaration order for all other names, including "01".
-    let mut entries: Vec<_> = declared.as_object().into_iter().flatten().collect();
-    entries.sort_by_key(|(key, _)| {
-        if key.starts_with('+') || (key.len() > 1 && key.starts_with('0')) {
-            u32::MAX
-        } else {
-            key.parse::<u32>().unwrap_or(u32::MAX)
-        }
-    });
-    let patches: Vec<_> = entries
-        .into_iter()
-        .map(|(_, value)| value)
-        .chain(declared.as_array().into_iter().flatten())
-        .filter(|_| kind == Kind::Root)
-        .filter_map(Value::as_str)
-        // A single root marker anchors an exclusion to the package,
-        // never to the host filesystem. Discard remaining rooted paths.
-        .map(|s| s.strip_prefix(['/', '\\']).unwrap_or(s))
-        .filter(|s| !s.is_empty() && !s.starts_with(['/', '\\']) && !s.contains(':'))
-        .map(normalized)
-        .filter(|s| !s.split('/').any(|part| part == ".."))
-        .collect();
+    let patches = patch_paths(pkg, kind);
     let mut explicit: HashMap<_, _> = patches.iter().map(|p| (p.as_str(), false)).collect();
     // processPackage checks the glob expansion of each immediate parent
     // independently of whether the declared patch exists on disk.
@@ -763,6 +775,42 @@ fn sort_paths(paths: &mut [String]) {
 
 #[cfg(test)]
 mod tests {
+    // npm/npm-packlist v11.3.0 processPackage checks isProjectRoot
+    // before iterating Object.values(patchedDependencies).
+    #[test]
+    fn patch_declarations_apply_only_to_the_project_root() {
+        use super::{Kind, patch_paths};
+
+        let pkg = serde_json::json!({
+            "patchedDependencies":{"a":"./foo.patch","2":"bar.patch","1":null,"b":"foo.patch"}
+        });
+        let expected = ["bar.patch", "foo.patch", "foo.patch"];
+        assert_eq!(patch_paths(&pkg, Kind::Root), expected);
+        for kind in [Kind::Link, Kind::Installed, Kind::NoManifest] {
+            assert!(patch_paths(&pkg, kind).is_empty());
+        }
+    }
+
+    // npm/npm-packlist v11.3.0 lib/index.js defaults and strict rules:
+    // nested paths retain mandatory exclusions even without default rules.
+    #[test]
+    fn nested_exclusions_distinguish_links_and_installed_dependencies() {
+        use super::Kind::{Installed, Link, NoManifest, Root};
+        use super::excluded;
+
+        for kind in [Root, Link, Installed, NoManifest] {
+            assert!(excluded("src/.git/config", kind, false));
+            assert!(excluded("src/a*b", kind, false));
+            assert!(excluded("node_modules/tool/index.js", kind, false));
+            assert!(!excluded("src/package-lock.json", kind, false));
+            let defaults = matches!(kind, Root | Link);
+            assert_eq!(excluded("src/build/config.gypi", kind, false), defaults);
+            assert_eq!(excluded("src/main.orig", kind, false), defaults);
+            let strict = !matches!(kind, NoManifest);
+            assert_eq!(excluded("package-lock.json/child", kind, false), strict);
+        }
+    }
+
     #[test]
     fn root_documents_require_a_nonempty_suffix_after_a_dot() {
         // npm-packlist v11.3.0 processPackage strict document rules

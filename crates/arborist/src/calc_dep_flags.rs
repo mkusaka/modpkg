@@ -114,6 +114,18 @@ impl Tree {
                 let Some(to) = edge.to.as_deref() else {
                     continue;
                 };
+                // #fixDepFlags precedes #idealTreePrune. Reconnecting
+                // an optional peer to an ancestor after pruning must
+                // not reclassify that ancestor or its dependencies.
+                if edge.kind == EdgeType::PeerOptional
+                    && self
+                        .inventory
+                        .pruned_peer_fallbacks
+                        .get(location)
+                        .is_some_and(|targets| targets.iter().any(|target| target == to))
+                {
+                    continue;
+                }
                 let dev = current.dev || edge.kind == EdgeType::Dev;
                 let optional = current.optional || edge.optional();
                 // A nested optional peer may be the only thing preventing its

@@ -220,7 +220,7 @@ fn brace_range(pattern: &str) -> Option<String> {
     let end = parts.next()?;
     let step = match parts.next() {
         None => 1,
-        Some(s) if !s.contains('+') => s.strip_prefix('-').unwrap_or(s).parse::<u8>().ok()?,
+        Some(s) if s.len() <= 15 && !s.contains('+') => s.parse::<i64>().ok()?.abs(),
         _ => return None,
     };
     if step == 0 || parts.next().is_some() || !start.is_ascii() || start.len() > 15 {
@@ -229,18 +229,22 @@ fn brace_range(pattern: &str) -> Option<String> {
     let (common, last) = start.split_at(start.len().checked_sub(1)?);
     // Crossing a decimal boundary needs alternatives instead of a
     // character class. Bound the expansion before allocating any names.
-    if (start.len() != end.len() || !end.starts_with(common))
+    if (start.starts_with('-') || start.len() != end.len() || !end.starts_with(common))
         && end.len() <= 15
-        && start.bytes().chain(end.bytes()).all(|b| b.is_ascii_digit())
+        && !start.starts_with('+')
+        && !end.starts_with('+')
     {
-        let a = start.parse::<u64>().ok()?;
-        let b = end.parse::<u64>().ok()?;
-        let stride = u64::from(step);
-        let count = 1 + a.abs_diff(b) / stride;
+        let a = start.parse::<i64>().ok()?;
+        let b = end.parse::<i64>().ok()?;
+        // Both endpoints are limited to 15 characters, including the sign.
+        let count = 1 + (a - b).abs() / step;
         if count > 128 {
             return None;
         }
-        let padded = |s: &str| s.len() > 1 && s.starts_with('0');
+        let padded = |s: &str| {
+            let digits = s.strip_prefix('-').unwrap_or(s);
+            digits.len() > 1 && digits.starts_with('0')
+        };
         let width = if padded(start) || padded(end) {
             start.len().max(end.len())
         } else {
@@ -254,7 +258,7 @@ fn brace_range(pattern: &str) -> Option<String> {
             if i > 0 {
                 out.push(',');
             }
-            let delta = i * stride;
+            let delta = i * step;
             let n = if a > b { a - delta } else { a + delta };
             out.push_str(&format!("{n:0width$}"));
         }
@@ -276,6 +280,8 @@ fn brace_range(pattern: &str) -> Option<String> {
     if !numbers && !letters {
         return None;
     }
+    // A stride wider than an ASCII class still selects its first endpoint.
+    let step = u8::try_from(step).unwrap_or(u8::MAX);
     let choices: String = (a.min(b)..=a.max(b))
         .filter(|c| c.abs_diff(a).is_multiple_of(step))
         .map(char::from)
@@ -1037,6 +1043,28 @@ mod tests {
         }
     }
 
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses minimatch
+    // brace expansion. The sign counts toward the width of padded numbers.
+    #[test]
+    fn workspace_ranges_cross_zero_with_signed_padding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p-01", "p-02", "p-2", "p0", "p000", "p001", "p002", "p2"];
+        let mut lock = workspace_fixture(root, &names);
+        for (pattern, expected) in [
+            ("p{-02..02..2}", ["p-02", "p000", "p002"]),
+            ("p{2..-2..-2}", ["p-2", "p0", "p2"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+        assert!(super::brace_range("x{-99999999999999..1}").is_none());
+    }
+
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js disk glob
     // and virtual minimatch agree across the transition from 9 to 10.
     #[test]
@@ -1059,6 +1087,28 @@ mod tests {
             }
         }
         assert!(super::brace_range("x{1..999999999999999}").is_none());
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js minimatch
+    // steps can exceed one byte, even for a one-character interval.
+    #[test]
+    fn workspace_ranges_support_large_steps() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let names = ["p1", "p2", "p3", "p301", "p601", "pa", "pb"];
+        let mut lock = workspace_fixture(root, &names);
+        for (pattern, expected) in [
+            ("p{1..601..300}", vec!["p1", "p301", "p601"]),
+            ("p{3..1..-300}", vec!["p3"]),
+            ("p{a..b..300}", vec!["pa"]),
+        ] {
+            lock["packages"][""]["workspaces"] = json!([pattern]);
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js virtual

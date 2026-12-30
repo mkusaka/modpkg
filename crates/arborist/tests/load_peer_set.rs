@@ -102,8 +102,9 @@ fn nest_peer_set_of_non_root_dep() {
     );
 }
 
-// npm 12.2.3 install includes the nested optional provider for this conflict.
-// Its lock metadata marks the provider extraneous; npm ci omits it on replay.
+// npm/cli 7acc3775 #initTree, loadVirtual({ root }) and #fixDepFlags.
+// npm 11.21.3 installs the advisory shadow once. Both ci and the next
+// unchanged install drop the provider marked extraneous in the lock.
 #[test]
 fn nested_optional_peer_is_extraneous_during_clean_install() {
     let tree = fixture("nest-peer-optional");
@@ -134,7 +135,11 @@ fn nested_optional_peer_is_extraneous_during_clean_install() {
             panic!("existing providers should be reused")
         })
         .unwrap();
-    assert!(ideal.inventory.get(nested).is_some());
+    assert!(ideal.inventory.get(nested).is_none());
+    let public = ideal.lockfile_v3().unwrap();
+    let hidden = ideal.hidden_lockfile().unwrap();
+    assert!(public["packages"].get(nested).is_none());
+    assert!(hidden["packages"].get(nested).is_none());
 }
 
 // npm/cli #8726. A previously absent optional peer becomes invalid after the

@@ -2752,3 +2752,282 @@ fn global_unreviewed_script_details_use_the_published_path() {
         assert!(!modules.join("canvas/ran").exists());
     }
 }
+
+// npm/cli 7acc3775 strict-allow-scripts-preflight.js reviews the target
+// of a global directory link. A registry name cannot approve a local path.
+#[test]
+fn global_directory_review_precedes_the_first_publication() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    manifest(&root.join("a"), json!({"name":"a","version":"1.0.0"}));
+    let scripts = json!({"postinstall":"echo fixture","prepare":"echo prepare"});
+    let lib = json!({"name":"lib","version":"1.0.0","scripts":scripts});
+    manifest(&root.join("lib"), lib.clone());
+    let path = prefix.to_str().unwrap();
+    let args = ["install", "-g", "--prefix", path, "--json", "./a", "./lib"];
+    for dry in ["--dry-run", "--no-dry-run"] {
+        let mut request = args.to_vec();
+        request.extend([dry, "--strict-allow-scripts", "--allow-scripts=lib"]);
+        let out = run(root, &request, false);
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "ESTRICTALLOWSCRIPTS");
+        let summary = report["error"]["summary"].as_str().unwrap();
+        let events = "lib@1.0.0 (postinstall: echo fixture; prepare: echo prepare)";
+        assert!(summary.contains(events), "{summary}");
+        assert!(!modules.join("a").exists());
+        assert!(!modules.join("lib").exists());
+    }
+    let mut ignored = args.to_vec();
+    ignored.extend(["--dry-run", "--strict-allow-scripts", "--ignore-scripts"]);
+    let out = run(root, &ignored, true);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(report.get("unreviewedScripts").is_none());
+    assert!(!modules.join("a").exists());
+    assert!(!modules.join("lib").exists());
+    let out = run(root, &args, true);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = report["unreviewedScripts"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["scripts"], scripts);
+    let source = Path::new(entries[0]["path"].as_str().unwrap());
+    let target = root.join("lib").canonicalize().unwrap();
+    assert_eq!(source.canonicalize().unwrap(), target);
+    assert_eq!(read(root, "lib/package.json"), lib);
+}
+
+// npm/cli 7acc3775 install.js runs strictAllowScriptsPreflight on every
+// input before reify. A late local archive must not leave the first link.
+#[test]
+fn strict_global_archive_review_is_atomic_with_directory_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    manifest(&root.join("a"), json!({"name":"a","version":"1.0.0"}));
+    let lib = json!({
+        "name":"lib","version":"1.0.0",
+        "scripts":{"postinstall":"echo fixture"}
+    });
+    manifest(&root.join("lib"), lib);
+    run(root, &["pack", "./lib", "--ignore-scripts"], true);
+    let archive = root.join("lib-1.0.0.tgz");
+    let bytes = fs::read(&archive).unwrap();
+    for dry in ["--dry-run", "--no-dry-run"] {
+        let args = [
+            "install",
+            "-g",
+            "--prefix",
+            prefix.to_str().unwrap(),
+            "--strict-allow-scripts",
+            "--json",
+            dry,
+            "./a",
+            "./lib-1.0.0.tgz",
+        ];
+        let out = run(root, &args, false);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "ESTRICTALLOWSCRIPTS");
+        let summary = body["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains("lib@1.0.0 (postinstall: echo fixture)"));
+        assert!(!modules.join("a").exists());
+        assert!(!modules.join("lib").exists());
+        assert_eq!(fs::read(&archive).unwrap(), bytes);
+    }
+}
+
+// npm/cli 7acc3775 install.js strictAllowScriptsPreflight sees the complete
+// ideal graph before reify, including transitive registry dependencies.
+#[test]
+fn strict_global_registry_review_precedes_publication_of_earlier_requests() {
+    for first in ["./local", "alpha"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let modules = global_modules(&prefix);
+        fs::create_dir_all(&modules).unwrap();
+        fs::write(modules.join("keep"), b"unchanged").unwrap();
+        manifest(&root.join("local"), json!({"name":"local","version":"1.0.0"}));
+        registry(root, "alpha");
+        registry(root, "canvas");
+        seed_registry(root, "parent", json!({"dependencies":{"canvas":"1.1.0"}}));
+        let args = [
+            "install",
+            "-g",
+            "--prefix",
+            prefix.to_str().unwrap(),
+            "--strict-allow-scripts",
+            "--json",
+            first,
+            "parent",
+        ];
+        let out = run(root, &args, false);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], "ESTRICTALLOWSCRIPTS");
+        let summary = body["error"]["summary"].as_str().unwrap();
+        assert!(summary.contains("canvas@1.1.0 (postinstall: node hook.js)"));
+        assert!(!modules.join("local").exists());
+        assert!(!modules.join("alpha").exists());
+        assert!(!modules.join("parent").exists());
+        assert_eq!(fs::read(modules.join("keep")).unwrap(), b"unchanged");
+    }
+}
+
+// npm/cli 7acc3775 arborist/lib/script-allowed.js resolves file selectors
+// from the global tree root. Repeated requests identify just one target.
+#[test]
+fn global_preview_matches_directory_policy_at_the_global_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    let source = prefix.join("fixture");
+    let pkg = json!({
+        "name":"lib","version":"1.0.0",
+        "scripts":{"prepare":"echo fixture"}
+    });
+    manifest(&source, pkg.clone());
+    let path = source.to_str().unwrap();
+    let mut args = vec![
+        "install",
+        "-g",
+        "--prefix",
+        prefix.to_str().unwrap(),
+        "--dry-run",
+        "--json",
+        path,
+        path,
+    ];
+    let out = run(root, &args, true);
+    let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let entries = body["unreviewedScripts"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(body["added"], 1);
+    args.push("--strict-allow-scripts");
+    args.push(if cfg!(windows) {
+        "--allow-scripts=file:./fixture"
+    } else {
+        "--allow-scripts=file:../fixture"
+    });
+    let out = run(root, &args, true);
+    let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["added"], 1);
+    assert!(body.get("unreviewedScripts").is_none());
+    assert_eq!(read(&source, "package.json"), pkg);
+    assert!(!modules.join("lib").exists());
+}
+
+// npm/cli 7acc3775 strict-allow-scripts-preflight.js precedes Arborist's
+// diff.js. A lock-only run skips that diff and reports omitted dev scripts,
+// whereas an ordinary preview reports the post-diff inventory.
+#[test]
+fn omitted_scripts_are_reviewed_before_the_physical_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","devDependencies":{"canvas":"1.1.0"}});
+    manifest(root, app);
+    registry(root, "canvas");
+    for action in ["install", "ci"] {
+        for mode in ["--package-lock-only", "--dry-run"] {
+            let mut args = vec![action, mode, "--omit=dev", "--json"];
+            let out = run(root, &args, true);
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["added"], 0);
+            if mode == "--package-lock-only" {
+                assert_eq!(body["unreviewedScripts"][0]["name"], "canvas");
+            } else {
+                assert!(body.get("unreviewedScripts").is_none());
+            }
+            let lock = fs::read(root.join("package-lock.json")).unwrap();
+            args.push("--strict-allow-scripts");
+            let out = run(root, &args, false);
+            let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["error"]["code"], "ESTRICTALLOWSCRIPTS");
+            assert_eq!(fs::read(root.join("package-lock.json")).unwrap(), lock);
+            assert!(!root.join("node_modules/canvas").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 strict-allow-scripts-preflight.js reuses the ideal
+// tree. Reviewing scripts must not repeat the dependency engine warning.
+#[test]
+fn strict_script_review_reports_each_engine_warning_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    manifest(root, json!({"name":"app","dependencies":{"alpha":"1.1.0"}}));
+    seed_registry(root, "alpha", json!({"engines":{"npm":"<1"}}));
+    for action in ["install", "ci"] {
+        for mode in ["--package-lock-only", "--dry-run", "--no-dry-run"] {
+            let args = [action, mode, "--strict-allow-scripts", "--no-audit"];
+            let out = run(root, &args, true);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let warnings = stderr.matches("warn EBADENGINE").count();
+            assert_eq!(warnings, 1, "{args:?}: {stderr}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 install.js calls reifyFinish only after postinstall.
+// Unreviewed-script warnings are part of that successful finish.
+#[test]
+fn failed_owner_postinstall_does_not_print_script_review_or_success() {
+    for mode in ["--package-lock-only", "--dry-run", "--no-dry-run"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let app = json!({
+            "name":"app","version":"1.0.0","dependencies":{"lib":"file:lib"},
+            "scripts":{"postinstall":"node fail.js"}
+        });
+        let lib = json!({
+            "name":"lib","version":"1.0.0",
+            "scripts":{"install":"echo fixture"}
+        });
+        manifest(root, app);
+        manifest(&root.join("lib"), lib);
+        fs::write(root.join("fail.js"), "process.exitCode = 8").unwrap();
+        let out = run(root, &["install", mode, "--no-audit"], false);
+        assert_eq!(out.status.code(), Some(8), "{mode}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(!stderr.contains("warn install-scripts"), "{stderr}");
+        assert!(!stdout.contains("up to date"), "{stdout}");
+        assert!(!stdout.contains("added 1 package"), "{stdout}");
+        let saved = mode != "--dry-run";
+        assert_eq!(root.join("package-lock.json").is_file(), saved);
+    }
+}
+
+// npm/cli 7acc3775 reify-finish.js warns about workspace-local policy
+// separately from unreviewed scripts, including JSON and ignore-scripts.
+#[test]
+fn lock_only_reports_workspace_policy_on_stderr() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = json!({"name":"app","version":"1.0.0","workspaces":["packages/*"]});
+    let pkg = json!({"name":"a","version":"1.0.0","allowScripts":{"lib":true}});
+    manifest(root, app);
+    manifest(&root.join("packages/a"), pkg.clone());
+    for level in ["--loglevel=warn", "--loglevel=error"] {
+        let args = [
+            "install",
+            "--package-lock-only",
+            "--ignore-scripts",
+            "--json",
+            level,
+        ];
+        let out = run(root, &args, true);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(body.get("unreviewedScripts").is_none());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let message = "warn install-scripts allowScripts in workspace a (";
+        let warn = level == "--loglevel=warn";
+        assert_eq!(stderr.contains(message), warn, "{stderr}");
+        assert_eq!(read(root, "packages/a/package.json"), pkg);
+        assert!(!root.join("node_modules/a").exists());
+    }
+}

@@ -253,6 +253,7 @@ impl Partial {
         let mut precision = 0;
         let mut parts = s.splitn(3, '.');
         for (idx, part) in parts.by_ref().enumerate() {
+            let field_len = part.len();
             let part = if idx == 2 {
                 let width = match part.as_bytes().first() {
                     Some(b'x' | b'X' | b'*') => 1,
@@ -274,7 +275,21 @@ impl Partial {
             // Only replaceXRange enforces invalidXRangeOrder. Tildes,
             // carets and hyphens expand up to the first wildcard.
             if idx != precision && !plain_xrange {
-                number(part, o.loose)?;
+                // These captures are never converted to SemVer components.
+                // Only enforce XRANGEIDENTIFIER's syntax and regex limits.
+                // A loose patch may spill into a hyphenless prerelease.
+                let max = match (o.loose, idx) {
+                    (false, _) => crate::MAX_LENGTH + 1,
+                    (true, 2) if field_len == part.len() => 2 * crate::MAX_LENGTH,
+                    _ => crate::MAX_LENGTH,
+                };
+                if part.is_empty()
+                    || part.len() > max
+                    || !part.bytes().all(|b| b.is_ascii_digit())
+                    || (!o.loose && part.len() > 1 && part.starts_with('0'))
+                {
+                    return Err(InvalidRange);
+                }
                 continue;
             }
             if idx != precision || idx >= 2 {
@@ -847,6 +862,34 @@ mod tests {
             assert_eq!(parse(">=00"), format!(">=0.0.0{z}"));
             assert_eq!(parse("0.x"), "<1.0.0-0");
             assert_eq!(parse("^0.0.0-00"), ">=0.0.0-0 <0.0.1-0");
+        }
+    }
+
+    // npm/node-semver 10745038 classes/range.js replaceCaret, replaceTilde
+    // and hyphenReplace discard numeric fields after the first wildcard.
+    #[test]
+    fn discarded_fields_need_valid_syntax_but_can_exceed_max_safe_integer() {
+        for loose in [false, true] {
+            let options = Options {
+                loose,
+                ..Default::default()
+            };
+            for (raw, expected) in [
+                ("~1.x.9007199254740992", ">=1.0.0 <2.0.0-0"),
+                ("^*.9007199254740992", ""),
+                ("1.x.9007199254740992 - 2.0.0", ">=1.0.0 <=2.0.0"),
+                ("1.2.3 - 2.x.9007199254740992", ">=1.2.3 <3.0.0-0"),
+            ] {
+                let range = Range::parse_with(raw, options).unwrap();
+                assert_eq!(range.format(), expected, "{raw}");
+            }
+            let limit = if loose { 512 } else { 257 };
+            let raw = format!("~1.x.{}", "9".repeat(limit));
+            assert!(Range::parse_with(&raw, options).is_ok());
+            assert!(Range::parse_with(&format!("{raw}9"), options).is_err());
+        }
+        for invalid in ["1.x.9007199254740992", "^1.x.07", "^1.x.", "~x.xyz"] {
+            assert!(Range::parse(invalid).is_err(), "{invalid}");
         }
     }
 

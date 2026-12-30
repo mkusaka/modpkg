@@ -368,6 +368,13 @@ fn check_supported(pkg: &Value) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InertPhase {
+    OptionalFailures,
+    BeforeDiff,
+    AfterDiff,
+}
+
 impl Tree {
     /// Predict the set skipped by reify before extraction. A failed fetch can
     /// make additional optional dependencies inert during the actual install.
@@ -398,7 +405,7 @@ impl Tree {
             return Ok(IndexSet::new());
         }
         let flags = self.calc_dep_flags(Flags::default());
-        let mut failed = self.checked_inert(options, &flags, true)?;
+        let mut failed = self.checked_inert(options, &flags, InertPhase::OptionalFailures)?;
         failed.retain(|loc| {
             flags[loc.as_str()].optional && self.inventory.nodes[loc].version().is_empty()
         });
@@ -422,14 +429,14 @@ impl Tree {
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
     ) -> Result<IndexSet<String>, Error> {
-        self.checked_inert(options, flags, false)
+        self.checked_inert(options, flags, InertPhase::AfterDiff)
     }
 
-    fn checked_inert(
+    pub(super) fn checked_inert(
         &self,
         options: ReifyOptions,
         flags: &indexmap::IndexMap<&str, Flags>,
-        failures_only: bool,
+        phase: InertPhase,
     ) -> Result<IndexSet<String>, Error> {
         // npm checks required dependencies on the running host. Only
         // optional packages use the requested os, cpu and libc overrides.
@@ -445,11 +452,15 @@ impl Tree {
                 continue;
             }
             let optional = flags[location].optional;
-            if failures_only && !optional {
+            if phase == InertPhase::OptionalFailures && !optional {
                 continue;
             }
-            if !failures_only && self.should_omit_at(location, flags[location], options.omit) {
-                omitted.push(location);
+            if phase != InertPhase::OptionalFailures
+                && self.should_omit_at(location, flags[location], options.omit)
+            {
+                if phase == InertPhase::AfterDiff {
+                    omitted.push(location);
+                }
                 if !optional {
                     continue;
                 }

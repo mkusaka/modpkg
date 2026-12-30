@@ -610,12 +610,31 @@ pub(super) fn lock_only_report(
         report.push_str(&message);
         report.push('\n');
     }
-    if cfg.get("loglevel") != Some("error")
-        && let Some(message) = reify_output::warning(&tree.unreviewed_scripts, false)
-    {
-        eprintln!("mod warn install-scripts {message}");
-    }
     Ok(report)
+}
+
+fn lock_only_install_report(
+    cfg: &modpkg_config::Config,
+    tree: &modpkg_arborist::Tree,
+    started: std::time::Instant,
+) -> Result<super::ci::InstallReport, String> {
+    use crate::utils::reify_output;
+
+    let stdout = lock_only_report(cfg, tree, started)?;
+    let mut script_warnings = Vec::new();
+    if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        script_warnings = reify_output::workspace::workspace_script_warnings(Some(tree), &cwd);
+        if cfg.get("json") != Some("true")
+            && let Some(message) = reify_output::warning(&tree.unreviewed_scripts, false)
+        {
+            script_warnings.push(message);
+        }
+    }
+    Ok(super::ci::InstallReport {
+        stdout,
+        script_warnings,
+    })
 }
 
 pub fn install(cmd: &str, args: &[String]) -> Result<(), String> {
@@ -909,14 +928,17 @@ pub(super) fn install_with_config(
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         arb = arb.with_legacy_warnings(lock_version, super::ci::warn_legacy_lock);
     }
-    let finish_owner_hooks = |report: String| -> Result<(), String> {
+    let finish_owner_hooks = |report: super::ci::InstallReport| -> Result<(), String> {
         if let Some((scripts, options)) = owner_hooks {
             scripts
                 .run_root_postinstall(options)
                 .map_err(|e| e.to_string())?;
         }
-        if !report.is_empty() {
-            print!("{report}");
+        if !report.stdout.is_empty() {
+            print!("{}", report.stdout);
+        }
+        for message in report.script_warnings {
+            eprintln!("mod warn install-scripts {message}");
         }
         Ok(())
     };
@@ -982,7 +1004,7 @@ pub(super) fn install_with_config(
         }
         None => (None, None),
     };
-    let mut report = String::new();
+    let mut report = super::ci::InstallReport::default();
     let reify = |cfg: &modpkg_config::Config, ideal| {
         use super::ci::RootScripts;
         let hooks = if run_root {
@@ -1480,13 +1502,8 @@ pub(super) fn install_with_config(
     {
         let reviewer = super::ci::script_arborist_with_history(&cfg, script_command, history)?
             .with_install_strategy(super::ci::strategy(&cfg)?);
-        let mut options = super::ci::options(&cfg, false);
-        // The regular engine check owns any non-fatal diagnostic.
-        if let Some(policy) = &mut options.dependency_engines {
-            policy.warn = None;
-        }
         ideal
-            .preflight_scripts(&reviewer, options)
+            .preflight_scripts(&reviewer, super::ci::options(&cfg, false))
             .map_err(|e| e.to_string())?;
     }
     if dry {
@@ -1512,7 +1529,7 @@ pub(super) fn install_with_config(
         let reviewer = super::ci::script_arborist_with_history(&cfg, script_command, history)?
             .with_install_strategy(super::ci::strategy(&cfg)?);
         ideal.unreviewed_scripts = reviewer
-            .preview_script_details(&ideal, super::ci::options(&cfg, false))
+            .preview_script_details(&ideal, super::ci::options(&cfg, false), true)
             .map_err(|e| e.to_string())?;
     }
     // npm/cli 7acc3775 update-workspaces.js passes the initialized
@@ -1524,7 +1541,7 @@ pub(super) fn install_with_config(
     }
     if !save_ideal {
         if lock_only {
-            report = lock_only_report(&cfg, &ideal, started)?;
+            report = lock_only_install_report(&cfg, &ideal, started)?;
             let options = super::ci::options(&cfg, false);
             arb.save_checked_lock_only(&ideal, options, &inert, || Ok(()))
                 .map_err(|e| e.to_string())?;
@@ -1714,7 +1731,7 @@ pub(super) fn install_with_config(
         }
         None
     } else {
-        report = lock_only_report(&cfg, &ideal, started)?;
+        report = lock_only_install_report(&cfg, &ideal, started)?;
         Some(ideal)
     };
     super::patch::warn_lock_upgrade(&cfg, warning);

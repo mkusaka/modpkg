@@ -65,6 +65,42 @@ fn decimal_boundaries_keep_padding_and_step_in_both_rule_sources() {
 }
 
 // npm/cli 7acc3775 npm-packlist processPackage and ignore-walk use
+// minimatch for signed sequences in both files and .npmignore.
+#[test]
+fn signed_ranges_pad_across_zero_in_both_directions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for stem in ["i-02", "i-01", "i000", "i001", "i002", "i-2", "i2"] {
+        fs::write(root.join(format!("{stem}.js")), "").unwrap();
+    }
+    let pkg = serde_json::json!({"files":["i{-02..02..2}.js"]});
+    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(files, ["i-02.js", "i000.js", "i002.js", "package.json"]);
+
+    let rules = "i{001..-01..2}.js\ni-2.js\ni2.js\n";
+    fs::write(root.join(".npmignore"), rules).unwrap();
+    let kept = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    assert_eq!(kept, files);
+}
+
+// npm/cli 7acc3775 npm-packlist processPackage uses minimatch's
+// integer step for numeric ranges and single-character sequences alike.
+#[test]
+fn large_steps_include_the_start_and_skip_intermediate_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for stem in ["i1", "i2", "i301", "i600", "i601", "ia", "ib"] {
+        fs::write(root.join(format!("{stem}.js")), "").unwrap();
+    }
+    let pkg = serde_json::json!({"files":["i{601..1..300}.js","i{a..b..300}.js"]});
+    let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    let expected = ["i1.js", "i301.js", "i601.js", "ia.js", "package.json"];
+    assert_eq!(files, expected);
+}
+
+// npm/cli 7acc3775 npm-packlist processPackage and ignore-walk use
 // minimatch brace expansions, retaining padding and the starting endpoint.
 #[test]
 fn padded_and_stepped_ranges_apply_to_files_and_ignore_rules() {

@@ -32,6 +32,7 @@ pub(crate) fn child_location(parent: &str, name: &str) -> String {
 // Carry its accepted range with the request, including for peers of peers.
 pub(crate) struct PeerConstraint {
     pub edge: Edge,
+    pub blocked_at_root: bool,
     accept: Option<String>,
 }
 
@@ -42,6 +43,7 @@ impl PeerConstraint {
             let accept = node.package["acceptDependencies"][&edge.name].as_str();
             Self {
                 edge: edge.clone(),
+                blocked_at_root: false,
                 accept: accept.map(str::to_owned),
             }
         })

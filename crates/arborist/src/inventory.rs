@@ -132,6 +132,9 @@ pub struct Inventory {
     pub(crate) actual_root_in_store: bool,
     /// Display scans can resolve through unlisted ancestor directories.
     pub(crate) display_ancestors: bool,
+    /// Optional peer edges rebound after #fixDepFlags pruned their
+    /// private provider. These fallback edges are for diagnostics only.
+    pub(crate) pruned_peer_fallbacks: HashMap<String, Vec<String>>,
 }
 
 impl Inventory {

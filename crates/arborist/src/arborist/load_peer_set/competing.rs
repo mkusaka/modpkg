@@ -212,6 +212,14 @@ impl Node {
         self.pending_manifest() && self.edges_out.values().all(pending_child)
     }
 
+    pub(crate) fn pending_peer_consumer(&self, peer: &str) -> bool {
+        self.pending_manifest()
+            && self
+                .edges_out
+                .values()
+                .all(|edge| edge.name == peer || pending_child(edge))
+    }
+
     fn pending_manifest(&self) -> bool {
         self.package["hasShrinkwrap"] != true
             && self.package["bundleDependencies"].is_null()
@@ -321,10 +329,7 @@ impl Tree {
             || peer.to.as_deref() != Some(inner)
             || self.edge_valid(peer)
             || modpkg_node_semver::intersects(&pin.spec, &peer.spec) != Ok(false)
-            || !consumer
-                .edges_out
-                .values()
-                .all(|edge| edge.name == peer.name || pending_child(edge))
+            || !consumer.pending_peer_consumer(&peer.name)
             || provider
                 .edges_in
                 .iter()
@@ -404,10 +409,7 @@ impl Tree {
                 || !ordinary(node)
                 || owner.bundles(&node.name)
                 || node.edges_in.len() != 1
-                || !node
-                    .edges_out
-                    .values()
-                    .all(|dep| dep.name == peer.name || pending_child(dep))
+                || !node.pending_peer_consumer(&peer.name)
                 || !edge.peer()
                 || edge.to != request.to
                 || !matches!(sibling.kind, Prod | Optional)
@@ -871,10 +873,7 @@ impl Tree {
             let same = same_range(&request.spec, &peer.spec);
             if !seen.insert(location)
                 || node.in_node_modules() != Some(parent)
-                || !node
-                    .edges_out
-                    .values()
-                    .all(|edge| edge.name == peer.name || pending_child(edge))
+                || !node.pending_peer_consumer(&peer.name)
                 || node.edges_in.len() != 1
                 || sibling.to.as_deref() != Some(location.as_str())
                 || !matches!(sibling.kind, EdgeType::Prod | EdgeType::Optional)

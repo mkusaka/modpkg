@@ -83,7 +83,7 @@ impl PeerSet {
             return Ok(peers);
         }
         let mut seen = HashSet::from([entry.name.clone()]);
-        while let Some(request) = stack.pop() {
+        while let Some(mut request) = stack.pop() {
             let peer = &request.edge;
             peer.check_remote(false)?;
             // Skipping a missing optional peer must not suppress a later
@@ -150,6 +150,15 @@ impl PeerSet {
                     };
                     let candidate =
                         Node::new(&format!("node_modules/{}", peer.name), manifest.clone())?;
+                    // A missing optional project peer is valid, but a
+                    // required transitive peer cannot occupy that slot
+                    // unless the selected manifest satisfies both edges.
+                    request.blocked_at_root = !peer.optional()
+                        && root.placement_edge(&peer.name).is_some_and(|pin| {
+                            pin.kind == crate::EdgeType::PeerOptional
+                                && pin.to.is_none()
+                                && !tree.satisfied_by(pin, &candidate)
+                        });
                     push_peers(&candidate, &mut stack);
                 }
             }
@@ -779,7 +788,7 @@ impl PeerSet {
         dep: &Node,
         peer: &Edge,
     ) -> Option<&'a Edge> {
-        use crate::EdgeType::{Dev, Optional, Prod};
+        use crate::EdgeType::{Dev, Optional, Peer, Prod};
 
         let root = tree.root()?;
         let parent = root.edges_out.get(&owner.name)?;
@@ -798,7 +807,7 @@ impl PeerSet {
             || !dep.edges_out.contains_key(&peer.name)
             || root.edges_out.contains_key(&dep.name)
             || owner.edges_out.contains_key(&peer.name)
-            || !matches!(pin.kind, Prod | Dev | Optional)
+            || !matches!(pin.kind, Prod | Dev | Optional | Peer)
             || !tree.edge_valid(pin)
             || current.edges_in.iter().any(|(from, name)| {
                 let source = &tree.inventory.nodes[from];

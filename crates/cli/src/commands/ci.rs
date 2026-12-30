@@ -844,20 +844,34 @@ fn warn_if_deprecated(node: &modpkg_arborist::Node) {
     eprintln!("mod warn deprecated {clean}");
 }
 
+#[derive(Default)]
+pub(super) struct InstallReport {
+    pub stdout: String,
+    pub script_warnings: Vec<String>,
+}
+
 pub(super) enum RootScripts<'a> {
     Disabled,
     Reify(Option<&'a super::run_script::NoticeHistory>),
     // The install command schedules hooks around resolution and lock publication.
-    Install(&'a mut String),
+    Install(&'a mut InstallReport),
 }
 
 impl RootScripts<'_> {
+    fn script_warning(&mut self, message: String) {
+        if let Self::Install(buffer) = self {
+            buffer.script_warnings.push(message);
+        } else {
+            eprintln!("mod warn install-scripts {message}");
+        }
+    }
+
     // reifyFinish runs after the owner's post hooks. A failed hook must
     // not leave a successful report before the error on stdout.
     fn report(&mut self, line: std::fmt::Arguments<'_>) {
         if let Self::Install(buffer) = self {
             use std::fmt::Write;
-            writeln!(buffer, "{line}").expect("formatting into a string cannot fail");
+            writeln!(buffer.stdout, "{line}").expect("formatting into a string cannot fail");
         } else {
             println!("{line}");
         }
@@ -1241,7 +1255,7 @@ pub(super) fn reify_selected(
     use crate::utils::reify_output;
     if !matches!(cfg.get("loglevel"), Some("silent" | "error")) {
         for message in reify_output::workspace::workspace_script_warnings(Some(&tree), &arb.path) {
-            eprintln!("mod warn install-scripts {message}");
+            hooks.script_warning(message);
         }
     }
     let silent = cfg.get("loglevel") == Some("silent");
@@ -1523,7 +1537,7 @@ pub(super) fn reify_selected(
     }
     if (dry || lock_only) && !options.ignore_scripts && (json || warn) {
         tree.unreviewed_scripts = arb
-            .preview_script_details(&tree, options)
+            .preview_script_details(&tree, options, lock_only)
             .map_err(|e| e.to_string())?;
     }
     let funding = funding_count(cfg, &tree)?;
@@ -1551,7 +1565,7 @@ pub(super) fn reify_selected(
         if cfg.get("loglevel") != Some("error")
             && let Some(message) = reify_output::warning(&tree.unreviewed_scripts, false)
         {
-            eprintln!("mod warn install-scripts {message}");
+            hooks.script_warning(message);
         }
     }
     Ok(corrected)
