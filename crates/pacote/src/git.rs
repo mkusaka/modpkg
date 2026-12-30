@@ -387,7 +387,9 @@ pub fn repo_url(host: &modpkg_hosted_git_info::GitHost) -> String {
     } else {
         "sshurl"
     };
-    host.render(mode, false, false)
+    // pacote adds git+ itself. Some provider templates (SourceHut
+    // HTTPS in particular) always render a plain transport URL.
+    format!("git+{}", host.render(mode, true, false))
 }
 
 /// Replace the complete committish, including any previous fragment suffix.

@@ -270,6 +270,52 @@ fn saved_funding(project: &Path, sources: &[LinkInput], cfg: &Config) -> Option<
     super::ci::funding_count(cfg, &tree.ok()?).ok()
 }
 
+// npm/cli 7acc3775 Arborist #checkEngineAndPlatform visits both the
+// Link and its target in each ideal tree. A strict error stops at the
+// first entry, while a warning is reported for each inventory node.
+fn check_link_requirements(dir: &Path, cfg: &Config) -> Result<(), String> {
+    check_directory(&PackageJson::load(dir)?.content, cfg)
+}
+
+pub(super) fn check_directory(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
+    super::run_script::engines::check(pkg, cfg, false, false)?;
+    check_host_platform(pkg, cfg)?;
+    super::run_script::engines::check(pkg, cfg, false, false)
+}
+
+pub(super) fn check_host_platform(pkg: &serde_json::Value, cfg: &Config) -> Result<(), String> {
+    use modpkg_npm_install_checks::{Environment, check_platform};
+
+    // Arborist uses the host for required packages. Explicit platform
+    // overrides only enter the optional branch of #checkEngineAndPlatform.
+    let host = Environment::current();
+    let force = cfg.get("force") == Some("true");
+    check_platform(pkg, force, host).map_err(|error| {
+        let id = match (pkg["name"].as_str(), pkg["version"].as_str()) {
+            (Some(name), Some(version)) => format!("{name}@{version}"),
+            _ => "undefined".to_owned(),
+        };
+        format!("EBADPLATFORM: {}", error.platform_message(&id, host))
+    })
+}
+
+// The optional branch ignores --force and --engine-strict. Incompatible
+// targets stay in the public lock without creating a local link.
+fn incompatible_optional(dir: &Path, cfg: &Config) -> Result<bool, String> {
+    use modpkg_npm_install_checks::{check_engine, check_platform};
+
+    let pkg = PackageJson::load(dir)?.content;
+    let node = if pkg["engines"]["node"].is_string() {
+        super::run_script::engines::node_runtime()
+    } else {
+        None
+    };
+    let npm = Some(super::script_env::NPM_VERSION);
+    let platform = super::ci::options(cfg, false).platform.unwrap();
+    let unsupported = check_engine(&pkg, npm, node, false).is_err();
+    Ok(unsupported || check_platform(&pkg, false, platform).is_err())
+}
+
 fn global_error() -> String {
     "ELINKGLOBAL: link should never be --global.\nPlease re-run this command with --local".into()
 }
@@ -325,6 +371,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "ignore-scripts"
                     | "foreground-scripts"
                     | "strict-allow-scripts"
+                    | "engine-strict"
                     | "strict-peer-deps"
                     | "legacy-peer-deps"
                     | "install-links"
@@ -364,6 +411,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--cache"
                 | "--fetch-retries"
                 | "--fetch-timeout"
+                | "--os"
+                | "--cpu"
+                | "--libc"
                 | "--allow-directory"
                 | "--allow-file"
                 | "--allow-remote"
@@ -524,6 +574,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     if registration {
         for (_, dir) in &selected.targets {
             review.check(dir, true)?;
+            check_link_requirements(dir, &cfg)?;
         }
         // A later member's occupied registration or command must be
         // detected before publishing the first workspace. Repeat the
@@ -547,6 +598,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             .symlink_metadata()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         let mut edits = vec![];
+        let mut inherited = Vec::new();
         for (_, dir) in &selected.targets {
             // A temporary file: request can still inherit the declaration
             // type from its owner when the manifest won't be persisted.
@@ -574,6 +626,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     super::install::normalize_bundles(&mut edited)?;
                 }
                 edits.push((dir, pkg, edited));
+            } else if !fresh && !dir.join("package.json").is_symlink() {
+                inherited.push(PackageJson::load(dir).ok());
             }
         }
         let mut plan = Vec::new();
@@ -681,12 +735,15 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         // never creates those registrations, but the local file: requests
         // still look for them under globalTop. Preserve resolution errors
         // from any global request before reporting the missing manifest.
-        if dry && !lock_only {
-            // Link.linkInstall loads the global tree even for directory
-            // requests. A preview cannot create a missing global root.
-            if !base.try_exists().map_err(|e| e.to_string())? {
-                return Err(super::prefix::missing_lstat(&base));
+        if dry && !lock_only && !base.try_exists().map_err(|e| e.to_string())? {
+            return Err(super::prefix::missing_lstat(&base));
+        }
+        for (name, source, is_path) in &plan {
+            if *is_path && directories.remove(name).is_some() {
+                check_link_requirements(source, &cfg)?;
             }
+        }
+        if dry && !lock_only {
             for (name, _, _) in &plan {
                 if let Some(Some(request)) = requests.get(name) {
                     super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
@@ -715,6 +772,17 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             .map(|request| request.raw.as_str())
             .collect::<Vec<_>>();
         batch::install(&cfg, project, &prefix, missing, |changes| {
+            // The local root is checked after global resolution. A root
+            // with devEngines already passed the developer check above.
+            if !fresh
+                && !project.join("package.json").is_symlink()
+                && let Ok(root) = PackageJson::load(project)
+            {
+                if root.content.get("devEngines").is_none() {
+                    super::run_script::engines::check(&root.content, &cfg, true, false)?;
+                }
+                check_host_platform(&root.content, &cfg)?;
+            }
             let mut sources = Vec::new();
             for (name, source, is_path) in plan {
                 if !is_path && requests.get(&name).is_some_and(Option::is_some) {
@@ -745,6 +813,22 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                             Prod => false,
                         }
                     });
+                use modpkg_arborist::add_rm_pkg_deps::{SaveType, infer};
+                let optional = if edits.is_empty() {
+                    inherited.len() == selected.targets.len()
+                        && inherited.iter().all(|pkg| {
+                            pkg.as_ref()
+                                .is_some_and(|p| infer(&p.content, &name) == SaveType::Optional)
+                        })
+                } else {
+                    edits
+                        .iter()
+                        .all(|(_, _, pkg)| infer(pkg, &name) == SaveType::Optional)
+                };
+                let omitted = omitted || (optional && incompatible_optional(&source, &cfg)?);
+                if !omitted && !optional {
+                    check_link_requirements(&source, &cfg)?;
+                }
                 sources.push(LinkInput {
                     source,
                     register: is_path,

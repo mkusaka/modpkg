@@ -766,7 +766,8 @@ fn global_directory_ignores_dev_engines() {
             true,
         );
         let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(err.contains("warn EBADENGINE"), has_engines, "{err}");
+        let expected = 2 * usize::from(has_engines);
+        assert_eq!(err.matches("warn EBADENGINE").count(), expected, "{err}");
         assert!(!err.contains("EBADDEVENGINES"));
         assert_eq!(
             global_modules(&prefix)
@@ -2065,4 +2066,40 @@ fn global_directory_preview_deduplicates_and_orders_the_same_diff_as_install() {
             assert_eq!(modules.join(name).is_symlink(), !dry);
         }
     }
+}
+
+#[test]
+fn global_directory_platform_checks_precede_publication() {
+    // npm/cli 7acc3775 Arborist #buildDeps resolves all inputs before
+    // #checkEngineAndPlatform, including in dry-run mode.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let modules = global_modules(&prefix);
+    fs::create_dir_all(&modules).unwrap();
+    manifest(root, json!({"name":"owner"}));
+    manifest(&root.join("a"), json!({"name":"a","version":"1.0.0"}));
+    manifest(
+        &root.join("b"),
+        json!({"name":"b","version":"1.0.0","os":["impossible"]}),
+    );
+    let install = |args: &[&str], ok| {
+        let mut flags = vec!["install", "-g", "--prefix", prefix.to_str().unwrap()];
+        flags.extend_from_slice(args);
+        run(root, &flags, ok)
+    };
+    for dry in ["--dry-run", "--no-dry-run"] {
+        let out = install(&[dry, "./a", "./b"], false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("EBADPLATFORM"), "{err}");
+        assert!(!modules.join("a").exists());
+        assert!(!modules.join("b").exists());
+        let out = install(&[dry, "./b", "./missing"], false);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("ENOENT"), "{err}");
+        assert!(!err.contains("EBADPLATFORM"), "{err}");
+    }
+    install(&["--force", "./a", "./b"], true);
+    assert!(modules.join("a/package.json").is_file());
+    assert!(modules.join("b/package.json").is_file());
 }

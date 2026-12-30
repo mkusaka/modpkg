@@ -1148,3 +1148,31 @@ fn graph_identity_is_distinct_from_actual_manifest_attributes() {
         }
     }
 }
+
+// npm/cli 7acc3775 load-virtual.js #loadNode. npm 11.21.3 derives
+// the root's _id from the scoped folder only in the virtual tree.
+#[test]
+fn unnamed_inspection_roots_fall_back_to_the_scoped_folder_before_id() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("@demo").join("app");
+    let pkg = json!({"version":"1.2.3"});
+    package(&root, "", pkg.clone());
+    let arb = Arborist::new(&root);
+    let actual = arb.load_actual_force().unwrap();
+    assert!(actual.query_selector_all("[_id]", "").unwrap().is_empty());
+    for live in [false, true] {
+        let mut pinned = pkg.clone();
+        if live {
+            pinned["name"] = "stale".into();
+        }
+        let lock = modpkg_arborist::Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":pinned}
+        }))
+        .unwrap();
+        let tree = arb.load_inspection_tree(lock, live.then(|| pkg.clone())).unwrap();
+        let project = tree.root().unwrap();
+        assert_eq!(project.package["name"], "@demo/app");
+        assert_eq!(project.package["_id"], "@demo/app@1.2.3");
+        assert_eq!(tree.query_selector_all("[_id]", "").unwrap().len(), 1);
+    }
+}

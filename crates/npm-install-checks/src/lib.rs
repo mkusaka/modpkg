@@ -3,7 +3,7 @@ mod dev_engines;
 pub use dev_engines::{DevEngineIssue, check_dev_engines};
 pub mod current_env;
 pub use current_env::Environment;
-use modpkg_node_semver::{Options, Range, SemVer};
+use modpkg_node_semver::{Options, satisfies_with};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -131,10 +131,11 @@ pub fn check_engine(
         if !truthy(range) {
             continue;
         }
+        // Manifest ranking checks each candidate's engines. Reuse cached
+        // comparator groups without constructing a Range per candidate.
         if !range
             .as_str()
-            .and_then(|s| Range::parse_with(s, opts).ok())
-            .is_some_and(|r| SemVer::parse_with(version, opts).is_ok_and(|v| r.test(&v)))
+            .is_some_and(|s| satisfies_with(version, s, opts))
         {
             return Err(Error {
                 required: Box::new(pkg["engines"].clone()),

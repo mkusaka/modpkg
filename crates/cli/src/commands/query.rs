@@ -275,9 +275,6 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
                 n.package_name(),
                 n.version.as_deref().unwrap_or_default()
             );
-            if result.missing && n.version.is_some() && !n.package_name().is_empty() {
-                item["_id"] = json!(id);
-            }
             if n.errors.iter().any(|e| e.code == "ENOENT") {
                 item.as_object_mut().unwrap().shift_remove("name");
             }

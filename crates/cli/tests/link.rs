@@ -2096,3 +2096,146 @@ fn linked_directory_preview_and_long_output_use_the_same_proxy_name() {
         assert_eq!(dest.is_symlink(), flag == "--long");
     }
 }
+
+#[test]
+fn link_checks_required_engines_in_each_ideal_tree_before_publication() {
+    // npm/cli 7acc3775 Link.linkPkg, Link.linkInstall and Arborist
+    // build-ideal-tree.js #checkEngineAndPlatform. A directory argument
+    // builds two trees, while a registered name builds only the local one.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let prefix = root.join("global");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    let manifest = r#"{"name":"app"}"#;
+    fs::write(app.join("package.json"), manifest).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","engines":{"npm":"<1"}}"#,
+    )
+    .unwrap();
+    let link = |dir: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for out in [
+        link(&lib, &["--engine-strict"]),
+        link(&app, &["--engine-strict", "true", "--save", "../lib"]),
+    ] {
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+    }
+    assert!(!prefix.exists());
+    assert!(!app.join("node_modules").exists());
+    assert!(!app.join("package-lock.json").exists());
+    let saved = fs::read_to_string(app.join("package.json")).unwrap();
+    assert_eq!(saved, manifest);
+
+    let out = link(&app, &["--engine-strict=false", "../lib"]);
+    assert!(out.status.success(), "{out:?}");
+    let warnings = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(warnings.matches("EBADENGINE").count(), 4, "{warnings}");
+    let out = link(&app, &["--engine-strict", "--force", "lib"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+    let out = link(&app, &["--loglevel=error", "lib"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+
+    fs::write(
+        app.join("package.json"),
+        r#"{"name":"app","engines":{"npm":"<1"}}"#,
+    )
+    .unwrap();
+    fs::write(lib.join("package.json"), r#"{"name":"lib"}"#).unwrap();
+    let out = link(&app, &["--engine-strict", "lib"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADENGINE"));
+}
+
+#[test]
+fn link_checks_required_platforms_on_the_host_even_with_an_override() {
+    // npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+    // #checkEngineAndPlatform checks the host for both link and target.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let prefix = root.join("global");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0","cpu":["impossible"]}"#,
+    )
+    .unwrap();
+    let link = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&app)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = link(&["--cpu", "impossible", "--save", "../lib"]);
+    assert!(!out.status.success(), "{out:?}");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("EBADPLATFORM"), "{err}");
+    assert!(err.contains("Unsupported platform for lib@1.0.0"), "{err}");
+    assert!(!prefix.exists());
+    assert!(!app.join("node_modules").exists());
+    assert!(!app.join("package-lock.json").exists());
+    let out = link(&["--force", "../lib"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(app.join("node_modules/lib/package.json").is_file());
+    let out = link(&["lib"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EBADPLATFORM"));
+
+    // The optional branch ignores force, accepts platform overrides and
+    // preserves the resolution when the package cannot be placed locally.
+    let other = root.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("package.json"), "{}").unwrap();
+    let optional = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&other)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "--ignore-scripts"])
+            .args(args)
+            .arg("lib")
+            .output()
+            .unwrap()
+    };
+    let save = ["--save-optional", "--force"];
+    for args in [&save[..], &["--engine-strict"]] {
+        let out = optional(args);
+        assert!(out.status.success(), "{out:?}");
+        assert!(!other.join("node_modules").exists());
+    }
+    let lock = fs::read(other.join("package-lock.json")).unwrap();
+    let lock: serde_json::Value = serde_json::from_slice(&lock).unwrap();
+    assert_eq!(lock["packages"]["../lib"]["optional"], true);
+    assert_eq!(lock["packages"]["node_modules/lib"]["link"], true);
+    let out = optional(&["--cpu=impossible"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(other.join("node_modules/lib/package.json").is_file());
+}

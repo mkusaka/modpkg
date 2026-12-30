@@ -328,6 +328,9 @@ impl<'a> QueryView<'a> {
                         edge.display_spec(base)
                     });
                     let mut missing = Node::new("", json!({"name":edge.name,"version":version}))?;
+                    // missingPseudo uses a detached Node. syncNormalize
+                    // derives its ID from the request, not a resolved pin.
+                    crate::node::inspect_id(&mut missing.package, false)?;
                     missing
                         .edges_in
                         .push((edge.from.clone(), edge.name.clone()));
@@ -1234,5 +1237,30 @@ fn refreshed_workspace_attributes_match_the_links_own_snapshot() {
         assert_eq!(result.len(), 1, "{selector}");
         assert_eq!(result[0].node.location, expected, "{selector}");
         assert_eq!(result[0].node.version(), "2.0.0");
+    }
+}
+
+// npm/cli 7acc3775 lib/query-selector-all.js missingPseudo and node.js.
+// npm 11.21.3 leaves _id absent for an empty spec only.
+#[cfg(test)]
+#[test]
+fn missing_attributes_include_nonempty_requested_ids() {
+    use crate::{Arborist, Shrinkwrap};
+
+    let lock = Shrinkwrap::from_json(json!({
+        "lockfileVersion":3,"packages":{
+            "":{"name":"app","dependencies":{"a":"^1.0.0","b":"","c":"latest","d":"file:local"}}
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    assert_eq!(tree.query_selector_all(":missing", "").unwrap().len(), 4);
+    let ids = tree.query_selector_all(":missing[_id]", "").unwrap();
+    assert_eq!(ids.len(), 3);
+    for id in ["a@^1.0.0", "c@latest", "d@file:local"] {
+        let selector = format!(":missing[_id='{id}']");
+        let hits = tree.query_selector_all(&selector, "").unwrap();
+        assert_eq!(hits.len(), 1, "{selector}");
+        assert_eq!(hits[0].node.package["_id"], id);
     }
 }

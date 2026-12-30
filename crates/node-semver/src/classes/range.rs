@@ -129,7 +129,9 @@ impl Range {
     /// Parse one conjunction with this range's options, without splitting
     /// at "||" or discarding an empty list from loose comparator filtering.
     pub fn parse_range(&self, group: &str) -> Result<Arc<[Comparator]>, Error> {
-        parsed_group(group, self.options)
+        // A direct parseRange call can bypass the constructor. Its
+        // comparator expansions still split on ECMAScript whitespace.
+        parsed_group(&normalize(group), self.options)
     }
 
     /// Parse a string with the range's options. An invalid version never
@@ -810,6 +812,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    // npm/node-semver@10745038 classes/range.js parseRange,
+    // parseComparator and hyphenReplace with direct group inputs.
+    #[test]
+    fn direct_range_groups_split_comparators_on_js_whitespace() {
+        let range = Range::parse("*").unwrap();
+        for (raw, expected) in [
+            (">=1.2.3\t<2.0.0", ">=1.2.3 <2.0.0"),
+            (">=1.2.3\u{feff}<2.0.0", ">=1.2.3 <2.0.0"),
+            ("1.2.3\t-\t2.0.0", ">=1.2.3 <=2.0.0"),
+            ("^1.2.3\n~2.0.0", ">=1.2.3 <2.0.0-0 >=2.0.0 <2.1.0-0"),
+            (" \t ", ""),
+        ] {
+            let group = range.parse_range(raw).unwrap();
+            let words: Vec<_> = group.iter().map(ToString::to_string).collect();
+            assert_eq!(words.join(" "), expected, "{raw}");
+        }
+        assert!(range.parse_range(">=1.2.3\u{85}<2.0.0").is_err());
     }
 
     // npm/node-semver@10745038 test/classes/range.js "cache" and

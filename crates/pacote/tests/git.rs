@@ -333,6 +333,15 @@ fn repo_url_rendering() {
     }
 }
 
+// npm/pacote v22.0.1 test/git.js "repoUrl function", extended
+// to a provider whose HTTPS template has no git+ prefix or .git suffix.
+#[test]
+fn repo_url_prefixes_plain_https_templates_once() {
+    let raw = "https://git.sr.ht/~example/demo#branch";
+    let host = modpkg_hosted_git_info::from_url(raw).unwrap();
+    assert_eq!(modpkg_pacote::git::repo_url(&host), format!("git+{raw}"));
+}
+
 #[test]
 fn replace_committish() {
     let scp = "git+ssh://git@some-host:user/repo";

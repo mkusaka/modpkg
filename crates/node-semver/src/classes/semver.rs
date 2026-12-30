@@ -30,7 +30,11 @@ fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
                 return Err(InvalidVersion);
             }
             if pre && part.bytes().all(|b| b.is_ascii_digit()) {
-                if !loose && part.len() > 1 && part.starts_with('0') {
+                // SemVer.inc validates each component with safeRe. The
+                // strict numeric form has one initial digit before \d*.
+                if part.len() > MAX_LENGTH + usize::from(!loose)
+                    || (!loose && part.len() > 1 && part.starts_with('0'))
+                {
                     return Err(InvalidVersion);
                 }
                 if let Ok(n) = number(part, true)
@@ -38,6 +42,11 @@ fn identifiers(s: &str, pre: bool, loose: bool) -> Result<Vec<String>, Error> {
                 {
                     return Ok(n.to_string());
                 }
+            } else if pre
+                && part.len() > crate::MAX_SAFE_BUILD_LENGTH
+                && crate::internal::identifiers::identifier_len(part, true) != part.len()
+            {
+                return Err(InvalidVersion);
             }
             Ok(part.to_owned())
         })
@@ -324,6 +333,31 @@ impl SemVer {
             _ => return Err(InvalidVersion),
         }
         Ok(())
+    }
+}
+
+// npm/node-semver@10745038 test/functions/inc.js "increment versions test",
+// extended to safeRe's numeric and nonnumeric prerelease token limits.
+#[test]
+fn increments_bound_individual_prerelease_parts() {
+    use crate::inc_with;
+
+    let letters = "a".repeat(251);
+    let digits = "1".repeat(256);
+    for loose in [false, true] {
+        let options = Options {
+            loose,
+            ..Options::default()
+        };
+        let accepts = |id: &str| inc_with("1.2.3", "prepatch", options, id, Some(false)).is_some();
+        assert!(accepts(&letters));
+        assert!(accepts(&digits));
+        assert!(accepts(&format!("{letters}.{letters}")));
+        assert!(accepts(&format!("{digits}{letters}")));
+        assert_eq!(accepts(&format!("{digits}1")), !loose);
+        assert!(!accepts(&format!("{digits}11")));
+        assert!(!accepts(&format!("{letters}b")));
+        assert!(!accepts(&format!("{digits}{letters}b")));
     }
 }
 

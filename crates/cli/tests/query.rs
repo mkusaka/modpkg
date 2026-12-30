@@ -31,7 +31,7 @@ fn query_lock() {
 fn nested_relationships_and_expectations() {
     let path = tempfile::tempdir().unwrap();
     let lock = json!({"lockfileVersion":3,"packages":{
-        "":{"name":"project","dependencies":{"foo":"1","absent":"^1"}},
+        "":{"name":"project","dependencies":{"foo":"1","absent":"^1","blank":""}},
         "node_modules/foo":{"version":"1.0.0","dependencies":{"bar":"*"}},
         "node_modules/bar":{"version":"2.3.0"}
     }});
@@ -48,9 +48,18 @@ fn nested_relationships_and_expectations() {
     let items: Vec<Value> = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(items[0]["name"], "foo");
     assert!(!run("#other", "--expect-results").status.success());
-    let result = run(":missing", "--expect-result-count=1");
+    // npm/cli 7acc3775 missingPseudo. npm 11.21.3 returns a pkgid
+    // but no _id for a missing dependency with an empty spec.
+    let result = run(":missing#blank", "--expect-result-count=1");
+    assert!(result.status.success(), "{result:?}");
+    let items: Vec<Value> = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(items[0]["pkgid"], "blank@");
+    assert!(items[0].get("_id").is_none());
+    let result = run(":missing[_id]", "--expect-result-count=1");
+    assert!(result.status.success(), "{result:?}");
     let items: Vec<Value> = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(items[0]["pkgid"], "absent@^1");
+    assert_eq!(items[0]["_id"], "absent@^1");
     assert_eq!(items[0]["queryContext"], json!({"missing":true}));
     assert!(items[0]["path"].is_null());
 }

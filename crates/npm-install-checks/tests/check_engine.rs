@@ -46,6 +46,24 @@ fn check_engine_cases() {
     }
 }
 
+// npm/npm-install-checks 510a6fff test/check-engine.js "node prerelease"
+// and "npm prerelease", with disjunctions and invalid trailing groups.
+#[test]
+fn engine_ranges_validate_every_group_and_include_prereleases() {
+    let node = Some("1.2.3-beta.0");
+    let npm = Some("2.0.0-rc.1");
+    for (range, node_ok, npm_ok) in [
+        ("1.x || 2.x", true, true),
+        ("1.x || bad", false, false),
+        ("1.x || >=3", true, false),
+        (">1.2.3 <2.0.0 || 2.x", false, true),
+    ] {
+        let pkg = json!({"engines":{"node":range,"npm":range}});
+        assert_eq!(check_engine(&pkg, None, node, false).is_ok(), node_ok);
+        assert_eq!(check_engine(&pkg, npm, None, false).is_ok(), npm_ok);
+    }
+}
+
 #[test]
 fn non_string_engine_requirements_follow_javascript_truthiness() {
     let version = Some("1.2.3");

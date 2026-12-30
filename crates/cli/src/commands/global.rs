@@ -123,7 +123,7 @@ fn install_tree(
         Kind::Directory => {
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
             let package = super::pkg::load_manifest(source, false)?;
-            super::run_script::engines::check(&package.content, cfg, false, false)?;
+            super::link::check_directory(&package.content, cfg)?;
             let bins = cfg.get("bin-links") != Some("false");
             let modules = base.join("node_modules");
             let (name, added) = super::link::place_with_status(source, &modules, true, bins, dry)?;
@@ -1655,7 +1655,7 @@ fn preflight_local(
     cfg: &Config,
     base: &Path,
     arg: &PackageSpec,
-    engine_error: &mut Option<String>,
+    check_error: &mut Option<String>,
 ) -> Result<(), String> {
     super::install::check_root_source(cfg, arg)?;
     let manifest = match arg.kind {
@@ -1676,13 +1676,15 @@ fn preflight_local(
         _ => return Err("ENOTSUP: expected a registry package or a local tarball".into()),
     };
     // #add must finish before #checkEngineAndPlatform. Keep the first
-    // strict failure while checking the rest of the local manifests.
-    // Previews can defer the check to install_tree without any publication.
-    if engine_error.is_none()
-        && cfg.get("dry-run") != Some("true")
-        && cfg.get("engine-strict") == Some("true")
-    {
-        *engine_error = super::run_script::engines::check(&manifest, cfg, false, false).err();
+    // failure while checking the rest of the local manifests. Previews
+    // can defer the check to install_tree without any publication.
+    if check_error.is_none() && cfg.get("dry-run") != Some("true") {
+        if cfg.get("engine-strict") == Some("true") {
+            *check_error = super::run_script::engines::check(&manifest, cfg, false, false).err();
+        }
+        if check_error.is_none() {
+            *check_error = super::link::check_host_platform(&manifest, cfg).err();
+        }
     }
     Ok(())
 }
@@ -1700,17 +1702,14 @@ fn install_requests<'a>(
     }
     let mut requests = Vec::with_capacity(specs.len());
     let mut slots = std::collections::HashMap::<String, (usize, bool)>::new();
-    let mut engine_error = None;
+    let mut check_error = None;
     for raw in specs {
         if raw.is_empty() {
             return Err(super::help::usage_error("install", ""));
         }
         let arg = npa(raw, Path::new(".")).map_err(super::install::argument_error)?;
-        // Include the first source in strict batches so that its manifest
-        // error cannot be masked by a later engine mismatch.
-        if !requests.is_empty() || cfg.get("engine-strict") == Some("true") {
-            preflight_local(cfg, base, &arg, &mut engine_error)?;
-        }
+        // A later platform mismatch must not mask a first manifest error.
+        preflight_local(cfg, base, &arg, &mut check_error)?;
         if let Some(name) = arg.name
             && matches!(
                 arg.kind,
@@ -1730,7 +1729,7 @@ fn install_requests<'a>(
         }
         requests.push(raw);
     }
-    if let Some(error) = engine_error {
+    if let Some(error) = check_error {
         return Err(error);
     }
     Ok(requests)
@@ -1953,7 +1952,7 @@ pub(super) fn run_with_config(
         }
     } else {
         let dry = cfg.get("dry-run") == Some("true");
-        let mut engine_error = None;
+        let mut check_error = None;
         for spec in install_requests(specs, &cfg, &base)? {
             if let Err(error) = install_tree(
                 &cfg,
@@ -1965,14 +1964,16 @@ pub(super) fn run_with_config(
                 Some(&mut report),
             ) {
                 // A preview can finish resolving requests before reporting
-                // an incompatible engine, just like Arborist's #buildDeps.
-                if !dry || !error.starts_with("EBADENGINE: ") {
+                // incompatible engines or platforms, like Arborist's #buildDeps.
+                let incompatible =
+                    error.starts_with("EBADENGINE: ") || error.starts_with("EBADPLATFORM: ");
+                if !dry || !incompatible {
                     return Err(error);
                 }
-                engine_error.get_or_insert(error);
+                check_error.get_or_insert(error);
             }
         }
-        if let Some(error) = engine_error {
+        if let Some(error) = check_error {
             return Err(error);
         }
     }

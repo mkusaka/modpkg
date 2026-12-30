@@ -53,7 +53,14 @@ impl Arborist {
         lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
-        self.read_disk_virtual(lock, manifest, VirtualLoad::Inspection, None)
+        // #loadNode applies nameFromFolder before syncNormalize builds
+        // the root ID. A supplied manifest takes precedence over the lock.
+        let folder = manifest
+            .as_ref()
+            .or_else(|| lock.packages.get(""))
+            .filter(|pkg| !crate::node::truthy(&pkg["name"]))
+            .and_then(|_| super::virtual_root_folder(&self.path));
+        self.read_disk_virtual(lock, manifest, VirtualLoad::Inspection, folder)
     }
 
     pub(super) fn read_disk_virtual(
