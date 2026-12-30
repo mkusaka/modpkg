@@ -363,6 +363,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--fetch-retries"
                 | "--fetch-timeout"
                 | "--allow-directory"
+                | "--allow-file"
+                | "--allow-remote"
+                | "--allow-git"
                 | "--script-shell"
                 | "--lockfile-version"
                 | "--install-strategy"
@@ -492,6 +495,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     let registration = specs.is_empty();
     let isolated = !registration
         && super::ci::strategy(&cfg)? == modpkg_arborist::InstallStrategy::Linked;
+    let json = json || cfg.get("json") == Some("true");
+    let long = cfg.get("long") == Some("true");
+    let show_keys = isolated && !json && (long || dry);
     let modules = if registration { &global } else { &local };
     let mut linked = BTreeMap::new();
     let mut tree_funding = None;
@@ -502,8 +508,16 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             .and_then(|p| p.content["version"].as_str())
             .map(str::to_owned);
         let funded = package
+            .as_ref()
             .is_some_and(|p| modpkg_libnpmfund::is_valid_funding(&p.content["funding"]));
-        linked.entry(name).or_insert((status, version, funded));
+        let key = if show_keys && status == Placement::Added {
+            package
+                .and_then(|p| modpkg_arborist::Node::new("", p.content).ok())
+                .and_then(|node| node.isolated_leaf_key())
+        } else {
+            None
+        };
+        linked.entry(name).or_insert((status, version, funded, key));
     };
     if registration {
         for (_, dir) in &selected.targets {
@@ -666,6 +680,11 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         // still look for them under globalTop. Preserve resolution errors
         // from any global request before reporting the missing manifest.
         if dry && !lock_only {
+            // Link.linkInstall loads the global tree even for directory
+            // requests. A preview cannot create a missing global root.
+            if !base.try_exists().map_err(|e| e.to_string())? {
+                return Err(super::prefix::missing_lstat(&base));
+            }
             for (name, _, _) in &plan {
                 if let Some(Some(request)) = requests.get(name) {
                     super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
@@ -800,8 +819,6 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
     if cfg.get("loglevel") == Some("silent") {
         return Ok(());
     }
-    let json = json || cfg.get("json") == Some("true");
-    let long = cfg.get("long") == Some("true");
     let color = cfg.color_for_tty(std::io::stdout().is_terminal());
     let mut details = diff::Details::new(dry && !lock_only, long, json).with_color(color);
     let mut added = 0;
@@ -814,7 +831,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         use modpkg_arborist::add_rm_pkg_deps::compare_names;
         linked.sort_by(|a, b| compare_names(&a.0, &b.0));
     }
-    for (name, (status, version, funded)) in linked {
+    for (name, (status, version, funded, key)) in linked {
         if funded && cfg.get("fund") != Some("false") {
             funding += 1;
         }
@@ -822,7 +839,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             // Under the linked strategy the physical symlink appears in
             // the detailed diff, but only real store packages are counted.
             let package = diff::Package {
-                name: &name,
+                name: key.as_deref().unwrap_or(&name),
                 version: version.as_deref(),
                 path: &modules.join(&name),
             };

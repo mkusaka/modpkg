@@ -280,3 +280,61 @@ fn missing_required_peer_of_an_optional_consumer_is_an_inert_sibling() {
         }
     }
 }
+
+// npm/cli 7acc3775 #loadPeerSet followed by #pruneFailedOptional.
+// npm 11.21.3 stops at the nearest optional boundary, even when the
+// missing peer was first requested during placement lookahead.
+#[test]
+fn peer_lookahead_preserves_the_transitive_optional_boundary() {
+    for outer in ["dependencies", "optionalDependencies"] {
+        for inner in ["dependencies", "optionalDependencies"] {
+            let root = json!({"name":"root",(outer):{"group":"1"}});
+            let result = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
+                "group" => Ok(json!({"name":"group","version":"1.0.0",(inner):{"plugin":"1"}})),
+                "plugin" => Ok(json!({
+                    "name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}
+                })),
+                "x" => Err(Error::new("ETARGET", "missing x")),
+                _ => panic!("unexpected request for {}", edge.name),
+            });
+            if outer == "dependencies" && inner == "dependencies" {
+                assert_eq!(result.unwrap_err().code, "ETARGET");
+                continue;
+            }
+            let tree = result.unwrap();
+            let group = tree.inventory.get("node_modules/group").unwrap();
+            assert_eq!(group.inert(), inner == "dependencies");
+            assert!(tree.inventory.get("node_modules/plugin").unwrap().inert());
+            let peer = tree.inventory.get("node_modules/x").unwrap();
+            assert!(peer.inert());
+            assert_eq!(peer.errors[0].code, "ETARGET");
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet, transitive variant of "unresolvable
+// dep already placed in a peer set". A failed leaf peer disables the
+// whole required chain, retaining only resolved packages in the lock.
+#[test]
+fn optional_plugins_can_fail_at_the_second_peer() {
+    let root = json!({"name":"root","dependencies":{"group":"1"}});
+    let tree = Arborist::build_ideal_tree(root, |edge| match edge.name.as_str() {
+        "group" => Ok(json!({
+            "name":"group","version":"1.0.0","optionalDependencies":{"plugin":"1"}
+        })),
+        "plugin" => Ok(json!({"name":"plugin","version":"1.0.0","peerDependencies":{"x":"1"}})),
+        "x" => Ok(json!({"name":"x","version":"1.0.0","peerDependencies":{"y":"1"}})),
+        "y" => Err(Error::new("ETARGET", "missing y")),
+        _ => panic!("unexpected request for {}", edge.name),
+    })
+    .unwrap();
+    assert!(!tree.inventory.get("node_modules/group").unwrap().inert());
+    for loc in ["node_modules/plugin", "node_modules/x", "node_modules/y"] {
+        assert!(tree.inventory.get(loc).unwrap().inert());
+    }
+    let lock = tree.lockfile_v3().unwrap();
+    let packages = &lock["packages"];
+    assert_eq!(packages["node_modules/x"]["peer"], true);
+    assert_eq!(packages["node_modules/x"]["optional"], true);
+    assert!(packages.get("node_modules/y").is_none());
+}

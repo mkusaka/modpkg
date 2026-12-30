@@ -106,6 +106,25 @@ fn check_version(version: &str) -> Result<(), Error> {
 }
 
 impl Node {
+    /// A standalone local link has no resolved URL. Only a dependency-free
+    /// target has a complete store identity without a projected graph.
+    pub fn isolated_leaf_key(&self) -> Option<String> {
+        if !self.is_top() || !self.edges_out.is_empty() {
+            return None;
+        }
+        let mut graph = Graph::new();
+        graph.insert(
+            "",
+            Proxy {
+                node: self,
+                package_name: self.package_name(),
+                dependencies: Vec::new(),
+                resolved: "null".into(),
+            },
+        );
+        Some(get_key(&graph, ""))
+    }
+
     /// Automatic workspace edges are visible to the linked root only when
     /// the root declares a dependency in a section retained by omit.
     pub fn declares_isolated_dependency(&self, name: &str, omit: Flags) -> bool {

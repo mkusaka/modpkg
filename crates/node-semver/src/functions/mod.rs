@@ -65,26 +65,68 @@ pub fn major(s: &str) -> Result<u64, Error> {
     major_with(s, Options::default())
 }
 pub fn major_with(s: &str, o: Options) -> Result<u64, Error> {
-    Ok(SemVer::parse_with(s, o)?.major)
+    major_input(s, o)
+}
+pub fn major_input<'a>(s: impl Into<VersionInput<'a>>, o: Options) -> Result<u64, Error> {
+    Ok(s.into().construct(o)?.major)
 }
 pub fn minor(s: &str) -> Result<u64, Error> {
     minor_with(s, Options::default())
 }
 pub fn minor_with(s: &str, o: Options) -> Result<u64, Error> {
-    Ok(SemVer::parse_with(s, o)?.minor)
+    minor_input(s, o)
+}
+pub fn minor_input<'a>(s: impl Into<VersionInput<'a>>, o: Options) -> Result<u64, Error> {
+    Ok(s.into().construct(o)?.minor)
 }
 pub fn patch(s: &str) -> Result<u64, Error> {
     patch_with(s, Options::default())
 }
 pub fn patch_with(s: &str, o: Options) -> Result<u64, Error> {
-    Ok(SemVer::parse_with(s, o)?.patch)
+    patch_input(s, o)
+}
+pub fn patch_input<'a>(s: impl Into<VersionInput<'a>>, o: Options) -> Result<u64, Error> {
+    Ok(s.into().construct(o)?.patch)
 }
 pub fn prerelease(s: &str) -> Option<Vec<String>> {
     prerelease_with(s, Options::default())
 }
 pub fn prerelease_with(s: &str, o: Options) -> Option<Vec<String>> {
-    let pre = SemVer::parse_with(s, o).ok()?.prerelease;
+    prerelease_input(s, o)
+}
+
+/// Unlike the component accessors, functions/prerelease.js calls parse()
+/// and keeps a previously parsed object regardless of the supplied options.
+pub fn prerelease_input<'a>(s: impl Into<VersionInput<'a>>, o: Options) -> Option<Vec<String>> {
+    let pre = match s.into() {
+        VersionInput::Text(raw) => SemVer::parse_with(raw, o).ok()?.prerelease,
+        VersionInput::Parsed(v) => v.prerelease.clone(),
+    };
     (!pre.is_empty()).then_some(pre)
+}
+
+// npm/node-semver@10745038 test/functions/{major,minor,patch,prerelease}.js,
+// extended to pass SemVer objects across loose and strict modes.
+#[test]
+fn parsed_components_reconstruct_but_prerelease_reuses_the_object() {
+    let strict = Options::default();
+    let loose = Options {
+        loose: true,
+        ..strict
+    };
+    let version = SemVer::parse_with("v=34.21.13-beta.2", loose).unwrap();
+    assert_eq!(major_input(&version, strict), Ok(34));
+    assert_eq!(minor_input(&version, strict), Ok(21));
+    assert_eq!(patch_input(&version, strict), Ok(13));
+    assert_eq!(prerelease_input(&version, strict).unwrap(), ["beta", "2"]);
+
+    let version = SemVer::parse_with("1.2.3-09007199254740993", loose).unwrap();
+    assert_eq!(major_input(&version, loose), Ok(1));
+    assert!(major_input(&version, strict).is_err());
+    assert!(minor_input(&version, strict).is_err());
+    assert!(patch_input(&version, strict).is_err());
+    let pre = prerelease_input(&version, strict).unwrap();
+    assert_eq!(pre, ["09007199254740993"]);
 }
 
 // npm/node-semver@10745038 test/functions/satisfies.js, range tests and

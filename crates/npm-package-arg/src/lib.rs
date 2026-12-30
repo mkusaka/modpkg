@@ -74,9 +74,11 @@ impl Serialize for PackageSpec {
         }
         // setGitAttrs initializes gitCommittish to null only when the
         // fragment is empty. A path or range alone leaves it undefined.
+        // Hosted URLs may carry the ref in a /tree/ path segment. The
+        // saved spec contains its normalized fragment in either form.
+        let saved = self.save_spec.as_deref().unwrap_or(&self.raw_spec);
         let no_ref = self.kind == Kind::Git
-            && self
-                .raw_spec
+            && saved
                 .split_once('#')
                 .is_none_or(|(_, fragment)| fragment.is_empty());
         if self.git_committish.is_some() || no_ref {

@@ -261,6 +261,9 @@ fn dedupe_optional(
     match deps {
         Value::Object(map) => map.is_empty(),
         Value::Array(items) => deleted == items.len(),
+        // Nonempty strings expose enumerable, non-configurable indices.
+        // The delete attempts are logged but cannot empty the string.
+        Value::String(text) => text.is_empty(),
         _ => true,
     }
 }
@@ -494,7 +497,9 @@ fn dependencies(data: &mut Map<String, Value>, mut changes: Option<&mut Vec<Stri
                 let s = raw.trim_matches(js_space);
                 let split = s
                     .char_indices()
-                    .find(|&(i, c)| i > 0 && (js_space(c) || matches!(c, '@' | '<' | '>' | '=')))
+                    .find(|&(i, c)| {
+                        js_space(c) || matches!(c, '<' | '>' | '=') || (i > 0 && c == '@')
+                    })
                     // normalize.js captures an optional colon with the
                     // separator, so it belongs to the version text.
                     .map_or(s.len(), |(i, _)| i - usize::from(s[..i].ends_with(':')));
@@ -794,7 +799,6 @@ impl PackageJson {
             && let Some(names) = data.get("optionalDependencies").and_then(dependency_keys)
             && let Some(deps) = data.get_mut("dependencies")
             && present(deps)
-            && !deps.is_string()
             && dedupe_optional(deps, names, changes.as_deref_mut())
         {
             change!(changes, r#"Empty "optionalDependencies" was removed"#);
@@ -1106,6 +1110,44 @@ fn bundle_dependencies_enumerates_javascript_string_indices() {
         assert_eq!(pkg.content["dependencies"], raw);
         assert_eq!(changes.len(), 1);
     }
+}
+
+// npm/package-json v8.0.0 test/fix.js "array dependencies", extended
+// to include a leading comparator before any package name.
+#[test]
+fn legacy_dependency_comparators_can_start_at_offset_zero() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": [">1.0.0"],
+        "devDependencies": ["=2.0.0"],
+        "optionalDependencies": ["<=3.0.0"]
+    }))
+    .unwrap();
+    pkg.normalize_steps(&["fixDependencies"], None).unwrap();
+    assert_eq!(pkg.content["dependencies"], json!({"":">1.0.0"}));
+    assert_eq!(pkg.content["devDependencies"], json!({"":"=2.0.0"}));
+    assert_eq!(pkg.content["optionalDependencies"], json!({"":"<=3.0.0"}));
+}
+
+// npm/package-json v8.0.0 lib/normalize.js optionalDedupe, extended
+// from test/fix.js "string dependencies" before legacy conversion.
+#[test]
+fn optional_dedupe_logs_attempts_on_legacy_dependency_strings() {
+    let mut pkg = PackageJson::from_content(json!({
+        "dependencies": "x@1",
+        "optionalDependencies": {"foo":"*", "0":"1"}
+    }))
+    .unwrap();
+    let mut changes = Vec::new();
+    pkg.normalize_steps(&["optionalDedupe"], Some(&mut changes))
+        .unwrap();
+    assert_eq!(pkg.content["dependencies"], "x@1");
+    assert_eq!(
+        changes,
+        [
+            r#"optionalDependencies."0" was removed"#,
+            r#"optionalDependencies."foo" was removed"#,
+        ]
+    );
 }
 
 // npm/package-json v8.0.0 test/fix.js, "string dependencies" and

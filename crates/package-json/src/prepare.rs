@@ -273,7 +273,18 @@ fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
             .trim_end_matches(std::path::is_separator)
             .rsplit(std::path::is_separator)
             .next();
-        if matches!(basename, Some("." | "..")) {
+        let mut dot = matches!(basename, Some("." | ".."));
+        // Removing the extension can itself expose a dot segment. Node
+        // joins that stem before it appends the declaration suffix.
+        let stem = basename.and_then(|s| s.rsplit_once('.'));
+        if !dot && matches!(stem, Some(("." | "..", _))) {
+            path.pop();
+            if matches!(stem, Some(("..", _))) && !path.pop() {
+                return Ok(());
+            }
+            dot = true;
+        }
+        if dot {
             if path.as_os_str().is_empty() {
                 path.push("..d.ts");
             } else {

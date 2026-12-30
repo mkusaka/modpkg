@@ -827,7 +827,8 @@ fn local_failure_retires_registry_package_after_its_link_and_save() {
     let paths = [staged, package];
     let source = prefix.join("node_modules/a");
     let err = publish(&prefix, &stage, &paths, |changes| {
-        super::place_tracked(&source, &local, false, false, false, changes)?;
+        let mode = super::Bins::Disabled;
+        super::place_tracked(&source, &local, false, mode, false, changes)?;
         assert!(local.join("a/package.json").is_file());
         let mut pkg = PackageJson::load(tmp.path())?;
         pkg.content["dependencies"] = serde_json::json!({"a":"file:prefix/node_modules/a"});

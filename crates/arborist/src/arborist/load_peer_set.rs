@@ -86,8 +86,31 @@ impl PeerSet {
                                 .is_some_and(|edge| super::local::explicit_self_link(root, edge))
                 }) {
                     let key = (peer.name.clone(), peer.spec.clone());
+                    // #loadPeerSet can see a missing provider before the
+                    // optional consumer even has a location. Defer to its
+                    // own queue for the final failure boundary.
+                    let defer_failure = || {
+                        existing.is_none()
+                            && !peer.optional()
+                            && !owner.edges_out.contains_key(&peer.name)
+                            && !root.edges_out.contains_key(&peer.name)
+                            // The failing request may belong to a peer
+                            // of a peer. The main queue rechecks the real
+                            // consumer after the provider has been placed.
+                            && owner
+                                .edges_out
+                                .get(&entry.name)
+                                .is_some_and(|edge| tree.optional_failure_candidate(edge))
+                    };
                     let manifest = match self.manifests.entry(key) {
-                        std::collections::hash_map::Entry::Vacant(v) => v.insert(fetch(peer)?),
+                        std::collections::hash_map::Entry::Vacant(v) => match fetch(peer) {
+                            Ok(pkg) => v.insert(pkg),
+                            Err(err) if err.optional_resolution_failure() && defer_failure() => {
+                                peers.push(request);
+                                continue;
+                            }
+                            Err(err) => return Err(err),
+                        },
                         std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
                     };
                     let candidate =

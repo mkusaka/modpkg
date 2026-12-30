@@ -594,10 +594,7 @@ impl Arborist {
                     Err(e)
                         if (edge.to.is_none() || tree.shadowed_optional_failure(&edge, &edge))
                             && tree.optional_failure_candidate(&edge)
-                            && (matches!(e.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
-                                || e.code == "EFETCH"
-                                    && (e.message.starts_with("ETARGET:")
-                                        || e.message.starts_with("E404:"))) =>
+                            && e.optional_resolution_failure() =>
                     {
                         // Record the unresolved private request. Recheck
                         // any visible hoisted candidate at finalization.
@@ -861,6 +858,14 @@ impl Arborist {
     }
 }
 
+impl Error {
+    pub(super) fn optional_resolution_failure(&self) -> bool {
+        matches!(self.code, "ETARGET" | "E404" | "EINCOMPLETEMANIFEST")
+            || self.code == "EFETCH"
+                && (self.message.starts_with("ETARGET:") || self.message.starts_with("E404:"))
+    }
+}
+
 impl Tree {
     fn pending_archive_member(&self, edge: &Edge) -> bool {
         let owner = &self.inventory.nodes[&edge.from];
@@ -870,7 +875,7 @@ impl Tree {
     // #pruneFailedOptional also handles a required peer fetched solely
     // for an optional consumer. For a direct consumer the missing peer
     // belongs beside it at the root, unless the root owns that request.
-    fn optional_failure_candidate(&self, edge: &Edge) -> bool {
+    pub(super) fn optional_failure_candidate(&self, edge: &Edge) -> bool {
         match edge.kind {
             crate::EdgeType::Optional => return true,
             crate::EdgeType::Prod => {}

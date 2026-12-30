@@ -1951,7 +1951,11 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     if let Some(index) = leading_source
         && !install
         && !matches!(family, Some("init" | "exec"))
-        && !(family == Some("link") && args[index] == "--allow-directory")
+        && !(family == Some("link")
+            && matches!(
+                args[index].as_str(),
+                "--allow-directory" | "--allow-file" | "--allow-git" | "--allow-remote"
+            ))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }

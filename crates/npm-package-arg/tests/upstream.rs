@@ -75,6 +75,16 @@ fn result_json_distinguishes_missing_fields_from_explicit_nulls() {
         assert!(spec.get("hosted").is_none());
     }
     assert_eq!(parse("foo/bar#::semver:1")["gitCommittish"], "");
+
+    // lib/npa.js fromHostedGit passes the /tree/ ref to setGitAttrs.
+    for suffix in ["semver:v2", "path:pkg", "other:unused"] {
+        let spec = parse(&format!("https://github.com/org/project/tree/{suffix}"));
+        assert!(spec.get("gitCommittish").is_none(), "{suffix}");
+        assert_eq!(
+            spec["saveSpec"],
+            format!("git+https://github.com/org/project.git#{suffix}")
+        );
+    }
 }
 
 #[test]

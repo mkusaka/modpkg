@@ -742,7 +742,21 @@ fn directory_policy_applies_to_both_link_phases() {
         let saved = fs::read_to_string(app.join("package.json")).unwrap();
         assert_eq!(saved, manifest);
     }
-    let out = link(&["--allow-directory=root", "lib"]);
+    // npm/cli 7acc3775 lib/commands/link.js params. Restrictions on
+    // archives, git and remote URLs do not prohibit a local directory.
+    let out = run(&[
+        "--allow-file",
+        "none",
+        "--allow-remote",
+        "none",
+        "ln",
+        "--offline",
+        "--ignore-scripts",
+        "--allow-git",
+        "none",
+        "--allow-directory=root",
+        "lib",
+    ]);
     assert!(out.status.success(), "{out:?}");
     assert!(app.join("node_modules/lib/package.json").is_file());
     assert_eq!(fs::read_to_string(installed).unwrap(), original);
@@ -1208,6 +1222,21 @@ fn dry_run_needs_a_real_global_registration_for_directory_arguments() {
             .output()
             .unwrap()
     };
+    let missing = run(&app, &["--dry-run", "../lib"]);
+    assert!(!missing.status.success(), "{missing:?}");
+    let err = String::from_utf8_lossy(&missing.stderr);
+    assert!(err.contains("ENOENT") && err.contains("lstat"), "{err}");
+    assert!(!prefix.exists());
+    assert!(!app.join("node_modules").exists());
+
+    // With globalTop already present, the local phase reaches the
+    // unregistered package and reports its missing manifest instead.
+    let base = if cfg!(windows) {
+        prefix.clone()
+    } else {
+        prefix.join("lib")
+    };
+    fs::create_dir_all(&base).unwrap();
     let out = run(&app, &["--dry-run", "--json", "../lib"]);
     assert!(!out.status.success(), "{out:?}");
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -1215,7 +1244,7 @@ fn dry_run_needs_a_real_global_registration_for_directory_arguments() {
     let summary = report["error"]["summary"].as_str().unwrap();
     let summary = summary.replace('\\', "/");
     assert!(summary.contains("node_modules/lib/package.json"));
-    assert!(!prefix.exists());
+    assert!(!base.join("node_modules").exists());
     assert!(!app.join("node_modules").exists());
 
     let registered = run(&source, &[]);
@@ -2022,5 +2051,48 @@ fn link_reports_multiple_additions_in_reverse_english_name_order() {
                 assert_eq!(lines.next().unwrap(), format!("add {name} 1.0.0"));
             }
         }
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/isolated-reifier.js
+// getKey and lib/utils/reify-output.js. Only the action label uses the
+// proxy identity; the symlink and reported package version are unchanged.
+#[test]
+fn linked_directory_preview_and_long_output_use_the_same_proxy_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let app = home.join("app");
+    let lib = home.join("lib");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let run = |dir: &std::path::Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(dir)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--ignore-scripts", "--no-color"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&lib, &[]);
+    assert!(out.status.success(), "{out:?}");
+    for flag in ["--dry-run", "--long"] {
+        let out = run(&app, &["--install-strategy=linked", flag, "../lib"]);
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        let label = "add lib@undefined-gRILsbNwIqWa1QQBVE1CmQ 1.0.0";
+        assert_eq!(stdout.lines().next(), Some(label));
+        assert!(stdout.contains("up to date in "), "{stdout}");
+        let dest = app.join("node_modules/lib");
+        assert_eq!(dest.is_symlink(), flag == "--long");
     }
 }
