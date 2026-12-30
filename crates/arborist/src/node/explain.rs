@@ -215,13 +215,19 @@ impl<'a> Explainer<'a> {
         } else {
             source.base.join(location)
         };
+        // A virtual root inherits the source's actual package object.
+        // JSON omits missing fields but preserves an explicit null.
+        let manifest = node.query_manifest(false);
+        let mut installing = json!({});
+        for key in ["name", "version"] {
+            if let Some(value) = manifest.get(key) {
+                installing[key] = value.clone();
+            }
+        }
+        installing["path"] = json!(path);
         self.source = Some(Reference {
             explanation: source.explain(location)?,
-            installing: json!({
-                "name":node.package_name(),
-                "version":node.version,
-                "path":path
-            }),
+            installing,
         });
         Ok(self)
     }
@@ -324,16 +330,16 @@ impl<'a> Explainer<'a> {
         // Node.isTop uses the attached parent. A physical package inside
         // another package or an orphaned child slot may have no parent.
         let name = if tree.is_top_for_peers(node) {
-            node.package_name()
+            node.identity_name()
         } else {
-            &node.name
+            Some(node.name.as_str())
         };
         let mut result = json!({"name":name});
-        if let Some(version) = &node.version {
-            result["version"] = json!(version);
+        if let Some(version) = node.package.get("version") {
+            result["version"] = version.clone();
         }
-        let invalid = node.package_name().is_empty() || node.version().is_empty();
-        if !details && (invalid || node.declared_name().is_none()) && node.errors.is_empty() {
+        let invalid = node.identity_name().is_none() || !super::truthy(&node.package["version"]);
+        if !details && invalid && node.errors.is_empty() {
             // Node._explain creates an ordinary Error for an incomplete
             // manifest. Its message is not enumerable in JSON.stringify.
             result["errors"] = json!([{}]);
@@ -361,7 +367,7 @@ impl<'a> Explainer<'a> {
         }
         if details {
             if !node.errors.is_empty() || invalid {
-                result["package"] = node.package.clone();
+                result["package"] = node.query_manifest(false).into_owned();
                 result["errors"] = if node.errors.is_empty() {
                     json!([{"message":"invalid package: lacks name and/or version"}])
                 } else {

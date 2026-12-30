@@ -268,3 +268,86 @@ fn explain_keeps_invalid_edges_from_the_project_link_target() {
     assert_eq!(why["dependents"][0]["error"], "INVALID");
     assert_eq!(why["dependents"][0]["from"], target);
 }
+
+// npm/cli@7acc3775 lib/node.js [_explain], extending test/node.js "errors".
+// A slot supplies the display name only. It cannot repair an invalid package.
+#[test]
+fn explained_actual_errors_keep_the_manifest_name_as_read() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), "{}").unwrap();
+    let path = tmp.path().join("node_modules/a");
+    fs::create_dir_all(&path).unwrap();
+    for pkg in [
+        json!({"version":"1.0.0"}),
+        json!({"name":null,"version":"1.0.0"}),
+        json!({"name":"","version":"1.0.0"}),
+    ] {
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+        let tree = Arborist::new(tmp.path()).load_actual().unwrap();
+        let explain = Explainer::new(&tree, tmp.path());
+        let why = explain.explain("node_modules/a").unwrap();
+        assert_eq!(why["name"], "a");
+        assert_eq!(why["package"], pkg);
+        assert_eq!(
+            why["errors"][0]["message"],
+            "invalid package: lacks name and/or version"
+        );
+        let command = explain.command_node("node_modules/a").unwrap();
+        assert_eq!(command["errors"], json!([{}]));
+        assert_eq!(command["package"], pkg);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_nameless_link_target_has_no_top_level_display_name() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::write(root.join("lib/package.json"), r#"{"version":"1.0.0"}"#).unwrap();
+    symlink("../lib", root.join("node_modules/b")).unwrap();
+    let tree = Arborist::new(root).load_actual().unwrap();
+    let explain = Explainer::new(&tree, root);
+    assert_eq!(explain.explain("lib").unwrap()["name"], Value::Null);
+    assert_eq!(explain.command_node("lib").unwrap()["name"], Value::Null);
+    assert_eq!(explain.command_node("node_modules/b").unwrap()["name"], "b");
+}
+
+// npm/cli@7acc3775 lib/node.js [_explain] and build-ideal-tree.js #virtualRoot.
+// npm 11.21.3 keeps null values and omits undefined ones in whileInstalling.
+#[test]
+fn virtual_source_uses_only_the_manifest_fields_present_on_disk() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), "{}").unwrap();
+    let path = tmp.path().join("node_modules/source");
+    fs::create_dir_all(&path).unwrap();
+    let group = graph(json!({"":{},"node_modules/child":{"version":"1.0.0"}}));
+    for pkg in [
+        json!({}),
+        json!({"version":"1.0.0"}),
+        json!({"name":null,"version":"1.0.0"}),
+        json!({"name":""}),
+        json!({"name":"demo","version":null}),
+    ] {
+        fs::write(path.join("package.json"), pkg.to_string()).unwrap();
+        let tree = Arborist::new(tmp.path()).load_actual().unwrap();
+        let actual = Explainer::new(&tree, tmp.path());
+        let why = actual.explain("node_modules/source").unwrap();
+        assert_eq!(why.get("version"), pkg.get("version"));
+        let virtual_root = Explainer::new(&group, tmp.path())
+            .with_source(&actual, "node_modules/source")
+            .unwrap();
+        let child = virtual_root.explain("node_modules/child").unwrap();
+        let mut expected = pkg;
+        expected["path"] = json!(path);
+        assert_eq!(child["whileInstalling"], expected);
+    }
+}

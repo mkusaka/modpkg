@@ -38,6 +38,16 @@ impl Tree {
         self.ancestry(location).nth(1)
     }
 
+    /// Node.fsTop follows only filesystem parents. An installed child
+    /// starts its own filesystem tree even if its owner is a workspace.
+    pub fn fs_top_node(&self, location: &str) -> Option<&Node> {
+        let mut node = self.inventory.get(location)?;
+        while let Some(parent) = self.fs_parent_of(&node.location) {
+            node = parent;
+        }
+        Some(node)
+    }
+
     pub fn global_top(&self, location: &str, global: bool) -> bool {
         global
             && self

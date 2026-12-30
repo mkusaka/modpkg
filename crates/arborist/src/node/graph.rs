@@ -49,13 +49,9 @@ impl Node {
             return link.resolved().as_deref() == Some(source.as_ref());
         }
         // Node.matches compares a link's own packageName with the
-        // version forwarded by Link.version. A virtual link can retain
-        // the previous name after a live directory was renamed.
-        if installed.inventory.virtual_inspection {
-            self.matches_release(current)
-        } else {
-            self.matches_release(link.target())
-        }
+        // version forwarded by Link.version. This also applies to links
+        // already attached when a target's package object is replaced.
+        self.matches_release(current, link.version())
     }
 
     // Links in different inventories may share a location without sharing
@@ -155,7 +151,7 @@ impl Node {
         if let (Some(a), Some(b)) = (self.identity_resolution(), other.identity_resolution()) {
             return a == b;
         }
-        self.matches_release(other)
+        self.matches_release(other, other.version())
     }
 
     // lib/node.js packageName returns null when the loaded package
@@ -164,11 +160,11 @@ impl Node {
         self.declared_name().filter(|name| !name.is_empty())
     }
 
-    fn matches_release(&self, other: &Self) -> bool {
+    fn matches_release(&self, other: &Self, version: &str) -> bool {
         self.identity_name()
             .is_some_and(|name| other.identity_name() == Some(name))
             && !self.version().is_empty()
-            && self.version() == other.version()
+            && self.version() == version
     }
 }
 
@@ -479,6 +475,37 @@ mod tests {
                     );
                     assert!(!link.matches_installed(&candidate, &tree));
                 }
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 test/node.js "detect that two nodes are the same
+    // thing". Replacing a target's manifest does not retarget older links.
+    #[test]
+    fn links_attached_before_and_after_a_target_rename_match_different_names() {
+        use crate::link::{LinkParent, PendingLink};
+
+        let mut inventory = Inventory::default();
+        inventory.add(Node::new("", json!({"name":"root"})).unwrap());
+        let mut tree = Tree::from_inventory(inventory, false);
+        let initial = json!({"name":"lib","version":"1.0.0"});
+        let live = json!({"name":"new-name","version":"2.0.0"});
+        PendingLink::new("a", "lib", initial)
+            .unwrap()
+            .attach(&mut tree, LinkParent::Parent(""))
+            .unwrap();
+        tree.inventory.add(Node::new("lib", live.clone()).unwrap());
+        PendingLink::new("b", "lib", live)
+            .unwrap()
+            .attach(&mut tree, LinkParent::Parent(""))
+            .unwrap();
+        for (slot, expected) in [("node_modules/a", "lib"), ("node_modules/b", "new-name")] {
+            let link = tree.inventory.get(slot).unwrap();
+            for name in ["lib", "new-name"] {
+                let pkg = json!({"name":name,"version":"2.0.0"});
+                let candidate = Node::new(slot, pkg).unwrap();
+                assert_eq!(candidate.matches_installed(link, &tree), name == expected);
+                assert!(!link.matches_installed(&candidate, &tree));
             }
         }
     }

@@ -140,6 +140,7 @@ fn run(metadata: bool) -> Tree {
     assert!(!node(&tree, PROD).is_top());
     assert_eq!(tree.ancestry(PROD).count(), 2);
     assert!(ptr::eq(tree.fs_parent_of(FOO).unwrap(), node(&tree, PROD)));
+    assert!(ptr::eq(tree.fs_top_node(FOO).unwrap(), node(&tree, PROD)));
     for (loc, _) in tree.inventory.iter() {
         assert!(ptr::eq(tree.ancestry(loc).last().unwrap(), root));
     }

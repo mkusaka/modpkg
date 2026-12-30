@@ -58,12 +58,16 @@ impl PeerSet {
             && self.displaced.remove(&edge.from).as_ref() == Some(&edge.name)
     }
 
-    pub(super) fn take(&mut self, edge: &Edge) -> Option<Value> {
+    // #fetchManifest keeps successful requests for the whole ideal tree.
+    // Separate private peer groups can need the same provider even after
+    // its first placement. Keep the original manifest free of node state.
+    pub(super) fn cached_manifest(&self, edge: &Edge) -> Option<Value> {
         if !edge.peer() || edge.from.is_empty() {
             return None;
         }
         self.manifests
-            .remove(&(edge.name.clone(), edge.spec.clone()))
+            .get(&(edge.name.clone(), edge.spec.clone()))
+            .cloned()
     }
 
     pub(super) fn load(
@@ -1025,16 +1029,15 @@ impl PeerSet {
     }
 }
 
-// Required registry aliases and tags can introduce private peers of
-// their own. Optional requests retain the normal deferred fetch policy.
+// Registry tags and aliases can introduce their own peers. #loadPeerSet
+// skips absent and compatible optional providers before any fetch.
 fn needs_peer_lookahead(edge: &Edge) -> bool {
     use modpkg_npm_package_arg::{resolve, Kind};
 
     if Range::parse(&edge.spec).is_ok() {
         return true;
     }
-    !edge.optional()
-        && edge.spec == edge.raw_spec
+    edge.spec == edge.raw_spec
         && resolve(Some(&edge.name), &edge.spec, std::path::Path::new("."))
             .is_ok_and(|spec| matches!(spec.kind, Kind::Alias | Kind::Tag))
 }
@@ -1063,6 +1066,11 @@ fn promotion_pin_request(edge: &Edge, node: &Node, identity: &str) -> bool {
     let Ok(spec) = resolve(Some(&edge.name), &edge.spec, std::path::Path::new(".")) else {
         return false;
     };
+    // Like a plain peer range, a bare tag only constrains the slot.
+    // The ordinary owner must still authorize the alias identity.
+    if edge.peer() && spec.kind == Kind::Tag {
+        return true;
+    }
     let request = spec.sub_spec.as_deref().unwrap_or(&spec);
     request.kind == Kind::Tag && request.name.as_deref() == Some(identity)
 }
@@ -2562,6 +2570,14 @@ mod refinement_tests {
     // occupies the visible slot. A missing or compatible peer is skipped.
     #[test]
     fn optional_peer_lookahead_recurses_only_on_a_real_conflict() {
+        check_optional_lookahead("2", "peer");
+        check_optional_lookahead("npm:peer@2", "peer");
+        check_optional_lookahead("npm:@org/real@2", "@org/real");
+        check_optional_lookahead("next", "peer");
+        check_optional_lookahead("npm:@org/real@next", "@org/real");
+    }
+
+    fn check_optional_lookahead(spec: &str, name: &str) {
         for current in [None, Some("1.0.0"), Some("2.0.0")] {
             let mut root = json!({"name":"root","dependencies":{"owner":"1"}});
             if let Some(version) = current {
@@ -2573,11 +2589,16 @@ mod refinement_tests {
                 } else {
                     "1.0.0"
                 };
-                Ok(json!({"name":edge.name,"version":version}))
+                // A tag accepts any remote tarball but not a local provider.
+                let mut pkg = json!({"name":edge.name,"version":version});
+                if version == "2.0.0" {
+                    pkg["resolved"] = json!("https://registry.npmjs.org/peer/-/peer-2.0.0.tgz");
+                }
+                Ok(pkg)
             })
             .unwrap();
             let pkg = json!({
-                "version":"1.0.0","peerDependencies":{"peer":"2"},
+                "version":"1.0.0","peerDependencies":{"peer":spec},
                 "peerDependenciesMeta":{"peer":{"optional":true}}
             });
             let entry = Node::new("node_modules/entry", pkg).unwrap();
@@ -2585,7 +2606,12 @@ mod refinement_tests {
             let mut fetch = |edge: &Edge| {
                 calls.push(edge.name.clone());
                 if edge.name == "peer" {
-                    Ok(json!({"version":"2.0.0","peerDependencies":{"provider":"1"}}))
+                    assert_eq!(edge.spec, spec);
+                    Ok(json!({
+                        "name":name,"version":"2.0.0",
+                        "resolved":"https://registry.npmjs.org/pkg.tgz",
+                        "peerDependencies":{"provider":"1"}
+                    }))
                 } else {
                     Ok(json!({"version":"1.0.0"}))
                 }
@@ -2597,7 +2623,19 @@ mod refinement_tests {
             if current == Some("1.0.0") {
                 assert_eq!(calls, ["peer", "provider"]);
                 assert_eq!(group.len(), 2);
-                assert!(peers.take(&group[0].edge).is_some());
+                assert!(peers.cached_manifest(&group[0].edge).is_some());
+
+                // npm 11.21.3 #loadPeerSet checks the accepted range
+                // before looking up the peer's own group, even for tags.
+                let mut accepted = entry.package.clone();
+                accepted["acceptDependencies"] = json!({"peer":"1"});
+                let second = Node::new("node_modules/second", accepted).unwrap();
+                let next = peers
+                    .load(&tree, "node_modules/owner", &second, &mut |edge| {
+                        panic!("accepted provider must not fetch {edge:?}")
+                    })
+                    .unwrap();
+                assert_eq!(next.len(), 1);
             } else {
                 assert!(calls.is_empty());
                 assert_eq!(group.len(), 1);

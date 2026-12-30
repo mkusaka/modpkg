@@ -599,7 +599,7 @@ impl Arborist {
                     requests = crate::place_dep::Requests::default();
                     continue;
                 }
-                let fetched = peers.take(&edge).map_or_else(|| fetch(&edge), Ok);
+                let fetched = peers.cached_manifest(&edge).map_or_else(|| fetch(&edge), Ok);
                 let manifest = match fetched {
                     Err(e) if displaced || retry_private => return Err(e),
                     Err(e)

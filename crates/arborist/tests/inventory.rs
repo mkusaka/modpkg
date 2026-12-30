@@ -1,5 +1,5 @@
 // Translation of "basic operations" in workspaces/arborist/test/inventory.js.
-use modpkg_arborist::{Inventory, Node};
+use modpkg_arborist::{Arborist, Inventory, Node};
 use serde_json::json;
 
 #[test]
@@ -145,7 +145,7 @@ fn singleton_shared_and_replaced_index_keys() {
 fn index_queries_distinguish_missing_and_empty_keys() {
     let mut inv = Inventory::default();
     inv.add(Node::new("", json!({})).unwrap());
-    inv.add(Node::new("node_modules/a", json!({"funding":"","license":""})).unwrap());
+    inv.add(Node::new("node_modules/a", json!({"funding":"","license":{"type":""}})).unwrap());
     for key in ["license", "funding"] {
         assert_eq!(inv.query(key, None).next().unwrap().location, "");
         assert_eq!(
@@ -244,4 +244,61 @@ fn repeated_locations_keep_order_across_growth_replacement_and_removal() {
         assert_eq!(inventory.values("name").count(), 0);
         assert_eq!(inventory.values("packageName").count(), 0);
     }
+}
+
+// npm/cli@7acc3775 workspaces/arborist/lib/inventory.js, Inventory.add.
+// Extend test/inventory.js "basic operations" to conflicts between spellings.
+#[test]
+fn falsy_singular_licenses_fall_back_before_selecting_the_first_array() {
+    let mut inv = Inventory::default();
+    for (location, package) in [
+        ("a", json!({"license":"","licence":"ISC"})),
+        ("b", json!({"license":false,"licenses":["MIT"]})),
+        ("c", json!({"license":""})),
+        ("d", json!({"licenses":[],"licences":["ISC"]})),
+        ("e", json!({"licences":[{"type":"MIT"}]})),
+    ] {
+        inv.add(Node::new(location, package).unwrap());
+    }
+    let locations = |value| {
+        inv.query("license", value)
+            .map(|node| node.location.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(locations(Some("ISC")), ["a"]);
+    assert_eq!(locations(Some("MIT")), ["b", "e"]);
+    assert_eq!(locations(None), ["c", "d"]);
+}
+
+// npm/cli@7acc3775 lib/node.js packageName and lib/inventory.js add.
+// npm 11.21.3 loadActual indexes the folder name only under "name".
+#[test]
+fn actual_package_name_index_preserves_missing_manifest_names() {
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), "{}").unwrap();
+    for (slot, package) in [
+        ("a", json!({"version":"1.0.0"})),
+        ("b", json!({"name":null})),
+        ("c", json!({"name":""})),
+        ("d", json!({"packageName":"fallback"})),
+        ("e", json!({"name":"actual","packageName":"ignored"})),
+    ] {
+        let path = tmp.path().join("node_modules").join(slot);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("package.json"), package.to_string()).unwrap();
+    }
+    let tree = Arborist::new(tmp.path()).load_actual().unwrap();
+    let inv = &tree.inventory;
+    assert_eq!(inv.query("packageName", None).count(), 4);
+    for slot in ["a", "b", "c", "d", "e"] {
+        assert_eq!(inv.query("name", Some(slot)).count(), 1);
+        assert_eq!(inv.query("packageName", Some(slot)).count(), 0);
+    }
+    for (key, location) in [("fallback", "node_modules/d"), ("actual", "node_modules/e")] {
+        let node = inv.query("packageName", Some(key)).next().unwrap();
+        assert_eq!(node.location, location);
+    }
+    assert_eq!(inv.query("packageName", Some("ignored")).count(), 0);
 }

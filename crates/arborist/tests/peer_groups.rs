@@ -3334,17 +3334,24 @@ fn replacing_a_pruned_peer_endpoint_recomputes_the_ancestor_flags() {
 // a dev-only owner, but cannot remove the peer flag of a peer owner.
 #[test]
 fn promoted_peer_alias_and_its_leaf_follow_both_paths_during_reify() {
-    check_reified_alias("npm:@org/real@2");
+    check_reified_alias("npm:@org/real@2", "npm:@org/real@2");
 }
 
 // npm 11.21.3 reify with a tagged owner and a range-based peer.
 // The alias and its leaf retain the ordinary owner's path to the root.
 #[test]
 fn promoted_tagged_alias_and_its_leaf_follow_both_paths_during_reify() {
-    check_reified_alias("npm:@org/real@latest");
+    check_reified_alias("npm:@org/real@latest", "npm:@org/real@2");
 }
 
-fn check_reified_alias(request: &str) {
+// npm 11.21.3 reify with a bare peer tag and a tagged alias owner.
+// The peer constrains the slot without changing the selected registry name.
+#[test]
+fn bare_peer_tags_preserve_alias_flags_in_both_locks_and_on_disk() {
+    check_reified_alias("npm:@org/real@latest", "next");
+}
+
+fn check_reified_alias(request: &str, advisory: &str) {
     use modpkg_arborist::{Flags, ReifyOptions, Shrinkwrap};
     use std::fs;
 
@@ -3367,7 +3374,7 @@ fn check_reified_alias(request: &str) {
                 },
                 "node_modules/plugin":{
                     "name":"plugin","version":"1.0.0",
-                    "peerDependencies":{"util":"npm:@org/real@2"},
+                    "peerDependencies":{"util":advisory},
                     "peerDependenciesMeta":{"util":{"optional":true}}
                 },
                 (slot):{"name":"retired","version":"1.0.0"},
@@ -3455,6 +3462,8 @@ fn advisory_promotion_reuses_dist_tags_on_owners_and_peers() {
         ("npm:@org/real@2", "@org/real", "npm:@org/real@latest", false),
         ("npm:@org/real@2", "@org/real", "npm:@org/real@next", true),
         ("npm:@org/real@beta", "@org/real", "npm:@org/real@next", true),
+        ("npm:@org/real@2", "@org/real", "next", false),
+        ("npm:@org/real@next", "@org/real", "next", true),
     ] {
         let mut root = json!({
             "name":"root","dependencies":{"plugin":"1"},"devDependencies":{"b":"1"}

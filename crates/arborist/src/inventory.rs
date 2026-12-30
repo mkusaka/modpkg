@@ -168,20 +168,22 @@ impl Inventory {
         let package = &node.package;
         match key {
             "name" => Some(&node.name),
-            "packageName" if node.target.is_some() && package["name"].is_null() => {
-                package["packageName"].as_str()
-            }
-            "packageName" => Some(node.package_name()),
+            // Node.packageName can be null even when a directory supplies
+            // an install name. Inventory.add then checks the package field.
+            "packageName" => node
+                .identity_name()
+                .or_else(|| package["packageName"].as_str()),
             "realpath" => Some(node.target.as_deref().unwrap_or(&node.location)),
             "license" => {
-                let license = [
-                    &package["license"],
-                    &package["licence"],
-                    &package["licenses"][0],
-                    &package["licences"][0],
-                ]
-                .into_iter()
-                .find(|value| !value.is_null())?;
+                let license = if crate::node::truthy(&package["license"]) {
+                    &package["license"]
+                } else if crate::node::truthy(&package["licence"]) {
+                    &package["licence"]
+                } else if package["licenses"].is_array() {
+                    &package["licenses"][0]
+                } else {
+                    &package["licences"][0]
+                };
                 license.as_str().or_else(|| license["type"].as_str())
             }
             "funding" => package["funding"]

@@ -2470,3 +2470,65 @@ fn competing_locked_tags_recompute_omission_after_deduplication() {
         }
     }
 }
+
+// npm/cli@7acc3775 build-ideal-tree.js #fetchManifest and #loadPeerSet.
+// npm 11.21.3 loads each alias and host@2 once. Both consumers then get
+// their own private group because the project directly requires host@1.
+#[test]
+fn independent_peer_groups_reuse_manifests_but_keep_distinct_placements() {
+    let root = json!({"name":"root","dependencies":{"a":"1","b":"1","host":"1"}});
+    let cases = [
+        ("bridge", "next", "1.0.0"),
+        ("@org/real", "next", "1.0.0"),
+        ("@org/real", "beta", "2.0.0"),
+        // Different raw requests can still pick the very same release.
+        ("@org/real", "1", "1.0.0"),
+    ];
+    for (target, second, second_version) in cases {
+        let first_spec = format!("npm:{target}@next");
+        let second_spec = format!("npm:{target}@{second}");
+        let mut requests = Vec::new();
+        let tree = Arborist::build_ideal_tree(root.clone(), |edge| {
+            requests.push(format!("{}@{}", edge.name, edge.spec));
+            let mut pkg = json!({"name":edge.name,"version":"1.0.0"});
+            match edge.name.as_str() {
+                "a" => pkg["dependencies"] = json!({"pa":"1"}),
+                "b" => pkg["dependencies"] = json!({"pb":"1"}),
+                "pa" => pkg["peerDependencies"] = json!({"bridge":first_spec}),
+                "pb" => pkg["peerDependencies"] = json!({"bridge":second_spec}),
+                "bridge" => {
+                    let version = if edge.spec == first_spec {
+                        "1.0.0"
+                    } else {
+                        assert_eq!(edge.spec, second_spec);
+                        second_version
+                    };
+                    pkg["version"] = json!(version);
+                    pkg["name"] = json!(target);
+                    let file = target.rsplit('/').next().unwrap();
+                    let base = "https://registry.npmjs.org";
+                    let url = format!("{base}/{target}/-/{file}-{version}.tgz");
+                    pkg["resolved"] = json!(url);
+                    pkg["peerDependencies"] = json!({"host":"2"});
+                }
+                "host" => pkg["version"] = json!(format!("{}.0.0", edge.spec)),
+                other => panic!("unexpected request for {other}"),
+            }
+            Ok(pkg)
+        })
+        .unwrap();
+        let count = if second == "next" { 7 } else { 8 };
+        assert_eq!(requests.len(), count, "{requests:?}");
+        for (owner, version) in [("a", "1.0.0"), ("b", second_version)] {
+            let parent = format!("node_modules/{owner}/node_modules");
+            let bridge = tree.inventory.get(&format!("{parent}/bridge")).unwrap();
+            let host = tree.inventory.get(&format!("{parent}/host")).unwrap();
+            assert_eq!(bridge.package_name(), target);
+            assert_eq!(bridge.version(), version);
+            assert_eq!(host.version(), "2.0.0");
+            assert_eq!(bridge.edges_out["host"].to.as_ref(), Some(&host.location));
+        }
+        let top = tree.inventory.get("node_modules/host").unwrap();
+        assert_eq!(top.version(), "1.0.0");
+    }
+}

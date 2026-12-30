@@ -20,6 +20,14 @@ fn nested_workspace_dedupes_against_its_nearest_filesystem_parent() {
         "packages/outer/inner/node_modules/a":{"version":"1.0.0"}
     }));
     let nested = "packages/outer/inner/node_modules/a";
+    // test/node.js "canDedupe()": fsTop stops at a package boundary.
+    let member = "packages/outer/inner";
+    assert!(tree.is_descendant_of(member, tree.root().unwrap()));
+    assert!(tree.fs_parent_of(member).is_some());
+    assert_eq!(tree.fs_top_node(member).unwrap().location, "");
+    assert!(tree.fs_parent_of(nested).is_none());
+    assert_eq!(tree.fs_top_node(nested).unwrap().location, nested);
+    assert_eq!(tree.top_node(nested, false).unwrap().location, member);
     assert!(tree.can_dedupe(nested, false, false));
     assert_eq!(tree.dedupe().unwrap(), 1);
     assert!(tree.inventory.get(nested).is_none());
