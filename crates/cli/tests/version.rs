@@ -409,3 +409,37 @@ fn strict_review_is_scoped_and_precedes_workspace_edits() {
     assert!(!root.join("node_modules").exists());
     assert!(!root.join("ran").exists());
 }
+
+// npm/cli 7acc3775 lib/npm.js execCommandClass and lib/commands/version.js:
+// the owner check precedes both the report and the first release hook.
+#[test]
+fn version_checks_developer_engines_before_running_release_hooks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = json!({
+        "name":"app","version":"1.0.0",
+        "scripts":{"preversion":"echo ran > marker"},
+        "devEngines":{"cpu":{"name":"impossible"}}
+    });
+    let manifest = root.join("package.json");
+    fs::write(&manifest, owner.to_string()).unwrap();
+    let bump = ["version", "patch", "--no-git-tag-version"];
+    for args in [&["version"][..], &bump] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("mod error code EBADDEVENGINES"), "{err}");
+        assert!(!root.join("marker").exists());
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), owner.to_string());
+    }
+    let flags = ["patch", "--force", "--ignore-scripts", "--no-git-tag-version"];
+    assert_eq!(run(root, &flags, true), "v1.0.1");
+    assert_eq!(read(root, "package.json")["version"], "1.0.1");
+    assert!(!root.join("marker").exists());
+}

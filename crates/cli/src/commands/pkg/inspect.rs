@@ -47,6 +47,53 @@ pub(super) fn render(value: &Value, limit: Option<usize>, color: bool) -> String
     format_value(value, limit, 0, &mut 0, color)
 }
 
+// npm/cli 7acc3775 commands/pkg.js leaves util.inspect's maxStringLength
+// at its default even when it disables the limit on the number of items.
+fn inspect_text(text: &str, indent: usize, color: bool) -> String {
+    const LIMIT: usize = 10_000;
+    let mut units = 0;
+    let mut end = text.len();
+    let mut high = None;
+    for (index, ch) in text.char_indices() {
+        if units + ch.len_utf16() > LIMIT {
+            end = index;
+            if units < LIMIT {
+                high = Some(ch.encode_utf16(&mut [0; 2])[0]);
+            }
+            break;
+        }
+        units += ch.len_utf16();
+    }
+    let shown = &text[..end];
+    let mut result = String::new();
+    let mut rest = shown;
+    if units + indent + 4 > 80 {
+        while let Some((line, next)) = rest.split_once('\n') {
+            if next.is_empty() && high.is_none() {
+                break;
+            }
+            let part = &rest[..=line.len()];
+            result.push_str(&style(inspect_string(part), color, 32));
+            result.push_str(" +\n");
+            result.extend(std::iter::repeat_n(' ', indent + 2));
+            rest = next;
+        }
+    }
+    let mut last = inspect_string(rest);
+    if let Some(unit) = high {
+        // JavaScript can slice a surrogate pair in half. Insert its escape
+        // after quoting so it is not displayed as a literal backslash.
+        last.insert_str(last.len() - 1, &format!("\\u{unit:04x}"));
+    }
+    result.push_str(&style(last, color, 32));
+    if end < text.len() {
+        let more = text[end..].encode_utf16().count() - usize::from(high.is_some());
+        let suffix = if more == 1 { "" } else { "s" };
+        result.push_str(&format!("... {more} more character{suffix}"));
+    }
+    result
+}
+
 fn format_value(
     value: &Value,
     limit: Option<usize>,
@@ -58,19 +105,8 @@ fn format_value(
     let (open, close) = match value {
         Value::Array(items) if !items.is_empty() => ('[', ']'),
         Value::Object(fields) if !fields.is_empty() => ('{', '}'),
-        Value::String(text) => {
-            if limit.is_some()
-                && text.contains('\n')
-                && text.encode_utf16().count() + indent + 4 > 80
-            {
-                return text
-                    .split_inclusive('\n')
-                    .map(|line| style(inspect_string(line), color, 32))
-                    .collect::<Vec<_>>()
-                    .join(&format!(" +\n{}", " ".repeat(indent + 2)));
-            }
-            return style(inspect_string(text), color, 32);
-        }
+        Value::String(text) if limit.is_some() => return inspect_text(text, indent, color),
+        Value::String(text) => return style(inspect_string(text), color, 32),
         Value::Bool(_) => return style(value.to_string(), color, 33),
         Value::Number(n) => return style(super::number_text(n), color, 33),
         Value::Null => return style("null".into(), color, 1),
@@ -183,6 +219,25 @@ fn group_array(lines: &mut Vec<String>, items: &[Value], indent: usize) -> bool 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn inspect_counts_utf16_and_leaves_the_truncation_notice_uncolored() {
+        let prefix = "x".repeat(9999);
+        let value = json!(format!("{prefix}🚀"));
+        assert_eq!(
+            render(&value, Some(2), true),
+            format!("\x1b[32m'{prefix}\\ud83d'\x1b[39m... 1 more character")
+        );
+        let value = json!(format!("{prefix}\n🚀"));
+        assert_eq!(
+            render(&value, Some(5), false),
+            format!("'{prefix}\\n'... 2 more characters")
+        );
+        assert_eq!(
+            inspect_text(&format!("{prefix}a"), 0, false),
+            format!("'{prefix}a'")
+        );
+    }
 
     #[test]
     fn group_numbers_and_limit_only_the_single_projection() {

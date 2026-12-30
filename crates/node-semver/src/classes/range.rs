@@ -308,14 +308,53 @@ fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
     }
     Ok(out)
 }
-fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
-    let (op, s) = if let Some(rest) = token.strip_prefix('^') {
+fn split_range_token(token: &str) -> (&'static str, &str) {
+    if let Some(rest) = token.strip_prefix('^') {
         ("^", rest)
     } else if let Some(rest) = token.strip_prefix('~') {
         ("~", rest.strip_prefix('>').unwrap_or(rest))
     } else {
         split_operator(token)
-    };
+    }
+}
+
+// Loose parsing drops tokens that fail the comparator grammar. A valid
+// numeric token above MAX_SAFE_INTEGER instead fails in the constructor.
+// Recheck only rejected long tokens, substituting safe numbers to distinguish
+// syntax errors from overflow without duplicating the wildcard grammar.
+fn loose_bound_overflows(token: &str, options: Options) -> bool {
+    if token.len() < crate::MAX_SAFE_COMPONENT_LENGTH {
+        return false;
+    }
+    let (_, raw) = split_range_token(token);
+    let mut rest = raw.trim_start_matches(['v', '=']);
+    let mut checked = String::new();
+    let mut start = 0;
+    for _ in 0..3 {
+        let width = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if width == 0 || width > crate::MAX_LENGTH {
+            break;
+        }
+        if width >= crate::MAX_SAFE_COMPONENT_LENGTH && number(&rest[..width], true).is_err() {
+            let offset = token.len() - rest.len();
+            checked.push_str(&token[start..offset]);
+            checked.push('1');
+            start = offset + width;
+        }
+        let Some(next) = rest[width..].strip_prefix('.') else {
+            break;
+        };
+        rest = next;
+    }
+    if start == 0 {
+        return false;
+    }
+    checked.push_str(&token[start..]);
+    expand(&checked, options).is_ok()
+}
+
+fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
+    let (op, s) = split_range_token(token);
     let s = if matches!(op, "^" | "~") {
         s.trim_start_matches(['v', '='])
     } else {
@@ -449,7 +488,7 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
                     valid = true;
                     list.extend(group);
                 }
-                Err(_) if o.loose => continue,
+                Err(_) if o.loose && !loose_bound_overflows(&token, o) => continue,
                 Err(_) => return Err(Error::InvalidComparator(token)),
             }
         }
@@ -678,6 +717,34 @@ mod tests {
             assert!(Range::parse(spec).is_err(), "{spec}");
             let range = Range::parse_with(spec, loose).unwrap();
             assert_eq!(range.format(), expected, "{spec}");
+        }
+    }
+
+    #[test]
+    fn loose_ranges_do_not_discard_numeric_overflow_in_conjunctions() {
+        // npm/node-semver@10745038 test/fixtures/range-parse.js
+        // MAX_SAFE_INTEGER + 1 cases with a second, valid comparator.
+        let options = Options {
+            loose: true,
+            ..Options::default()
+        };
+        for bound in [
+            "9007199254740992.0.0",
+            "1.9007199254740992.0",
+            "1.2.9007199254740992",
+            "9007199254740992.x",
+            "v9007199254740992.0.0",
+            "~9007199254740992.0.0",
+            "1.2.9007199254740992-beta",
+        ] {
+            let raw = format!("{bound} >=1");
+            assert!(Range::parse_with(&raw, options).is_err(), "{raw}");
+            assert!(!crate::satisfies_with("1.2.3", &raw, options), "{raw}");
+        }
+        for ignored in ["9007199254740992.bad", "~x.9007199254740992.1"] {
+            let raw = format!("{ignored} >=1");
+            let range = Range::parse_with(&raw, options).unwrap();
+            assert_eq!(range.format(), ">=1.0.0", "{raw}");
         }
     }
 

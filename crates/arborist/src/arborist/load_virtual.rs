@@ -247,9 +247,6 @@ impl Arborist {
                 inventory.add(node);
             }
         }
-        if inspect {
-            inventory = inventory.inspected_children();
-        }
         for (location, meta) in links {
             let target = meta["resolved"]
                 .as_str()
@@ -270,6 +267,20 @@ impl Arborist {
                 self.legacy_peer_deps,
             )?;
             inventory.add(link);
+        }
+        if inspect {
+            // #resolveLinks runs after every physical node. The last link
+            // wins its case-insensitive slot even if listed first on disk.
+            let count = inventory.nodes.len();
+            inventory = inventory.inspected_children();
+            if link_count > 0 && inventory.nodes.len() != count {
+                let targets = inventory.nodes.values().filter_map(|n| n.target.as_deref());
+                for target in targets {
+                    if inventory.get(target).is_none() {
+                        return Err(Error::new("EMISSINGTARGET", target));
+                    }
+                }
+            }
         }
         let mut tree = Tree::from_inventory(inventory, self.legacy_peer_deps);
         tree.original = Some(lock);

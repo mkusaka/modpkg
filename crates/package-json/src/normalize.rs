@@ -92,7 +92,7 @@ pub(super) fn normalize_bin(
                 result.insert(name, format!("{prefix}/{target}").into());
             }
         }
-        data["bin"] = result.into();
+        data["bin"] = ordered_bins(result);
     } else if let Some(invalid) = data["bin"]
         .as_array()
         .and_then(|paths| paths.iter().find(|path| !path.is_string()))
@@ -208,14 +208,18 @@ fn normalize_bin_field(
         change!(changes, r#"empty "bin" was removed"#);
         data.as_object_mut().unwrap().shift_remove("bin");
     } else {
-        if !bins.keys().is_sorted_by_key(|k| object_key_index(k)) {
-            let mut entries: Vec<_> = bins.into_iter().collect();
-            entries.sort_by_key(|(key, _)| object_key_index(key));
-            bins = entries.into_iter().collect();
-        }
-        data["bin"] = Value::Object(bins);
+        data["bin"] = ordered_bins(bins);
     }
     Ok(())
+}
+
+fn ordered_bins(mut bins: Map<String, Value>) -> Value {
+    if !bins.keys().is_sorted_by_key(|k| object_key_index(k)) {
+        let mut entries: Vec<_> = bins.into_iter().collect();
+        entries.sort_by_key(|(key, _)| object_key_index(key));
+        bins = entries.into_iter().collect();
+    }
+    Value::Object(bins)
 }
 
 fn dependency_keys(value: &Value) -> Option<Vec<String>> {
@@ -549,6 +553,18 @@ fn fix_name(
     Ok(())
 }
 
+// Both normalization passes interpolate pkgId even when _id is not
+// requested. Only structured JSON values can fail that conversion.
+fn check_id_fields(data: &Value) -> Result<(), String> {
+    for field in ["name", "version"] {
+        let value = &data[field];
+        if value.is_object() || value.is_array() {
+            let _ = field_label(value)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn package_id(data: &Value) -> Result<String, String> {
     let name = field_label(&data["name"])?;
     let version = field_label(&data["version"])?;
@@ -644,6 +660,7 @@ impl PackageJson {
         let id = if has("_id") {
             Some(package_id(&self.content)?)
         } else {
+            check_id_fields(&self.content)?;
             None
         };
         // asyncSteps normalizes bins before any synchronous field fixes.
@@ -781,6 +798,7 @@ impl PackageJson {
         if !next.is_object() {
             return Err("Can not normalize without content".into());
         }
+        check_id_fields(&next)?;
         normalize_bin(&mut next, None, changes.as_deref_mut())?;
         fix_name(&mut next, strict, allow_legacy_case, changes.as_deref_mut())?;
         fix_version(&mut next, strict, changes.as_deref_mut())?;
@@ -914,6 +932,32 @@ fn id_step_stringifies_truthy_fields_without_fixing_versions() {
         pkg.normalize_steps(&["_id"], None).unwrap_err(),
         "Cannot convert object to primitive value"
     );
+}
+
+// npm/package-json v8.0.0 lib/normalize.js syncSteps and asyncSteps
+// capture pkgId before applying the steps from test/normalize.js.
+#[test]
+fn id_conversion_errors_precede_selected_steps_and_bin_changes() {
+    for key in ["name", "version"] {
+        for field in [json!({"toString":1}), json!([{"toString":true}])] {
+            let data = json!({(key):field,"bin":["./tool"],"_keep":true});
+            for step in ["fixName", "fixVersionField", "bin", "_attributes"] {
+                let mut pkg = PackageJson::from_content(data.clone()).unwrap();
+                let mut changes = Vec::new();
+                let error = pkg.normalize_steps(&[step], Some(&mut changes)).unwrap_err();
+                assert_eq!(error, "Cannot convert object to primitive value");
+                assert_eq!(pkg.content, data);
+                assert!(changes.is_empty());
+            }
+            let mut pkg = PackageJson::from_content(data.clone()).unwrap();
+            let mut changes = Vec::new();
+            let result = pkg.fix_with_changes(false, false, Some(&mut changes));
+            let error = result.unwrap_err();
+            assert_eq!(error, "Cannot convert object to primitive value");
+            assert_eq!(pkg.content, data);
+            assert!(changes.is_empty());
+        }
+    }
 }
 
 // Extend npm/package-json v8.0.0 test/normalize.js, "handle bundleDependencies: true".

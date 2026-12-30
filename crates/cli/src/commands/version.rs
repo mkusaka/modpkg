@@ -38,6 +38,7 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
         && cfg.source("save") != Some(modpkg_config::Source::Default);
     let mut json = json || cfg.get("json") == Some("true");
     let mut requested = None;
+    let mut diagnostic_flags = std::collections::BTreeMap::new();
     let mut iter = selection.args.iter().peekable();
     while let Some(arg) = iter.next() {
         if arg == "--" {
@@ -82,6 +83,9 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
                 Some("false") => !positive,
                 Some(_) => return Err(format!("EUSAGE: expected a boolean for {flag}")),
             };
+            if name == Some("force") || flag == "-f" {
+                diagnostic_flags.insert("force".into(), target.to_string());
+            }
             continue;
         }
         match arg.as_str() {
@@ -122,6 +126,21 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             _ => return Err("EUSAGE: Usage: mod version [<newversion>]".into()),
         }
     }
+    // npm.js checks the project before listing versions or invoking the
+    // release hooks. Keep the Git options independent of npmrc force.
+    if options.silent {
+        diagnostic_flags.insert("loglevel".into(), "silent".into());
+    }
+    let overrides;
+    let diagnostics = if diagnostic_flags.is_empty() {
+        &cfg
+    } else {
+        overrides = modpkg_config::Config::load_with_cli(root, &diagnostic_flags)
+            .map_err(|e| e.to_string())?;
+        &overrides
+    };
+    crate::base_cmd::warn_force(diagnostics);
+    super::run_script::engines::check_developer(root, diagnostics)?;
     if let Some(requested) = requested {
         // npm does not commit or tag individual workspace updates.
         if workspace.is_some() {

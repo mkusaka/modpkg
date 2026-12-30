@@ -305,3 +305,28 @@ fn diff_usage_includes_the_reason_and_reference_for_json_requests() {
         assert!(summary.ends_with("Run \"mod help diff\" for more info"));
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/diff.js "too many args" reaches
+// Diff.exec only after execCommandClass has checked the local owner.
+#[test]
+fn diff_checks_developer_engines_before_argument_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(tmp.path().join("package.json"), owner).unwrap();
+    for (flag, expected) in [
+        ("--no-force", "mod error code EBADDEVENGINES"),
+        ("--force", "Can't use more than two --diff arguments."),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(["diff", "--diff=a", "--diff=b", "--diff=c"])
+            .args(["--offline", flag])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expected), "{err}");
+    }
+}

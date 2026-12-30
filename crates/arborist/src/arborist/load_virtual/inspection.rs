@@ -646,3 +646,47 @@ fn new_workspace_requests_do_not_require_an_existing_link_target() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks and
+// lib/node.js root setter. Verified with npm 11.21.3 loadVirtual().
+#[test]
+fn inspection_resolves_link_collisions_after_physical_children() {
+    use serde_json::json;
+
+    for reverse in [false, true] {
+        for first_link in [false, true] {
+            let mut packages = json!({
+                "":{"name":"root","dependencies":{"foo":"*"}},
+                "packages/one":{"name":"foo","version":"1.0.0"},
+                "packages/two":{"name":"foo","version":"2.0.0"}
+            });
+            let second = json!({"link":true,"resolved":"packages/two"});
+            if reverse {
+                packages["node_modules/Foo"] = second.clone();
+            }
+            packages["node_modules/foo"] = if first_link {
+                json!({"link":true,"resolved":"packages/one"})
+            } else {
+                json!({"version":"1.0.0"})
+            };
+            packages["node_modules/foo/node_modules/child"] = json!({"version":"1.0.0"});
+            if !reverse {
+                packages["node_modules/Foo"] = second;
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let tree = Arborist::new(".")
+                .load_inspection_tree(lock.unwrap(), None)
+                .unwrap();
+            let (winner, target) = if reverse && first_link {
+                ("node_modules/foo", "packages/one")
+            } else {
+                ("node_modules/Foo", "packages/two")
+            };
+            assert_eq!(tree.inventory.nodes.len(), 4);
+            let edge = &tree.root().unwrap().edges_out["foo"];
+            assert_eq!(edge.to.as_deref(), Some(winner));
+            let link = tree.inventory.get(winner).unwrap();
+            assert_eq!(link.target.as_deref(), Some(target));
+        }
+    }
+}

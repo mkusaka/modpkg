@@ -79,17 +79,64 @@ fn person(value: &Value) -> Result<Value, String> {
 impl crate::PackageJson {
     /// @npmcli/package-json/lib/license.js, also used by interactive npm init.
     pub fn valid_license(license: &str) -> bool {
-        if matches!(license, "UNLICENSED" | "UNLICENCED")
-            || ["SEE LICENSE IN ", "SEE LICENCE IN "]
-                .iter()
-                .any(|prefix| license.strip_prefix(prefix).is_some_and(|s| !s.is_empty()))
-        {
+        if matches!(license, "UNLICENSED" | "UNLICENCED") {
             return true;
         }
-        !license.contains("LicenseRef-")
-            && !license.contains("DocumentRef-")
-            && spdx::Expression::parse(&license.replace(" or ", " OR ").replace(" and ", " AND "))
-                .is_ok()
+        for prefix in ["SEE LICENSE IN ", "SEE LICENCE IN "] {
+            if let Some(path) = license.strip_prefix(prefix) {
+                // The single dot in npm's regex excludes JS line terminators.
+                return !path.is_empty() && !path.starts_with(['\n', '\r', '\u{2028}', '\u{2029}']);
+            }
+        }
+        if license.contains("LicenseRef-")
+            || license.contains("DocumentRef-")
+            || license.chars().any(|c| c != ' ' && c.is_whitespace())
+        {
+            return false;
+        }
+        // spdx-expression-parse/scan.js ignores case only for operators.
+        let mut expression = String::with_capacity(license.len());
+        for token in license.split_inclusive([' ', '(', ')']) {
+            let word = token.trim_end_matches([' ', '(', ')']);
+            if ["OR", "AND", "WITH"]
+                .iter()
+                .any(|op| word.eq_ignore_ascii_case(op))
+            {
+                expression.push_str(&word.to_ascii_uppercase());
+            } else {
+                expression.push_str(word);
+            }
+            expression.push_str(&token[word.len()..]);
+        }
+        spdx::Expression::parse(&expression).is_ok()
+    }
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js fixLicenseField,
+// "SPDX LEFT and RIGHT" and "file ref", including JS dot and space handling.
+#[test]
+fn license_operators_and_file_references_use_node_token_rules() {
+    for valid in [
+        "MIT or ISC",
+        "MIT Or ISC",
+        "MIT aNd ISC",
+        "GPL-2.0-only with Classpath-exception-2.0",
+        "SEE LICENSE IN LICENSE.TXT",
+        "SEE LICENCE IN x\nfile",
+        "SEE LICENSE IN \u{85}file",
+    ] {
+        assert!(crate::PackageJson::valid_license(valid), "{valid:?}");
+    }
+    for invalid in [
+        "MIT\tAND ISC",
+        "MIT\nAND ISC",
+        "SEE LICENSE IN ",
+        "SEE LICENSE IN \nfile",
+        "SEE LICENCE IN \rfile",
+        "SEE LICENSE IN \u{2028}file",
+        "SEE LICENSE IN \u{2029}file",
+    ] {
+        assert!(!crate::PackageJson::valid_license(invalid), "{invalid:?}");
     }
 }
 

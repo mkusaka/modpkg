@@ -287,9 +287,6 @@ fn linked_peer_valid(tree: &Tree, location: &str, old: &Value, name: &str) -> bo
         // original request was required. A new required peer still does.
         return edge.is_none_or(crate::Edge::optional);
     };
-    if edge.is_some_and(|peer| peer.raw_spec.starts_with("file:")) {
-        return false;
-    }
     let provider = &tree.inventory.nodes[&to];
     let Some(root) = tree.root().and_then(|root| root.edges_out.get(name)) else {
         return false;
@@ -637,6 +634,15 @@ impl Arborist {
                 .iter()
                 .filter(|(name, spec)| new.get(*name) != Some(*spec))
             {
+                if key == "peerDependencies"
+                    && !self.install_links
+                    && !lock.packages.contains_key(&format!("node_modules/{name}"))
+                    && spec.as_str().is_some_and(|s| {
+                        super::local::optional_directory_peer(&lock.packages[""], name, s)
+                    })
+                {
+                    continue;
+                }
                 if !spec
                     .as_str()
                     .is_some_and(|s| modpkg_node_semver::Range::parse(s).is_ok())
@@ -650,13 +656,15 @@ impl Arborist {
                 .filter(|(name, spec)| old.get(*name) != Some(*spec))
             {
                 let Some(node) = previous.inventory.get(&format!("node_modules/{name}")) else {
-                    // A missing optional peer needs neither a fetch nor a
-                    // lock entry. Never extend this to local or git requests.
+                    // No provider to install. Directory peers here are
+                    // declarations only and never authorize a local read.
                     if key == "peerDependencies"
                         && pkg["peerDependenciesMeta"][name]["optional"] == true
-                        && spec
-                            .as_str()
-                            .is_some_and(|s| modpkg_node_semver::Range::parse(s).is_ok())
+                        && spec.as_str().is_some_and(|s| {
+                            modpkg_node_semver::Range::parse(s).is_ok()
+                                || !self.install_links
+                                    && super::local::optional_directory_peer(pkg, name, s)
+                        })
                     {
                         continue;
                     }

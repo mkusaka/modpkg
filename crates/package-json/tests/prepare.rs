@@ -110,6 +110,22 @@ fn bin_directory_nested_targets_replace_parent_entries() {
     assert_eq!(keys, ["ztool", "z", "nested", "a", "deeper"]);
 }
 
+// npm/package-json v8.0.0 test/prepare.js "directories.bin no prefix",
+// extended to the JavaScript array-index boundary for command names.
+#[test]
+fn bin_directory_enumerates_index_keys_before_named_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in ["10", "2", "01", "z", "a", "4294967295", "4294967294"] {
+        write(root, &format!("bin/{file}"), "");
+    }
+    let data = prepare(root, json!({"name":"demo","directories":{"bin":"bin"}}));
+    let bins = data["bin"].as_object().unwrap();
+    let keys: Vec<_> = bins.keys().map(String::as_str).collect();
+    let expected = ["2", "10", "4294967294", "z", "a", "4294967295", "01"];
+    assert_eq!(keys, expected);
+}
+
 #[test]
 fn bin() {
     let dir = tempfile::tempdir().unwrap();

@@ -22,12 +22,21 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         };
         let name = flag.strip_prefix("--");
         let name = name.map(|key| key.strip_prefix("no-").unwrap_or(key));
+        if name == Some("force") || flag == "-f" {
+            let value = super::config::boolean_operand(inline, &mut iter)?;
+            let enabled = value != flag.starts_with("--no-");
+            registry_args.push(format!("--force={enabled}"));
+            continue;
+        }
         // npm 12.2.3 format-diff.js calls shouldPrintPatch(filename)
         // without forwarding options, even when --diff-text is set.
         if matches!(name, Some("all" | "diff-text" | "json" | "silent"))
             || matches!(flag, "-a" | "-s")
         {
-            super::config::boolean_operand(inline, &mut iter)?;
+            let enabled = super::config::boolean_operand(inline, &mut iter)?;
+            if matches!(flag, "--silent" | "-s") && enabled {
+                registry_args.push("--loglevel=silent".into());
+            }
             continue;
         }
         let switch = match name {
@@ -100,10 +109,16 @@ pub fn diff(args: &[String]) -> Result<(), String> {
         opts.src_prefix.clear();
         opts.dst_prefix.clear()
     }
+    let (config, _) = super::config::parse_options(&registry_args)?;
+    crate::base_cmd::warn_force(&config);
+    let owner = selection
+        .workspace_prefix
+        .as_deref()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    super::run_script::engines::check_developer(owner, &config)?;
     if specs.len() > 2 {
         return Err(usage(TOO_MANY));
     }
-    let (config, _) = super::config::parse_options(&registry_args)?;
     let selection = selection
         .configured_targets(args, &config)?
         .unwrap_or(selection);

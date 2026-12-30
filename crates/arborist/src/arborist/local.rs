@@ -447,6 +447,21 @@ impl Arborist {
             local_requests.sort_by(|a, b| crate::printable::compare_english(&a.name, &b.name));
         }
         for edge in local_requests {
+            // A peerOptional declaration alone does not request a link,
+            // even when its target already exists in the project.
+            if edge.kind == EdgeType::PeerOptional
+                && edge.override_key.is_none()
+                && edge.spec == edge.raw_spec
+                && !self.install_links
+                && optional_directory_peer(&root.package, &edge.name, &edge.spec)
+                && frozen.is_some_and(|lock| {
+                    !lock
+                        .packages
+                        .contains_key(&format!("node_modules/{}", edge.name))
+                })
+            {
+                continue;
+            }
             if edge.kind == EdgeType::Workspace
                 && edge.spec == "file:"
                 && edge.name == root.package_name()
@@ -679,19 +694,18 @@ impl Arborist {
             for edge in requests {
                 let loc = format!("node_modules/{}", edge.name);
                 super::reify::validate_parents(&loc, |key| key == loc)?;
-                // A missing optional peer is not a request to install its
-                // directory. Leave the edge unresolved without reading it.
+                // An optional peer does not install its own directory.
+                // A direct registry request can still provide the slot.
                 if edge.kind == EdgeType::PeerOptional
                     && edge.override_key.is_none()
                     && edge.raw_spec == edge.spec
                     && !from.starts_with("../")
                     && !self.install_links
                     && optional_directory_peer(&locals.nodes[&from].package, &edge.name, &edge.spec)
-                    && !root.edges_out.contains_key(&edge.name)
                     && locals.get(&loc).is_none()
                     && frozen.is_some_and(|lock| {
-                        !lock.packages.contains_key(&loc)
-                            && !lock.packages.contains_key(&format!("{from}/{loc}"))
+                        !lock.packages.contains_key(&format!("{from}/{loc}"))
+                            && optional_peer_slot(root, lock, &edge.name, &loc)
                     })
                 {
                     continue;
@@ -903,8 +917,27 @@ fn relative_request(base: &Path, raw: &str) -> Option<String> {
 }
 
 pub(super) fn optional_directory_peer(pkg: &Value, name: &str, spec: &str) -> bool {
+    let Some(path) = spec.strip_prefix("file:") else {
+        return false;
+    };
+    let path = path.strip_prefix("./").unwrap_or(path);
     pkg["peerDependenciesMeta"][name]["optional"] == true
-        && spec.strip_prefix("file:")
-            .is_some_and(super::reify::valid_part)
         && !is_tarball(spec)
+        && path.split('/').all(super::reify::valid_part)
+}
+
+fn optional_peer_slot(root: &Node, lock: &crate::Shrinkwrap, name: &str, loc: &str) -> bool {
+    match (root.edges_out.get(name), lock.packages.get(loc)) {
+        (None, None) => true,
+        (Some(edge), Some(pin)) => {
+            edge.kind == EdgeType::Prod
+                && edge.override_key.is_none()
+                && edge.raw_spec == edge.spec
+                && pin["link"] != true
+                && pin["version"]
+                    .as_str()
+                    .is_some_and(|v| modpkg_node_semver::satisfies(v, &edge.spec))
+        }
+        _ => false,
+    }
 }

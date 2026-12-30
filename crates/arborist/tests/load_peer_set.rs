@@ -482,10 +482,29 @@ fn frozen_missing_optional_peer_can_be_added_or_removed_without_a_pin() {
         fs::write(&manifest, required.to_string()).unwrap();
         assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
     }
-    let mut local = optional;
+    // npm 11.21.3 ci --offline ignores even an invalid manifest at the
+    // optional peer path when no other request installs that provider.
+    let mut local = optional.clone();
     local["peerDependencies"]["peer"] = "file:peer".into();
-    fs::write(manifest, local.to_string()).unwrap();
-    assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+    fs::create_dir(tmp.path().join("peer")).unwrap();
+    fs::write(tmp.path().join("peer/package.json"), "{").unwrap();
+    for (old, live) in [
+        (&empty, &local),
+        (&required, &local),
+        (&optional, &local),
+        (&local, &optional),
+        (&local, &empty),
+        (&local, &local),
+    ] {
+        let lock = json!({"lockfileVersion":3,"packages":{"":old}});
+        fs::write(&path, lock.to_string()).unwrap();
+        fs::write(&manifest, live.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        assert_eq!(tree.inventory.iter().len(), 1);
+        let root = tree.root().unwrap();
+        assert_eq!(root.package["peerDependencies"], live["peerDependencies"]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
+    }
 }
 
 // npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode, npm/cli#9249.
@@ -595,6 +614,8 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
     changed["peerDependencies"]["peer"] = "2".into();
     let mut local = optional.clone();
     local["peerDependencies"]["peer"] = "file:peer".into();
+    let mut nested = optional.clone();
+    nested["peerDependencies"]["peer"] = "file:./sub/peer".into();
     let required = json!({"name":"owner","version":"1.0.0","peerDependencies":{"peer":"1"}});
     for workspace in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
@@ -615,6 +636,7 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
             (&required, &optional),
             (&required, &empty),
             (&optional, &changed),
+            (&optional, &nested),
             (&optional, &local),
         ] {
             let lock = json!({
@@ -656,6 +678,12 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
             fs::write(&manifest, invalid.to_string()).unwrap();
             assert_eq!(arb.frozen_tree().unwrap_err().code, code, "{invalid}");
         }
+
+        // Missing peers must not authorize traversal beyond the project.
+        let mut outside = optional.clone();
+        outside["peerDependencies"]["peer"] = "file:../../peer".into();
+        fs::write(&manifest, outside.to_string()).unwrap();
+        assert_eq!(arb.frozen_tree().unwrap_err().code, "EINVALIDLOCATION");
 
         // npm 11.21.3 ci leaves an unprovided optional file peer unresolved
         // even if the directory exists. Its manifest must not be loaded.
@@ -715,16 +743,21 @@ fn frozen_workspace_peer_edits_can_share_a_direct_production_pin() {
         assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], old);
         assert_eq!(fs::read_to_string(&public).unwrap(), lock.to_string());
     }
-    let optional = json!({
-        "name":"owner","version":"1.0.0","peerDependencies":{"peer":"2"},
-        "peerDependenciesMeta":{"peer":{"optional":true}}
-    });
-    fs::write(&manifest, optional.to_string()).unwrap();
-    let tree = arb.frozen_tree().unwrap();
-    let peer = &tree.inventory.get("owner").unwrap().edges_out["peer"];
-    assert!(peer.optional());
-    assert_eq!(peer.spec, "2");
-    assert_eq!(peer.to.as_deref(), Some("node_modules/peer"));
+    // npm 11.21.3 ci --dry-run --offline keeps the explicit registry
+    // provider for either optional request without installing a directory.
+    for spec in ["2", "file:peer"] {
+        let optional = json!({
+            "name":"owner","version":"1.0.0","peerDependencies":{"peer":spec},
+            "peerDependenciesMeta":{"peer":{"optional":true}}
+        });
+        fs::write(&manifest, optional.to_string()).unwrap();
+        let tree = arb.frozen_tree().unwrap();
+        let peer = &tree.inventory.get("owner").unwrap().edges_out["peer"];
+        assert!(peer.optional());
+        assert_eq!(peer.spec, spec);
+        assert_eq!(peer.to.as_deref(), Some("node_modules/peer"));
+        assert!(tree.inventory.get("owner/peer").is_none());
+    }
 
     // npm 11.21.3 ci --offline also rejects the directory with ERESOLVE.
     // For "2" it attempts a fetch (ENOTCACHED with an empty cache), while

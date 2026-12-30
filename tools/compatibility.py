@@ -4180,6 +4180,18 @@ def pkg_edits(root, command, registry):
         snapshots["numbers", *fields] = out.stdout
         assert member.read_bytes() == numbers, fields
         assert not (root / "package-lock.json").exists()
+    # Inspect limits strings in object and multi-field projections. Single
+    # strings and JSON go through separate output paths and remain intact.
+    manifest = root / "package.json"
+    long = "x" * 9999 + "\U0001f680"
+    raw = json.dumps({"name": "app", "text": long, "nested": {"value": long},
+                      "lines": "x" * 9999 + "\nyz"}).encode()
+    manifest.write_bytes(raw)
+    for fields in (["text"], ["nested"], ["text", "lines"], ["text", "--json"]):
+        out = subprocess.run(command + ["pkg", "get", *fields], cwd=root, env=env,
+                             timeout=30, check=True, capture_output=True)
+        snapshots["length", *fields] = (out.stdout, out.stderr)
+        assert manifest.read_bytes() == raw and not (root / "package-lock.json").exists()
     return snapshots
 
 
@@ -4873,44 +4885,77 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
         (compare_local_diffs, "diff-options"),
         (compare_config_listing, "config-listings"),
     ))
-    expected = inherited_inspection(Path(d) / "inspection", oracle)
-    found = inherited_inspection(Path(d) / "inspection", [binary])
-    for key, report in expected.items():
-        assert found[key] == report, (key, found[key], report)
-    print("Matched npm inherited global and explicit local inspection reports")
-    expected = query_scope(Path(d) / "query-scope", oracle)
-    found = query_scope(Path(d) / "query-scope", [binary])
-    for key, report in expected.items():
-        assert found[key] == report, (key, found[key], report)
-    print("Matched npm query inventories and explain dependency reports across scopes")
-    expected = list_directory_packages(Path(d) / "list-directories", oracle)
-    found = list_directory_packages(Path(d) / "list-directories", [binary])
-    for key, report in expected.items():
-        assert found[key] == report, (key, found[key], report)
-    print("Matched npm directory and workspace link validation")
-    expected = outdated_output(Path(d) / "outdated", oracle, registry)
-    found = outdated_output(Path(d) / "outdated", [binary], registry)
-    for key, report in expected.items():
-        assert found[key] == report, (key, found[key], report)
-    print("Matched npm outdated explicit flags and report formats")
-    expected = frozen_optional_file_peer(Path(d) / "npm-optional-peer", oracle)
-    found = frozen_optional_file_peer(Path(d) / "mod-optional-peer", [binary])
-    assert found == expected, (found, expected)
-    print("Matched frozen file and workspace links with absent optional file peers")
-    expected = funding_output(Path(d) / "npm-fund", oracle)
-    found = funding_output(Path(d) / "mod-fund", [binary])
-    assert found == expected, (found, expected)
-    print("Matched selected and ambiguous npm funding output")
-    expected = pkg_edits(Path(d) / "npm-pkg", oracle, registry)
-    found = pkg_edits(Path(d) / "mod-pkg", [binary], registry)
-    for key, wanted in expected.items():
-        assert found[key] == wanted, (key, found[key], wanted)
-    print("Matched npm pkg edits and projections across scoped and unscoped workspaces")
-    expected = init_packages(Path(d) / "npm-init", oracle, registry)
-    found = init_packages(Path(d) / "mod-init", [binary], registry)
-    for path, wanted in expected.items():
-        assert found[path] == wanted, (path, found[path], wanted)
-    print("Matched npm init manifest, preview, workspace links and both lockfiles")
+
+    # Keep commands that mutate the same manifest in one task. Run independent
+    # roots in pairs, with the same worker cap and failure reporting as config.
+    def compare_inspection(root):
+        expected = inherited_inspection(root, oracle)
+        found = inherited_inspection(root, [binary])
+        for key, report in expected.items():
+            assert found[key] == report, (key, found[key], report)
+        print("Matched npm inherited global and explicit local inspection reports")
+
+    def compare_query(root):
+        expected = query_scope(root, oracle)
+        found = query_scope(root, [binary])
+        for key, report in expected.items():
+            assert found[key] == report, (key, found[key], report)
+        print("Matched npm query inventories and explain dependency reports across scopes")
+
+    def compare_directories(root):
+        expected = list_directory_packages(root, oracle)
+        found = list_directory_packages(root, [binary])
+        for key, report in expected.items():
+            assert found[key] == report, (key, found[key], report)
+        print("Matched npm directory and workspace link validation")
+
+    def compare_outdated(root):
+        expected = outdated_output(root, oracle, registry)
+        found = outdated_output(root, [binary], registry)
+        for key, report in expected.items():
+            assert found[key] == report, (key, found[key], report)
+        print("Matched npm outdated explicit flags and report formats")
+
+    def compare_optional_peer(root):
+        root.mkdir()
+        expected = frozen_optional_file_peer(root / "npm-optional-peer", oracle)
+        found = frozen_optional_file_peer(root / "mod-optional-peer", [binary])
+        assert found == expected, (found, expected)
+        print("Matched frozen file and workspace links with absent optional file peers")
+
+    def compare_funding(root):
+        root.mkdir()
+        expected = funding_output(root / "npm-fund", oracle)
+        found = funding_output(root / "mod-fund", [binary])
+        assert found == expected, (found, expected)
+        print("Matched selected and ambiguous npm funding output")
+
+    def compare_pkg(root):
+        root.mkdir()
+        expected = pkg_edits(root / "npm-pkg", oracle, registry)
+        found = pkg_edits(root / "mod-pkg", [binary], registry)
+        for key, wanted in expected.items():
+            assert found[key] == wanted, (key, found[key], wanted)
+        print("Matched npm pkg edits and projections across scoped and unscoped workspaces")
+
+    def compare_init(root):
+        root.mkdir()
+        expected = init_packages(root / "npm-init", oracle, registry)
+        found = init_packages(root / "mod-init", [binary], registry)
+        for path, wanted in expected.items():
+            assert found[path] == wanted, (path, found[path], wanted)
+        print("Matched npm init manifest, preview, workspace links and both lockfiles")
+
+    compare_group("Inspection and manifests", d, (
+        (compare_inspection, "inspection"),
+        (compare_query, "query-scope"),
+        (compare_directories, "list-directories"),
+        (compare_outdated, "outdated"),
+        (compare_pkg, "pkg"),
+        (compare_init, "init"),
+        (compare_funding, "fund"),
+        (compare_optional_peer, "optional-peer"),
+    ))
     # Keep each pair serial, with separate HOME and prefix directories
     # for each client. These cases need neither the registry nor its log.
     def compare_install_scope(root):
