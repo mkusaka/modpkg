@@ -542,6 +542,28 @@ fn invalid_cutoffs_exclude_only_versions_with_release_times() {
     assert_eq!(version(&p, "*", &opts), "1.0.0");
 }
 
+// npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
+// option to do date-based cutoffs", at the last representable millisecond.
+#[test]
+fn a_tag_at_the_date_limit_is_visible_only_at_the_inclusive_boundary() {
+    let mut p = versions(&["1.0.0", "2.0.0"]);
+    p["dist-tags"] = json!({"latest":"2.0.0"});
+    p["time"] = json!({
+        "1.0.0":"2026-01-01",
+        "2.0.0":"+275760-09-13T00:00:00.000Z"
+    });
+    let limit = 8_640_000_000_000_000;
+    let mut opts = Options {
+        before: Some(limit - 1),
+        ..Default::default()
+    };
+    assert_eq!(version(&p, "*", &opts), "1.0.0");
+    opts.before = Some(limit);
+    assert_eq!(version(&p, "*", &opts), "2.0.0");
+    p["time"]["2.0.0"] = "+275760-09-13T00:00:00.001Z".into();
+    assert_eq!(version(&p, "*", &opts), "1.0.0");
+}
+
 #[test]
 fn absent_and_malformed_release_times_have_distinct_outcomes() {
     let mut p = versions(&["1.0.0", "1.1.0"]);

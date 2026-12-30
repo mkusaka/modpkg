@@ -349,7 +349,7 @@ impl Tree {
         // checkRootEdges compares declarations without rebuilding a second
         // dependency graph. Keep shadowed declarations except for the
         // production copy of an optional dependency.
-        use crate::node::optional_peer;
+        use crate::node::{dependency_metadata, optional_peer};
         use crate::EdgeType::*;
         let peers = &pkg["peerDependenciesMeta"];
         let mut count = 0;
@@ -368,15 +368,16 @@ impl Tree {
                     continue;
                 }
                 if !raw.is_string()
-                    || pkg["acceptDependencies"]
-                        .get(name)
+                    || dependency_metadata(&pkg["acceptDependencies"], name)
                         .is_some_and(|v| !v.is_string())
                 {
                     // Reuse the original validation order for malformed locks.
                     Node::for_install("", pkg.clone(), self.legacy_peer_deps)?;
                     return Ok(true);
                 }
-                let expected = if kind == Peer && optional_peer(&peers[name]) {
+                let expected = if kind == Peer
+                    && dependency_metadata(peers, name).is_some_and(optional_peer)
+                {
                     PeerOptional
                 } else {
                     kind

@@ -1349,7 +1349,8 @@ impl Tree {
             return false;
         };
         old["peerDependencies"][&edge.name] == edge.spec
-            && crate::node::optional_peer(&old["peerDependenciesMeta"][&edge.name])
+            && crate::node::dependency_metadata(&old["peerDependenciesMeta"], &edge.name)
+                .is_some_and(crate::node::optional_peer)
             && [edge.from.as_str(), to].iter().all(|&location| {
                 self.inventory.get(location).is_some_and(|node| {
                     node.target.is_none()

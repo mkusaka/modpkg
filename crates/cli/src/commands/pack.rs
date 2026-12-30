@@ -41,7 +41,12 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
         let key = flag
             .strip_prefix("--no-")
             .or_else(|| flag.strip_prefix("--"));
-        if let Some(name @ ("unicode" | "offline" | "prefer-offline" | "prefer-online")) = key {
+        if let Some(name) = key
+            && matches!(
+                name,
+                "unicode" | "offline" | "prefer-offline" | "prefer-online" | "strict-npmrc"
+            )
+        {
             let value =
                 super::config::boolean_operand(inline, &mut iter)? != flag.starts_with("--no-");
             registry_args.push(format!("--{name}={value}"));
@@ -98,6 +103,9 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
             }
             s if s.starts_with("--pack-destination=") => destination = inline,
             "--registry"
+            | "--user-agent"
+            | "--userconfig"
+            | "--globalconfig"
             | "--loglevel"
             | "--replace-registry-host"
             | "--allow-remote"
@@ -235,7 +243,12 @@ pub fn pack(args: &[String], json: bool) -> Result<(), String> {
                 .path(modpkg_config::Source::Project)
                 .and_then(Path::parent)
                 .unwrap_or(Path::new("."));
-            super::script_env::script_env(&config, root, "pack")
+            super::script_env::script_env_for_selection(
+                &config,
+                root,
+                "pack",
+                options.workspace_prefix.is_some(),
+            )
         }));
     };
     for package in packages {

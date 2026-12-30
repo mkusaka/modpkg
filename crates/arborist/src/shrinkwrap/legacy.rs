@@ -882,15 +882,25 @@ impl Tree {
                 legacy["version"] = pin.into();
                 legacy["from"] = request.as_ref().map_or(pin, |r| r.raw.as_str()).into();
             } else if node.name != node.package_name() {
-                let version = node
-                    .version
-                    .as_deref()
+                // Node.version reads the current package, including
+                // edits made after this alias was first indexed.
+                let version = node.package["version"]
+                    .as_str()
                     .ok_or_else(|| Error::new("EINVALIDLOCK", location))?;
                 legacy["version"] = format!("npm:{}@{version}", node.package_name()).into();
             } else if let Some(v) = meta.get("version") {
                 legacy["version"] = v.clone();
             }
-            if !omit_resolved && archive.is_none() && git.is_none() {
+            // #buildLegacyLockfile checks the pin separately from
+            // the winning request. A valid range can point at a file
+            // without turning its local path into a registry resolution.
+            let pin = meta["resolved"].as_str();
+            if !omit_resolved
+                && archive.is_none()
+                && git.is_none()
+                && request.as_ref().is_none_or(|r| r.kind != Kind::Directory)
+                && pin.is_none_or(|s| !s.starts_with("file:"))
+            {
                 if let Some(resolved) = meta.get("resolved") {
                     legacy["resolved"] = resolved.clone();
                 }
@@ -1189,6 +1199,62 @@ mod tests {
                 let version = if direct || spec == "1" { "1.0.0" } else { url };
                 assert_eq!(legacy["version"], version);
                 assert!(legacy.get("resolved").is_none());
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #buildLegacyLockfile
+    // checks rSpec and spec independently. Keep the local pin only in
+    // packages when a satisfied registry range supplies the request.
+    #[test]
+    fn legacy_registry_range_does_not_publish_a_local_resolution() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        for source in ["file:vendor/demo.tgz", "file:vendor/demo"] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":{"name":"root","dependencies":{"demo":"1"}},
+                    "node_modules/demo":{"version":"1.2.3","resolved":source}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            assert!(tree.edge_valid(&tree.root().unwrap().edges_out["demo"]));
+            for version in [1, 2] {
+                let data = tree.lockfile_with_version(Some(version)).unwrap();
+                let legacy = &data["dependencies"]["demo"];
+                assert_eq!(legacy["version"], "1.2.3");
+                assert!(legacy.get("resolved").is_none());
+                if version == 2 {
+                    assert_eq!(data["packages"]["node_modules/demo"]["resolved"], source);
+                }
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 Node.version and #buildLegacyLockfile.
+    // An alias and the modern package record must use the same version.
+    #[test]
+    fn legacy_alias_uses_current_package_version() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"alias":"npm:real@*"}},
+                "node_modules/alias":{"name":"real","version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let slot = "node_modules/alias";
+        tree.inventory.nodes[slot].package["version"] = json!("2.0.0");
+        for version in [1, 2] {
+            let data = tree.lockfile_with_version(Some(version)).unwrap();
+            assert_eq!(data["dependencies"]["alias"]["version"], "npm:real@2.0.0");
+            if version == 2 {
+                assert_eq!(data["packages"][slot]["version"], "2.0.0");
             }
         }
     }

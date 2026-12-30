@@ -114,7 +114,10 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         .or_else(|| selection.targets.first().map(|(_, path)| path.as_path()))
         .unwrap_or(&cwd);
     let config = if registry_flags.is_empty() {
-        modpkg_config::Config::load_with_cli(project, &cli).map_err(|e| e.to_string())?
+        let cfg = modpkg_config::Config::load_with_cli(project, &cli).map_err(|e| e.to_string())?;
+        crate::base_cmd::validate_cli(&cfg, &[], |message| eprintln!("mod warn {message}"))
+            .inspect_err(|_| *exit_json = cfg.get("json") == Some("true"))?;
+        cfg
     } else {
         super::ci::config_from_flags(&registry_flags, project, cli)?
     };

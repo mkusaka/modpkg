@@ -141,6 +141,15 @@ pub struct Node {
     pub edges_in: Vec<(String, String)>,
 }
 
+// Node._loadDeps indexes peer and acceptance metadata by name.
+// An array exposes numeric properties only for canonical array indices.
+pub(crate) fn dependency_metadata<'a>(field: &'a Value, name: &str) -> Option<&'a Value> {
+    match field {
+        Value::Array(items) => items.get(modpkg_run_script::array_index(name)? as usize),
+        _ => field.get(name),
+    }
+}
+
 // npm/cli 7acc3775, workspaces/arborist/lib/node.js and add-rm-pkg-deps.js
 // both test the truthiness of peerDependenciesMeta[name].optional.
 pub(crate) fn optional_peer(meta: &Value) -> bool {
@@ -376,7 +385,7 @@ impl Node {
         // Node._loadDeps partitions peers before creating any edges.
         // Filter in source order so optional peers follow every required
         // peer without allocating copies of either declaration group.
-        let peer_meta = self.package["peerDependenciesMeta"].as_object();
+        let peer_meta = &self.package["peerDependenciesMeta"];
         let optional = self.package["optionalDependencies"].as_object();
         for (field, kind) in [
             ("peerDependencies", Peer),
@@ -390,7 +399,10 @@ impl Node {
             if self.legacy_peer_deps && matches!(kind, Peer | PeerOptional) {
                 continue;
             }
-            if kind == PeerOptional && peer_meta.is_none_or(serde_json::Map::is_empty) {
+            if kind == PeerOptional
+                && !peer_meta.is_array()
+                && peer_meta.as_object().is_none_or(serde_json::Map::is_empty)
+            {
                 continue;
             }
             // npm tests whether the node has a package parent. A linked
@@ -413,9 +425,7 @@ impl Node {
                     continue;
                 }
                 if matches!(kind, Peer | PeerOptional) {
-                    let optional = peer_meta
-                        .and_then(|meta| meta.get(name))
-                        .is_some_and(optional_peer);
+                    let optional = dependency_metadata(peer_meta, name).is_some_and(optional_peer);
                     if optional != (kind == PeerOptional) {
                         continue;
                     }

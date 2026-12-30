@@ -1,4 +1,6 @@
 //! Dependency relationships, corresponding to lib/edge.js.
+use crate::node::dependency_metadata;
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum EdgeType {
     Prod,
@@ -58,8 +60,7 @@ impl Edge {
     }
 
     pub(crate) fn validate_accept(source: &crate::Node, name: &str) -> Result<(), crate::Error> {
-        if source.package["acceptDependencies"]
-            .get(name)
+        if dependency_metadata(&source.package["acceptDependencies"], name)
             .is_some_and(|value| !value.is_string())
         {
             return Err(crate::Error::new(
@@ -150,7 +151,7 @@ impl Edge {
         if self.workspace() {
             return None;
         }
-        let raw = source.package["acceptDependencies"][&self.name].as_str()?;
+        let raw = dependency_metadata(&source.package["acceptDependencies"], &self.name)?.as_str()?;
         Some(if raw.is_empty() { "*" } else { raw })
     }
 

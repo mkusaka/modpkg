@@ -1023,3 +1023,38 @@ fn global_list_ignores_a_project_manifest_at_the_installation_root() {
     assert_eq!(report["dependencies"]["demo"]["version"], "1.0.0");
     assert!(report["dependencies"].get("absent").is_none());
 }
+
+// npm/cli test/lib/base-cmd.js "validateCli errors on unknown file configs
+// when strict-npmrc is set". Validation precedes tree and selector errors.
+#[test]
+fn inspection_commands_validate_config_before_reading_the_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"demo"}"#).unwrap();
+    let config = root.join("user.conf");
+    fs::write(&config, "unknown-cli-demo=nonpublic-value\n").unwrap();
+    for cmd in ["ls", "ll", "explain", "query"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([cmd, "--json", "--strict-npmrc", "true", "--userconfig"])
+            .arg(&config)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{cmd}: {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["error"]["code"], "EUNKNOWNCONFIG", "{cmd}: {out:?}");
+        assert!(report.to_string().contains("unknown-cli-demo"));
+        assert!(!report.to_string().contains("nonpublic-value"));
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("nonpublic-value"));
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ls", "--strict-npmrc", "--no-strict-npmrc", "--userconfig"])
+        .arg(&config)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let warnings = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(warnings.matches("unknown-cli-demo").count(), 1);
+    assert!(!warnings.contains("nonpublic-value"));
+}

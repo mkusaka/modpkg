@@ -116,6 +116,7 @@ pub fn explain(
         .map_or(exit.json, |value| value == "true");
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
+    crate::base_cmd::validate_cli(&config, &[], |message| eprintln!("mod warn {message}"))?;
     selection.warn_ignored_config(&config);
     options.report(&config, input)?;
     let scope = selection.inspection_scope(input, &config)?;

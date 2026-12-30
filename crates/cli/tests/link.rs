@@ -2254,3 +2254,66 @@ fn link_checks_required_platforms_on_the_host_even_with_an_override() {
     assert!(out.status.success(), "{out:?}");
     assert!(other.join("node_modules/lib/package.json").is_file());
 }
+
+// npm/cli test/lib/commands/link.js "link global linked pkg to local workspace
+// using args" with config validation before registration and owner hooks.
+#[test]
+fn link_workspace_config_is_checked_before_registration_and_used_by_hooks() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let project = home.join("app");
+    let prefix = home.join("store");
+    fs::create_dir_all(project.join("child")).unwrap();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.join("child/package.json"),
+        r#"{"name":"child","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let owner = serde_json::json!({
+        "name": "app",
+        "workspaces": ["child"],
+        "scripts": { "dependencies": "node probe.cjs" }
+    });
+    fs::write(project.join("package.json"), owner.to_string()).unwrap();
+    fs::write(
+        project.join("probe.cjs"),
+        "require('fs').writeFileSync('agent', process.env.npm_config_user_agent)",
+    )
+    .unwrap();
+    let config = home.join("user.conf");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", &prefix)
+            .args(["link", "--offline", "-w", "child", "../lib"])
+            .args(["--user-agent", "scope/{workspaces}"])
+            .args(["--strict-npmrc", "true", "--userconfig"])
+            .arg(&config)
+            .output()
+            .unwrap()
+    };
+    fs::write(&config, "unknown-cli-demo=nonpublic-value\n").unwrap();
+    let rejected = run();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    let error = String::from_utf8_lossy(&rejected.stderr);
+    assert!(error.contains("EUNKNOWNCONFIG"), "{error}");
+    assert!(!error.contains("nonpublic-value"));
+    assert!(!prefix.exists());
+    assert!(!project.join("node_modules").exists());
+    assert!(!project.join("agent").exists());
+
+    fs::write(&config, "").unwrap();
+    let out = run();
+    assert!(out.status.success(), "{out:?}");
+    let agent = fs::read_to_string(project.join("agent")).unwrap();
+    assert_eq!(agent, "scope/true");
+}

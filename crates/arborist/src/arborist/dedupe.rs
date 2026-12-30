@@ -286,20 +286,49 @@ impl Tree {
 
     // An ordinary dependency already visible at the project root keeps
     // the same provider after both of its consumers move to that root.
-    // Private slots, peer sets and overrides need separate placement.
+    // Private slots, unresolved peer groups and overrides need separate placement.
     // The root dependency itself stays put, including any private or
     // cyclic descendants. Only the edge out of the moving package changes.
     fn shared_root_dependencies(&self, node: &crate::Node) -> bool {
+        use crate::EdgeType::{Optional, Prod};
+
         node.errors.is_empty()
             && node.override_context.is_none()
             && node.edges_out.values().all(|edge| {
+                if edge.spec != edge.raw_spec || node.bundles(&edge.name) {
+                    return false;
+                }
+                if edge.peer() {
+                    // #problemEdges never requests an absent advisory.
+                    // Keep it absent even if another group moves later.
+                    if edge.override_key.is_some()
+                        || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+                    {
+                        return false;
+                    }
+                    if edge.to.is_none() {
+                        return edge.optional()
+                            && self
+                                .inventory
+                                .query("name", Some(&edge.name))
+                                .next()
+                                .is_none();
+                    }
+                    // A direct production request fixes the shared peer
+                    // at the same location before and after the move.
+                    let root = &self.inventory.nodes[""];
+                    if !root.edges_out.get(&edge.name).is_some_and(|pin| {
+                        pin.kind == Prod && pin.to == edge.to && self.edge_valid(pin)
+                    }) {
+                        return false;
+                    }
+                } else if !matches!(edge.kind, Prod | Optional) {
+                    return false;
+                }
                 let Some(to) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
                     return false;
                 };
-                matches!(edge.kind, crate::EdgeType::Prod | crate::EdgeType::Optional)
-                    && edge.spec == edge.raw_spec
-                    && !node.bundles(&edge.name)
-                    && to.in_node_modules() == Some("")
+                to.in_node_modules() == Some("")
                     && to.name == edge.name
                     && to.package_name() == edge.name
                     && to.target.is_none()

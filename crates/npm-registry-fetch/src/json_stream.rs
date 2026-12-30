@@ -183,6 +183,16 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let mut key = String::new();
         while map.next_key_seed(ObjectKey(&mut key))?.is_some() {
+            // Skip unrelated object fields without moving the reusable
+            // key buffer onto the callback path. Empty keys in selector
+            // arrays have recursive semantics, so leave them to child().
+            if let Some(Selector::Key(expected)) = self.path.first()
+                && !expected.is_empty()
+                && *expected != key
+            {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
             self.keys.names.push(key);
             map.next_value_seed(Item {
                 index: None,
@@ -202,8 +212,22 @@ impl<'de> Visitor<'de> for Selection<'_, '_> {
 
         // Reuse the string key across siblings, even when the selector
         // skips most of a large array. Nested arrays have their own key.
+        let target = match self.path.first() {
+            Some(Selector::Index(i)) => Some(*i),
+            Some(Selector::Key(key)) => key.parse::<usize>().ok(),
+            _ => None,
+        };
         let mut name = String::new();
         for index in 0.. {
+            // A fixed index cannot match other siblings. Keep consuming
+            // the entire array so malformed tails still fail. child()
+            // checks the original spelling, including keys like "01".
+            if target.is_some_and(|i| i != index) {
+                if seq.next_element::<IgnoredAny>()?.is_none() {
+                    break;
+                }
+                continue;
+            }
             name.clear();
             write!(name, "{index}").expect("writing to String cannot fail");
             self.keys.indices.push((self.keys.names.len(), index));
@@ -376,6 +400,41 @@ pub fn select_reader(
     emit: impl FnMut(&[String], Value),
 ) -> io::Result<()> {
     map_reader(input, path, |value, _| value, emit, |_| 0)
+}
+
+// npm/cli 7acc3775 npm-registry-fetch/lib/json-stream.js check()
+// compares String(index) with a string selector without normalizing it.
+#[test]
+fn fixed_array_indices_keep_exact_spelling_and_numeric_callback_paths() {
+    let input = b"[[0,1,2],[3,4,5]] [[6,7]]";
+    for selector in [Selector::Index(1), Selector::Key("1")] {
+        let mut rows = Vec::new();
+        map_json_reader(
+            input.as_slice(),
+            &[Selector::Any, selector],
+            |value, path| serde_json::json!([path, value]),
+            |row| rows.push(row),
+        )
+        .unwrap();
+        let expected = serde_json::json!([[[0,1],1],[[1,1],4],[[0,1],7]]);
+        assert_eq!(Value::Array(rows), expected);
+    }
+    let path = [Selector::Any, Selector::Key("01")];
+    select_reader(input.as_slice(), &path, |_, _| panic!("unexpected key")).unwrap();
+}
+
+// npm-registry-fetch v20.0.1 lib/json-stream.js onValue processes
+// each selected property as it arrives, even with repeated object keys.
+#[test]
+fn duplicate_selected_keys_survive_skipped_objects_and_arrays() {
+    let input = br#"{"ignored":{"id":0},"id":1,"x":[1,2],"i\u0064":2}"#;
+    let mut values = Vec::new();
+    select_reader(input.as_slice(), &[Selector::Key("id")], |path, value| {
+        assert_eq!(path, ["id"]);
+        values.push(value);
+    })
+    .unwrap();
+    assert_eq!(values, [Value::from(1), Value::from(2)]);
 }
 
 // npm/cli 7acc3775 npm-registry-fetch/lib/json-stream.js actualPath:

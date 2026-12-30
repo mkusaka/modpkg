@@ -723,3 +723,71 @@ fn reject_unknown_pack_flags_before_creating_archives() {
         assert!(!root.join("demo-1.0.0.tgz").exists());
     }
 }
+
+// npm/cli test/lib/commands/pack.js "one workspace" and "foreground-scripts
+// defaults to true", combined with @npmcli/config's user-agent substitution.
+#[test]
+fn prepack_user_agent_follows_workspace_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let child = cwd.join("child");
+    fs::create_dir(&child).unwrap();
+    fs::write(
+        cwd.join("package.json"),
+        r#"{"name":"owner","version":"1.0.0","workspaces":["child"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        child.join("package.json"),
+        json!({
+            "name": "child",
+            "version": "1.0.0",
+            "scripts": { "prepack": "node probe.cjs" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        child.join("probe.cjs"),
+        "require('fs').writeFileSync('agent', process.env.npm_config_user_agent)",
+    )
+    .unwrap();
+    for (root, flag, expected) in [
+        (cwd, "--workspace=child", "scope/true"),
+        (child.as_path(), "--no-workspaces", "scope/false"),
+    ] {
+        let args = [flag, "--dry-run", "--user-agent", "scope/{workspaces}"];
+        run(root, &args, true);
+        assert_eq!(fs::read_to_string(child.join("agent")).unwrap(), expected);
+        assert!(!root.join("child-1.0.0.tgz").exists());
+    }
+}
+
+// npm/cli test/lib/base-cmd.js "validateCli errors on unknown file configs
+// when strict-npmrc is set", before pack executes any package hooks.
+#[test]
+fn strict_pack_checks_userconfig_before_prepack() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"demo","version":"1.0.0","scripts":{"prepack":"echo started > marker"}}"#,
+    )
+    .unwrap();
+    let config = root.join("user.conf");
+    fs::write(&config, "unknown-cli-demo=nonpublic-value\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["pack", "--strict-npmrc", "true", "--json", "--silent"])
+        .arg("--userconfig")
+        .arg(&config)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["code"], "EUNKNOWNCONFIG");
+    assert!(!report.to_string().contains("nonpublic-value"));
+    assert!(out.stderr.is_empty());
+    assert!(!root.join("marker").exists());
+    assert!(!root.join("demo-1.0.0.tgz").exists());
+}

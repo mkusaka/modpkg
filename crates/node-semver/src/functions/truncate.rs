@@ -10,24 +10,37 @@ pub fn truncate_with<'a>(
     release: &str,
     options: Options,
 ) -> Option<String> {
-    // npm clones a parsed input by parsing its version without build metadata.
-    let mut v = match s.into() {
-        VersionInput::Text(raw) => SemVer::parse_with(raw, options),
-        VersionInput::Parsed(v) => SemVer::parse_with(&v.to_string(), options),
+    // npm checks the release before cloning a parsed version. Reparse
+    // the normalized text without the original build metadata.
+    if !crate::RELEASE_TYPES.contains(&release) {
+        return None;
     }
-    .ok()?;
-    match release {
-        "major" => {
-            v.minor = 0;
-            v.patch = 0;
-        }
-        "minor" => v.patch = 0,
-        "patch" => {}
-        "premajor" | "preminor" | "prepatch" | "prerelease" => return Some(v.to_string()),
-        _ => return None,
+    let mut v = SemVer::parse_with(&s.into().strict_text(), options).ok()?;
+    if release.starts_with("pre") {
+        return Some(v.to_string());
     }
     v.prerelease.clear();
+    if release == "major" {
+        v.minor = 0;
+    }
+    if release != "patch" {
+        v.patch = 0;
+    }
     Some(v.to_string())
+}
+
+// npm/node-semver 10745038 test/fixtures/truncations.js invalid inputs.
+// functions/truncate.js rejects unknown releases before reading version.
+#[test]
+fn invalid_release_skips_input_conversion() {
+    struct Unread;
+    impl From<Unread> for VersionInput<'static> {
+        fn from(_: Unread) -> Self {
+            panic!("invalid release must not read the version")
+        }
+    }
+    assert_eq!(truncate(Unread, "fake"), None);
+    assert_eq!(truncate("fake", "major"), None);
 }
 
 // npm/node-semver 10745038 test/functions/truncate.js, "truncate fixture

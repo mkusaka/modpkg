@@ -375,6 +375,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "ignore-scripts"
                     | "foreground-scripts"
                     | "strict-allow-scripts"
+                    | "strict-npmrc"
                     | "engine-strict"
                     | "strict-peer-deps"
                     | "prefer-dedupe"
@@ -423,6 +424,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--allow-file"
                 | "--allow-remote"
                 | "--allow-git"
+                | "--userconfig"
+                | "--globalconfig"
+                | "--user-agent"
                 | "--script-shell"
                 | "--lockfile-version"
                 | "--install-strategy"
@@ -907,7 +911,12 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             let arb = super::ci::owner_script_arborist(&cfg, project)
                 .with_root_script_notices(super::run_script::owner_notices(&cfg, None))
                 .with_script_options(
-                    super::script_env::script_env(&cfg, project, "link"),
+                    super::script_env::script_env_for_selection(
+                        &cfg,
+                        project,
+                        "link",
+                        selected.workspace_prefix.is_some(),
+                    ),
                     cfg.script_shell().map(Into::into),
                     cfg.get("foreground-scripts") == Some("true"),
                 );

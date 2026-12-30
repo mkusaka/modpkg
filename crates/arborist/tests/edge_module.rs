@@ -285,3 +285,31 @@ fn printable_conflict_at_root() {
         expected.to_string()
     );
 }
+
+// npm/cli 7acc3775 lib/node.js _loadDeps and #loadDepType read
+// pm[name]?.optional and ad[name], including numeric properties.
+// test/edge.js:231-268 covers the alternate range and empty fallback.
+#[test]
+fn numeric_dependency_names_can_index_peer_and_accept_metadata() {
+    let package = json!({
+        "peerDependencies":{"0":"1","1":"1","01":"1","2":"1"},
+        "peerDependenciesMeta":[{"optional":true},{"optional":false}],
+        "acceptDependencies":["2",""]
+    });
+    let node = Node::new("node_modules/plugin", package.clone()).unwrap();
+    for (name, optional, alternate) in [
+        ("0", true, Some("2")),
+        ("1", false, Some("*")),
+        ("01", false, None),
+        ("2", false, None),
+    ] {
+        let edge = &node.edges_out[name];
+        assert!(edge.peer());
+        assert_eq!(edge.optional(), optional);
+        assert_eq!(edge.accept(&node), alternate);
+    }
+    let mut malformed = package;
+    malformed["acceptDependencies"][1] = json!(false);
+    let error = Node::new("node_modules/plugin", malformed).unwrap_err();
+    assert_eq!(error.code, "EINVALIDSPEC");
+}

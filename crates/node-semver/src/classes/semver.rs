@@ -360,7 +360,10 @@ impl SemVer {
                     *item = increment_number(value)?.to_string();
                     state.numeric = Some(index);
                 } else {
-                    if base.is_none() && pre.join(".") == id {
+                    // The no-number form rejects the exact existing
+                    // identifier. Compare each spelling without joining.
+                    let parts = pre.iter().flat_map(|part| part.split('.'));
+                    if base.is_none() && parts.eq(id.split('.')) {
                         return Err(InvalidVersion);
                     }
                     pre.push(start.into());
@@ -413,6 +416,18 @@ fn dotted_identifiers_keep_matching_spelling_and_reset_different_sequences() {
         let next = crate::inc_with(raw, "prerelease", options, "dev.01", Some(false));
         assert_eq!(next.as_deref(), Some(expected));
     }
+}
+
+// npm/node-semver 10745038 classes/semver.js case 'pre':
+// identifierBase false tests the exact joined identifier for equality.
+#[test]
+fn numberless_increment_rejects_only_the_full_existing_identifier() {
+    let raw = "1.0.0-alpha.beta";
+    let bump = |id| crate::inc_with(raw, "prerelease", Options::default(), id, None);
+    assert_eq!(bump("alpha.beta"), None);
+    assert_eq!(bump("alpha").as_deref(), Some("1.0.0-alpha"));
+    assert_eq!(bump("alpha.x").as_deref(), Some("1.0.0-alpha.x"));
+    assert_eq!(bump("alpha.beta.x").as_deref(), Some("1.0.0-alpha.beta.x"));
 }
 
 // npm/node-semver@10745038 test/functions/inc.js "increment versions test",

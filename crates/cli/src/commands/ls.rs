@@ -63,7 +63,8 @@ impl InspectionOptions {
             .map_or((raw, None), |(k, v)| (k, Some(v)));
         let (key, negated) = modpkg_cli::npx::npm_negation(flag);
         let numeric = crate::utils::cmd_list::registry_fetch_key(key);
-        if !(numeric || key == "cache" || local_only && key == "registry") {
+        let path = matches!(key, "cache" | "userconfig" | "globalconfig");
+        if !(numeric || path || local_only && key == "registry") {
             return false;
         }
         if key != flag && inline.is_some() {
@@ -337,6 +338,7 @@ pub(crate) fn listing_boolean(flag: &str) -> Option<(&str, bool)> {
             | "prefer-offline"
             | "engine-strict"
             | "strict-allow-scripts"
+            | "strict-npmrc"
             | "update-notifier"
             | "ignore-scripts"
             | "fund"
@@ -528,6 +530,7 @@ pub fn ls(
         .map_or(exit.json, |value| value == "true");
     exit.json = json;
     exit.silent = config.get("loglevel") == Some("silent");
+    crate::base_cmd::validate_cli(&config, &[], |message| eprintln!("mod warn {message}"))?;
     exit.listing = Some((
         if force_long { "ll" } else { "ls" },
         config.color_for_tty(std::io::stderr().is_terminal()),

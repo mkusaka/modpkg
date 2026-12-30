@@ -59,6 +59,8 @@ pub fn timestamp(date: &str) -> Option<i64> {
         })
 }
 
+const TIME_CLIP: u64 = 8_640_000_000_000_000;
+
 // npm's isBefore uses Date.parse for packument times. ECMAScript accepts
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
@@ -76,16 +78,24 @@ fn publication_time(date: &str) -> Option<i64> {
     } else {
         date
     };
-    // ISO expanded years in the ordinary 0000..9999 range have the
-    // same calendar as their four-digit form, including partial dates.
-    let date = date
-        .strip_prefix("+00")
-        .filter(|rest| {
-            rest.get(..4)
-                .is_some_and(|year| year.bytes().all(|b| b.is_ascii_digit()))
-                && matches!(rest.as_bytes().get(4), None | Some(b'-' | b'T' | b't'))
-        })
-        .unwrap_or(date);
+    if date.starts_with(['+', '-']) {
+        let (year, tail) = date.split_at_checked(7)?;
+        if year == "-000000"
+            || !year[1..].bytes().all(|b| b.is_ascii_digit())
+            || !matches!(tail.as_bytes().first(), None | Some(b'-' | b'T' | b't'))
+        {
+            return None;
+        }
+        // The Gregorian calendar repeats every 400 years. Parse a
+        // four-digit equivalent before shifting the result so even the
+        // Date.parse limits outside chrono's date range are representable.
+        let year = year.parse::<i64>().ok()?;
+        let equivalent = 2000 + year.rem_euclid(400);
+        let cycles = (year - equivalent) / 400;
+        let ms = publication_time(&format!("{equivalent}{tail}"))?;
+        let shifted = ms + cycles * 146_097 * 86_400_000;
+        return (shifted.unsigned_abs() <= TIME_CLIP).then_some(shifted);
+    }
     // V8 accepts explicit zone names and offsets on space-separated dates.
     // ISO timestamps with a literal T must still use Z or a numeric offset.
     let zoned;
@@ -241,6 +251,29 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
         assert_eq!(publication_time(legacy), timestamp(iso), "{legacy}");
     }
     assert_eq!(publication_time("2026/02/28T13:04Z"), None);
+}
+
+// npm/npm-pick-manifest 32e5062c lib/index.js isBefore uses Date.parse.
+// These expanded ISO dates cover negative years, leap days and TimeClip.
+#[test]
+fn expanded_years_shift_whole_gregorian_cycles_before_clipping() {
+    for (date, expected) in [
+        ("+010000", 253_402_300_800_000),
+        ("+010000-02-29T12:00-0400", 253_407_456_000_000),
+        ("-000001-01-01T00:00Z", -62_198_755_200_000),
+        ("-000004-02-29", -62_288_352_000_000),
+        ("+275760-09-13T00:00:00.000Z", 8_640_000_000_000_000),
+        ("-271821-04-20T00:00Z", -8_640_000_000_000_000),
+    ] {
+        assert_eq!(publication_time(date), Some(expected), "{date}");
+    }
+    for invalid in [
+        "-000000-01-01T00:00Z",
+        "+275760-09-13T00:00:00.001Z",
+        "-271821-04-19T23:59:59.999Z",
+    ] {
+        assert_eq!(publication_time(invalid), None, "{invalid}");
+    }
 }
 
 fn iso_day_fields(day: &str) -> bool {
@@ -424,9 +457,7 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     // when there is no cutoff. A configured cutoff includes its exact ms.
     // ECMAScript TimeClip invalidates dates beyond 100 million days.
     // Undated versions still bypass that comparison in isBefore.
-    let invalid_cutoff = o
-        .before
-        .is_some_and(|ms| ms.unsigned_abs() > 8_640_000_000_000_000);
+    let invalid_cutoff = o.before.is_some_and(|ms| ms.unsigned_abs() > TIME_CLIP);
     let before = |v: &str| {
         let date = &pack["time"][v];
         if !truthy(date) {

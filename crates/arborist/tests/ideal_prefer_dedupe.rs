@@ -236,3 +236,45 @@ fn duplicate_consumers_preserve_the_hoisted_child_graph() {
         assert_eq!(winner.edges_out["ch"].to.as_deref(), Some(child));
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/index.js dedupe and build-ideal-tree.js
+// #problemEdges. A fixed root provider stays visible to both consumers.
+// An absent advisory does not request an installation during dedupe.
+#[test]
+fn duplicate_plugins_keep_a_shared_or_absent_optional_peer() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for optional in [false, true] {
+        for provider in [None, Some("1.0.0"), Some("2.0.0")] {
+            let plugin = json!({
+                "version":"1.0.0","peerDependencies":{"host":"1"},
+                "peerDependenciesMeta":{"host":{"optional":optional}}
+            });
+            let mut packages = json!({
+                "":{"dependencies":{"a":"1","b":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"plugin":"1"}},
+                "node_modules/a/node_modules/plugin":plugin,
+                "node_modules/b/node_modules/plugin":plugin
+            });
+            if let Some(version) = provider {
+                packages[""]["dependencies"]["host"] = json!("*");
+                packages["node_modules/host"] = json!({"version":version});
+            }
+            let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":packages}));
+            let mut tree = Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap();
+            let changes = tree.hoist_with_changes().unwrap();
+            if provider == Some("2.0.0") || provider.is_none() && !optional {
+                assert_eq!(changes, (0, 0, 0));
+                assert!(tree.inventory.get("node_modules/plugin").is_none());
+                continue;
+            }
+            assert_eq!(changes, (1, 2, 0));
+            let winner = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = &winner.edges_out["host"];
+            assert_eq!(peer.to.as_deref(), provider.map(|_| "node_modules/host"));
+            assert!(tree.edge_valid(peer));
+            assert_eq!(tree.inventory.get("node_modules/host").is_some(), provider.is_some());
+        }
+    }
+}

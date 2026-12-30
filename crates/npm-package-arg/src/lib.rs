@@ -152,10 +152,14 @@ impl PackageSpec {
                 ),
             ));
         }
+        self.assign_name(name);
+        Ok(self)
+    }
+
+    fn assign_name(&mut self, name: &str) {
         self.name = Some(name.into());
         self.scope = name.split_once('/').map(|(scope, _)| scope.to_owned());
         self.escaped_name = Some(name.replace('/', "%2f"));
-        Ok(self)
     }
 
     /// npm-package-arg accepts previously parsed requests. A changed working
@@ -280,7 +284,11 @@ fn parse(
     } else if let Some((name, tail)) = split {
         (Some(name), if tail.len() == 1 { "*" } else { &tail[1..] })
     } else if validate_legacy(arg).is_ok() {
-        (Some(arg), "*")
+        // Bare names have already passed the same validation as set_name.
+        // The implicit wildcard does not depend on the package identity.
+        let mut result = resolve_inner(None, "*", base, arg.to_owned(), in_alias, warn)?;
+        result.assign_name(arg);
+        return Ok(result);
     } else {
         (None, arg)
     };
@@ -681,17 +689,50 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
             ),
         ));
     };
-    let mut result = format!("pkg:npm/{}@{}", name.replace('@', "%40"), spec.raw_spec);
-    if let Some(url) = registry.filter(|r| *r != REGISTRY) {
-        result.push_str("?repository_url=");
-        result.push_str(url);
-    }
-    Ok(result)
+    let (prefix, name) = match name.strip_prefix('@') {
+        Some(scoped) => ("pkg:npm/%40", scoped),
+        None => ("pkg:npm/", name),
+    };
+    let (query, url) = match registry.filter(|r| *r != REGISTRY) {
+        Some(url) => ("?repository_url=", url),
+        None => ("", ""),
+    };
+    Ok([prefix, name, "@", &spec.raw_spec, query, url].concat())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/npm-package-arg e63b9418 lib/npa.js assigns the same fields
+    // for a bare package and an explicit wildcard, except for raw.
+    #[test]
+    fn implicit_wildcards_keep_name_fields_in_aliases_too() {
+        let base = Path::new(".");
+        for name in ["foo", "@scope/bar", "legacyUpper"] {
+            let bare = npa(name, base).unwrap();
+            let mut explicit = npa(&format!("{name}@*"), base).unwrap();
+            explicit.raw = name.into();
+            assert_eq!(bare, explicit);
+            let alias = npa(&format!("other@npm:{name}"), base).unwrap();
+            assert_eq!(alias.sub_spec.as_deref(), Some(&bare));
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 test/purl.js "toPurl - valid".
+    // Keep the exact selector and all non-default registry text.
+    #[test]
+    fn purl_escapes_only_the_scope_prefix_and_uses_the_raw_version() {
+        let base = Path::new(".");
+        let spec = npa("@foo/bar@v1.2.3-alpha.1+build", base).unwrap();
+        let plain = "pkg:npm/%40foo/bar@v1.2.3-alpha.1+build";
+        assert_eq!(to_purl(&spec, Some(REGISTRY)).unwrap(), plain);
+        let registry = "https://npm.pkg.github.com";
+        let expected = format!("{plain}?repository_url={registry}");
+        assert_eq!(to_purl(&spec, Some(registry)).unwrap(), expected);
+        let plain = npa("foo@1.2.3", base).unwrap();
+        assert_eq!(to_purl(&plain, None).unwrap(), "pkg:npm/foo@1.2.3");
+    }
 
     // npm/npm-package-arg e63b9418 lib/npa.js Result synthesizes raw
     // only for resolve(), before trimming a registry selector.
