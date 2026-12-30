@@ -43,16 +43,25 @@ impl Tree {
                 }
             }
         }
-        let flags = self.calc_dep_flags(Flags::default());
+        if selected.is_empty() {
+            return selected;
+        }
+        // A flat install often has no private children outside the
+        // selected closure. Only compute flags if there is a candidate.
+        let mut flags = None;
         let mut extras = Vec::new();
         for (location, node) in self.inventory.iter() {
-            if !flags[location].extraneous {
-                continue;
-            }
-            if let Some(position) = node
+            let Some(position) = node
                 .in_node_modules()
                 .and_then(|p| selected.get_index_of(p))
-            {
+            else {
+                continue;
+            };
+            if selected.contains(location) {
+                continue;
+            }
+            let all = flags.get_or_insert_with(|| self.calc_dep_flags(Flags::default()));
+            if all[location].extraneous {
                 extras.push((position, location));
             }
         }

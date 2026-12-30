@@ -42,6 +42,35 @@ fn file_manifest_and_integrity() {
     );
 }
 
+// npm/pacote v22.0.1 lib/file.js manifest() delegates to extract().
+// Keep node-tar's gzip failure distinct from an invalid tar header on
+// both the standalone fetcher and local dependency metadata paths.
+#[test]
+fn file_fetcher_preserves_decoder_errors_during_manifest_loading() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = archive(json!({"name":"sample","version":"1.0.0"}));
+    let size = data.len();
+    let mut crc = data.clone();
+    crc[size - 8] ^= 1;
+    let mut length = data.clone();
+    length[size - 4] ^= 1;
+    for (bytes, expected) in [
+        (crc.as_slice(), "Z_DATA_ERROR: incorrect data check"),
+        (length.as_slice(), "Z_DATA_ERROR: incorrect length check"),
+        (&data[..size - 1], "Z_BUF_ERROR:"),
+        (&b"not a tar"[..], "ETAR: unrecognized archive"),
+    ] {
+        fs::write(root.join("broken.tgz"), bytes).unwrap();
+        let cache = root.join("cache");
+        let error = modpkg_pacote::open_file(root, "broken.tgz", &cache)
+            .err()
+            .unwrap();
+        assert!(error.starts_with(expected), "{error}");
+        assert_eq!(manifest(root, "broken.tgz").unwrap_err(), error);
+    }
+}
+
 #[test]
 fn malformed_and_external_tarballs() {
     let dir = tempfile::tempdir().unwrap();

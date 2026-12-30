@@ -241,6 +241,26 @@ fn preloaded_registry_bins_apply_to_exact_archive_paths() {
     f.server.join().unwrap();
 }
 
+// npm/pacote v22.0.1 lib/fetcher.js #extract forwards node-tar's
+// decoder failure even when dist.integrity verifies the downloaded bytes.
+#[test]
+fn verified_registry_bytes_can_still_fail_gzip_validation() {
+    let mut data = archive("sample", "1.2.3");
+    let size = data.len();
+    data[size - 8] ^= 1;
+    for (bytes, expected) in [
+        (data.as_slice(), "Z_DATA_ERROR: incorrect data check"),
+        (&data[..size - 7], "Z_BUF_ERROR:"),
+    ] {
+        let f = fixture("sample", "1.2.3", bytes, true, &[], |_| {});
+        let mut fetcher = RegistryFetcher::new(&f.config, "sample", "*", None).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let err = fetcher.extract(dest.path()).unwrap_err();
+        assert!(err.starts_with(expected), "{err}");
+        f.server.join().unwrap();
+    }
+}
+
 #[test]
 fn invalid_integrity_before_unpack() {
     for extract in [false, true] {

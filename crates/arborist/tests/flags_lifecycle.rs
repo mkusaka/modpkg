@@ -75,3 +75,35 @@ require('node:fs').writeFileSync('env', flags.filter(f => process.env[f]).join('
         );
     }
 }
+
+// npm/cli 7acc3775 test/arborist/rebuild.js "verify dep flags in script
+// environments". An extraneous installed node still has all reset bits.
+#[test]
+fn extraneous_rebuild_does_not_export_the_overlap_flag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("node_modules/orphan");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"project"}"#).unwrap();
+    let pkg = json!({
+        "name":"orphan","version":"1.0.0",
+        "scripts":{"postinstall":"node env.js"}
+    });
+    fs::write(child.join("package.json"), pkg.to_string()).unwrap();
+    fs::write(
+        child.join("env.js"),
+        r#"
+const flags = ['dev', 'optional', 'dev_optional', 'peer']
+const enabled = flags.filter(name => process.env['npm_package_' + name])
+require('node:fs').writeFileSync('env', enabled.join(','))
+"#,
+    )
+    .unwrap();
+    // Only the synthetic child above is present in the temporary tree.
+    Arborist::new(root)
+        .with_allow_all_scripts(true)
+        .rebuild(ReifyOptions::default(), &[])
+        .unwrap();
+    let flags = fs::read_to_string(child.join("env")).unwrap();
+    assert_eq!(flags, "dev,optional,peer");
+}

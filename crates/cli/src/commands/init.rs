@@ -208,7 +208,7 @@ pub fn init(
     let cwd = env::current_dir().map_err(|e| e.to_string())?;
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
-    let mut deprecated = Vec::new();
+    let mut cli_order = Vec::new();
     let mut typed = super::script_env::TypedOptions::default();
 
     let mut initializer = vec![];
@@ -226,6 +226,9 @@ pub fn init(
                 .or_else(|| flag.strip_prefix("--"))
                 .unwrap_or_default(),
         };
+        if !key.is_empty() && !cli_order.iter().any(|name| name == key) {
+            cli_order.push(key.to_owned());
+        }
         if matches!(
             key,
             "yes"
@@ -234,6 +237,8 @@ pub fn init(
                 | "optional"
                 | "dev"
                 | "dry-run"
+                | "legacy-bundling"
+                | "global-style"
                 | "legacy-peer-deps"
                 | "strict-peer-deps"
                 | "prefer-dedupe"
@@ -253,6 +258,9 @@ pub fn init(
                 | "ignore-scripts"
                 | "strict-allow-scripts"
                 | "offline"
+                | "prefer-offline"
+                | "prefer-online"
+                | "foreground-scripts"
                 | "init-private"
         ) {
             // nopt also accepts explicit alternatives on mixed boolean types.
@@ -364,9 +372,6 @@ pub fn init(
                     workspaces.push(value)
                 } else {
                     let key = &flag[2..];
-                    if key.starts_with("init.") && !deprecated.iter().any(|name| name == key) {
-                        deprecated.push(key.to_owned());
-                    }
                     if matches!(
                         key,
                         "init-version" | "init.version" | "init-author-url" | "init.author.url"
@@ -399,7 +404,7 @@ pub fn init(
     // settings as the template and initializer, including npmrc defaults.
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
-    super::config::report_deprecated(&cfg, &deprecated);
+    super::config::report_deprecated(&cfg, &cli_order);
     crate::base_cmd::warn_force(&cfg);
     if !workspaces.is_empty() && cfg.get("workspaces") == Some("false") {
         return Err(super::workspaces::WORKSPACE_CONFLICT.into());
@@ -436,9 +441,6 @@ pub fn init(
     let update = !workspaces.is_empty()
         && initializer.is_empty()
         && cfg.get("workspaces-update") != Some("false");
-    if !update {
-        super::script_env::report_legacy(&cfg, args);
-    }
     if update
         && cfg.get("strict-allow-scripts") == Some("true")
         && cfg.get("ignore-scripts") != Some("true")
@@ -479,6 +481,13 @@ pub fn init(
         // update-workspaces always disables audit and funding for this reify,
         // even when the caller enabled them for the outer init command.
         let mut flags = vec!["--no-audit".to_owned(), "--no-fund".to_owned()];
+        // npm flattens these aliases in first-seen key order, using the
+        // last value of each. Preserve that order across the nested install.
+        for key in &cli_order {
+            if matches!(key.as_str(), "legacy-bundling" | "global-style") {
+                flags.push(format!("--{key}={}", values[key]));
+            }
+        }
         for key in ["omit", "include"] {
             if let Some(kinds) = values.get(key) {
                 for kind in kinds.split("\n\n").filter(|kind| !kind.is_empty()) {
@@ -488,6 +497,9 @@ pub fn init(
         }
         for key in [
             "offline",
+            "prefer-offline",
+            "prefer-online",
+            "foreground-scripts",
             "production",
             "optional",
             "dev",

@@ -263,3 +263,58 @@ fn matching_archives_precede_range_checks_only_for_the_query() {
         assert!(tree.inventory.get(path).is_some());
     }
 }
+
+// npm/cli 7acc3775 test/node.js "canDedupe()" with matching links,
+// distinct physical targets, and an explicit request for an older copy.
+#[test]
+fn dedupe_query_checks_link_identity_before_provider_compatibility() {
+    let path = "node_modules/b/node_modules/a";
+    for (target, spec, version, ordinary, preferred) in [
+        ("local", Some("*"), "1.0.0", true, true),
+        ("vendor/local", Some("*"), "1.0.0", true, true),
+        ("other", Some("*"), "1.0.0", true, true),
+        ("other", Some("2"), "2.0.0", false, false),
+        ("other", Some("*"), "2.0.0", false, true),
+        ("other", None, "2.0.0", true, true),
+    ] {
+        let mut packages = json!({
+            "":{"name":"project","dependencies":{"a":"file:local","b":"1"}},
+            "local":{"name":"a","version":"1.0.0"},
+            "node_modules/a":{"link":true,"resolved":"local"},
+            "node_modules/b":{"version":"1.0.0"},
+            (path):{"link":true,"resolved":target}
+        });
+        packages[target] = json!({"name":"a","version":version});
+        if let Some(request) = spec {
+            packages["node_modules/b"]["dependencies"] = json!({"a":request});
+        }
+        let tree = graph(packages);
+        assert_eq!(tree.can_dedupe(path, false, false), ordinary);
+        assert_eq!(tree.can_dedupe(path, true, false), preferred);
+        assert_eq!(tree.can_dedupe(path, false, true), preferred);
+        assert_eq!(tree.link(path).unwrap().target().location, target);
+    }
+}
+
+// npm/cli 7acc3775 lib/node.js canReplaceWith ignores consumers private
+// to a replaced branch. A second owner makes the same cycle binding.
+#[test]
+fn dedupe_query_distinguishes_private_and_shared_cycle_constraints() {
+    let path = "node_modules/b/node_modules/a";
+    for shared in [false, true] {
+        let mut packages = json!({
+            "":{"name":"project","dependencies":{"a":"1","b":"1"}},
+            "node_modules/a":{"version":"1.0.0"},
+            "node_modules/b":{"version":"1.0.0","dependencies":{"a":"*"}},
+            (path):{"version":"2.0.0","dependencies":{"x":"1"}},
+            "node_modules/b/node_modules/x":{"version":"1.0.0","dependencies":{"a":"2"}}
+        });
+        if shared {
+            packages["node_modules/b"]["dependencies"]["x"] = json!("1");
+        }
+        let tree = graph(packages);
+        assert!(!tree.can_dedupe(path, false, false));
+        assert_eq!(tree.can_dedupe(path, true, false), !shared);
+        assert_eq!(tree.can_dedupe(path, false, true), !shared);
+    }
+}

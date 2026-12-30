@@ -48,10 +48,15 @@ impl PeerConstraint {
     }
 
     pub fn satisfied_by(&self, provider: &Node) -> bool {
-        provider
-            .check_dependency(Some(&self.edge.spec), self.accept.as_deref())
-            .unwrap_or(false)
+        peer_satisfied(&self.edge, provider, self.accept.as_deref())
     }
+}
+
+// A normalized child slot can be occupied by a differently spelled
+// package. Node.satisfies(edge) still checks the exact requested name
+// before considering either the primary or the accepted range.
+fn peer_satisfied(edge: &Edge, provider: &Node, accept: Option<&str>) -> bool {
+    provider.name == edge.name && provider.accepts_spec(&edge.spec, accept)
 }
 
 impl Node {
@@ -67,9 +72,7 @@ impl Node {
 
     pub(crate) fn accepts_peer(&self, edge: &Edge, provider: &Node) -> bool {
         let accept = self.package["acceptDependencies"][&edge.name].as_str();
-        provider
-            .check_dependency(Some(&edge.spec), accept)
-            .unwrap_or(false)
+        peer_satisfied(edge, provider, accept)
     }
 }
 

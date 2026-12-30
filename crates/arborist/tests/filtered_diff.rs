@@ -311,3 +311,42 @@ fn diff_uses_effective_node_metadata_before_comparing_sources() {
         assert_eq!(diff.unchanged.is_empty(), changes);
     }
 }
+
+// npm/cli 7acc3775 test/diff.js "when a root is a link, traverse the
+// target children" and "filtered diff". Locations here are relative to
+// the link, so the physical project's paths have a project/ prefix.
+#[test]
+fn root_link_filters_follow_only_declared_project_links() {
+    let ideal = tree(json!({"":{"name":"project"}}));
+    let link = "project/node_modules/member";
+    let leaf = "project/member/node_modules/leaf";
+    for declared in [false, true] {
+        let mut packages = json!({
+            "":{"name":"project"},
+            "project":{"name":"project"},
+            "project/node_modules/foo":{"version":"1.2.3"},
+            "project/member":{"name":"member","version":"1.0.0","dependencies":{"leaf":"1"}},
+            (leaf):{"version":"1.0.0"},
+            (link):{"link":true,"resolved":"project/member"}
+        });
+        if declared {
+            packages["project"]["dependencies"] = json!({"member":"file:member"});
+        }
+        let mut actual = tree(packages);
+        let mut root = actual.root().unwrap().clone();
+        root.target = Some("project".into());
+        actual.inventory.add(root);
+        actual.reload_edges().unwrap();
+        let all = FilteredDiff::calculate(&actual, &ideal, &[], Path::new(".")).unwrap();
+        assert_eq!(all.removed, [leaf, "project/node_modules/foo", link]);
+        for path in ["project/member", link] {
+            let filters = [actual.inventory.get(path).unwrap()];
+            let diff = FilteredDiff::calculate(&actual, &ideal, &filters, Path::new(".")).unwrap();
+            if path == link || declared {
+                assert_eq!(diff.removed, [leaf, link]);
+            } else {
+                assert_eq!(diff.removed, [leaf]);
+            }
+        }
+    }
+}

@@ -194,3 +194,33 @@ fn legacy_resolution_obeys_explicit_source_and_relocation_rules() {
     archive["_where"] = json!("/old");
     assert!(valid(archive, "./tarball.tgz"));
 }
+
+// npm/cli 7acc3775 test/dep-valid.js "invalid tag name" combined with
+// lib/dep-valid.js's independent acceptDependencies request.
+#[test]
+fn invalid_request_does_not_mask_an_accepted_provider() {
+    for primary in ["invalid tag!", "2", "1"] {
+        for alt in ["1", "3", "bad tag!", ""] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,
+                "packages":{
+                    "":{
+                        "name":"project","dependencies":{"kid":primary},
+                        "acceptDependencies":{"kid":alt}
+                    },
+                    "node_modules/kid":{"version":"1.2.3"}
+                }
+            }))
+            .unwrap();
+            let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let kid = tree.inventory.get("node_modules/kid").unwrap();
+            let edge = &tree.inventory.get("").unwrap().edges_out["kid"];
+            let matched = primary == "1" || matches!(alt, "" | "1");
+            assert_eq!(tree.satisfied_by(edge, kid), matched);
+            assert_eq!(tree.edge_valid(edge), matched);
+            if primary == "invalid tag!" {
+                assert!(kid.check_dependency(Some(primary), Some(alt)).is_err());
+            }
+        }
+    }
+}

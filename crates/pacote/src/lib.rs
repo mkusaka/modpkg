@@ -329,6 +329,23 @@ fn unpack(
     dest: &Path,
     mode: ArchiveMode,
 ) -> io::Result<ArchiveContents> {
+    // A short fill_buf is not EOF. node-tar parse.js accumulates enough
+    // bytes to recognize gzip or a tar header even across source chunks.
+    // Keep contiguous archives on the original borrowed-input path.
+    let prefix = reader.fill_buf()?;
+    if prefix.len() < 512 && !prefix.starts_with(&[0x1f, 0x8b]) {
+        let mut bytes = Vec::with_capacity(512);
+        io::Read::read_to_end(&mut io::Read::take(&mut reader, 512), &mut bytes)?;
+        return unpack_stream(io::Read::chain(bytes.as_slice(), reader), dest, mode);
+    }
+    unpack_stream(reader, dest, mode)
+}
+
+fn unpack_stream(
+    mut reader: impl io::BufRead,
+    dest: &Path,
+    mode: ArchiveMode,
+) -> io::Result<ArchiveContents> {
     let prefix = reader.fill_buf()?;
     let checkout = mode.is_checkout();
     let mut saw_entry = false;
@@ -339,11 +356,22 @@ fn unpack(
         if let Some(kind) = decoder.failure {
             return result.map_err(|e| Error::new(e.kind(), GzipError(e, kind)));
         }
+        // node-tar reports an invalid gzip trailer before declaring a small
+        // payload unrecognizable. tar-rs can stop at the first bad header.
+        // Bound the extra diagnostic read for an already rejected archive.
+        if !checkout && !saw_entry && result.is_err() {
+            let mut tail = io::Read::take(&mut decoder, 16 * 1024);
+            if let Err(error) = io::copy(&mut tail, &mut io::sink())
+                && let Some(kind) = decoder.failure
+            {
+                return Err(Error::new(kind, GzipError(error, kind)));
+            }
+        }
         result
     } else if plain_tar(prefix, checkout) {
         visit_entries(reader, dest, mode, &mut saw_entry)
     } else {
-        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+        return Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized));
     };
     // node-tar parse.js reports TAR_BAD_ARCHIVE when no usable header
     // was seen. Preserve later errors and checkout diagnostics.
@@ -356,7 +384,7 @@ fn unpack(
         {
             return result;
         }
-        return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+        return Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized));
     }
     result
 }
@@ -484,14 +512,33 @@ fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
+enum TarFailure {
+    Unrecognized,
+    Truncated { needed: u64, buffered: u64 },
+}
+
+impl std::fmt::Display for TarFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unrecognized => f.write_str("unrecognized archive"),
+            Self::Truncated { needed, buffered } => write!(
+                f,
+                "Truncated input (needed {needed} more bytes, only {buffered} available)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for TarFailure {}
+
 // node-tar parse.js MAYBEEND counts padding. CONSUMEBODY buffers
 // fewer than 512 bytes before its first write.
 fn truncated_member(expected: u64, available: u64) -> Error {
     let buffered = if available < 512 { available } else { 0 };
     let needed = expected.next_multiple_of(512) - (available - buffered);
-    let message =
-        format!("Truncated input (needed {needed} more bytes, only {buffered} available)");
-    Error::new(ErrorKind::UnexpectedEof, message)
+    let short = TarFailure::Truncated { needed, buffered };
+    Error::new(ErrorKind::UnexpectedEof, short)
 }
 
 // Filtering changes what reaches disk, not node-tar's block accounting.
@@ -559,7 +606,7 @@ fn visit_entries(
             None
         };
         if !*saw_entry && !mode.is_checkout() && entry.path_bytes().is_empty() {
-            return Err(Error::new(ErrorKind::InvalidData, "unrecognized archive"));
+            return Err(Error::new(ErrorKind::InvalidData, TarFailure::Unrecognized));
         }
         *saw_entry = true;
         let kind = entry.header().entry_type();
@@ -1019,6 +1066,34 @@ mod tests {
         assert_eq!(fs::read_dir(clean.path()).unwrap().count(), 0);
     }
 
+    // npm/cli 7acc3775 node-tar parse.js detects the input format even
+    // if a write splits the gzip magic or the first tar header.
+    #[test]
+    fn short_initial_chunks_replay_the_complete_archive_prefix() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::{BufReader, Write};
+
+        for mut header in [tar::Header::new_old(), tar::Header::new_ustar()] {
+            let mut tar = tar::Builder::new(Vec::new());
+            header.set_size(5);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, "package/item", &b"hello"[..])
+                .unwrap();
+            let plain = tar.into_inner().unwrap();
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(&plain).unwrap();
+            let gzip = encoder.finish().unwrap();
+            for bytes in [&plain, &gzip] {
+                for capacity in [1, 2, 261, 511, 512] {
+                    let reader = BufReader::with_capacity(capacity, bytes.as_slice());
+                    let dir = tempfile::tempdir().unwrap();
+                    unpack(reader, dir.path(), ArchiveMode::Extract).unwrap();
+                    assert_eq!(fs::read(dir.path().join("item")).unwrap(), b"hello");
+                }
+            }
+        }
+    }
+
     #[test]
     fn gzip_trailer_errors_are_distinct_from_tar_errors() {
         use flate2::{Compression, write::GzEncoder};
@@ -1063,6 +1138,31 @@ mod tests {
         data[size - 8] ^= 1;
         assert_eq!(classify(&data), "Z_DATA_ERROR");
         assert_eq!(classify(&compress(&[1; 1024])), "ETAR");
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js and minizlib: gzip integrity
+    // errors precede TAR_BAD_ARCHIVE for a malformed first tar header.
+    #[test]
+    fn trailer_diagnostics_survive_an_unrecognized_first_tar_header() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+        encoder.write_all(&b"malformed header".repeat(80)).unwrap();
+        let gzip = encoder.finish().unwrap();
+        let size = gzip.len();
+        let error = |data: &[u8]| extract(data, dir.path()).unwrap_err();
+        assert_eq!(archive_error_code(&error(&gzip)), "ETAR");
+        assert_eq!(archive_error_code(&error(&gzip[..size - 5])), "Z_BUF_ERROR");
+        for (offset, reason) in [(8, "incorrect data check"), (4, "incorrect length check")] {
+            let mut broken = gzip.clone();
+            broken[size - offset] ^= 1;
+            let err = error(&broken);
+            assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+            assert_eq!(err.to_string(), reason);
+        }
+        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 
     #[test]

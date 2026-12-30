@@ -70,6 +70,13 @@ impl Node {
             .unwrap_or(false)
     }
 
+    // Edge.satisfiedBy asks a boolean question. An invalid primary can
+    // still have a matching alternate. Keep check_dependency fallible for
+    // callers that need a diagnostic or are validating a fetch request.
+    pub(crate) fn accepts_spec(&self, spec: &str, accept: Option<&str>) -> bool {
+        self.dep_valid(spec) || accept.is_some_and(|other| self.dep_valid(other))
+    }
+
     /// Distinguish malformed dependency requests from ordinary nonmatches.
     /// The caller can attach the returned diagnostic to the requesting node.
     pub fn check_dependency(
@@ -441,7 +448,7 @@ impl Tree {
                         || accept.is_some_and(|other| target.dep_valid(other));
                 }
             }
-            target.check_dependency(Some(spec), accept).unwrap_or(false)
+            target.accepts_spec(spec, accept)
         };
         let Some(key) = edge.override_key.as_deref() else {
             return satisfies(&edge.spec);

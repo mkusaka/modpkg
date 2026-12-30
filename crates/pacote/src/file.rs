@@ -388,7 +388,8 @@ impl FileFetcher {
             )
         };
         let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        extract(&data, temp.path()).map_err(|e| format!("ETAR: {e}"))?;
+        extract(&data, temp.path())
+            .map_err(|e| format!("{}: {e}", super::archive_error_code(&e)))?;
         let mut package = if options.full_read_json {
             modpkg_package_json::PackageJson::prepare(temp.path())?.content
         } else {

@@ -246,11 +246,14 @@ impl Task {
             }
             opts.env.insert("NODE_PATH".into(), node_path);
         }
+        // Unvisited nodes retain every reset bit. npm exposes the
+        // overlap only if neither individual flag is set.
+        let shared = self.flags.dev_optional && !self.flags.dev && !self.flags.optional;
         for (key, flag) in [
             ("dev", self.flags.dev),
             ("optional", self.flags.optional),
             ("peer", self.flags.peer),
-            ("dev_optional", self.flags.dev_optional),
+            ("dev_optional", shared),
         ] {
             opts.env.insert(
                 format!("npm_package_{key}"),

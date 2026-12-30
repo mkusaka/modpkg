@@ -222,8 +222,7 @@ impl Tree {
                 let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
-                        self.inventory
-                            .get(&child_location(parent, &peer.edge.name))
+                        self.placement_child(parent, &peer.edge.name)
                             .is_some_and(|provider| !peer.satisfied_by(provider))
                     })
                 {

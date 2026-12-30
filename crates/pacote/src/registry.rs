@@ -605,7 +605,12 @@ impl<'a> RegistryFetcher<'a> {
         };
         #[cfg(not(unix))]
         let mode = super::ArchiveMode::extraction(self.allow_git_ignore);
-        super::extract_with_mode(&data, dest, mode).map_err(|e| e.to_string())?;
+        super::extract_with_mode(&data, dest, mode).map_err(|error| {
+            match super::archive_error_code(&error) {
+                "ETAR" => error.to_string(),
+                code => format!("{code}: {error}"),
+            }
+        })?;
         Ok(
             serde_json::json!({"resolved":package["resolved"],"integrity":integrity,"from":format!("{}@{}",self.name,self.spec)}),
         )

@@ -37,9 +37,12 @@ fn selected<'a>(
                     "invalid filterNode: outside idealTree/actualTree",
                 )
             })?;
-        // Only select a root link if a root dependency actually points to it.
+        // The project's outgoing edges belong to its physical target
+        // when the root is itself a link. Only a declared dependency
+        // selects a link when the filter names its target.
         if let Some(root) = owner.root() {
-            for edge in root.edges_out.values() {
+            let project = owner.link("").map_or(root, |link| link.target());
+            for edge in project.edges_out.values() {
                 let to = edge.to.as_deref().and_then(|loc| owner.inventory.get(loc));
                 let Some(child) = to else {
                     continue;

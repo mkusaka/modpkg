@@ -92,6 +92,57 @@ fn refresh_corrupt_stream() {
     }
 }
 
+// npm/pacote v22.0.1 test/fetcher.js "extract" and lib/fetcher.js
+// isDataCorruptionError: only Z_DATA_ERROR triggers a cache refresh.
+#[test]
+fn typed_decoder_errors_keep_their_message_and_retry_policy() {
+    let mut damaged = ARCHIVE.to_vec();
+    let size = damaged.len();
+    damaged[size - 8] ^= 1;
+    for (bytes, code, reason, errno, retries) in [
+        (
+            damaged.as_slice(),
+            "Z_DATA_ERROR",
+            "incorrect data check",
+            -3,
+            1,
+        ),
+        (
+            &ARCHIVE[..size - 1],
+            "Z_BUF_ERROR",
+            "unexpected end of file",
+            -5,
+            0,
+        ),
+    ] {
+        let mut logs = Vec::new();
+        let mut cleanups = 0;
+        let mut calls = 0;
+        let dest = tempfile::tempdir().unwrap();
+        let result = tarball_stream(
+            "file:sample.tgz",
+            SRI,
+            || modpkg_pacote::extract(bytes, dest.path()).map_err(TarballError::Io),
+            || {
+                calls += 1;
+                Ok(())
+            },
+            || {
+                cleanups += 1;
+                Ok(())
+            },
+            |log| logs.push(log),
+        );
+        assert_eq!(calls, retries);
+        assert_eq!(cleanups, retries);
+        assert_eq!(result.is_ok(), retries == 1);
+        assert_eq!(logs[1], json!(["warn", "tar", format!("zlib: {reason}")]));
+        assert_eq!(logs[2][2]["code"], code);
+        assert_eq!(logs[2][2]["errno"], errno);
+        assert_eq!(logs[2][2]["tarCode"], "TAR_ABORT");
+    }
+}
+
 #[test]
 fn retry_integrity_once() {
     let tmp = tempfile::tempdir().unwrap();
@@ -225,6 +276,70 @@ fn windows_cache_archive_and_integrity_errors() {
     let refresh = format!("no local data for {spec}. Extracting by manifest.");
     assert_eq!(logs[3], json!(["warn", "tarball", warning]));
     assert_eq!(logs[4], json!(["silly", "tarball", refresh]));
+}
+
+// npm/cli 7acc3775 node-tar parse.js MAYBEEND and npm/pacote v22.0.1
+// test/fetcher.js "extract": a short tar body alone is not retryable.
+#[test]
+fn short_member_logs_block_counts_without_retrying_the_stream() {
+    let mut header = tar::Header::new_ustar();
+    header.set_path("package/item").unwrap();
+    header.set_size(1025);
+    header.set_mode(0o644);
+    header.set_cksum();
+    let mut data = header.as_bytes().to_vec();
+    data.extend([0; 16]);
+    let dir = tempfile::tempdir().unwrap();
+    let archive = modpkg_pacote::extract(&data, dir.path()).unwrap_err();
+    let mut logs = Vec::new();
+    let err = tarball_stream::<()>(
+        "file:sample.tar",
+        SRI,
+        || {
+            Err(TarballError::BadArchive {
+                archive,
+                checksum: None,
+            })
+        },
+        || panic!("unexpected source read"),
+        || panic!("unexpected cleanup"),
+        |log| logs.push(log),
+    )
+    .unwrap_err();
+    let reason = "Truncated input (needed 1536 more bytes, only 16 available)";
+    let message = format!("TAR_BAD_ARCHIVE: {reason}");
+    assert_eq!(err.to_string(), reason);
+    assert_eq!(logs[1], json!(["warn", "tar", message]));
+    assert_eq!(logs[2][2]["message"], message);
+    assert_eq!(logs[2][2]["tarCode"], "TAR_BAD_ARCHIVE");
+}
+
+// npm/pacote v22.0.1 test/fetcher.js "extract": report TAR_BAD_ARCHIVE
+// only for a failure produced by the parser itself.
+#[test]
+fn io_handlers_distinguish_invalid_tar_from_identical_error_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let tar = modpkg_pacote::extract(b"not a package", dir.path()).unwrap_err();
+    let other = io::Error::new(tar.kind(), tar.to_string());
+    for (error, reported) in [(tar, true), (other, false)] {
+        let mut logs = Vec::new();
+        let err = tarball_stream::<()>(
+            "file:sample.tar",
+            SRI,
+            || Err(TarballError::Io(error)),
+            || panic!("unexpected source read"),
+            || panic!("unexpected cleanup"),
+            |log| logs.push(log),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "unrecognized archive");
+        check_hit(&logs[0], "file:sample.tar");
+        if reported {
+            assert_eq!(logs[2][2]["tarCode"], "TAR_BAD_ARCHIVE");
+        } else {
+            assert_eq!(logs.len(), 1);
+        }
+    }
 }
 
 #[test]

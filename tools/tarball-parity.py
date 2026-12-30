@@ -505,10 +505,19 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
     corrupt[-8] ^= 1
     size = bytearray(valid)
     size[-4] ^= 1
+    # npm/cli 7acc3775 node-tar defers TAR_BAD_ARCHIVE until gunzip has
+    # checked the end of the member, even for an invalid first tar header.
+    malformed = gzip.compress(b"malformed header" * 80, mtime=0)
+    malformed_crc = bytearray(malformed)
+    malformed_crc[-8] ^= 1
+    malformed_size = bytearray(malformed)
+    malformed_size[-4] ^= 1
     data_errors = {"reserved-gzip-flag": "unknown header flags set",
                    "bad-gzip-header-crc": "header crc mismatch",
                    "bad-gzip-method": "unknown compression method",
                    "bad-member-magic": "incorrect header check",
+                   "malformed-crc": "incorrect data check",
+                   "malformed-size": "incorrect length check",
                    "bad-gzip-crc": "incorrect data check",
                    "bad-final-member-crc": "incorrect data check",
                    "invalid-gzip": "invalid stored block lengths",
@@ -535,6 +544,9 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                           ("short-ustar-gzip", gzip.compress(block[:300], mtime=0)),
                           ("nameless", nameless),
                           ("nameless-gzip", gzip.compress(nameless, mtime=0)),
+                          ("malformed-crc", bytes(malformed_crc)),
+                          ("malformed-size", bytes(malformed_size)),
+                          ("malformed-truncated", malformed[:-5]),
                           ("not-tar-gzip", gzip.compress(b"garbage" * 150, mtime=0)),
                           ("nul-padded-text", b"not a package" + bytes(2048)),
                           ("empty-gzip", gzip.compress(b"", mtime=0)),
@@ -574,7 +586,7 @@ def replay_errors(mod, npm, mask, valid, members, bad_header):
                     "short-ustar-gzip", "nameless", "nameless-gzip", "not-tar-gzip",
                     "empty-gzip", "end-blocks-only"):
             report = ("TAR_BAD_ARCHIVE", "")
-        elif kind in ("truncated-name", "truncated-gzip", "truncated-stored",
+        elif kind in ("malformed-truncated", "truncated-name", "truncated-gzip", "truncated-stored",
                       "truncated-fixed", "truncated-counts", "truncated-distance", "truncated-alphabet"):
             report = ("Z_BUF_ERROR", "unexpected end of file")
         else:

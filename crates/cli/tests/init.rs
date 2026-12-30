@@ -182,6 +182,43 @@ fn workspace_init_keeps_lock_updates_separate_from_save() {
     }
 }
 
+// npm/cli 7acc3775 workspaces/config/lib/index.js #checkDeprecated and
+// lib/utils/update-workspaces.js share one config load with the template.
+#[test]
+fn init_reports_legacy_settings_once_per_source_before_workspace_update() {
+    for workspace in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        fs::write(root.join(".npmrc"), "production=false\n").unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mod"));
+        command.current_dir(root).args([
+            "init",
+            "-y",
+            "--offline",
+            "--ignore-scripts",
+            "--loglevel=warn",
+            "--global-style",
+            "--init.license=MIT",
+            "--legacy-bundling",
+            "--no-global-style",
+        ]);
+        if workspace {
+            command.args(["-w", "member"]);
+        }
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        let mut warnings = err.as_str();
+        for key in ["global-style", "init.license", "legacy-bundling", "production"] {
+            let label = format!("mod warn config {key} ");
+            assert_eq!(err.matches(label.as_str()).count(), 1, "{err}");
+            warnings = warnings.split_once(label.as_str()).unwrap().1;
+        }
+        assert_eq!(root.join("package-lock.json").is_file(), workspace);
+    }
+}
+
 // npm/cli/test/lib/commands/init.js and init-package-json default-input cases.
 // npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
 // getConfig checks non-default dotted values before dashed values.
@@ -752,6 +789,49 @@ fn init_sets_color_for_local_initializers_without_consuming_child_options() {
         let result = fs::read_to_string(root.join("result")).unwrap();
         assert_eq!(result, format!("{expected} --color=always"));
         fs::remove_file(root.join("result")).unwrap();
+    }
+    assert!(!root.join("package.json").exists());
+}
+
+// npm/cli 7acc3775 test/lib/commands/init.js "npm init <arg> -- other-args"
+// and workspaces/config/lib/set-envs.js. Only the tail belongs to create-*.
+#[cfg(unix)]
+#[test]
+fn init_projects_fetch_and_script_preferences_into_the_initializer() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let modules = root.join("node_modules");
+    fs::create_dir_all(modules.join("create-demo")).unwrap();
+    fs::create_dir(modules.join(".bin")).unwrap();
+    fs::write(
+        modules.join("create-demo/package.json"),
+        r#"{"name":"create-demo","version":"1.0.0","bin":{"create-demo":"cli.js"}}"#,
+    )
+    .unwrap();
+    let bin = modules.join(".bin/create-demo");
+    fs::write(
+        &bin,
+        "#!/bin/sh\nprintf '%s\\n' \"$npm_config_prefer_offline\" \"$npm_config_prefer_online\" \
+         \"$npm_config_foreground_scripts\" \"$@\" > result\n",
+    )
+    .unwrap();
+    fs::set_permissions(bin, fs::Permissions::from_mode(0o755)).unwrap();
+    for (preference, expected) in [
+        ("--prefer-offline", "true\n\ntrue\n--no-prefer-online\n"),
+        ("--prefer-online", "\ntrue\ntrue\n--no-prefer-online\n"),
+    ] {
+        let args = [
+            "--offline",
+            "demo",
+            preference,
+            "true",
+            "--foreground-scripts=true",
+            "--",
+            "--no-prefer-online",
+        ];
+        init(root, &args, true);
+        assert_eq!(fs::read_to_string(root.join("result")).unwrap(), expected);
     }
     assert!(!root.join("package.json").exists());
 }

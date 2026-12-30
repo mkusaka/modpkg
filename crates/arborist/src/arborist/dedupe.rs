@@ -15,7 +15,9 @@ impl Tree {
         let Some(node) = self.inventory.get(location) else {
             return false;
         };
-        if !self.dedupe_candidate(node) {
+        // The read-only query supports links. The mutation path keeps its
+        // separate guards for physical targets and incoming edges.
+        if node.package["inBundle"] == true || self.in_dependency_bundle(node) {
             return false;
         }
         let Some(ancestor) = self.dedupe_ancestor(node) else {
@@ -30,8 +32,8 @@ impl Tree {
         let replacement = &self.inventory.nodes[&other];
         // Node.canDedupe checks identity before canReplace. Identical
         // archives may disagree about their declared version.
-        replacement.matches(node)
-            || (self.valid_dedupe(node, replacement)
+        replacement.matches_in(self, node, self)
+            || (self.can_replace_with(location, replacement, &[])
                 && self.prefer_replacement(node, replacement, prefer_dedupe, explicit_request))
     }
 

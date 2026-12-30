@@ -2115,12 +2115,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                         if (run
                             || matches!(
                                 command.as_str(),
-                                "install" | "exec" | "pkg" | "ci" | "install-ci-test"
+                                "install"
+                                    | "update"
+                                    | "uninstall"
+                                    | "exec"
+                                    | "pkg"
+                                    | "ci"
+                                    | "install-ci-test"
                             ))
                             && e.kind() == std::io::ErrorKind::NotFound =>
                     {
                         let prefix = std::path::absolute(path).map_err(|e| e.to_string())?;
-                        if command == "install" {
+                        if matches!(command.as_str(), "install" | "update" | "uninstall") {
                             let _ = MISSING_INSTALL_PREFIX.set(prefix);
                         } else {
                             let _ = MISSING_PROJECT_PREFIX.set(prefix);

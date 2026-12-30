@@ -39,6 +39,161 @@ fn local_dependency_lifecycle() {
     assert!(root.join("vendor/package.json").exists());
 }
 
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
+// #add calls npa(rawSpec) before rebasing the resolved directory.
+#[test]
+fn prefixed_install_uses_the_callers_local_request_before_saving() {
+    for spec in ["./vendor", "file:./vendor", "alias@file:./vendor"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let caller = root.join("caller");
+        fs::write(root.join("package.json"), r#"{"name":"root"}"#).unwrap();
+        for (folder, name) in [("vendor", "wrong"), ("caller/vendor", "wanted")] {
+            let dir = root.join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = serde_json::json!({"name":name,"version":"1.0.0"});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+        }
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&caller)
+            .args(["install", "--prefix", ".."])
+            .args(["--offline", "--ignore-scripts"])
+            .arg(spec)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{spec} {out:?}");
+        let name = if spec.starts_with("alias@") {
+            "alias"
+        } else {
+            "wanted"
+        };
+        let data = fs::read(root.join("package.json")).unwrap();
+        let pkg: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(pkg["dependencies"][name], "file:caller/vendor");
+        assert_eq!(
+            fs::canonicalize(root.join("node_modules").join(name)).unwrap(),
+            fs::canonicalize(caller.join("vendor")).unwrap()
+        );
+        assert!(!root.join("node_modules/wrong").exists());
+        assert!(!caller.join("package-lock.json").exists());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js skips
+// mkdir for dryRun and packageLockOnly before resolving the actual path.
+#[test]
+fn read_only_install_reports_the_first_missing_prefix_component() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = root.join("package.json");
+    let original = r#"{"name":"caller","scripts":{"preinstall":"echo ran > marker"}}"#;
+    fs::write(&pkg, original).unwrap();
+    for flags in [
+        &["install", "--dry-run"][..],
+        &["i", "--package-lock-only"],
+        &["install", "--dry-run", "file:./vendor"],
+        &["update", "--dry-run"],
+        &["up", "--package-lock-only"],
+        &["rm", "foo", "--dry-run"],
+        &["uninstall", "foo", "--package-lock-only"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--prefix", "absent/nested"])
+            .args(["--offline", "--silent", "--json"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{flags:?} {out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let error = &data["error"];
+        assert_eq!(error["code"], "ENOENT");
+        let summary = error["summary"].as_str().unwrap();
+        assert!(summary.contains(", lstat '"), "{summary}");
+        assert!(summary.ends_with("absent'"), "{summary}");
+        assert_eq!(
+            error["detail"],
+            "This is related to mod not being able to find a file."
+        );
+        assert_eq!(fs::read_to_string(&pkg).unwrap(), original);
+        for name in ["marker", "absent", "package-lock.json", "node_modules"] {
+            assert!(!root.join(name).exists(), "{flags:?} {name}");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args local" and
+// test/lib/commands/update.js "no args": validation precedes reification.
+#[test]
+fn missing_edit_prefix_reports_command_errors_before_writing_a_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let target = root.join("absent");
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--prefix", "absent", "--offline", "--ignore-scripts"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (args, error) in [
+        (&["rm"][..], "Must provide a package name to remove"),
+        (&["uninstall", "dep@1"], "ERMARGS"),
+        (&["update", "dep@1"], "EUPDATEARGS"),
+    ] {
+        let out = invoke(args);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(error), "{out:?}");
+        assert!(!target.join("package-lock.json").exists());
+        if args.len() == 1 {
+            assert!(!target.exists());
+        }
+    }
+    let out = invoke(&["update"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(target.join("package-lock.json").is_file());
+    assert!(!target.join("package.json").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js includes
+// explicit removals in updatedTrees and loads package.json with create:true.
+#[test]
+fn uninstall_from_an_empty_project_obeys_manifest_and_lock_switches() {
+    for (flags, manifest, lock) in [
+        (&[][..], true, true),
+        (&["--no-save"], false, false),
+        (&["--dry-run"], false, false),
+        (&["--package-lock-only"], true, true),
+        (&["--no-package-lock"], true, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let target = root.join("empty");
+        fs::create_dir(&target).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["--prefix", "empty", "rm", "missing", "--offline"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flags:?} {out:?}");
+        let path = target.join("package.json");
+        assert_eq!(path.is_file(), manifest, "{flags:?}");
+        if manifest {
+            let data = fs::read(path).unwrap();
+            let pkg: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(pkg, serde_json::json!({}));
+        }
+        assert_eq!(target.join("package-lock.json").exists(), lock);
+        assert!(!root.join("package.json").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+}
+
 #[test]
 fn dry_run_and_clean_reinstall() {
     let tmp = tempfile::tempdir().unwrap();

@@ -623,7 +623,12 @@ fn non_string_publication_dates_follow_date_parse() {
         before: timestamp("2026-03-01"),
         ..Default::default()
     };
-    for date in [json!(true), json!({}), json!([]), json!(1_718_820_000_000_i64)] {
+    for date in [
+        json!(true),
+        json!({}),
+        json!([]),
+        json!(1_718_820_000_000_i64),
+    ] {
         p["time"] = json!({"1.1.0":date});
         for o in [&Options::default(), &opts] {
             assert_eq!(version(&p, "latest", o), "1.0.0");

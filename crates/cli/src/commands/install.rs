@@ -532,7 +532,10 @@ pub(super) fn install_with_config(
     flags.extend(missing_choice);
     let cfg = config_at(&flags, missing.unwrap_or(Path::new(".")))?;
     super::workspaces::report_ignored_config(&cfg, ignored_config);
-    super::script_env::report_legacy(&cfg, &flags);
+    // Workspace init already reported the invoking command's settings.
+    if cmd != "init" {
+        super::script_env::report_legacy(&cfg, &flags);
+    }
     let requested = configured_save_type(&cfg, save_flag, requested)?;
     crate::utils::resolve_allow_scripts::check_project(&cfg)?;
     let bundle = bundle.unwrap_or(cfg.get("save-bundle") == Some("true"));
@@ -568,14 +571,14 @@ pub(super) fn install_with_config(
     let run_root = cmd == "install" && specs.is_empty();
     if let Some(prefix) = missing {
         if lock_only || cfg.get("dry-run") == Some("true") {
-            return Err(format!("ENOENT: no such directory, '{}'", prefix.display()));
+            return Err(super::prefix::missing_lstat(prefix));
         }
         fs::create_dir_all(prefix).map_err(|e| e.to_string())?;
         crate::utils::cmd_list::change_directory(prefix).map_err(|e| e.to_string())?;
     }
     let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
     let fresh = (matches!(cmd, "install" | "uninstall") && !specs.is_empty()
-        || run_root && missing.is_some())
+        || missing.is_some() && (run_root || cmd == "update"))
         && project
             .join("package.json")
             .symlink_metadata()
@@ -804,7 +807,27 @@ pub(super) fn install_with_config(
             }
         }
         for spec in specs.iter().cloned() {
-            let arg = npa(&spec, Path::new(".")).map_err(|e| e.to_string())?;
+            let caller = crate::utils::cmd_list::invocation_directory();
+            let base = caller.unwrap_or(Path::new("."));
+            let mut arg = npa(&spec, base).map_err(|e| e.to_string())?;
+            // Arborist #add resolves CLI paths against the invoking cwd.
+            // Rebase in-project requests before applying the existing local
+            // package and archive validation and saving per-consumer specs.
+            if cmd == "install"
+                && matches!(arg.kind, Kind::Directory | Kind::File)
+                && caller.is_some()
+                && !arg.raw_spec.starts_with("file:../")
+                && let Some(fetch) = arg.fetch_spec.as_deref()
+            {
+                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                if base != cwd
+                    && let Ok(path) = Path::new(fetch).strip_prefix(&cwd)
+                    && !path.as_os_str().is_empty()
+                {
+                    let path = path.to_str().ok_or("Invalid local dependency path")?;
+                    arg.raw_spec = format!("file:{}", path.replace('\\', "/"));
+                }
+            }
             if cmd == "install" && matches!(arg.kind, Kind::Git | Kind::Remote) {
                 // Arborist #add looks up an unnamed package before buildDeps
                 // places the workspace links. Named requests skip that lookup.
@@ -1060,6 +1083,11 @@ pub(super) fn install_with_config(
         }
         if save_update {
             update_targets.push((location, pkg));
+        } else if fresh && cmd == "uninstall" && location.is_empty() {
+            // Arborist saves the explicit removal target with create:true
+            // even when there was no dependency entry to remove.
+            pkg.replace(root)?;
+            edits.push((dir.join("package.json"), pkg.render()?));
         } else if root != pkg.content || cmd == "install" && !specs.is_empty() {
             let unchanged = root == pkg.content;
             pkg.replace(root)?;

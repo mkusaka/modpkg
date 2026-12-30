@@ -427,6 +427,37 @@ mod tests {
         }
     }
 
+    // The first ten bytes are identical. Symbol 16 (1111110) cannot
+    // start the length list, while 18 (1111111) can start a zero run.
+    // This exercises the entire 11-byte replay window in a later member.
+    #[test]
+    fn longest_dynamic_prefix_distinguishes_adjacent_repeat_codes() {
+        let prefix = [5, 224, 143, 7, 0, 96, 20, 196, 32, 252];
+        for capacity in [1, 2, 9, 10, 11, 64] {
+            let mut data = stream(b"before");
+            data.extend_from_slice(PLAIN);
+            data.extend(prefix);
+            let decode = |data: &[u8]| {
+                let reader = BufReader::with_capacity(capacity, data);
+                let mut decoder = ArchiveDecoder::new(reader).unwrap();
+                let mut output = Vec::new();
+                decoder.read_to_end(&mut output).map(|_| output)
+            };
+            assert_eq!(decode(&data).unwrap_err().kind(), ErrorKind::UnexpectedEof);
+            data.push(0);
+            assert_eq!(
+                decode(&data).unwrap_err().to_string(),
+                "invalid bit length repeat"
+            );
+            data.pop();
+            // Two zero runs of 138 and 118, two widths of 1, then end-of-block.
+            data.extend([255, 255, 117, 1]);
+            data.extend([0; 8]);
+            data.extend(stream(b"after"));
+            assert_eq!(decode(&data).unwrap(), b"beforeafter");
+        }
+    }
+
     #[test]
     fn dynamic_headers_replay_the_first_three_bytes_across_small_buffers() {
         // gzip.compress(b'A' * 2600, mtime=0) without the fixed header.
