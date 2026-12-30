@@ -34,6 +34,7 @@ fn error(code: &'static str, message: impl Into<String>) -> Error {
 fn compile(pattern: &str) -> Result<GlobMatcher, Error> {
     GlobBuilder::new(pattern)
         .literal_separator(true)
+        .empty_alternates(true)
         .backslash_escape(false)
         .build()
         .map(|g| g.compile_matcher())
@@ -131,11 +132,11 @@ struct Pattern {
     parts: Vec<Segment>,
 }
 
-// globset understands brace alternatives. Translate minimatch's one-of
+// globset understands brace alternatives. Translate a one-of or optional
 // extglob within one segment. Multiple arms keep surrounding wildcards
 // separate so adjacent stars cannot turn into a globstar.
 fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
-    if !source.contains("@(") {
+    if !source.contains("@(") && !source.contains("?(") {
         return source.into();
     }
     let mut result = String::with_capacity(source.len());
@@ -143,7 +144,11 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
         if index > 0 {
             result.push('/');
         }
-        let Some((prefix, rest)) = segment.split_once("@(") else {
+        let (prefix, rest, optional) = if let Some((p, r)) = segment.split_once("@(") {
+            (p, r, false)
+        } else if let Some((p, r)) = segment.split_once("?(") {
+            (p, r, true)
+        } else {
             result.push_str(segment);
             continue;
         };
@@ -164,8 +169,11 @@ fn one_of_segments(source: &str) -> std::borrow::Cow<'_, str> {
             continue;
         }
         result.push_str(prefix);
-        if body.contains('|') {
+        if optional || body.contains('|') {
             result.push('{');
+            if optional {
+                result.push(',');
+            }
             result.push_str(&body.replace('|', ","));
             result.push('}');
         } else {
@@ -508,6 +516,7 @@ pub fn map_virtual_entries<'a>(
 ) -> Result<Workspaces, Error> {
     let patterns = get_patterns(root)?;
     let mut results = IndexMap::new();
+    let mut matches = Vec::new();
     for pattern in patterns.patterns {
         for (key, pkg) in entries.clone() {
             if key.split('/').any(|s| s == "node_modules")
@@ -516,6 +525,19 @@ pub fn map_virtual_entries<'a>(
             {
                 continue;
             }
+            // Object.keys(packages) visits array indices before other keys.
+            // Order only matched workspaces and reuse storage across patterns.
+            let index = if key.starts_with('+') || key.len() > 1 && key.starts_with('0') {
+                u32::MAX
+            } else {
+                key.parse::<u32>().unwrap_or(u32::MAX)
+            };
+            matches.push((index, key, pkg));
+        }
+        if !matches.is_sorted_by_key(|entry| entry.0) {
+            matches.sort_by_key(|entry| entry.0);
+        }
+        for (_, key, pkg) in matches.drain(..) {
             let path = cwd.join(key);
             let name = get_package_name(pkg, &path);
             results.insert(path, name);
@@ -727,6 +749,60 @@ pub fn map_virtual_with_options(options: &Value) -> Result<Workspaces, Error> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob on
+    // disk and minimatch for virtual entries, both with brace expansion.
+    #[test]
+    fn workspace_patterns_keep_empty_brace_and_optional_extglob_alternatives() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = json!({"packages":{"":{}}});
+        for name in ["pkg", "pkg-dev", "pkg-extra", "pre-pkg"] {
+            let dir = root.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            let pkg = json!({"name":name});
+            fs::write(dir.join("package.json"), pkg.to_string()).unwrap();
+            lock["packages"][name] = pkg;
+        }
+        for (patterns, expected) in [
+            (json!(["pkg{,-dev}"]), vec!["pkg", "pkg-dev"]),
+            (json!(["pkg*", "!pkg{,-dev}"]), vec!["pkg-extra"]),
+            (json!(["pkg?(-dev)"]), vec!["pkg", "pkg-dev"]),
+            (json!(["?(pre-)pkg"]), vec!["pkg", "pre-pkg"]),
+            (json!(["pkg*", "!pkg?(-dev)"]), vec!["pkg-extra"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            let cached = map_virtual(&lock, root).unwrap();
+            for result in [disk, cached] {
+                assert_eq!(result.into_keys().collect::<Vec<_>>(), expected);
+            }
+        }
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js virtual
+    // matches each positive pattern against Object.keys(packages).
+    #[test]
+    fn virtual_entries_enumerate_numeric_keys_within_each_pattern() {
+        let mut lock = json!({"packages":{
+            "":{"workspaces":["*"]},
+            "z":{"name":"z"},
+            "10":{"name":"ten"},
+            "02":{"name":"padded"},
+            "2":{"name":"two"},
+            "4294967295":{"name":"limit"},
+            "4294967294":{"name":"last"}
+        }});
+        let names = |lock: &Value| {
+            let workspaces = map_virtual(lock, Path::new(".")).unwrap();
+            workspaces.into_keys().collect::<Vec<_>>()
+        };
+        let expected = ["two", "ten", "last", "z", "padded", "limit"];
+        assert_eq!(names(&lock), expected);
+        lock["packages"][""]["workspaces"] = json!(["z", "*"]);
+        let expected = ["z", "two", "ten", "last", "padded", "limit"];
+        assert_eq!(names(&lock), expected);
+    }
 
     // npm/cli 7acc3775 mapWorkspaces.virtual selects lock keys via minimatch.
     #[test]

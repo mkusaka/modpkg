@@ -1,10 +1,11 @@
 //! Directory specs are live links. Never copy the source, install its
 //! dependencies, run its hooks or trust cached scripts as executable input.
 use crate::{
-    cache::{cache_key, write_lock},
+    cache::{CommandOptions, cache_key, write_formatted, write_lock},
     local::Directory,
     with_lock,
 };
+use modpkg_arborist::add_rm_pkg_deps::{SaveType, compare_names};
 use modpkg_arborist::{Flags, Node, Shrinkwrap};
 use modpkg_npm_package_arg::{npa, relative};
 use serde_json::json;
@@ -116,6 +117,7 @@ pub(super) fn prepare(
     cache: &Path,
     locals: &[Directory],
     wrappers: Option<&Path>,
+    options: CommandOptions,
 ) -> io::Result<()> {
     let mut packages = Vec::new();
     let mut dependencies = json!({});
@@ -141,6 +143,14 @@ pub(super) fn prepare(
         let manifest = install.join("package.json");
         let base = install.canonicalize()?;
         let mut entries = json!({});
+        let kind = options.save_type.unwrap_or(SaveType::Prod);
+        let section = kind.section();
+        let flags = Flags {
+            dev: kind == SaveType::Dev,
+            optional: kind == SaveType::Optional,
+            peer: matches!(kind, SaveType::Peer | SaveType::PeerOptional),
+            ..Flags::default()
+        };
         for ((name, source), local) in links.iter().zip(locals) {
             let relative_path = relative(&base, source);
             let value = relative_path.to_str().ok_or_else(invalid)?;
@@ -151,14 +161,24 @@ pub(super) fn prepare(
             };
             dependencies[*name] = json!(format!("file:{value}"));
             let node = Node::new(&value, local.pkg.clone()).map_err(io::Error::other)?;
-            entries[&value] =
-                Shrinkwrap::meta_from_node(&node, Flags::default()).map_err(io::Error::other)?;
+            entries[&value] = Shrinkwrap::meta_from_node(&node, flags).map_err(io::Error::other)?;
             entries[format!("node_modules/{name}")] = json!({"resolved":value,"link":true});
         }
-        let pkg = json!({
-            "dependencies": dependencies,
-            "_npx": {"packages": packages}
-        });
+        let mut pkg = json!({});
+        pkg[section] = dependencies.clone();
+        let mut owner = json!({});
+        if options.bundle && !flags.peer {
+            let mut bundled: Vec<_> = dependencies.as_object().unwrap().keys().collect();
+            bundled.sort_by(|a, b| compare_names(a, b));
+            pkg["bundleDependencies"] = json!(bundled);
+            owner["bundleDependencies"] = pkg["bundleDependencies"].clone();
+        }
+        pkg["_npx"] = json!({"packages":packages});
+        // npm mirrors optional links into dependencies only in the lock.
+        if flags.optional {
+            owner["dependencies"] = dependencies.clone();
+        }
+        owner[section] = dependencies.clone();
         let current = match manifest.symlink_metadata() {
             Ok(meta) if meta.is_file() => {
                 let old: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
@@ -182,49 +202,54 @@ pub(super) fn prepare(
                 return Err(io::Error::other("ECOMPROMISED"));
             }
         }
-        let bins = modules.join(".bin");
-        directory(&bins)?;
-        let generated;
-        let expected = if let Some(path) = wrappers.filter(|_| !cfg!(unix)) {
-            path
-        } else {
-            generated = tempfile::tempdir()?;
-            for local in locals {
-                local.expose(generated.path()).map_err(io::Error::other)?;
-            }
-            #[cfg(unix)]
-            cache_links(locals, generated.path())?;
-            generated.path()
-        };
-        if !same_shims(expected, &bins)? {
-            let stage = tempfile::tempdir_in(&install)?;
-            let next = stage.path().join("next");
-            let old = stage.path().join("previous");
-            fs::create_dir(&next)?;
-            for entry in fs::read_dir(expected)? {
-                let entry = entry?;
-                let target = next.join(entry.file_name());
+        // --no-bin-links still records live links. Do not create wrappers
+        // or replace any launcher left by an earlier invocation.
+        let has_bins = |p: &Directory| !modpkg_bin_links::bins(&p.pkg).is_empty();
+        if !options.no_bin_links && locals.iter().any(has_bins) {
+            let bins = modules.join(".bin");
+            directory(&bins)?;
+            let generated;
+            let expected = if let Some(path) = wrappers.filter(|_| !cfg!(unix)) {
+                path
+            } else {
+                generated = tempfile::tempdir()?;
+                for local in locals {
+                    local.expose(generated.path()).map_err(io::Error::other)?;
+                }
                 #[cfg(unix)]
-                if entry.file_type()?.is_symlink() {
-                    std::os::unix::fs::symlink(fs::read_link(entry.path())?, target)?;
-                    continue;
+                cache_links(locals, generated.path())?;
+                generated.path()
+            };
+            if !same_shims(expected, &bins)? {
+                let stage = tempfile::tempdir_in(&install)?;
+                let next = stage.path().join("next");
+                let old = stage.path().join("previous");
+                fs::create_dir(&next)?;
+                for entry in fs::read_dir(expected)? {
+                    let entry = entry?;
+                    let target = next.join(entry.file_name());
+                    #[cfg(unix)]
+                    if entry.file_type()?.is_symlink() {
+                        std::os::unix::fs::symlink(fs::read_link(entry.path())?, target)?;
+                        continue;
+                    }
+                    fs::copy(entry.path(), target)?;
                 }
-                fs::copy(entry.path(), target)?;
-            }
-            if lost.load(Ordering::Acquire) {
-                return Err(io::Error::other("ECOMPROMISED"));
-            }
-            // Do not recursively replace arbitrary directories in a cache
-            // that may also have been populated by another package manager.
-            for entry in fs::read_dir(&bins)? {
-                if entry?.file_type()?.is_dir() {
-                    return Err(invalid());
+                if lost.load(Ordering::Acquire) {
+                    return Err(io::Error::other("ECOMPROMISED"));
                 }
-            }
-            fs::rename(&bins, &old)?;
-            if let Err(error) = fs::rename(&next, &bins) {
-                fs::rename(&old, &bins)?;
-                return Err(error);
+                // Do not recursively replace arbitrary directories in a cache
+                // that may also have been populated by another package manager.
+                for entry in fs::read_dir(&bins)? {
+                    if entry?.file_type()?.is_dir() {
+                        return Err(invalid());
+                    }
+                }
+                fs::rename(&bins, &old)?;
+                if let Err(error) = fs::rename(&next, &bins) {
+                    fs::rename(&old, &bins)?;
+                    return Err(error);
+                }
             }
         }
         if !current {
@@ -243,9 +268,26 @@ pub(super) fn prepare(
             "requires": true,
             "packages": entries,
         });
+        if options.skip_lock {
+            lock.as_object_mut().unwrap().shift_remove("name");
+        }
         write_lock(&modules, ".package-lock.json", &lock)?;
-        lock["packages"][""] = json!({"dependencies": dependencies});
-        write_lock(&install, "package-lock.json", &lock)?;
+        if options.skip_lock {
+            return Ok(());
+        }
+        let version = options.lockfile_version.unwrap_or(3);
+        lock["lockfileVersion"] = version.into();
+        if version == 1 {
+            lock.as_object_mut().unwrap().shift_remove("packages");
+        } else {
+            lock["packages"][""] = owner;
+        }
+        if version < 3 {
+            for (name, spec) in dependencies.as_object().unwrap() {
+                lock["dependencies"][name] = json!({"version":spec});
+            }
+        }
+        write_formatted(&install, "package-lock.json", &lock, options.compact)?;
         Ok(())
     })
 }

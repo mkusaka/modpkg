@@ -170,6 +170,7 @@ fn exec_checks_peer_settings_before_running_the_command() {
     let server = isolated_registry::Registry::start(&conflicting_peer_graph(), false);
     let cases: &[(&[&str], bool)] = &[
         (&[], false),
+        (&["--no-strict-peer-deps"], true),
         (&["--legacy-peer-deps"], true),
         (&["--force"], true),
     ];
@@ -191,7 +192,22 @@ fn exec_checks_peer_settings_before_running_the_command() {
             .unwrap();
         assert_eq!(out.status.success(), ok, "{flags:?}: {out:?}");
         assert_eq!(root.join("marker").is_file(), ok);
-        if !ok {
+        if ok {
+            // The explicit provider is private to a when its peer requires
+            // another version. Legacy mode ignores that peer entirely.
+            let legacy = flags.contains(&"--legacy-peer-deps");
+            let modules = root.join("cache/_npx/1f40fc92da241694/node_modules");
+            let data = fs::read(modules.join("j/package.json")).unwrap();
+            let pkg: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(pkg["version"], if legacy { "1.0.0" } else { "2.0.0" });
+            let private = modules.join("a/node_modules/j/package.json");
+            assert_eq!(private.is_file(), !legacy);
+            if !legacy {
+                let data = fs::read(private).unwrap();
+                let pkg: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                assert_eq!(pkg["version"], "1.0.0");
+            }
+        } else {
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(err.contains("ERESOLVE"), "{err}");
         }
@@ -231,4 +247,107 @@ fn initializer_rejects_a_strict_peer_conflict_before_running_the_creator() {
     assert_eq!(saved, manifest);
     assert!(!root.join("node_modules").exists());
     assert!(!root.join("package-lock.json").exists());
+}
+
+// npm/cli 7acc3775 workspaces/arborist/test/arborist/build-ideal-tree.js
+// "dedupe example - deduped because preferDedupe=true". A compatible
+// downgrade removes the narrower consumer's nested copy in both layouts.
+#[test]
+fn global_and_exec_forward_prefer_dedupe_to_the_isolated_tree() {
+    let graph = dedupe_graph();
+    let server = isolated_registry::Registry::start(&graph, false);
+    for global in [true, false] {
+        for prefer in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+            let prefix = root.join("global");
+            fs::create_dir_all(prefix.join("lib")).unwrap();
+            let cache = root.join("cache");
+            let mut cli = Command::new(env!("CARGO_BIN_EXE_mod"));
+            cli.current_dir(root)
+                .env("HOME", root)
+                .env("USERPROFILE", root)
+                .env("NO_PROXY", "*")
+                .arg(if global { "install" } else { "exec" })
+                .args(["--ignore-scripts", "--fetch-retries=0", "--registry"])
+                .arg(&server.url)
+                .arg("--cache")
+                .arg(&cache)
+                .arg(format!("--prefer-dedupe={prefer}"));
+            let modules = if global {
+                cli.args(["--global", "--prefix"]).arg(&prefix).arg("a");
+                let base = if cfg!(windows) {
+                    prefix
+                } else {
+                    prefix.join("lib")
+                };
+                base.join("node_modules/a/node_modules")
+            } else {
+                cli.args(["--yes", "--package=a", "--call", "echo invoked"]);
+                cache.join("_npx/1f40fc92da241694/node_modules")
+            };
+            let out = cli.output().unwrap();
+            assert!(out.status.success(), "{global} {prefer}: {out:?}");
+            let data = fs::read(modules.join("j/package.json")).unwrap();
+            let pkg: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(pkg["version"], if prefer { "1.0.0" } else { "2.0.0" });
+            let nested = modules.join("x/node_modules/j/package.json");
+            assert_eq!(nested.is_file(), !prefer);
+            assert!(!root.join("node_modules").exists());
+            assert!(!root.join("package-lock.json").exists());
+        }
+    }
+}
+
+fn dedupe_graph() -> serde_json::Value {
+    json!({"registry":[
+        {"name":"a","version":"1.0.0","dependencies":{"x":"1","j":"1||2"}},
+        {"name":"x","version":"1.0.0","dependencies":{"j":"1"}},
+        {"name":"j","version":"2.0.0"},
+        {"name":"j","version":"1.0.0"}
+    ]})
+}
+
+// npm/cli 7acc3775 workspaces/arborist/test/arborist/build-ideal-tree.js
+// "dedupe example - nested because legacyBundling=true". libnpmexec
+// preserves installStrategy when it creates a cache Arborist.
+#[test]
+fn exec_respects_the_requested_cache_layout() {
+    let server = isolated_registry::Registry::start(&dedupe_graph(), false);
+    for strategy in ["nested", "shallow", "linked"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env("NO_PROXY", "*")
+            .args(["exec", "--yes", "--ignore-scripts", "--prefer-dedupe"])
+            .args(["--fetch-retries=0", "--registry", &server.url, "--cache"])
+            .arg(root.join("cache"))
+            .args(["--install-strategy", strategy, "--package=a"])
+            .args(["--call", "echo invoked > marker"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{strategy}: {out:?}");
+        assert!(root.join("marker").is_file());
+        let modules = root.join("cache/_npx/1f40fc92da241694/node_modules");
+        assert!(modules.join("a/package.json").is_file());
+        assert!(!modules.join("x").exists());
+        if strategy == "linked" {
+            assert!(modules.join(".store").is_dir());
+            let target = modules.join("a").canonicalize().unwrap();
+            let store = modules.join(".store").canonicalize().unwrap();
+            assert!(target.starts_with(store));
+            assert!(target.parent().unwrap().join("x/package.json").is_file());
+        } else {
+            let deps = modules.join("a/node_modules");
+            assert!(deps.join("x/package.json").is_file());
+            let nested = deps.join("x/node_modules/j/package.json");
+            assert_eq!(nested.is_file(), strategy == "nested");
+        }
+        assert!(!root.join("node_modules").exists());
+    }
 }

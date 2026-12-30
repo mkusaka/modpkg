@@ -206,6 +206,82 @@ impl Tree {
         ]))
     }
 
+    // #loadPeerSet checks the parent's conflicting request even
+    // when its provider has no peers of its own. Keep the explicit
+    // request private and leave the root free for the consumer's peer.
+    fn split_ordinary_provider(
+        &self,
+        owner: &Node,
+        location: &str,
+    ) -> Option<BTreeMap<String, String>> {
+        use crate::can_place_dep::child_location;
+        use crate::EdgeType::{Optional, Peer, Prod};
+
+        let root = self.root()?;
+        let consumer = self.inventory.get(location)?;
+        let peer = consumer.edges_out.values().find(|edge| edge.peer())?;
+        let request = owner.edges_out.get(&peer.name)?;
+        let sibling = owner.edges_out.get(&consumer.name)?;
+        let provider = self.inventory.get(request.to.as_deref()?)?;
+        let ordinary = |node: &Node| {
+            node.target.is_none()
+                && node.name == node.package_name()
+                && !node.inert()
+                && node.errors.is_empty()
+                && node.package["inBundle"] != true
+        };
+        // Unplaced ordinary children will run from the new location.
+        // Existing bindings and additional peers require a group walk.
+        let pending = |edge: &Edge| {
+            matches!(edge.kind, Prod | Optional)
+                && edge.to.is_none()
+                && Range::parse(&edge.spec).is_ok()
+        };
+        if self.original.is_some()
+            || owner.bundles(&peer.name)
+            || owner.bundles(&consumer.name)
+            || !ordinary(owner)
+            || !ordinary(consumer)
+            || !ordinary(provider)
+            || consumer.edges_in.len() != 1
+            || !consumer
+                .edges_out
+                .values()
+                .all(|edge| edge.name == peer.name || pending(edge))
+            || !provider.edges_out.values().all(pending)
+            || provider.in_node_modules() != Some("")
+            || peer.kind != Peer
+            || peer.to != request.to
+            || !matches!(request.kind, Prod | Optional)
+            || !matches!(sibling.kind, Prod | Optional)
+            || sibling.to.as_deref() != Some(location)
+            || !self.edge_valid(request)
+            || !self.edge_valid(sibling)
+            || self.edge_valid(peer)
+            || root.edges_out.contains_key(&peer.name)
+            || root.edges_out.contains_key(&consumer.name)
+            || modpkg_node_semver::intersects(&request.spec, &peer.spec) != Ok(false)
+            || provider
+                .edges_in
+                .iter()
+                .any(|(from, _)| from != &owner.location && from != location)
+            || !self.links_in(location).is_empty()
+            || !self.links_in(&provider.location).is_empty()
+        {
+            return None;
+        }
+        let mut moves = BTreeMap::from([(
+            provider.location.clone(),
+            child_location(&owner.location, &provider.name),
+        )]);
+        if consumer.in_node_modules() == Some(owner.location.as_str()) {
+            moves.insert(location.to_owned(), child_location("", &consumer.name));
+        } else if consumer.in_node_modules() != Some("") {
+            return None;
+        }
+        Some(moves)
+    }
+
     // npm/arborist #325: two consumers placed in the same dependency step
     // can both appear hoistable before their peer edges run. Separate the
     // sets before processing those edges. If the parent also declares the
@@ -214,30 +290,40 @@ impl Tree {
         &mut self,
         parent: &str,
         start: usize,
+        strict: bool,
         peers: &mut VecDeque<String>,
         pending: &mut super::deps_queue::DepsQueue,
-    ) -> bool {
+    ) -> Result<bool, Error> {
         use crate::can_place_dep::child_location;
-        if peers.len() - start < 2
+        if peers.len() <= start
             || !parent.starts_with("node_modules/")
             || parent.contains("/node_modules/")
             || self.inventory.nodes[""].has_overrides()
         {
-            return false;
+            return Ok(false);
         }
         let Some(source) = self.inventory.get(parent) else {
-            return false;
+            return Ok(false);
         };
+        if peers.len() - start == 1 {
+            let Some(moves) = self.split_ordinary_provider(source, &peers[start]) else {
+                return Ok(false);
+            };
+            if strict {
+                return Err(Error::new("ERESOLVE", "could not resolve"));
+            }
+            return Ok(self.relocate_peer_set(moves, peers, pending));
+        }
         if peers.len() - start == 2 {
             for (inner, outer) in [(start, start + 1), (start + 1, start)] {
                 if let Some(moves) = self.split_provider(source, &peers[inner], &peers[outer]) {
                     if !self.relocate_peer_set(moves, peers, pending) {
-                        return false;
+                        return Ok(false);
                     }
                     // Place the outer provider first, so its peers constrain
                     // the remaining group while resolving its dependencies.
                     peers.swap(start, outer);
-                    return true;
+                    return Ok(true);
                 }
             }
         }
@@ -302,7 +388,7 @@ impl Tree {
             }
         }
         moves.retain(|from, to| from != to);
-        self.relocate_peer_set(moves, peers, pending)
+        Ok(self.relocate_peer_set(moves, peers, pending))
     }
 
     // An incompatible upgrade at the project root can leave a second
@@ -1002,6 +1088,7 @@ impl Tree {
         updates: &[String],
         prior: Option<&Tree>,
         removals: &HashSet<String>,
+        deferred: &mut Vec<String>,
     ) -> Result<bool, Error> {
         let Some(root) = self.root() else {
             return Ok(false);
@@ -1046,6 +1133,9 @@ impl Tree {
         let mut moved = false;
         for slot in slots {
             let Some((peer, blocked)) = self.root_peer_conflict(&slot, updates, &removed) else {
+                if self.updated_owner_peer(&slot, updates).is_some() {
+                    deferred.push(slot);
+                }
                 continue;
             };
             if blocked {
@@ -1060,6 +1150,37 @@ impl Tree {
             }
         }
         Ok(moved)
+    }
+
+    // #findHoistableNode runs after the updated direct package has
+    // been placed. Defer only a single private leaf with a single
+    // stale plugin request. Recheck both paths after replacement.
+    fn updated_owner_peer(&self, slot: &str, updates: &[String]) -> Option<Edge> {
+        let [name] = updates else {
+            return None;
+        };
+        let stale = self.inventory.get(slot)?;
+        if stale.edges_in.len() != 1 || !stale.edges_out.is_empty() {
+            return None;
+        }
+        let owner = self.root()?.edges_out.get(name)?.to.as_deref()?;
+        let pin = self.placement_child(owner, &stale.name)?;
+        if pin.edges_in.len() != 1
+            || !pin.edges_out.is_empty()
+            || pin.edges_in[0].0 != owner
+            || self.inventory.query("name", Some(&stale.name)).count() != 2
+        {
+            return None;
+        }
+        let (peer, _) = self.root_peer_conflict(slot, &[], &indexmap::IndexSet::new())?;
+        (!peer.from.is_empty() && peer.from != owner && self.satisfied_by(&peer, pin))
+            .then_some(peer)
+    }
+
+    pub(super) fn retry_updated_owner_peer(&mut self, slot: &str, updates: &[String]) {
+        if let Some(peer) = self.updated_owner_peer(slot, updates) {
+            let _ = self.promote_peer_pin(&peer, true);
+        }
     }
 
     // place-dep.js pruneDedupable. Only inspect the independent leaves

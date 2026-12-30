@@ -23,6 +23,73 @@ fn materialize(dir: &Path, files: &Value) {
     }
 }
 
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// onReadIgnoreFile compiles trimmed positive and negative rules with Minimatch.
+#[test]
+fn ignore_files_expand_ascending_and_descending_ranges_before_negation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for stem in ["i1", "i2", "i3", "i4", "ia", "ib", "ic"] {
+        fs::write(root.join(format!("{stem}.js")), "").unwrap();
+    }
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let rules = "i{1..3}.js\ni{b..a}.js\n!i{2..1}.js\n";
+    for file in [".gitignore", ".npmignore"] {
+        fs::write(root.join(file), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        assert_eq!(files, ["i1.js", "i2.js", "i4.js", "ic.js", "package.json"]);
+        fs::remove_file(root.join(file)).unwrap();
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js PackWalker injects defaults
+// separately from processPackage's root-only lockfile rules.
+#[test]
+fn child_walkers_apply_default_ignores_relative_to_their_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tree = serde_json::json!({
+        "package.json": "{}",
+        ".lock-wscript": {"a.js": ""},
+        "build": {"config.gypi": {"b.js": ""}},
+        "nested": {
+            ".lock-wscript": "",
+            ".wafpickle-abc": "",
+            "archived-packages": {"f.js": ""},
+            "build": {"config.gypi": ""},
+            "config": {"config.gypi": ""},
+            "other.js": ""
+        }
+    });
+    materialize(root, &tree);
+    let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    let expected = [
+        "nested/config/config.gypi",
+        "nested/other.js",
+        "package.json",
+    ];
+    assert_eq!(files, expected);
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage installs anchored
+// lockfile exclusions after the package's files rules.
+#[test]
+fn strict_lockfile_directories_are_excluded_only_at_the_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let tree = serde_json::json!({
+        "package.json": "{}",
+        "package-lock.json": {"a.js": ""},
+        "yarn.lock": {"b.js": ""},
+        "nested": {"yarn.lock": {"c.js": ""}}
+    });
+    materialize(root, &tree);
+    for pkg in [serde_json::json!({}), serde_json::json!({"files":["**"]})] {
+        let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(files, ["nested/yarn.lock/c.js", "package.json"]);
+    }
+}
+
 // npm/npm-packlist v11.3.0 lib/index.js processPackage expands
 // files entries with globSync before applying the negation prefix.
 #[test]

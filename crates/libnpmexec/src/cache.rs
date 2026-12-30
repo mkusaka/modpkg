@@ -125,7 +125,12 @@ pub(super) fn write_lock(dir: &Path, name: &str, lock: &Value) -> io::Result<()>
     write_formatted(dir, name, lock, false)
 }
 
-fn write_formatted(dir: &Path, name: &str, lock: &Value, compact: bool) -> io::Result<()> {
+pub(super) fn write_formatted(
+    dir: &Path,
+    name: &str,
+    lock: &Value,
+    compact: bool,
+) -> io::Result<()> {
     let path = dir.join(name);
     let (original, permissions) = match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => (fs::read(&path)?, Some(meta.permissions())),
@@ -184,9 +189,12 @@ impl PeerOptions {
 #[derive(Clone, Copy, Default)]
 pub struct CommandOptions {
     pub peers: PeerOptions,
+    pub prefer_dedupe: bool,
+    pub install_strategy: modpkg_arborist::InstallStrategy,
     pub save_type: Option<SaveType>,
     pub bundle: bool,
     pub skip_lock: bool,
+    pub no_bin_links: bool,
     pub compact: bool,
     pub omit_registry_resolved: bool,
     pub lockfile_version: Option<u64>,
@@ -351,6 +359,8 @@ impl RegistryCache<'_> {
         saved["_npx"] = root["_npx"].clone();
         let arb = options.peers.apply(Arborist::new(&install));
         let arb = arb
+            .with_install_strategy(options.install_strategy)
+            .with_prefer_dedupe(options.prefer_dedupe)
             .with_omit_registry_resolved(options.omit_registry_resolved)
             .with_script_policy(self.policy.allow_scripts.clone());
         let mut tree = arb

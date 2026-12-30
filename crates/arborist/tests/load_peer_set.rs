@@ -1756,3 +1756,148 @@ fn explicit_removals_repair_only_independently_anchored_peers() {
         }
     }
 }
+
+// npm/cli 7acc3775 #findHoistableNode, npm 11.21.3 update b. Check
+// the updated owner's dependency before discarding the stale peer.
+#[test]
+fn updating_the_private_owner_rechecks_the_optional_peer() {
+    use modpkg_arborist::Shrinkwrap;
+
+    let root = json!({"name":"root","dependencies":{"b":"1","plugin":"1"}});
+    for field in ["dependencies", "optionalDependencies"] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":root,
+                "node_modules/b":{"version":"1.0.0",(field):{"util":"2"}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                "node_modules/util":{"version":"1.0.0"},
+                "node_modules/b/node_modules/util":{"version":"2.0.0"}
+            }
+        }))
+        .unwrap();
+        let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let arb = Arborist::new(".").with_named_update(true);
+        for (version, next) in [
+            ("1.0.0", field),
+            ("1.1.0", "dependencies"),
+            ("1.1.0", "optionalDependencies"),
+        ] {
+            let mut requests = Vec::new();
+            let tree = arb
+                .build_ideal_tree_at(root.clone(), Some(&current), &["b".into()], |edge| {
+                    requests.push(format!("{}@{}", edge.name, edge.spec));
+                    Ok(json!({"name":"b","version":version,(next):{"util":"2"}}))
+                })
+                .unwrap();
+            assert_eq!(requests, ["b@1"]);
+            let util = tree.inventory.get("node_modules/util").unwrap();
+            assert_eq!(util.version(), "2.0.0");
+            assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+        }
+        // A replacement that drops its request cannot anchor the pin.
+        let tree = arb
+            .build_ideal_tree_at(root.clone(), Some(&current), &["b".into()], |_| {
+                Ok(json!({"name":"b","version":"1.1.0"}))
+            })
+            .unwrap();
+        assert_eq!(tree.inventory.query("name", Some("util")).count(), 0);
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #loadPeerSet and place-dep.js.
+// npm 11.21.3 puts j@1 inside a and j@2 beside the plugin regardless
+// of whether the plugin sorts before or after its ordinary provider.
+#[test]
+fn a_leaf_provider_and_a_conflicting_peer_can_split() {
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    for plugin in ["b", "x"] {
+        for (strict, force, legacy) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (false, false, true),
+        ] {
+            let result = Arborist::new(".")
+                .with_strict_peer_deps(strict)
+                .with_force_peer_deps(force)
+                .with_legacy_peer_deps(legacy)
+                .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                    if edge.name == "a" {
+                        pkg["dependencies"] = json!({(plugin):"1","j":"1"});
+                    } else if edge.name == plugin {
+                        pkg["peerDependencies"] = json!({"j":"2"});
+                    }
+                    Ok(pkg)
+                });
+            if strict && !force {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let top = tree.inventory.get("node_modules/j").unwrap();
+            let private = tree.inventory.get("node_modules/a/node_modules/j");
+            assert_eq!(top.version(), if legacy { "1.0.0" } else { "2.0.0" });
+            assert_eq!(
+                private.map(modpkg_arborist::Node::version),
+                (!legacy).then_some("1.0.0")
+            );
+            let node = tree.inventory.get(&format!("node_modules/{plugin}")).unwrap();
+            assert!(node.edges_out.values().all(|edge| tree.edge_valid(edge)));
+        }
+    }
+}
+
+// npm/cli 7acc3775 #loadPeerSet. The split preserves optionality
+// independently for each request and queues unplaced ordinary children.
+#[test]
+fn split_peer_groups_keep_their_own_children_and_flags() {
+    let root = json!({"name":"root","dependencies":{"a":"1"}});
+    for (optional, child) in [("j", ""), ("x", ""), ("", "j"), ("", "x")] {
+        for strict in [false, true] {
+            let result = Arborist::new(".")
+                .with_strict_peer_deps(strict)
+                .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                    let mut pkg = json!({"name":edge.name,"version":format!("{}.0.0",edge.spec)});
+                    if edge.name == "a" {
+                        for name in ["j", "x"] {
+                            let key = if name == optional {
+                                "optionalDependencies"
+                            } else {
+                                "dependencies"
+                            };
+                            pkg[key][name] = json!("1");
+                        }
+                    } else if edge.name == "x" {
+                        pkg["peerDependencies"] = json!({"j":"2"});
+                    }
+                    if edge.name == child && edge.spec == "1" {
+                        pkg["dependencies"] = json!({"c":"1"});
+                    }
+                    Ok(pkg)
+                });
+            if strict {
+                assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                continue;
+            }
+            let tree = result.unwrap();
+            let flags = tree.calc_dep_flags(Default::default());
+            let top = "node_modules/j";
+            let nested = "node_modules/a/node_modules/j";
+            assert_eq!(tree.inventory.get(top).unwrap().version(), "2.0.0");
+            assert_eq!(tree.inventory.get(nested).unwrap().version(), "1.0.0");
+            assert!(flags[top].peer);
+            assert_eq!(flags[top].optional, optional == "x");
+            assert_eq!(flags[nested].optional, optional == "j");
+            if !child.is_empty() {
+                let owner = if child == "x" { "node_modules/x" } else { nested };
+                let edge = &tree.inventory.get(owner).unwrap().edges_out["c"];
+                assert_eq!(edge.to.as_deref(), Some("node_modules/c"));
+            }
+        }
+    }
+}

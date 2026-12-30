@@ -294,6 +294,7 @@ impl Arborist {
         // Pruning these entries first discards their exact versions.
         let ancient = tree.original.as_ref().is_some_and(|lock| lock.ancient);
         let mut mutated = !update_names.is_empty();
+        let mut deferred_slots = Vec::new();
         if !ancient {
             // A provider referenced only by optional peers would be
             // pruned before #findHoistableNode can see the conflict.
@@ -306,9 +307,15 @@ impl Arborist {
                     prefer_dedupe: self.prefer_dedupe,
                     explicit_request: false,
                 };
-                mutated |= tree.promote_root_peer_pins(policy, update_names, lock, &self.removals)?;
+                mutated |= tree.promote_root_peer_pins(
+                    policy,
+                    update_names,
+                    lock,
+                    &self.removals,
+                    &mut deferred_slots,
+                )?;
             }
-            tree.prune_for_install(true);
+            tree.prune_stale_except(true, false, &deferred_slots);
         }
         tree.inflate_legacy(update_names, &mut fetch, self.legacy_warnings);
         if ancient {
@@ -777,6 +784,12 @@ impl Arborist {
             {
                 peer_queue.rotate_left(first_peer);
             }
+            if from.is_empty() && !deferred_slots.is_empty() {
+                for slot in deferred_slots.drain(..) {
+                    tree.retry_updated_owner_peer(&slot, update_names);
+                }
+                requests = crate::place_dep::Requests::default();
+            }
             // Providers kept alive only by a removed request must not force
             // the updated package's new peer group below the root.
             if from.is_empty() && !updated.is_empty() {
@@ -784,7 +797,13 @@ impl Arborist {
                 requests = crate::place_dep::Requests::default();
             }
             if self.install_strategy == crate::InstallStrategy::Hoisted
-                && tree.split_sibling_peers(&from, first_peer, &mut peer_queue, &mut pending)
+                && tree.split_sibling_peers(
+                    &from,
+                    first_peer,
+                    self.strict_peer_deps && !self.force_peer_deps,
+                    &mut peer_queue,
+                    &mut pending,
+                )?
             {
                 requests = crate::place_dep::Requests::default();
             }
@@ -1175,11 +1194,21 @@ impl Tree {
     }
 
     pub(super) fn prune_stale(&mut self, keep_optional_peers: bool, installed_only: bool) {
+        self.prune_stale_except(keep_optional_peers, installed_only, &[]);
+    }
+
+    fn prune_stale_except(
+        &mut self,
+        keep_optional_peers: bool,
+        installed_only: bool,
+        deferred: &[String],
+    ) {
         let stale: Vec<_> = self
             .flags_for_install(Flags::default(), keep_optional_peers)
             .into_iter()
             .filter(|(loc, flags)| flags.extraneous && !self.shadowed_local(loc, None))
             .filter(|(loc, _)| !installed_only || crate::node::package_parent(loc).is_some())
+            .filter(|(loc, _)| !deferred.iter().any(|slot| slot == *loc))
             .map(|(loc, _)| loc.to_owned())
             .collect();
         if !stale.is_empty() {

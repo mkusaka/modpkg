@@ -258,6 +258,7 @@ fn install_tree(
     let arb = Arborist::new_global(dir, &[])
         .map_err(|e| e.to_string())?
         .with_script_policy(rules)
+        .with_prefer_dedupe(cfg.get("prefer-dedupe") == Some("true"))
         .with_strict_peer_deps(super::ci::strict_peers(cfg))
         .with_force_peer_deps(cfg.get("force") == Some("true"))
         .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"));

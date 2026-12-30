@@ -373,6 +373,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                     | "strict-allow-scripts"
                     | "engine-strict"
                     | "strict-peer-deps"
+                    | "prefer-dedupe"
                     | "legacy-peer-deps"
                     | "install-links"
                     | "legacy-bundling"

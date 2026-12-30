@@ -97,7 +97,8 @@ fn excluded(key: &str, kind: Kind) -> bool {
         return false;
     }
     if matches!(
-        lower.as_str(),
+        // Strict exclusions apply to a root entry and its whole subtree.
+        lower.split('/').next().unwrap_or_default(),
         "package-lock.json"
             | "npm-shrinkwrap.json"
             | "pnpm-lock.yaml"
@@ -113,18 +114,23 @@ fn excluded(key: &str, kind: Kind) -> bool {
     if kind == Kind::Installed || mandatory(key) {
         return false;
     }
-    if matches!(lower.as_str(), ".lock-wscript" | "build/config.gypi")
-        || lower.starts_with(".wafpickle-")
-        || lower.starts_with("archived-packages/")
-    {
-        return true;
+    // Each child PackWalker injects the default rules at its own root.
+    // In particular, /build/config.gypi depends on the immediate parent.
+    let mut parent = "";
+    for name in lower.split('/') {
+        if matches!(name, "npm-debug.log" | ".ds_store" | ".lock-wscript")
+            || parent == "archived-packages"
+            || parent == "build" && name == "config.gypi"
+            || name.starts_with(".wafpickle-")
+            || name.starts_with("._")
+            || name.ends_with(".orig")
+            || name != ".swp" && name.starts_with('.') && name.ends_with(".swp")
+        {
+            return true;
+        }
+        parent = name;
     }
-    lower.split('/').any(|s| {
-        matches!(s, "npm-debug.log" | ".ds_store")
-            || s.starts_with("._")
-            || s.ends_with(".orig")
-            || s != ".swp" && s.starts_with('.') && s.ends_with(".swp")
-    })
+    false
 }
 
 fn matches(path: &str, matcher: &GlobMatcher) -> bool {
@@ -179,6 +185,15 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         if line.starts_with('#') {
             escaped = format!("\\{line}");
             line = &escaped;
+        }
+        // ignore-walk compiles each rule with Minimatch. Leave escaped
+        // braces alone and translate ranges before mirroring directories.
+        let range;
+        if !line.contains('\\')
+            && let Some(expanded) = brace_range(line)
+        {
+            range = expanded;
+            line = &range;
         }
         builder.add_line(None, line).map_err(io::Error::other)?;
         let (negate, pattern) = line.strip_prefix('!').map_or(("", line), |p| ("!", p));

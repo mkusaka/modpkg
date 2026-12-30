@@ -1,6 +1,6 @@
 //! Port of lib/dev-engines.js. Invalid configuration and unmet requirements
 //! are reported separately, as in the upstream API.
-use modpkg_node_semver::{Options, Range, SemVer};
+use modpkg_node_semver::{Options, Range, satisfies_input};
 use serde_json::Value;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -80,10 +80,10 @@ fn check_dependency(
             .ok_or_else(|| {
                 format!("Unable to determine \"version\" for \"{engine}\" \"{name}\"")
             })?;
-        if Range::parse(version).is_ok() {
-            if !Range::parse_with(version, options)
-                .is_ok_and(|r| SemVer::parse_with(installed, options).is_ok_and(|v| r.test(&v)))
-            {
+        // validRange always classifies the requirement in strict mode.
+        // Reuse its range for satisfies unless caller options differ.
+        if let Ok(range) = Range::parse(version) {
+            if !satisfies_input(installed, &range, options) {
                 return Ok(Some(format!(
                     "Invalid semver version \"{version}\" does not match \"{installed}\" for \"{engine}\""
                 )));
@@ -139,6 +139,42 @@ pub fn check_dev_engines(
         }
     }
     Ok(issues)
+}
+
+// npm/npm-install-checks 510a6fff test/check-dev-engines.js "semver
+// version is in range" and "non-semver version is not the same".
+#[test]
+fn semver_options_apply_after_strict_requirement_classification() {
+    use serde_json::json;
+
+    let strict = Options::default();
+    let loose = Options {
+        loose: true,
+        ..strict
+    };
+    let pre = Options {
+        include_prerelease: true,
+        ..strict
+    };
+    let semver_error = Some("Invalid semver version");
+    for (wanted, installed, opts, error) in [
+        ("1.2.3", "01.02.03", loose, None),
+        ("1.2.3", "01.02.03", strict, semver_error),
+        ("01.02.03", "1.2.3", loose, Some("Invalid version")),
+        ("^1.2.0", "1.3.0-beta.1", pre, None),
+        ("^1.2.0", "1.3.0-beta.1", strict, semver_error),
+    ] {
+        let required = json!({"runtime":{"name":"node","version":wanted}});
+        let current = json!({"runtime":{"name":"node","version":installed}});
+        let issues = check_dev_engines(&required, &current, opts).unwrap();
+        if let Some(prefix) = error {
+            assert_eq!(issues.len(), 1);
+            let msg = format!(r#"{prefix} "{wanted}" does not match "{installed}" for "runtime""#);
+            assert_eq!(issues[0].errors, [msg]);
+        } else {
+            assert!(issues.is_empty());
+        }
+    }
 }
 
 // npm/npm-install-checks 510a6fff test/check-dev-engines.js "unrecognized

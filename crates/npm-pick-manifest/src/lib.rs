@@ -104,24 +104,56 @@ fn publication_time(date: &str) -> Option<i64> {
     publication_timestamp(&format!("{day}{suffix}{time}"))
 }
 
-fn legacy_zone(zone: &str, has_clock: bool) -> Option<&str> {
+fn legacy_zone(zone: &str, has_clock: bool) -> Option<std::borrow::Cow<'_, str>> {
+    // V8's legacy date parser treats these abbreviations as fixed
+    // offsets, regardless of the host time zone and daylight saving.
+    for (name, offset) in [
+        ("UT", "Z"),
+        ("Z", "Z"),
+        ("EDT", "-04:00"),
+        ("EST", "-05:00"),
+        ("CDT", "-05:00"),
+        ("CST", "-06:00"),
+        ("MDT", "-06:00"),
+        ("MST", "-07:00"),
+        ("PDT", "-07:00"),
+        ("PST", "-08:00"),
+    ] {
+        if zone.eq_ignore_ascii_case(name) {
+            return Some(offset.into());
+        }
+    }
     let offset = if let Some((name, rest)) = zone.split_at_checked(3)
         && (name.eq_ignore_ascii_case("UTC") || name.eq_ignore_ascii_case("GMT"))
     {
         if rest.is_empty() {
-            return Some("Z");
+            return Some("Z".into());
         }
         rest
     } else if has_clock {
-        if zone.eq_ignore_ascii_case("Z") {
-            return Some("Z");
-        }
         zone
     } else {
         return None;
     };
-    // Reuse publication_timestamp's compact and colon offset checks.
-    (matches!(offset.len(), 5 | 6) && offset.starts_with(['+', '-'])).then_some(offset)
+    // A legacy offset can omit an hour's leading zero or the minutes.
+    // ISO dates with a T separator do not pass through this parser.
+    let (sign, digits) = offset.split_at_checked(1)?;
+    if !matches!(sign, "+" | "-") || !digits.is_ascii() {
+        return None;
+    }
+    let (hours, minutes) = match digits.split_once(':') {
+        Some(pair) => pair,
+        None if digits.len() <= 2 => (digits, "00"),
+        None => digits.split_at(digits.len() - 2),
+    };
+    let valid = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !valid(hours) || !valid(minutes) {
+        return None;
+    }
+    if hours.len() == 2 && offset.len() >= 5 && minutes.len() == 2 {
+        return Some(offset.into());
+    }
+    Some(format!("{sign}{hours:0>2}:{minutes:0>2}").into())
 }
 
 fn iso_day_fields(day: &str) -> bool {

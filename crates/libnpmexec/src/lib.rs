@@ -235,12 +235,34 @@ pub fn exec_local_with_notice(
 
 pub fn exec_local_with_context(
     root: &Path,
-    mut opts: RunOptions,
+    opts: RunOptions,
     packages: &[String],
     call: Option<&str>,
     args: &[String],
     cache: Option<&Path>,
     context: ExecContext<'_>,
+) -> Result<i32, String> {
+    exec_local_with_options(
+        root,
+        opts,
+        packages,
+        (call, args),
+        cache.map(|path| (path, cache::CommandOptions::default())),
+        context,
+        |_| Ok(()),
+    )
+}
+
+/// Validate caller-selected directory manifests before exposing commands.
+/// The persistent cache remains metadata only and never supplies a command.
+pub fn exec_local_with_options(
+    root: &Path,
+    mut opts: RunOptions,
+    packages: &[String],
+    (call, args): (Option<&str>, &[String]),
+    cache: Option<(&Path, cache::CommandOptions)>,
+    context: ExecContext<'_>,
+    check: impl Fn(&Value) -> Result<(), String>,
 ) -> Result<i32, String> {
     let ExecContext {
         interactive,
@@ -250,12 +272,14 @@ pub fn exec_local_with_context(
     } = context;
     let pkg = local::manifest(root).unwrap_or_default();
     run_script::defaults(&mut opts);
+    let no_bins = cache.is_some_and(|(_, options)| options.no_bin_links);
     let mut directories = vec![];
     let mut shims = None;
     for package in packages {
         if let Some(dir) = local::path(root, package) {
             let local = local::Directory::open(dir)?;
-            if call.is_some() || interactive.is_some() {
+            check(&local.pkg)?;
+            if !no_bins && (call.is_some() || interactive.is_some()) {
                 if shims.is_none() {
                     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
                     opts.bin_paths.insert(0, tmp.path().to_owned());
@@ -273,12 +297,12 @@ pub fn exec_local_with_context(
     // As in npm, a directory request is keyed by its resolved source, not
     // by the command or --call text. Never treat an installed registry
     // dependency as a live link when handling a mixed request.
-    if let Some(dir) = cache
+    if let Some((dir, options)) = cache
         && !directories.is_empty()
         && directories.len() == packages.len()
     {
-        directory_cache::prepare(dir, &directories, shims.as_ref().map(|tmp| tmp.path()))
-            .map_err(|e| e.to_string())?;
+        let wrappers = shims.as_ref().map(|tmp| tmp.path());
+        directory_cache::prepare(dir, &directories, wrappers, options).map_err(|e| e.to_string())?;
     }
     if call.is_none()
         && args.is_empty()
@@ -305,12 +329,17 @@ pub fn exec_local_with_context(
                 let path = local
                     .command(&bin)?
                     .ok_or("could not determine executable to run")?;
-                if let Some(dir) = cache {
-                    directory_cache::prepare(dir, std::slice::from_ref(&local), None)
+                check(&local.pkg)?;
+                if let Some((dir, options)) = cache {
+                    let sources = std::slice::from_ref(&local);
+                    directory_cache::prepare(dir, sources, None, options)
                         .map_err(|e| e.to_string())?;
                     if local.command(&bin)?.as_ref() != Some(&path) {
                         return Err("ECOMPROMISED".into());
                     }
+                }
+                if no_bins {
+                    return Err("Missing installed executable".into());
                 }
                 name = bin;
                 run_script::command(&path, true, &mut opts)?
@@ -318,6 +347,9 @@ pub fn exec_local_with_context(
                 .iter()
                 .find_map(|local| local.command(command).transpose())
             {
+                if no_bins {
+                    return Err("Missing installed executable".into());
+                }
                 run_script::command(&cmd?, true, &mut opts)?
             } else {
                 let (path, bin) = resolve_bin(root, command, packages.is_empty())?;

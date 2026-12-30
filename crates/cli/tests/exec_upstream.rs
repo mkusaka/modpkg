@@ -1199,3 +1199,123 @@ fn exec_creates_locks_with_the_umask_and_preserves_a_private_mode() {
     let contents = fs::read_to_string(lock).unwrap();
     assert_eq!(contents.lines().count(), 1);
 }
+
+#[test]
+fn directory_exec_checks_engines_and_keeps_cache_locks_separate() {
+    // npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js resolves a
+    // directory under the cache root and reifies it with flatOptions.
+    for (flag, version) in [
+        ("--engine-strict", -1),
+        ("--no-package-lock", 0),
+        ("--lockfile-version=1", 1),
+        ("--lockfile-version=2", 2),
+        ("--no-format-package-lock", 3),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let lib = root.join("lib");
+        fs::create_dir(&lib).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let pkg = r#"{"name":"lib","version":"1.0.0","engines":{"npm":"<1"}}"#;
+        fs::write(lib.join("package.json"), pkg).unwrap();
+        let args = [
+            "exec",
+            "--yes",
+            "--ignore-scripts",
+            flag,
+            "--package=./lib",
+            "--call",
+            "echo invoked > marker",
+        ];
+        let out = run(root, &args, version >= 0);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(root.join("marker").is_file(), version >= 0);
+        assert_eq!(fs::read_to_string(lib.join("package.json")).unwrap(), pkg);
+        assert!(!lib.join("node_modules").exists());
+        assert!(!root.join("package-lock.json").exists());
+        if version < 0 {
+            assert!(err.contains("EBADENGINE"), "{err}");
+            continue;
+        }
+        assert_eq!(err.matches("EBADENGINE").count(), 2, "{err}");
+        let mut entries = fs::read_dir(root.join("cache/_npx")).unwrap();
+        let install = entries.next().unwrap().unwrap().path();
+        let hidden = install.join("node_modules/.package-lock.json");
+        let bytes = fs::read(hidden).unwrap();
+        let lock: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(lock["lockfileVersion"], 3);
+        assert_eq!(lock["packages"]["node_modules/lib"]["link"], true);
+        assert_eq!(lock.get("name").is_some(), version != 0);
+        let public = install.join("package-lock.json");
+        if version == 0 {
+            assert!(!public.exists());
+            continue;
+        }
+        let raw = fs::read_to_string(public).unwrap();
+        assert_eq!(raw.lines().count() == 1, version == 3);
+        let lock: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(lock["lockfileVersion"], version);
+        assert_eq!(lock.get("packages").is_some(), version > 1);
+        if version < 3 {
+            assert_eq!(lock["dependencies"]["lib"]["version"], "file:../../../lib");
+        }
+    }
+}
+
+#[test]
+fn directory_exec_saves_the_requested_section_and_target_flags() {
+    // npm/cli 7acc3775 libnpmexec directory requests add file: specs.
+    // Shrinkwrap attaches the dependency flags to the target, not the link.
+    for (flag, section, marker) in [
+        ("--save-dev", "devDependencies", "dev"),
+        ("--save-peer", "peerDependencies", "peer"),
+        ("--save-optional", "optionalDependencies", "optional"),
+        ("--save-bundle", "dependencies", "bundle"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("lib")).unwrap();
+        let source = root.join("lib/package.json");
+        let pkg = r#"{"name":"lib","version":"1.0.0"}"#;
+        fs::write(&source, pkg).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let args = [
+            "exec",
+            "--yes",
+            "--ignore-scripts",
+            flag,
+            "--package=./lib",
+            "--call",
+            "echo invoked > marker",
+        ];
+        run(root, &args, true);
+        let mut entries = fs::read_dir(root.join("cache/_npx")).unwrap();
+        let install = entries.next().unwrap().unwrap().path();
+        let read = |file: &str| {
+            let data = fs::read(install.join(file)).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&data).unwrap()
+        };
+        let saved = read("package.json");
+        let lock = read("package-lock.json");
+        let owner = &lock["packages"][""];
+        assert_eq!(saved[section]["lib"], "file:../../../lib");
+        assert_eq!(owner[section], saved[section]);
+        if marker == "optional" {
+            assert!(saved.get("dependencies").is_none());
+            assert_eq!(owner["dependencies"], saved[section]);
+        }
+        if marker == "bundle" {
+            assert_eq!(saved["bundleDependencies"], json!(["lib"]));
+            assert_eq!(owner["bundleDependencies"], json!(["lib"]));
+        } else {
+            for file in ["package-lock.json", "node_modules/.package-lock.json"] {
+                let data = read(file);
+                let table = &data["packages"];
+                assert_eq!(table["../../../lib"][marker], true, "{data}");
+                assert!(table["node_modules/lib"].get(marker).is_none());
+            }
+        }
+        assert_eq!(fs::read_to_string(source).unwrap(), pkg);
+        assert!(!root.join("node_modules").exists());
+    }
+}

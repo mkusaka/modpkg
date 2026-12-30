@@ -506,14 +506,21 @@ pub fn exec(
             }
         } else {
             let cache = cfg.cache().with_file_name("_npx");
-            modpkg_libnpmexec::exec_local_with_context(
+            let options = command_options(&cfg)?;
+            modpkg_libnpmexec::exec_local_with_options(
                 &path,
                 opts,
                 local_packages,
-                call,
-                local_args,
-                Some(&cache),
+                (call, local_args),
+                Some((&cache, options)),
                 context,
+                |pkg| {
+                    use modpkg_arborist::add_rm_pkg_deps::SaveType;
+                    if options.save_type == Some(SaveType::Optional) {
+                        return Ok(());
+                    }
+                    super::link::check_directory(pkg, &cfg)
+                },
             )?
         };
         if code != 0 {
@@ -579,15 +586,42 @@ fn peer_options(cfg: &modpkg_config::Config) -> modpkg_libnpmexec::cache::PeerOp
     }
 }
 
+fn command_options(
+    cfg: &modpkg_config::Config,
+) -> Result<modpkg_libnpmexec::cache::CommandOptions, String> {
+    use modpkg_arborist::add_rm_pkg_deps::SaveType;
+    use modpkg_libnpmexec::cache::CommandOptions;
+
+    let save_type = [
+        ("save-dev", SaveType::Dev),
+        ("save-optional", SaveType::Optional),
+        ("save-peer", SaveType::Peer),
+        ("save-prod", SaveType::Prod),
+    ]
+    .into_iter()
+    .find_map(|(key, kind)| (cfg.get(key) == Some("true")).then_some(kind));
+    Ok(CommandOptions {
+        peers: peer_options(cfg),
+        prefer_dedupe: cfg.get("prefer-dedupe") == Some("true"),
+        install_strategy: super::ci::strategy(cfg)?,
+        save_type,
+        bundle: cfg.get("save-bundle") == Some("true"),
+        skip_lock: cfg.get("package-lock") == Some("false"),
+        compact: cfg.get("format-package-lock") == Some("false"),
+        omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
+        lockfile_version: super::ci::lockfile_version(cfg)?,
+    })
+}
+
 fn cached(
     cfg: &modpkg_config::Config,
     specs: &[String],
     implicit: bool,
     run: impl FnOnce(&std::path::Path, &[String], Option<String>) -> Result<i32, String>,
 ) -> Result<i32, String> {
-    use modpkg_arborist::{Error, add_rm_pkg_deps::SaveType};
+    use modpkg_arborist::Error;
     use modpkg_libnpmexec::{
-        cache::{CommandOptions, Prompt, RegistryCache},
+        cache::{Prompt, RegistryCache},
         strict_allow_scripts_preflight::Policy,
     };
     let dir = cfg.cache().with_file_name("_npx");
@@ -623,23 +657,7 @@ fn cached(
     } else {
         None
     };
-    let save_type = [
-        ("save-dev", SaveType::Dev),
-        ("save-optional", SaveType::Optional),
-        ("save-peer", SaveType::Peer),
-        ("save-prod", SaveType::Prod),
-    ]
-    .into_iter()
-    .find_map(|(key, kind)| (cfg.get(key) == Some("true")).then_some(kind));
-    let options = CommandOptions {
-        peers: peer_options(cfg),
-        save_type,
-        bundle: cfg.get("save-bundle") == Some("true"),
-        skip_lock: cfg.get("package-lock") == Some("false"),
-        compact: cfg.get("format-package-lock") == Some("false"),
-        omit_registry_resolved: cfg.get("omit-lockfile-registry-resolved") == Some("true"),
-        lockfile_version: super::ci::lockfile_version(cfg)?,
-    };
+    let options = command_options(cfg)?;
     cache.with_verified_command_options(
         (specs, cfg.flat_save_prefix(), options),
         |edge| {
@@ -730,7 +748,11 @@ pub(super) fn install(
     }
     std::fs::write(temp.path().join("package.json"), root.to_string())
         .map_err(|e| e.to_string())?;
-    let arb = peer_options(cfg).apply(Arborist::new(temp.path()));
+    let prefer = cfg.get("prefer-dedupe") == Some("true");
+    let arb = Arborist::new(temp.path())
+        .with_install_strategy(super::ci::strategy(cfg)?)
+        .with_prefer_dedupe(prefer);
+    let arb = peer_options(cfg).apply(arb);
     let extract = |node: &modpkg_arborist::Node, dest: &Path| {
         let url = node.package["resolved"]
             .as_str()
