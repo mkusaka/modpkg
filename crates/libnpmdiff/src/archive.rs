@@ -17,7 +17,7 @@ pub(super) fn read_from(
     include: impl Fn(&str) -> bool,
 ) -> io::Result<Source> {
     if file.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
-        unpack(flate2::read::GzDecoder::new(file), include)
+        unpack(modpkg_pacote::gzip_reader(file)?, include)
     } else {
         unpack(file, include)
     }
@@ -45,15 +45,28 @@ fn unpack(reader: impl Read, include: impl Fn(&str) -> bool) -> io::Result<Sourc
         let (prefix, name) = path
             .split_once('/')
             .ok_or_else(|| io::Error::other("missing package prefix"))?;
+        // node-tar treats empty regular headers ending in a slash as
+        // directories. Keep validating the directory components.
+        let directory = kind.is_file() && entry.size() == 0 && path.ends_with('/');
+        let member = if directory {
+            name.strip_suffix('/').unwrap_or(name)
+        } else {
+            name
+        };
+        let root = directory && name.is_empty();
+        let invalid = member.split('/').any(|p| matches!(p, "" | "." | ".."));
         if prefix.is_empty()
             || prefix == ".."
             || path.contains(['\\', ':'])
             || path.chars().any(char::is_control)
-            || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+            || !root && invalid
         {
             return Err(io::Error::other("invalid tarball path"));
         }
-        if name != "package.json" && !include(name) {
+        // pacote accepts ContiguousFile for the manifest, but untar.js
+        // adds only ordinary File entries to the diff.
+        let selected = !directory && kind.is_file() && include(path);
+        if name != "package.json" && !selected {
             continue;
         }
         if entry.size() > LIMIT {
@@ -66,15 +79,21 @@ fn unpack(reader: impl Read, include: impl Fn(&str) -> bool) -> io::Result<Sourc
             return Err(io::Error::other("truncated archive entry"));
         }
         if name == "package.json" {
-            let pkg: serde_json::Value = serde_json::from_slice(&data)?;
+            // pacote decodes the manifest as UTF-8 before package-json
+            // strips one leading BOM. Retain the original file for diffing.
+            let text = String::from_utf8_lossy(&data);
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            let pkg: serde_json::Value = serde_json::from_str(text)?;
             source.name = pkg["name"].as_str().map(str::to_owned);
             source.version = pkg["version"].as_str().unwrap_or("undefined").to_owned();
             manifest = true;
-            if !include(&name) {
+            if !selected {
                 continue;
             }
         }
-        let mode = format!("100{:o}", entry.header().mode()? & 0o7777);
+        let mode = modpkg_pacote::tar_mode(entry.header())?
+            .ok_or_else(|| io::Error::other("invalid tarball mode"))?;
+        let mode = format!("100{mode:o}");
         if source
             .refs
             .insert(name.clone(), File { mode, data })

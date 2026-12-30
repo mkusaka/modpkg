@@ -1382,10 +1382,11 @@ name = "modpkg-libnpmdiff"
 version = "0.1.0"
 dependencies = [
  "flate2",
- "globset",
+ "modpkg-map-workspaces",
  "modpkg-npm-package-arg",
  "modpkg-npm-packlist",
  "modpkg-package-json",
+ "modpkg-pacote",
  "serde_json",
  "similar",
  "tar",

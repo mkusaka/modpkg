@@ -1,5 +1,5 @@
 //! Local tarball.js / untar.js. Never execute package scripts for comparisons.
-use globset::GlobBuilder;
+use modpkg_map_workspaces::PathPattern;
 use modpkg_npm_package_arg::{Kind, npa};
 use modpkg_package_json::PackageJson;
 use std::{collections::HashMap, fs, path::Path};
@@ -24,6 +24,32 @@ pub fn read(raw: &str, cwd: &Path, files: &[String]) -> Result<Source, String> {
     })
 }
 
+fn strip_dot(path: &str) -> &str {
+    path.strip_prefix("./")
+        .or_else(|| path.strip_prefix('.'))
+        .unwrap_or(path)
+}
+
+fn normalize_filter(raw: &str) -> String {
+    // normalizeMatch replaces each run of backslashes with one slash.
+    if !raw.contains('\\') {
+        return strip_dot(raw).to_owned();
+    }
+    let mut path = String::with_capacity(raw.len());
+    let mut previous = false;
+    for ch in raw.chars() {
+        if ch == '\\' {
+            if !previous {
+                path.push('/');
+            }
+        } else {
+            path.push(ch);
+        }
+        previous = ch == '\\';
+    }
+    strip_dot(&path).to_owned()
+}
+
 pub fn read_with(
     raw: &str,
     cwd: &Path,
@@ -31,29 +57,25 @@ pub fn read_with(
     fetch: &impl Fn(&str, &str) -> Result<crate::RegistryTarball, String>,
 ) -> Result<Source, String> {
     let spec = npa(raw, cwd).map_err(|e| e.to_string())?;
-    let mut filters = vec![];
+    let mut filters = Vec::with_capacity(files.len());
     for name in files {
-        let pattern = name.replace('\\', "/");
-        let pattern = pattern
-            .strip_prefix("./")
-            .or_else(|| pattern.strip_prefix('.'))
-            .unwrap_or(&pattern)
-            .to_owned();
-        let glob = GlobBuilder::new(&pattern)
-            .literal_separator(true)
-            .build()
-            .map_err(|e| e.to_string())?;
-        filters.push((pattern, glob.compile_matcher()));
+        let pattern = normalize_filter(name);
+        let glob = PathPattern::new(&pattern).map_err(|e| e.to_string())?;
+        filters.push((pattern, glob));
     }
-    let include = |name: &str| {
+    let include = |raw: &str| {
+        // untar.js compares the original path against {package/,}pattern
+        // before dropping the first component for the displayed key.
+        let path = strip_dot(raw);
+        let package = path.strip_prefix("package/");
         filters.is_empty()
             || filters.iter().any(|(pattern, glob)| {
-                name.starts_with(pattern)
-                    || glob.is_match(name)
+                let matches = |s: &str| s.starts_with(pattern) || glob.is_match(s);
+                matches(path)
+                    || package.is_some_and(matches)
                     || pattern.starts_with('*')
-                        && Path::new(name)
-                            .file_name()
-                            .is_some_and(|s| glob.is_match(s))
+                        && !pattern.contains('/')
+                        && path.rsplit('/').next().is_some_and(|s| glob.is_match(s))
             })
     };
     // Trust only an explicitly named registry spec. This is the Rust
@@ -112,7 +134,7 @@ pub fn read_with(
         paths.sort();
     }
     for name in paths {
-        if !include(&name) {
+        if !filters.is_empty() && !include(&format!("package/{name}")) {
             continue;
         }
         let path = root.join(&name);

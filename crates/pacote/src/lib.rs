@@ -272,7 +272,7 @@ pub fn archive_error_code(error: &io::Error) -> &'static str {
 /// gzip trailer. This reader does not interpret or extract archive paths.
 pub fn tar_reader(data: &[u8]) -> io::Result<Box<dyn io::Read + '_>> {
     if data.len() >= 4 && data.starts_with(&[0x1f, 0x8b]) {
-        Ok(Box::new(InspectionDecoder(ArchiveDecoder::new(data)?)))
+        Ok(Box::new(gzip_reader(data)?))
     } else if plain_tar(data, false) {
         Ok(Box::new(data))
     } else {
@@ -280,12 +280,18 @@ pub fn tar_reader(data: &[u8]) -> io::Result<Box<dyn io::Read + '_>> {
     }
 }
 
+/// Decode a gzip stream of consecutive members for read-only tar consumers.
+/// Callers enforce the aggregate byte limit and drain through the trailer.
+pub fn gzip_reader(reader: impl io::BufRead) -> io::Result<impl io::Read> {
+    ArchiveDecoder::new(reader).map(InspectionDecoder)
+}
+
 // Extraction maps errors after visiting all entries. A read-only consumer
 // can also encounter a gzip error while draining the trailer or opening
 // the next member, after tar_reader has returned successfully.
-struct InspectionDecoder<'a>(ArchiveDecoder<&'a [u8]>);
+struct InspectionDecoder<R>(ArchiveDecoder<R>);
 
-impl io::Read for InspectionDecoder<'_> {
+impl<R: io::BufRead> io::Read for InspectionDecoder<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.0.read(buf).map_err(|error| {
             let kind = self.0.failure.unwrap_or_else(|| error.kind());

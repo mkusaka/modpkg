@@ -105,6 +105,33 @@ fn output_options() {
     );
 }
 
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/format-diff.js
+// "colored output" combined with "noPrefix" and "binary file".
+#[test]
+fn colored_equal_paths_count_the_jsdiff_index_in_the_header() {
+    let render = |name: &str, prefix: &str| {
+        let a = source("1", &[(name, "100644", "old\n")]);
+        let b = source("2", &[(name, "100644", "new\n")]);
+        let opts = Options {
+            src_prefix: prefix.into(),
+            dst_prefix: prefix.into(),
+            color: true,
+            ..Default::default()
+        };
+        format(&a, &b, &opts)
+    };
+    for prefix in ["", "same/"] {
+        let patch = render("demo.js", prefix);
+        let path = format!("{prefix}demo.js");
+        assert!(patch.contains(&format!("\x1b[34mIndex: {path}\x1b[39m\n")));
+        assert!(patch.contains(&format!("\x1b[34m--- {path}\x1b[39m\n")));
+        assert!(patch.contains(&format!("\x1b[32m+++ {path}\x1b[39m\n")));
+    }
+    let binary = render("file.png", "");
+    assert!(!binary.contains("Index: "));
+    assert!(binary.ends_with("\x1b[34m+++ file.png\x1b[39m"));
+}
+
 #[test]
 fn custom_context_and_whitespace() {
     let a = source(
@@ -144,6 +171,51 @@ fn custom_context_and_whitespace() {
             ..Default::default()
         },
     );
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/format-diff.js
+// "format simple diff" and "respect --tag-version-prefix option".
+#[test]
+fn patch_tabs_are_removed_once_before_lf_and_missing_newline_markers() {
+    let opts = Options {
+        tag_prefix: String::new(),
+        ..Default::default()
+    };
+    let render = |left: &str, right: &str| {
+        let a = source("1.0.0", &[("demo.js", "100644", left)]);
+        let b = source("2.0.0", &[("demo.js", "100644", right)]);
+        format(&a, &b, &opts)
+    };
+    let patch = render("old\t\nkeep\t\t\nend\n", "new\t\nkeep\t\t\nend\n");
+    assert!(patch.contains("\nindex v1.0.0..v2.0.0 100644\n"));
+    assert!(patch.ends_with("\n-old\n+new\n keep\t\n end"));
+    let patch = render("old\t\r\nend\n", "new\t\r\nend\n");
+    assert!(patch.ends_with("\n-old\t\r\n+new\t\r\n end"));
+    let patch = render("old\t", "new\t");
+    let missing = "\\ No newline at end of file";
+    assert!(patch.ends_with(&format!("\n-old\n{missing}\n+new\n{missing}")));
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/format-diff.js
+// "diff options" and "using --name-only option" use JS trimming.
+#[test]
+fn diff_whitespace_rules_preserve_next_line_and_strip_bom() {
+    let opts = Options {
+        ignore_space: true,
+        ..Default::default()
+    };
+    let a = source("1", &[("demo.js", "100644", "x\n")]);
+    let b = source("2", &[("demo.js", "100644", "\u{feff}x\n")]);
+    assert!(format(&a, &b, &opts).ends_with("+++ b/demo.js"));
+    let b = source("2", &[("demo.js", "100644", "\u{85}x\n")]);
+    assert!(format(&a, &b, &opts).ends_with("\n-x\n+\u{85}x"));
+
+    let opts = Options {
+        name_only: true,
+        ..Default::default()
+    };
+    let b = source("2", &[("\u{feff}demo.js\u{85}", "100644", "x")]);
+    assert_eq!(format(&source("1", &[]), &b, &opts), "demo.js\u{85}");
 }
 
 #[test]
@@ -254,6 +326,36 @@ fn simple_tarball_with_filters() {
     check_files(root, &["non-matching-pattern"], &[]);
 }
 
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/untar.js "filter files
+// using glob expressions" and "match files by simple folder name".
+#[test]
+fn archive_filters_see_the_prefix_and_respect_minimatch_dot_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    archive(
+        root,
+        &[
+            ("package/package.json", "{}"),
+            ("package/lib/config.js", "a"),
+            ("package/lib/.hidden.js", "b"),
+            ("package/lib/utils/x.js", "c"),
+            ("package/.eslintrc", "d"),
+        ],
+    );
+    let scripts = ["lib/config.js", "lib/utils/x.js"];
+    for filter in ["*.js", "lib/**/*.js", "package/lib/**/*.js"] {
+        check_files(root, &[filter], &scripts);
+    }
+    let folder = ["lib/config.js", "lib/.hidden.js", "lib/utils/x.js"];
+    check_files(root, &["package/lib"], &folder);
+    check_files(root, &["package/lib/*.js"], &["lib/config.js"]);
+    check_files(root, &[r"lib\\utils"], &["lib/utils/x.js"]);
+    check_files(root, &["lib//utils/*"], &["lib/utils/x.js"]);
+    check_files(root, &["lib/.*.js"], &["lib/.hidden.js"]);
+    check_files(root, &[".eslintrc"], &[]);
+    check_files(root, &["./.eslintrc"], &[".eslintrc"]);
+}
+
 #[test]
 fn nested_tarball_and_globs() {
     let tmp = tempfile::tempdir().unwrap();
@@ -305,6 +407,121 @@ fn nested_tarball_and_globs() {
     check_files(root, &["index.js"], &[]);
     check_files(root, &["lib"], &["lib/index.js", "lib/utils/b.js"]);
     check_files(root, &["./test/"], &["test/index.js", "test/utils/b.js"]);
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/untar.js "untar simple
+// package". node-tar reads a single tar stream across gzip members.
+#[test]
+fn diff_reads_split_headers_and_bodies_and_checks_the_last_trailer() {
+    use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+    use std::io::{Read, Write};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let files = [("package/package.json", "{}"), ("package/a.js", "hello")];
+    archive(root, &files);
+    let path = root.join("fixture.tgz");
+    let mut raw = Vec::new();
+    let file = std::fs::File::open(&path).unwrap();
+    GzDecoder::new(file).read_to_end(&mut raw).unwrap();
+    for split in [13, 1024, 1538, raw.len()] {
+        let mut bytes = Vec::new();
+        for part in [&raw[..split], &raw[split..]] {
+            let mut member = GzEncoder::new(&mut bytes, Compression::fast());
+            member.write_all(part).unwrap();
+            member.finish().unwrap();
+        }
+        bytes.extend_from_slice(&[0, 0]);
+        std::fs::write(&path, &bytes).unwrap();
+        let source = check_files(root, &[], &["package.json", "a.js"]);
+        assert_eq!(source.refs["a.js"].data, b"hello");
+        bytes.truncate(bytes.len() - 5);
+        std::fs::write(&path, bytes).unwrap();
+        assert!(crate::untar::read("./fixture.tgz", root, &[]).is_err());
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/index.js reads metadata
+// through pacote.manifest independently of untar.js and its file filters.
+#[test]
+fn archived_manifest_decoding_does_not_rewrite_the_diff_input() {
+    let read = |data: &[u8], include: bool| {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "package/package.json", data)
+            .unwrap();
+        let bytes = tar.into_inner().unwrap();
+        crate::archive::read_from(bytes.as_slice(), |_| include)
+    };
+    let data = b"\xef\xbb\xbf{\"name\":\"demo\",\"version\":\"1.0.0\",\"description\":\"\xff\"}";
+    let source = read(data, true).unwrap();
+    assert_eq!(source.name.as_deref(), Some("demo"));
+    assert_eq!(source.version, "1.0.0");
+    assert_eq!(source.refs["package.json"].data, data);
+    let filtered = read(data, false).unwrap();
+    assert!(filtered.files.is_empty());
+    assert_eq!(filtered.version, "1.0.0");
+    assert!(read(b"\xef\xbb\xbf\xef\xbb\xbf{}", true).is_err());
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/test/untar.js "untar package
+// with folders", extended to node-tar's legacy and contiguous types.
+#[test]
+fn diff_filters_non_file_headers_independently_of_manifest_loading() {
+    use tar::EntryType::Regular;
+    let contiguous = tar::EntryType::new(b'7');
+    for kind in [Regular, contiguous] {
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, flag, body) in [
+            ("package/package.json", kind, r#"{"version":"1.0.0"}"#),
+            ("package/docs/", Regular, ""),
+            ("package/skipped", contiguous, "extra"),
+            ("package/keep", Regular, "found"),
+        ] {
+            let mut header = tar::Header::new_ustar();
+            header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_entry_type(flag);
+            header.set_mode(0o644);
+            header.set_size(body.len() as u64);
+            header.set_cksum();
+            tar.append(&header, body.as_bytes()).unwrap();
+        }
+        let bytes = tar.into_inner().unwrap();
+        let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+        assert_eq!(source.version, "1.0.0");
+        if kind.is_file() {
+            assert_eq!(source.files, ["package.json", "keep"]);
+        } else {
+            assert_eq!(source.files, ["keep"]);
+        }
+        assert_eq!(source.refs["keep"].data, b"found");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmdiff/lib/untar.js uses the
+// node-tar ReadEntry mode, including binary tar header fields.
+#[test]
+fn diff_formats_binary_modes_after_removing_file_type_bits() {
+    for (mode, expected) in [
+        (0_u32, "1000"),
+        (0o755, "100755"),
+        (0o100755, "100755"),
+        (0o4755, "1004755"),
+    ] {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_ustar();
+        let field = &mut header.as_mut_bytes()[100..108];
+        field[0] = 0x80;
+        field[4..].copy_from_slice(&mode.to_be_bytes());
+        header.set_size(2);
+        tar.append_data(&mut header, "package/package.json", &b"{}"[..])
+            .unwrap();
+        let bytes = tar.into_inner().unwrap();
+        let source = crate::archive::read_from(bytes.as_slice(), |_| true).unwrap();
+        assert_eq!(source.refs["package.json"].mode, expected);
+    }
 }
 
 #[test]

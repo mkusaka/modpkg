@@ -149,6 +149,16 @@ fn save_type(flat: &mut Options, kind: &str, enabled: bool) {
     };
     flat.insert("saveType".into(), json!(next));
 }
+
+/// Decode --searchopts for both Config.flat and libnpmsearch. Node's
+/// querystring.parse decrements maxKeys on every separator, including
+/// empty fields which the form decoder itself skips.
+pub fn search_pairs(query: &str) -> url::form_urlencoded::Parse<'_> {
+    let limit = query.match_indices('&').nth(999);
+    let end = limit.map_or(query.len(), |(i, _)| i);
+    url::form_urlencoded::parse(&query.as_bytes()[..end])
+}
+
 fn search(flat: &mut Options, key: &str, value: &Value) {
     let search = flat.entry("search").or_insert_with(|| json!({"limit":20}));
     if !search.is_object() {
@@ -166,12 +176,7 @@ fn search(flat: &mut Options, key: &str, value: &Value) {
         return;
     }
     let mut opts = Options::new();
-    // Node's querystring.parse decrements maxKeys on every separator,
-    // including empty fields. The form decoder skips those fields.
-    let query = value.as_str().unwrap_or_default();
-    let limit = query.match_indices('&').nth(999);
-    let end = limit.map_or(query.len(), |(i, _)| i);
-    for (key, value) in url::form_urlencoded::parse(&query.as_bytes()[..end]) {
+    for (key, value) in search_pairs(value.as_str().unwrap_or_default()) {
         let value = Value::String(value.into_owned());
         match opts.entry(key.into_owned()).or_insert(Value::Null) {
             v @ Value::Null => *v = value,

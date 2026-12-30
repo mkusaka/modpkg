@@ -13,6 +13,14 @@ fn normalize() {
         json!([{"url":"https://a"},{"url":"http://b","type":"foo"}])
     );
     assert_eq!(normalize_funding(&json!({})), json!({}));
+    // npm/cli 7acc3775 normalizeFunding defaults only the outer value.
+    for raw in [json!(""), json!(false), json!(0), json!(null)] {
+        assert!(normalize_funding(&raw).is_null());
+    }
+    assert_eq!(
+        normalize_funding(&json!(["", false, 0, null])),
+        json!([{"url":""}, false, 0, null])
+    );
 }
 #[test]
 fn valid() {
@@ -54,6 +62,15 @@ fn tree_with_links() {
         "d":{"name":"d","version":"1.0.0","funding":"http://example.com/d"}
     }})).unwrap();
     let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    // npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "countOnly
+    // option" and "workspaces", including the filterSet.size > 0 guard.
+    let count = |members: &[&str]| {
+        let selected = members.iter().copied().collect();
+        modpkg_libnpmfund::read_tree_with_options(&tree, None, true, Some(&selected)).unwrap()
+    };
+    assert_eq!(count(&[]), json!({"length":4}));
+    assert_eq!(count(&["a", "c"]), json!({"length":2}));
+    assert_eq!(count(&["missing"]), json!({"length":0}));
     assert_eq!(
         read_tree(&tree).unwrap(),
         json!({
@@ -100,6 +117,27 @@ fn insert_fixture(tree: &mut modpkg_arborist::Tree, location: &str, input: &serd
         }
     }
     tree.inventory.add(node);
+}
+
+// npm/cli 7acc3775 workspaces/libnpmfund/test/index.js "single item tree",
+// with readTree's independent version checks on the root and dependency.
+#[test]
+fn empty_versions_are_omitted_from_funding_records() {
+    let lock = Shrinkwrap::from_json(json!({"lockfileVersion":3,"packages":{"":{}}})).unwrap();
+    let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let input = json!({
+        "package":{"name":"root","version":""},
+        "edgesOut":{"child":{"to":{
+            "package":{"name":"child","version":"","funding":"https://example.com"}
+        }}}
+    });
+    insert_fixture(&mut tree, "", &input);
+    let info = read_tree(&tree).unwrap();
+    assert_eq!(info["length"], 1);
+    assert!(info.get("version").is_none());
+    let child = &info["dependencies"]["child"];
+    assert_eq!(child["funding"]["url"], "https://example.com");
+    assert!(child.get("version").is_none());
 }
 
 #[test]

@@ -10,6 +10,11 @@ pub fn normalize_funding(funding: &Value) -> Value {
         item => item.clone(),
     };
     match funding {
+        // [].concat(funding || []) drops a falsy scalar before mapping.
+        // Its missing first item is represented as JSON null here.
+        Value::Bool(false) => Value::Null,
+        Value::String(s) if s.is_empty() => Value::Null,
+        Value::Number(n) if n.as_f64() == Some(0.0) => Value::Null,
         Value::Array(items) => Value::Array(items.iter().map(normalize).collect()),
         value => normalize(value),
     }
@@ -37,6 +42,7 @@ pub fn is_valid_funding(value: &Value) -> bool {
 struct Visit<'a> {
     seen: HashSet<(&'a str, Option<&'a str>)>,
     count: usize,
+    count_only: bool,
     selected: Option<&'a HashSet<&'a str>>,
 }
 impl<'a> Visit<'a> {
@@ -80,9 +86,14 @@ impl<'a> Visit<'a> {
             let funding = &node.package["funding"];
             if is_valid_funding(funding) {
                 self.count += 1;
+                // countOnly still visits descendants and deduplicates
+                // shared packages, but never clones funding records.
+                if self.count_only {
+                    continue;
+                }
                 let mut item = json!({});
-                if let Some(v) = &node.version {
-                    item["version"] = v.clone().into();
+                if let Some(v) = node.version.as_deref().filter(|s| !s.is_empty()) {
+                    item["version"] = v.into();
                 }
                 item["funding"] = normalize_funding(funding);
                 if !children.is_empty() {
@@ -109,7 +120,9 @@ pub fn read_tree_with_options(
 ) -> Result<Value, String> {
     let root = tree.root().ok_or("missing funding root")?;
     let mut visit = Visit {
-        selected,
+        count_only,
+        // npm applies its workspace dependency filter only when nonempty.
+        selected: selected.filter(|set| !set.is_empty()),
         ..Default::default()
     };
     let deps = visit.dependencies(tree, root, 0)?;
@@ -122,8 +135,8 @@ pub fn read_tree_with_options(
         .or_else(|| (!root.name.is_empty()).then_some(root.name.as_str()))
         .or(path);
     let mut result = json!({"length":visit.count,"name":name});
-    if let Some(version) = &root.version {
-        result["version"] = version.clone().into();
+    if let Some(version) = root.version.as_deref().filter(|s| !s.is_empty()) {
+        result["version"] = version.into();
     }
     if is_valid_funding(&root.package["funding"]) {
         result["funding"] = normalize_funding(&root.package["funding"]);

@@ -19,11 +19,19 @@ pub(super) fn binary(name: &str) -> bool {
     list.contains(&extension)
 }
 
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 fn line(out: &mut String, marker: char, text: &str) {
     out.push(marker);
-    out.push_str(text);
+    // format-diff.js strips a single tab immediately before each LF in
+    // the rendered patch, including LF added for an unterminated line.
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    out.push_str(body.strip_suffix('\t').unwrap_or(body));
+    out.push('\n');
     if !text.ends_with('\n') {
-        out.push_str("\n\\ No newline at end of file\n")
+        out.push_str("\\ No newline at end of file\n")
     }
 }
 
@@ -33,8 +41,8 @@ fn patch(out: &mut String, left: &[u8], right: &[u8], opts: &Options) {
     let old: Vec<_> = a.split_inclusive('\n').collect();
     let new: Vec<_> = b.split_inclusive('\n').collect();
     let ops = if opts.ignore_space {
-        let old: Vec<_> = old.iter().map(|s| s.trim()).collect();
-        let new: Vec<_> = new.iter().map(|s| s.trim()).collect();
+        let old: Vec<_> = old.iter().map(|s| s.trim_matches(js_space)).collect();
+        let new: Vec<_> = new.iter().map(|s| s.trim_matches(js_space)).collect();
         capture_diff_slices(Algorithm::Myers, &old, &new)
     } else {
         capture_diff_slices(Algorithm::Myers, &old, &new)
@@ -74,6 +82,11 @@ fn patch(out: &mut String, left: &[u8], right: &[u8], opts: &Options) {
 
 pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
     let mut out = String::new();
+    let tag = if opts.tag_prefix.is_empty() {
+        "v"
+    } else {
+        &opts.tag_prefix
+    };
     let added = after
         .files
         .iter()
@@ -104,16 +117,21 @@ pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
         }
         writeln!(
             out,
-            "index {}{}..{}{} {mode}",
-            opts.tag_prefix, before.version, opts.tag_prefix, after.version
+            "index {tag}{}..{tag}{} {mode}",
+            before.version, after.version
         )
         .unwrap();
         let print = opts.text || !binary(name);
-        if a == b && print {
+        let indexed = a == b && print;
+        if indexed {
             writeln!(out, "Index: {a}").unwrap();
         }
-        writeln!(out, "--- {a}\n+++ {b}").unwrap();
-        let header_end = out.len();
+        // npm counts exactly two patch header lines. For equal names the
+        // extra Index line moves +++ into the green additions section.
+        writeln!(out, "--- {a}").unwrap();
+        let destination = out.len();
+        writeln!(out, "+++ {b}").unwrap();
+        let header_end = if indexed { destination } else { out.len() };
         let old = left.map_or(&[][..], |f| f.data.as_slice());
         let new = right.map_or(&[][..], |f| f.data.as_slice());
         if print {
@@ -126,7 +144,7 @@ pub fn format(before: &Source, after: &Source, opts: &Options) -> String {
             color_lines(&mut out, &body, false);
         }
     }
-    out.trim_end().into()
+    out.trim_matches(js_space).into()
 }
 
 fn color_lines(out: &mut String, text: &str, header: bool) {

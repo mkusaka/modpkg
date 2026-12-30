@@ -9,7 +9,7 @@ mod definitions;
 mod diagnostics;
 pub use diagnostics::{Diagnostics, Origin, Unknown, expand_cli_group, normalize_cli_flag};
 mod flatten;
-pub use flatten::flatten;
+pub use flatten::{flatten, search_pairs};
 mod env_replace;
 mod loader;
 pub use loader::{ConfigLoader, ReadDiagnostic};

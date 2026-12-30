@@ -61,8 +61,12 @@ fn glob_match(matcher: &GlobMatcher, key: &str) -> bool {
 // independently, so {*,.hidden} cannot also select .cache.
 enum Segment {
     Literal(Box<str>),
-    Repeated(Box<[Box<str>]>),
-    Excluded(Box<[Segment]>),
+    Repeated {
+        choices: Box<[Box<str>]>,
+        suffix: Box<str>,
+        optional: bool,
+    },
+    Excluded(Box<[Segment]>, Box<str>),
     Star,
     Globstar,
     Pattern {
@@ -108,15 +112,28 @@ impl Segment {
     fn matches(&self, name: &str) -> bool {
         match self {
             Self::Literal(text) => text.as_ref() == name,
-            Self::Excluded(choices) => {
-                !name.starts_with('.') && !choices.iter().any(|choice| choice.matches(name))
+            Self::Excluded(choices, suffix) => {
+                let Some(prefix) = name.strip_suffix(suffix.as_ref()) else {
+                    return false;
+                };
+                !name.starts_with('.') && !choices.iter().any(|choice| choice.matches(prefix))
             }
-            Self::Repeated(choices) => {
+            Self::Repeated {
+                choices,
+                suffix,
+                optional,
+            } => {
+                let Some(name) = name.strip_suffix(suffix.as_ref()) else {
+                    return false;
+                };
+                if name.is_empty() {
+                    return *optional;
+                }
                 // A lone literal has only one possible repetition width.
                 // Check complete byte chunks, including UTF-8 literals.
                 if let [word] = choices.as_ref() {
                     let mut chunks = name.as_bytes().chunks(word.len());
-                    return !name.is_empty() && chunks.all(|s| s == word.as_bytes());
+                    return chunks.all(|s| s == word.as_bytes());
                 }
                 // Track all possible word boundaries instead of committing
                 // to the first arm or backtracking through overlapping arms.
@@ -131,7 +148,7 @@ impl Segment {
                         }
                     }
                 }
-                !name.is_empty() && reachable[name.len()]
+                reachable[name.len()]
             }
             Self::Star | Self::Globstar => !name.starts_with('.'),
             Self::Pattern { matcher, dotted } => {
@@ -541,13 +558,23 @@ impl PathPattern {
         // workspace discovery, directory traversal, or script selection.
         let mut extended = false;
         for (part, source) in compiled.parts.iter_mut().zip(pattern.split('/')) {
-            let Some(body) = source
+            let Some((body, suffix)) = source
                 .strip_prefix(['+', '*', '?', '!'])
                 .and_then(|s| s.strip_prefix('('))
-                .and_then(|s| s.strip_suffix(')'))
+                .and_then(|s| s.split_once(')'))
             else {
                 continue;
             };
+            // For a leading repeated or negative group, anchor the
+            // literal suffix before matching the remaining prefix.
+            if !suffix.is_empty()
+                && (source.starts_with('?')
+                    || !suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))
+            {
+                continue;
+            }
             if body.contains(['(', ')', '[', ']', '{', '}', ',', '\\'])
                 || body.split('|').any(str::is_empty)
             {
@@ -558,15 +585,15 @@ impl PathPattern {
                     .split('|')
                     .map(Segment::new)
                     .collect::<Result<_, _>>()?;
-                *part = Segment::Excluded(choices);
+                *part = Segment::Excluded(choices, suffix.into());
                 extended = true;
                 continue;
             }
             if body.contains(['*', '?']) {
                 continue;
             }
-            // A path component cannot be empty. ?() accepts one arm, and
-            // both *() and +() accept one or more complete literal arms.
+            // A standalone ?() accepts one arm in a nonempty path
+            // component. *() can also leave only its literal suffix.
             *part = if source.starts_with('?') {
                 if body.contains('|') {
                     Segment::new(&format!("{{{}}}", body.replace('|', ",")))?
@@ -574,7 +601,11 @@ impl PathPattern {
                     Segment::Literal(body.into())
                 }
             } else {
-                Segment::Repeated(body.split('|').map(Box::from).collect())
+                Segment::Repeated {
+                    choices: body.split('|').map(Box::from).collect(),
+                    suffix: suffix.into(),
+                    optional: source.starts_with('*'),
+                }
             };
             extended = true;
         }
@@ -2131,6 +2162,46 @@ mod tests {
         let pattern = PathPattern::new("x/+(ab)").unwrap();
         assert!(pattern.is_match("x/abab"));
         assert!(!pattern.is_match("x/aba"));
+    }
+
+    // npm/cli 7acc3775 workspaces/arborist/lib/query-selector-all.js
+    // pathPseudo passes the full resolved selector path to minimatch.
+    #[test]
+    fn negative_inventory_groups_match_arms_with_the_literal_suffix() {
+        for raw in ["x/!(dev|test)-pkg", "x/**/!(dev|test)-pkg"] {
+            let pattern = super::PathPattern::new(raw).unwrap();
+            for path in ["x/prod-pkg", "x/dev-a-pkg", "x/-pkg", "x/dev-pkg-pkg"] {
+                assert!(pattern.is_match(path), "{raw}: {path}");
+            }
+            for path in ["x/dev-pkg", "x/test-pkg", "x/prod", "x/.dev-pkg"] {
+                assert!(!pattern.is_match(path), "{raw}: {path}");
+            }
+        }
+        let pattern = super::PathPattern::new("x/**/!(dev*|test)-pkg").unwrap();
+        assert!(pattern.is_match("x/lib/prod-pkg"));
+        assert!(!pattern.is_match("x/lib/dev-a-pkg"));
+        assert!(!pattern.is_match("x/.hidden/prod-pkg"));
+    }
+
+    // npm/cli 7acc3775 workspaces/arborist/lib/query-selector-all.js
+    // pathPseudo uses minimatch's zero-or-more and one-or-more groups.
+    #[test]
+    fn inventory_repetition_keeps_a_literal_suffix_after_complete_arms() {
+        for op in ['+', '*'] {
+            let raw = format!("x/{op}(pre-|ts-)pkg");
+            let pattern = super::PathPattern::new(&raw).unwrap();
+            assert!(pattern.is_match("x/pre-pkg"));
+            assert!(pattern.is_match("x/pre-ts-pkg"));
+            assert_eq!(pattern.is_match("x/pkg"), op == '*');
+            assert!(!pattern.is_match("x/pre-tpkg"));
+        }
+        let repeated = super::PathPattern::new("x/**/+(ab)-pkg").unwrap();
+        assert!(repeated.is_match("x/ab-pkg"));
+        assert!(repeated.is_match("x/lib/abab-pkg"));
+        assert!(!repeated.is_match("x/.hidden/ab-pkg"));
+        let dotted = super::PathPattern::new("x/*(x).hidden").unwrap();
+        assert!(dotted.is_match("x/.hidden"));
+        assert!(dotted.is_match("x/x.hidden"));
     }
 
     #[test]

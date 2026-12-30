@@ -39,7 +39,41 @@ fn files_pattern(entry: &str) -> String {
     result
 }
 
-fn files_matcher(entry: &str) -> Option<GlobMatcher> {
+struct FilesMatcher {
+    include: GlobMatcher,
+    exclude: Option<Box<GlobMatcher>>,
+}
+
+// globSync evaluates a negative basename extglob within a single path
+// component. The files[] rule sign is applied separately to the result.
+// Allow ordinary basename wildcards, never nested extglobs or separators.
+fn negative_basename(pattern: &str) -> Option<(String, String)> {
+    let (prefix, rest) = pattern.split_once("!(")?;
+    if !prefix.is_empty() && !prefix.ends_with('/') {
+        return None;
+    }
+    let (arms, suffix) = rest.split_once(')')?;
+    let literal = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    let simple = |s: &str| !s.contains("**") && s.split(['*', '?']).all(literal);
+    if !prefix.split('/').all(|dir| dir == "**" || literal(dir))
+        || !suffix.is_empty() && !suffix.starts_with('.')
+        || !simple(suffix)
+        || !arms.split('|').all(|arm| !arm.is_empty() && simple(arm))
+    {
+        return None;
+    }
+    let exclude = if arms.contains('|') {
+        format!("{prefix}{{{}}}{suffix}", arms.replace('|', ","))
+    } else {
+        format!("{prefix}{arms}{suffix}")
+    };
+    Some((format!("{prefix}*{suffix}"), exclude))
+}
+
+fn files_matcher(entry: &str) -> Option<FilesMatcher> {
     // globSync uses backslashes as escapes on every platform. A backslash
     // before a separator stays in that segment, which cannot name a
     // portable package member.
@@ -49,6 +83,12 @@ fn files_matcher(entry: &str) -> Option<GlobMatcher> {
     let mut pattern = files_pattern(entry);
     if pattern.is_empty() {
         return None;
+    }
+    if let Some((include, exclude)) = negative_basename(&pattern) {
+        return Some(FilesMatcher {
+            include: compile_files_glob(&include, true)?,
+            exclude: Some(Box::new(compile_files_glob(&exclude, true)?)),
+        });
     }
     // A literal brace without alternatives is not a one-item
     // selection. Keep existing character classes and ranges intact.
@@ -64,9 +104,16 @@ fn files_matcher(entry: &str) -> Option<GlobMatcher> {
     }
     // npm-packlist v11 ignores malformed globs. globSync expands
     // both branches of index{,.min}.js for entries of either sign.
-    let nocase = cfg!(any(windows, target_os = "macos"));
     let magic = pattern.contains(['*', '?', '[']);
-    GlobBuilder::new(&pattern)
+    Some(FilesMatcher {
+        include: compile_files_glob(&pattern, magic)?,
+        exclude: None,
+    })
+}
+
+fn compile_files_glob(pattern: &str, magic: bool) -> Option<GlobMatcher> {
+    let nocase = cfg!(any(windows, target_os = "macos"));
+    GlobBuilder::new(pattern)
         .case_insensitive(nocase && magic)
         .backslash_escape(true)
         .literal_separator(true)
@@ -445,11 +492,18 @@ fn glob_match(path: &Path, matcher: &GlobMatcher) -> bool {
     matcher.is_match(units)
 }
 
-fn matches(path: &str, matcher: &GlobMatcher) -> bool {
+impl FilesMatcher {
+    fn matches(&self, path: &Path) -> bool {
+        glob_match(path, &self.include)
+            && self.exclude.as_ref().is_none_or(|g| !glob_match(path, g))
+    }
+}
+
+fn matches(path: &str, matcher: &FilesMatcher) -> bool {
     Path::new(path)
         .ancestors()
         .take_while(|p| !p.as_os_str().is_empty())
-        .any(|p| glob_match(p, matcher))
+        .any(|p| matcher.matches(p))
 }
 
 fn ignore_path(dir: &Path) -> io::Result<Option<PathBuf>> {
@@ -879,7 +933,7 @@ fn walk(
             }
         }
     }
-    let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && glob_match(path, g));
+    let selected = |path: &Path| rules.iter().any(|(g, allow)| *allow && g.matches(path));
     // WalkDir is depth-first. Keep only active ancestors, so sibling
     // ignore files can be released as soon as their subtrees finish.
     let mut ignores = Vec::<(usize, Gitignore, bool)>::new();

@@ -674,6 +674,89 @@ fn files_ranges_and_classes_can_precede_extglobs() {
     assert_eq!(paths, ["package.json", "lib1/a.jsx", "lib2/a.jsx"]);
 }
 
+// npm/npm-packlist v11.3.0 processPackage, globSync with dot:true.
+#[test]
+fn basename_exclusions_match_wildcards_in_recursive_files_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "lib":{
+                "demo.test.js":"", "one.spec.js":"", "index.js":"",
+                "e2e.test.js.js":"", ".test.js":"", "unit1.js":"", "unit12.js":"",
+                "sub":{"test-one.jsx":"", "vendor.spec.js":"", "main.mjs":"", "main.js":""}
+            }
+        }),
+    );
+    let list = |suffix: &str| {
+        let pattern = format!("lib/**/!(*.test|*.spec|test-*|unit?).{suffix}");
+        let pkg = serde_json::json!({"files":[pattern]});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        paths.sort_unstable();
+        paths
+    };
+    let expected = [
+        "lib/e2e.test.js.js",
+        "lib/index.js",
+        "lib/sub/main.js",
+        "lib/unit12.js",
+        "package.json",
+    ];
+    assert_eq!(list("js"), expected);
+    let expected = [
+        "lib/index.js",
+        "lib/sub/main.js",
+        "lib/sub/main.mjs",
+        "lib/unit12.js",
+        "package.json",
+    ];
+    assert_eq!(list("*"), expected);
+}
+
+// npm/cli 7acc3775 npm-packlist processPackage evaluates globSync with
+// dot:true before applying a files[] entry's own inclusion or exclusion.
+#[test]
+fn negative_basename_groups_are_independent_of_the_files_rule_sign() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "lib":{
+                "test.js":"", "spec.js":"", "base.js":"", ".hidden.js":"",
+                "test-helper.js":"", "spec.mjs":"", ".js":"", "test.js.js":"",
+                "sub":{"sub.js":""}
+            }
+        }),
+    );
+    let list = |files: &[&str]| {
+        let pkg = serde_json::json!({"files":files});
+        let mut paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        paths.sort_unstable();
+        paths
+    };
+    let expected = [
+        "lib/.hidden.js",
+        "lib/.js",
+        "lib/base.js",
+        "lib/test-helper.js",
+        "lib/test.js.js",
+        "package.json",
+    ];
+    assert_eq!(list(&["lib/!(test|spec).js"]), expected);
+    assert_eq!(
+        list(&["lib/*.js", "!lib/!(test|spec).js"]),
+        ["lib/spec.js", "lib/test.js", "package.json"]
+    );
+    let mut expected = expected.to_vec();
+    expected.extend(["lib/spec.mjs", "lib/sub/sub.js"]);
+    expected.sort_unstable();
+    assert_eq!(list(&["lib/!(test.js|spec.js)"]), expected);
+}
+
 // npm/npm-packlist v11.3.0 processPackage calls globSync on both
 // positive and negated files entries before creating ignore-walk rules.
 #[test]

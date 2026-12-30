@@ -3,7 +3,7 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use modpkg_config::Config;
 use modpkg_npm_registry_fetch::endpoint;
 use serde_json::Value;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 #[derive(Debug)]
 pub struct Options {
@@ -32,7 +32,9 @@ impl Options {
     pub fn parse(query: &str) -> Result<Self, String> {
         let mut options = Self::default();
         let mut sort = None;
-        for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        let mut repeated_sort = false;
+        let mut seen_detailed = false;
+        for (key, value) in modpkg_config::search_pairs(query) {
             let weight = || {
                 value
                     .parse::<f64>()
@@ -50,12 +52,17 @@ impl Options {
                 "from" => {
                     options.from = value.parse().map_err(|_| "EUSAGE: invalid search offset")?
                 }
-                "detailed" => options.detailed = matches!(value.as_ref(), "true" | "1"),
-                "sortBy" => sort = Some(value),
+                // querystring.parse groups repetitions into arrays. Arrays
+                // are truthy, but never equal a string in the sort switch.
+                "detailed" => {
+                    options.detailed = seen_detailed || !value.is_empty();
+                    seen_detailed = true;
+                }
+                "sortBy" => repeated_sort |= sort.replace(value).is_some(),
                 _ => {}
             }
         }
-        let weights = match sort.as_deref() {
+        let weights = match sort.as_deref().filter(|_| !repeated_sort) {
             Some("optimal") => Some((0.65, 0.98, 0.5)),
             Some("quality") => Some((1., 0., 0.)),
             Some("popularity") => Some((0., 1., 0.)),
