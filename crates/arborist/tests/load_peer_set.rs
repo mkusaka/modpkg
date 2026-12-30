@@ -2114,11 +2114,14 @@ fn a_shared_peer_can_displace_the_ordinary_sibling_for_an_entire_group() {
 // precedes any fetch, and force leaves the winner private to its owner.
 #[test]
 fn optional_peers_must_agree_on_a_shared_alias_before_promotion() {
-    check_shared_alias("@org/real");
-    check_shared_alias("removed-old");
+    check_shared_alias("@org/real", "npm:@org/real@2");
+    check_shared_alias("removed-old", "npm:@org/real@2");
+    // npm 11.21.3 reports the same ERESOLVE for the owner's locked
+    // dist-tag. With force only the private provider survives.
+    check_shared_alias("retired", "npm:@org/real@latest");
 }
 
-fn check_shared_alias(old: &str) {
+fn check_shared_alias(old: &str, request: &str) {
     use modpkg_arborist::Shrinkwrap;
 
     let slot = "node_modules/util";
@@ -2128,7 +2131,7 @@ fn check_shared_alias(old: &str) {
             let mut packages = json!({
                 "":{"name":"root","dependencies":{"b":"1","second":"1"}},
                 "node_modules/b":{
-                    "version":"1.0.0","dependencies":{"util":"npm:@org/real@2"}
+                    "version":"1.0.0","dependencies":{"util":request}
                 },
                 "node_modules/second":{
                     "version":"1.0.0","peerDependencies":{"util":other},
@@ -2137,6 +2140,10 @@ fn check_shared_alias(old: &str) {
                 (slot):{"name":old,"version":"1.0.0"},
                 (nested):{"name":"@org/real","version":"2.0.0"}
             });
+            if request.ends_with("@latest") {
+                let url = "https://registry.npmjs.org/@org/real/-/real-2.0.0.tgz";
+                packages[nested]["resolved"] = json!(url);
+            }
             let first = if direct { "" } else { "node_modules/first" };
             if !direct {
                 packages[""]["dependencies"]["first"] = json!("1");
@@ -2314,8 +2321,10 @@ fn a_new_alias_group_respects_a_locked_ancestor() {
 
 fn check_alias_group(lock: Option<&Tree>) {
     for target in ["bridge", "@org/b"] {
-        check_alias_owner(lock, target, false);
+        check_alias_owner(lock, target, false, &format!("npm:{target}@1"));
     }
+    // A plain tag has the same transitive group as the alias.
+    check_alias_owner(lock, "bridge", false, "next");
 }
 
 // npm 11.21.3 loads the same new group when a sibling has a
@@ -2336,10 +2345,13 @@ fn an_unrelated_private_alias_does_not_stop_peer_lookahead() {
     }))
     .unwrap();
     let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
-    check_alias_owner(Some(&tree), "@org/b", true);
+    check_alias_owner(Some(&tree), "@org/b", true, "npm:@org/b@1");
+    // npm 11.21.3 also checks the peers of the release behind a tag.
+    // The sibling's private 2.x cannot replace this lookup.
+    check_alias_owner(Some(&tree), "@org/b", true, "npm:@org/b@next");
 }
 
-fn check_alias_owner(lock: Option<&Tree>, target: &str, sibling: bool) {
+fn check_alias_owner(lock: Option<&Tree>, target: &str, sibling: bool, spec: &str) {
     let mut root = json!({"name":"root","dependencies":{"a":"1","host":"1"}});
     if sibling {
         root["dependencies"]["other"] = json!("1");
@@ -2348,7 +2360,6 @@ fn check_alias_owner(lock: Option<&Tree>, target: &str, sibling: bool) {
         let arb = Arborist::new(".")
             .with_strict_peer_deps(strict)
             .with_force_peer_deps(force);
-        let spec = format!("npm:{target}@1");
         let mut requests = Vec::new();
         let tree = arb
             .build_ideal_tree_at(root.clone(), lock, &[], |edge| {
@@ -2360,6 +2371,12 @@ fn check_alias_owner(lock: Option<&Tree>, target: &str, sibling: bool) {
                     "bridge" => {
                         assert_eq!(edge.spec, spec);
                         pkg["name"] = json!(target);
+                        if spec.ends_with("next") {
+                            let file = target.rsplit('/').next().unwrap();
+                            let host = "https://registry.npmjs.org";
+                            let url = format!("{host}/{target}/-/{file}-1.0.0.tgz");
+                            pkg["resolved"] = json!(url);
+                        }
                         pkg["peerDependencies"] = json!({"host":"2"});
                     }
                     "host" => pkg["version"] = json!(format!("{}.0.0", edge.spec)),
@@ -2384,6 +2401,69 @@ fn check_alias_owner(lock: Option<&Tree>, target: &str, sibling: bool) {
         if sibling {
             let pin = "node_modules/other/node_modules/bridge";
             assert_eq!(tree.inventory.get(pin).unwrap().version(), "2.0.0");
+        }
+    }
+}
+
+// npm/cli 7acc3775 #findHoistableNode and Node.canDedupe. In npm
+// 11.21.3 each locked tag accepts its existing tarball. A newer private
+// release remains in place unless preferDedupe allows sharing the older pin.
+#[test]
+fn competing_locked_tags_recompute_omission_after_deduplication() {
+    use modpkg_arborist::{Flags, Shrinkwrap};
+
+    let slot = "node_modules/util";
+    let b = "node_modules/b/node_modules/util";
+    let c = "node_modules/c/node_modules/util";
+    for name in ["util", "@org/real"] {
+        let request = |selector: &str| {
+            if name == "util" {
+                selector.to_owned()
+            } else {
+                format!("npm:{name}@{selector}")
+            }
+        };
+        let pin = |version: &str| {
+            let file = name.rsplit('/').next().unwrap();
+            let url = format!("https://registry.npmjs.org/{name}/-/{file}-{version}.tgz");
+            json!({"name":name,"version":version,"resolved":url})
+        };
+        for version in ["2", "3"] {
+            let root = json!({
+                "name":"root","dependencies":{"plugin":"1","c":"1"},"devDependencies":{"b":"1"}
+            });
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"requires":true,"packages":{
+                    "":root,
+                    "node_modules/b":{"version":"1.0.0","dependencies":{"util":request("latest")}},
+                    "node_modules/c":{"version":"1.0.0","dependencies":{"util":request("beta")}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":request(version)},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    (slot):{"name":"retired","version":"1.0.0"},
+                    (b):pin("2.0.0"),(c):pin("3.0.0")
+                }
+            }))
+            .unwrap();
+            let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            for prefer in [false, true] {
+                let arb = Arborist::new(".").with_prefer_dedupe(prefer);
+                let tree = arb
+                    .build_ideal_tree_at(root.clone(), Some(&current), &[], |edge| {
+                        panic!("unexpected fetch {edge:?}")
+                    })
+                    .unwrap();
+                let provider = tree.inventory.get(slot).unwrap();
+                assert_eq!(provider.package_name(), name);
+                assert_eq!(provider.version(), format!("{version}.0.0"));
+                let shared = prefer || version == "3";
+                assert!(tree.inventory.get(b).is_none());
+                assert_eq!(tree.inventory.get(c).is_none(), shared);
+                let flags = tree.calc_dep_flags(Flags::default())[slot];
+                assert_eq!(flags.dev_optional, !shared);
+                assert!(!flags.dev && !flags.optional && !flags.peer);
+            }
         }
     }
 }

@@ -1058,3 +1058,23 @@ fn inspection_commands_validate_config_before_reading_the_tree() {
     assert_eq!(warnings.matches("unknown-cli-demo").count(), 1);
     assert!(!warnings.contains("nonpublic-value"));
 }
+
+// npm/cli 7acc3775 lib/commands/ls.js and lib/utils/format.js format the
+// serialized long listing. U+0001 is escaped by JSON before terminal display.
+#[test]
+fn long_tree_json_renders_description_controls_after_serialization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({
+        "name":"app", "version":"1.0.0", "description":"a\u{7f}b\u{85}tail\u{1}"
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["ls", "--offline", "--long", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["description"], "a^?b^Etail\u{1}");
+}

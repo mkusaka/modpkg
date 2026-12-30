@@ -119,12 +119,12 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     let selection = if global {
         None
     } else {
-        let selection = super::workspaces::select_implicit(args)?;
-        if let Some(root) = &selection.workspace_prefix {
-            std::env::set_current_dir(root).map_err(|e| e.to_string())?;
-        }
-        Some(selection)
+        Some(super::workspaces::select_implicit(args)?)
     };
+    let ignored_config = selection.as_ref().and_then(|s| s.ignored_config());
+    if let Some(selection) = &selection {
+        selection.enter_install_root()?;
+    }
     let normalized = selection.as_ref().map_or(args, |s| s.args.as_slice());
     let mut flags = Vec::new();
     let mut requests = Vec::new();
@@ -193,14 +193,18 @@ pub fn rebuild(args: &[String]) -> Result<(), String> {
     } else {
         (super::ci::config(&flags)?, cwd.clone())
     };
+    super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &flags);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;
     // Rebuild.exec validates every positional filter before selecting
     // nodes. A rejected filter must never become a full-tree rebuild.
+    // rebuild.js roots Arborist at npm.prefix but calls npa(arg) in the
+    // original invocation directory, including when --prefix was explicit.
+    let base = crate::utils::cmd_list::invocation_directory().unwrap_or(&cwd);
     let mut specs = Vec::with_capacity(requests.len());
     for arg in requests {
-        let spec = npa(arg, &cwd).map_err(|e| e.to_string())?;
+        let spec = npa(arg, base).map_err(|e| e.to_string())?;
         if !matches!(spec.kind, Kind::Version | Kind::Range | Kind::Directory)
             && spec.raw_spec != "*"
         {

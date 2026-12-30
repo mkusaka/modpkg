@@ -47,6 +47,17 @@ fn ignore_rules_match_optional_prefixes_at_component_boundaries() {
         let expected = ["lib/index.js", "lib/test-index.js", "package.json"];
         assert_eq!(selected, expected);
     }
+    for pattern in ["?(test-)*.js", "{test-,}*.js"] {
+        assert_eq!(files(pattern), ["package.json"]);
+        let selected = files(&format!("*.js\n!lib/{pattern}"));
+        let expected = [
+            "lib/index.js",
+            "lib/other.js",
+            "lib/test-index.js",
+            "package.json",
+        ];
+        assert_eq!(selected, expected);
+    }
 }
 
 // npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
@@ -194,6 +205,34 @@ fn optional_brace_suffixes_in_ignores_keep_the_empty_choice() {
         let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
         assert_eq!(files, ["b.js", "b.min.js", "package.json"], "{rules}");
     }
+}
+
+// npm/cli 7acc3775 ignore-walk with minimatch braceExpand followed
+// by character class matching in both exclusions and re-inclusions.
+#[test]
+fn optional_ignore_suffixes_combine_with_classes_and_ranges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "pkg1.js":"", "pkg2.js.map":"",
+            "pkg3.js":"", "lib":{"pkg1.js.map":""}
+        }),
+    );
+    let list = |rules: &str| {
+        fs::write(root.join(".npmignore"), rules).unwrap();
+        let mut files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        files.sort_unstable();
+        files
+    };
+    for rule in ["pkg[12].js{,.map}", "pkg{1..2}.js{,.map}"] {
+        assert_eq!(list(rule), ["package.json", "pkg3.js"], "{rule}");
+    }
+    assert_eq!(
+        list("*.js{,.map}\n!pkg[12].js{.map,}"),
+        ["lib/pkg1.js.map", "package.json", "pkg1.js", "pkg2.js.map"]
+    );
 }
 
 // npm/cli 7acc3775 ignore-walk passes optional extglobs to minimatch

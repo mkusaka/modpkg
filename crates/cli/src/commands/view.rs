@@ -353,7 +353,7 @@ fn workspace(
     for name in names {
         let label = format!("{name}{suffix}");
         if !json && !fields.is_empty() {
-            emit(false, format!("{}:", label.escape_default()));
+            emit(false, format!("{}:", terminal_lines(&label)));
         }
         match render(cfg, &label, fields, json, &fetch, |s| emit(false, s)) {
             Ok(Some(result)) => {
@@ -400,30 +400,24 @@ fn workspace(
         }
     }
     let failed = !errors.is_empty();
-    if json {
-        if failed
-            && values
-                .insert("error".into(), Value::Object(errors))
-                .is_some()
-            && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
-        {
-            emit(
-                true,
-                "warn overwriting existing error on json output".into(),
-            );
+    if json && (failed || !values.is_empty()) {
+        // display.js forms arrays from successive numeric keys separately
+        // for results and failures. Only object results accept an error key.
+        let mut output = modpkg_cli::display::keyed_json(values.into_iter().collect());
+        if failed && let Some(fields) = output.as_object_mut() {
+            if fields.get("error").is_some_and(truthy)
+                && !matches!(cfg.get("loglevel"), Some("silent" | "error"))
+            {
+                emit(
+                    true,
+                    "warn overwriting existing error on json output".into(),
+                );
+            }
+            let error = modpkg_cli::display::keyed_json(errors.into_iter().collect());
+            fields.insert("error".into(), error);
         }
-        if !values.is_empty() {
-            // Successful workspace reads buffer one singleton per result.
-            // Keep diagnostic objects representable even for numeric names.
-            let output = if failed {
-                super::pkg::order_properties(&mut values);
-                Value::Object(values)
-            } else {
-                modpkg_cli::display::keyed_json(values.into_iter().collect())
-            };
-            let text = modpkg_cli::display::pretty_json(&output).unwrap();
-            emit(false, terminal_json(&text).into_owned());
-        }
+        let text = modpkg_cli::display::pretty_json(&output).unwrap();
+        emit(false, terminal_json(&text).into_owned());
     }
     Ok(failed)
 }
@@ -582,7 +576,7 @@ fn render(
                 };
                 emit(format!(
                     "{}{value}",
-                    printable(&format!("{version}{field}"))
+                    terminal_lines(&format!("{version}{field}"))
                 ));
             }
         }

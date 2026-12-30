@@ -365,7 +365,15 @@ impl crate::Config {
     pub fn flat_at(&self, now_millis: i64) -> Options {
         let mut flat = Options::new();
         let mut exact = false;
+        let mut peer = false;
         for (source, mut layer) in self.display_layers() {
+            // save-bundle reads an inherited save-peer, but enumerating
+            // the layer must not replay save-peer and overwrite saveType.
+            if let Some(value) = layer.get("save-peer") {
+                peer = value == true;
+            } else if let (true, Some(bundle)) = (peer, layer.get_mut("save-bundle")) {
+                *bundle = Value::Bool(false);
+            }
             // The save-prefix flattener reads save-exact from the same
             // object, including settings on its prototype chain.
             if let Some(value) = layer.get("save-exact") {
@@ -499,10 +507,15 @@ fn flatten_with(
                 continue;
             }
             "fetch-timeout" => ("timeout", val.clone()),
-            "global" | "location"
-                if active("global") || obj.get("location").is_some_and(|v| v == "global") =>
-            {
+            "global" if enabled => {
+                flat.insert("location".into(), json!("global"));
+                ("global", json!(true))
+            }
+            "location" if val == "global" => {
                 flat.insert("global".into(), json!(true));
+                ("location", val.clone())
+            }
+            "location" if flat.get("global").is_some_and(|v| v == true) => {
                 ("location", json!("global"))
             }
             "global-style" if enabled => ("installStrategy", json!("shallow")),
@@ -613,6 +626,54 @@ fn flatten_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "location", extended to an earlier layer setting global.
+    #[test]
+    fn location_observes_global_from_an_earlier_layer_until_disabled() {
+        let mut flat = Options::new();
+        let mut user = Options::from_iter([("global".into(), json!(true))]);
+        let mut cli = Options::from_iter([("location".into(), json!("project"))]);
+        flatten(&mut user, &mut flat);
+        flatten(&mut cli, &mut flat);
+        assert_eq!(flat["global"], true);
+        assert_eq!(flat["location"], "global");
+        assert_eq!(cli["location"], "project");
+
+        let mut reset = Options::from_iter([("global".into(), json!(false))]);
+        flatten(&mut reset, &mut flat);
+        assert_eq!(flat["global"], false);
+        assert_eq!(flat["location"], "global");
+        flatten(&mut cli, &mut flat);
+        assert_eq!(flat["location"], "project");
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "save-bundle", extended to ConfigData's prototype chain.
+    #[test]
+    fn inherited_peer_disables_bundling_without_replaying_save_type() {
+        use crate::{Config, Layer, Source};
+
+        for (peer, bundle, kind) in [
+            (None, false, "prod"),
+            (Some("false"), true, "prod"),
+            (Some("true"), false, "peer"),
+        ] {
+            let mut cfg = Config::default();
+            let user = Layer::from([("save-peer".into(), vec!["true".into()])]);
+            let project = Layer::from([("save-prod".into(), vec!["true".into()])]);
+            let mut cli = Layer::from([("save-bundle".into(), vec!["true".into()])]);
+            if let Some(flag) = peer {
+                cli.insert("save-peer".into(), vec![flag.into()]);
+            }
+            cfg.insert_layer(Source::User, user).unwrap();
+            cfg.insert_layer(Source::Project, project).unwrap();
+            cfg.insert_layer(Source::Cli, cli).unwrap();
+            let flat = cfg.flat_at(0);
+            assert_eq!(flat["saveBundle"], bundle);
+            assert_eq!(flat["saveType"], kind);
+        }
+    }
+
     // npm/cli 7acc3775 workspaces/config/lib/definitions/definitions.js
     // min-release-age-exclude uses String.trim on each pattern.
     #[test]

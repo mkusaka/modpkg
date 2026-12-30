@@ -474,7 +474,8 @@ pub(super) fn run_selected(
     let mut notice = notices(cfg.get("loglevel"), history, log_color(&cfg));
     let mut aggregate = Vec::new();
     let mut bare_root = None;
-    let mut exit = 0;
+    let mut status = 0;
+    let mut failed_listing = false;
     // npm checks development engines on local invocations only. Workspace
     // selection has already rejected global mode before any script can run.
     let check = |pkg: &Value| check_script_developer(pkg, &cfg, command);
@@ -513,7 +514,7 @@ pub(super) fn run_selected(
                     continue;
                 }
                 println!("{}", terminal_json(&format!("{scripts:#}")));
-                return Ok(exit);
+                return Ok(status);
             }
             pkg["scripts"] = Value::Object(
                 items
@@ -527,6 +528,10 @@ pub(super) fn run_selected(
         if pos.is_empty() {
             // RunScript.#list calls Object.entries before testing silent.
             if pkg.get("scripts").is_some_and(Value::is_null) {
+                if json && !flags.silent {
+                    failed_listing = true;
+                    break;
+                }
                 return Err(NULL_SCRIPTS.into());
             }
             if flags.silent {
@@ -545,7 +550,7 @@ pub(super) fn run_selected(
                     aggregate.push((name, Value::Object(scripts)));
                 } else {
                     print_scripts(scripts)?;
-                    return Ok(exit);
+                    return Ok(status);
                 }
                 continue;
             }
@@ -609,31 +614,53 @@ pub(super) fn run_selected(
         if !last {
             eprintln!();
         }
-        exit = code;
+        status = code;
     }
     if json && pos.is_empty() && !flags.silent {
-        // display.js merges buffered objects, but the first array wins.
-        let output = match bare_root {
-            Some(Value::Object(mut scripts)) => {
-                use modpkg_cli::display::array_index;
-                let indexed = aggregate
-                    .iter()
-                    .enumerate()
-                    .all(|(i, (key, _))| array_index(key).map(|n| n as usize) == Some(i + 1));
-                scripts.extend(aggregate);
-                super::pkg::order_properties(&mut scripts);
-                if indexed {
-                    print_scripts(scripts)?;
-                    return Ok(exit);
-                }
-                Value::Object(scripts)
+        let overwritten = print_workspace_scripts(bare_root, aggregate, failed_listing)?;
+        if failed_listing {
+            if overwritten && cfg.get("loglevel") != Some("error") {
+                exit.json_overwrite_warning_color = Some(log_color(&cfg));
             }
-            Some(array) => array,
-            None => modpkg_cli::display::keyed_json(aggregate),
-        };
-        println!("{}", terminal_json(&format!("{output:#}")));
+            exit.written = true;
+            return Err(NULL_SCRIPTS.into());
+        }
     }
-    Ok(exit)
+    Ok(status)
+}
+
+fn print_workspace_scripts(
+    bare_root: Option<Value>,
+    aggregate: Vec<(String, Value)>,
+    failed: bool,
+) -> Result<bool, String> {
+    // display.js merges buffered objects, but the first array wins.
+    let mut output = match bare_root {
+        Some(Value::Object(mut scripts)) => {
+            use modpkg_cli::display::array_index;
+            let indexed = aggregate
+                .iter()
+                .enumerate()
+                .all(|(i, (key, _))| array_index(key).map(|n| n as usize) == Some(i + 1));
+            scripts.extend(aggregate);
+            super::pkg::order_properties(&mut scripts);
+            if indexed && scripts.contains_key("0") {
+                print_scripts(scripts)?;
+                return Ok(false);
+            }
+            Value::Object(scripts)
+        }
+        Some(array) => array,
+        None => modpkg_cli::display::keyed_json(aggregate),
+    };
+    // display.js getJsonBuffer adds an error only to object results.
+    let mut overwritten = false;
+    if failed && output.is_object() {
+        overwritten = output.get("error").is_some_and(|v| v != "");
+        output = crate::utils::exit_handler::merge_error([output], None, NULL_SCRIPTS, "");
+    }
+    println!("{}", terminal_json(&format!("{output:#}")));
+    Ok(overwritten)
 }
 
 // display.js merges a single object into an array if it owns index zero.

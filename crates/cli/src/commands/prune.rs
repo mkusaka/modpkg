@@ -7,9 +7,14 @@ use std::{collections::HashSet, io::IsTerminal, path::Path};
 pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let started = std::time::Instant::now();
     let selection = super::workspaces::select_implicit(args)?;
+    let ignored_config = selection.ignored_config();
+    if !crate::utils::cmd_list::global_requested(args) {
+        selection.enter_install_root()?;
+    }
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let cfg = super::ci::config_at(&selection.args, root)?;
+    super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;

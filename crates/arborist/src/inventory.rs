@@ -331,10 +331,17 @@ impl Inventory {
             // request for a provider without changing either endpoint.
             self.pruned_peer_fallbacks.clear();
         } else if !self.pruned_peer_fallbacks.is_empty() {
-            self.pruned_peer_fallbacks.remove(location);
-            self.pruned_peer_fallbacks.retain(|_, targets| {
-                targets.retain(|target| target != location);
-                !targets.is_empty()
+            // A replacement owner can reroute its nested consumer through
+            // an optional dependency while both endpoints keep their paths.
+            let affected = |slot: &str| {
+                slot == location
+                    || slot
+                        .strip_prefix(location)
+                        .is_some_and(|tail| tail.starts_with("/node_modules/"))
+            };
+            self.pruned_peer_fallbacks.retain(|source, targets| {
+                targets.retain(|target| !affected(target));
+                !affected(source) && !targets.is_empty()
             });
         }
         if let Some(key) = Self::spelling_key(&node) {

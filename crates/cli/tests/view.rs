@@ -253,10 +253,19 @@ fn outdated() {
             read += n;
         }
         assert!(buffer.starts_with(b"GET /example "));
-        let body=json!({"name":"example","dist-tags":{"latest":"2.0.0"},"versions":{
-          "1.0.0":{"name":"example","version":"1.0.0"},
-          "1.1.0":{"name":"example","version":"1.1.0"},
-          "2.0.0":{"name":"example","version":"2.0.0"}},"time":{"1.0.0":"2019-01-01","1.1.0":"2019-01-02","2.0.0":"2020-01-01"}}).to_string();
+        // npm/cli 7acc3775 outdated.js exposes homepage in --long mode.
+        let homepage = "https://example.test/a\u{7f}b\u{85}tail";
+        let body = json!({
+            "name": "example", "homepage": homepage,
+            "dist-tags": {"latest": "2.0.0"},
+            "versions": {
+                "1.0.0": {"name": "example", "version": "1.0.0"},
+                "1.1.0": {"name": "example", "version": "1.1.0"},
+                "2.0.0": {"name": "example", "version": "2.0.0"}
+            },
+            "time": {"1.0.0": "2019-01-01", "1.1.0": "2019-01-02", "2.0.0": "2020-01-01"}
+        })
+        .to_string();
         write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     });
     let out = invoke(d, &["outdated", "--json", "--long"]);
@@ -268,6 +277,10 @@ fn outdated() {
     assert_eq!(data["example"]["wanted"], "1.1.0");
     assert_eq!(data["example"]["latest"], "2.0.0");
     assert_eq!(data["example"]["type"], "dependencies");
+    assert_eq!(
+        data["example"]["homepage"],
+        "https://example.test/a^?b^Etail"
+    );
     assert_eq!(
         data["example"]["dependent"],
         d.file_name().unwrap().to_str().unwrap()

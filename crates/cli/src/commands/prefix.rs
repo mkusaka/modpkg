@@ -70,25 +70,34 @@ pub(super) fn missing_lstat(root: &std::path::Path) -> String {
     format!("ENOENT: no such file or directory, lstat '{path}'")
 }
 
+fn failed_lstat(root: &std::path::Path, code: &'static str) -> Option<modpkg_arborist::Error> {
+    let (kind, description) = match code {
+        "ENOENT" => (std::io::ErrorKind::NotFound, "no such file or directory"),
+        "ENOTDIR" => (std::io::ErrorKind::NotADirectory, "not a directory"),
+        _ => return None,
+    };
+    let path = failed_component(root, kind)?;
+    let raw = path.to_string_lossy();
+    let path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let message = format!("{description}, lstat '{path}'");
+    Some(modpkg_arborist::Error::new(code, message))
+}
+
+pub(crate) fn rebuild_prefix_error(root: &std::path::Path, error: std::io::Error) -> String {
+    let code = match error.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT",
+        std::io::ErrorKind::NotADirectory => "ENOTDIR",
+        _ => return error.to_string(),
+    };
+    failed_lstat(root, code).map_or_else(|| error.to_string(), |e| e.to_string())
+}
+
 pub(super) fn inspection_tree(
     arborist: &modpkg_arborist::Arborist,
 ) -> Result<modpkg_arborist::Tree, modpkg_arborist::Error> {
-    arborist.load_global_actual(|_| true).map_err(|error| {
-        let (kind, description) = match error.code {
-            "ENOENT" => (std::io::ErrorKind::NotFound, "no such file or directory"),
-            "ENOTDIR" => (std::io::ErrorKind::NotADirectory, "not a directory"),
-            _ => return error,
-        };
-        if let Some(path) = failed_component(&arborist.path, kind) {
-            let raw = path.to_string_lossy();
-            let path = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-            return modpkg_arborist::Error::new(
-                error.code,
-                format!("{description}, lstat '{path}'"),
-            );
-        }
-        error
-    })
+    arborist
+        .load_global_actual(|_| true)
+        .map_err(|error| failed_lstat(&arborist.path, error.code).unwrap_or(error))
 }
 
 pub fn workspace_parent(prefix: &std::path::Path) -> Result<Option<(String, PathBuf)>, String> {

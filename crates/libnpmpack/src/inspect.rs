@@ -203,9 +203,12 @@ fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Val
             let text = String::from_utf8_lossy(&bytes);
             manifest = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text))?;
         }
-        unpacked += entry.size();
+        // node-tar reports a logical size of zero for directory headers.
+        // tar-rs still consumes any physical body under the decoder limit.
+        let size = if directory { 0 } else { entry.size() };
+        unpacked += size;
         let mode = tar_mode(entry.header())?;
-        files.push(listing_entry(path, entry.size(), mode));
+        files.push(listing_entry(path, size, mode));
     }
     if invalid_header {
         // Like pacote's unpack_stream, check for a nearby zlib failure
@@ -354,6 +357,34 @@ fn bare_package_directory_keeps_its_listing_name() {
     assert!(files.contains(&json!({"path":"package","size":0,"mode":0o755})));
     assert!(inspect(&archive(tar::EntryType::Directory, true)).is_err());
     assert!(inspect(&archive(tar::EntryType::Regular, false)).is_err());
+}
+
+// npm/cli 7acc3775 node-tar header.js clears the type-5 size before
+// lib/utils/tar.js getContents counts bytes, even for a directory body.
+#[test]
+fn directory_bodies_do_not_inflate_downloaded_file_sizes() {
+    use tar::EntryType::{Directory, Regular};
+    let mut tar = tar::Builder::new(Vec::new());
+    let pkg = r#"{"name":"demo","version":"1.0.0"}"#;
+    for (path, kind, body) in [
+        ("package/package.json", Regular, pkg),
+        ("package/docs/", Directory, "junk"),
+        ("package/docs/a", Regular, "abc"),
+    ] {
+        let mut header = tar::Header::new_ustar();
+        header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+        header.set_entry_type(kind);
+        header.set_mode(0o755);
+        header.set_size(body.len() as u64);
+        header.set_cksum();
+        tar.append(&header, body.as_bytes()).unwrap();
+    }
+    let contents = inspect(&tar.into_inner().unwrap()).unwrap();
+    assert_eq!(contents["entryCount"], 3);
+    assert_eq!(contents["unpackedSize"], pkg.len() + 3);
+    let files = contents["files"].as_array().unwrap();
+    assert!(files.contains(&json!({"path":"docs/","size":0,"mode":0o755})));
+    assert!(files.contains(&json!({"path":"docs/a","size":3,"mode":0o755})));
 }
 
 // npm/cli 7acc3775 node-tar header.js and lib/utils/tar.js getContents

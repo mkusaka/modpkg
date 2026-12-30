@@ -537,3 +537,71 @@ fn rebuild_validates_explicit_config_paths_before_filtering_packages() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/rebuild.js "filter by directory".
+#[test]
+fn rebuild_resolves_the_tree_and_relative_directory_filters_from_distinct_roots() {
+    for (args, linked) in [
+        (vec!["b"], true),
+        (vec!["file:../node_modules/b"], true),
+        (vec!["file:node_modules/b"], false),
+        (vec!["--prefix", "..", "file:../node_modules/b"], true),
+        (vec!["--prefix", "..", "file:node_modules/b"], false),
+        (vec!["--prefix", ".", "b"], false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let child = root.join("child");
+        let dep = root.join("node_modules/b");
+        fs::create_dir(&child).unwrap();
+        fs::create_dir_all(&dep).unwrap();
+        let owner = r#"{"name":"app","dependencies":{"b":"1.0.0"}}"#;
+        let pkg = r#"{"name":"b","version":"1.0.0","bin":"index.js"}"#;
+        fs::write(root.join("package.json"), owner).unwrap();
+        fs::write(dep.join("package.json"), pkg).unwrap();
+        fs::write(dep.join("index.js"), "#!/usr/bin/env node\n").unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&child)
+            .args(["rebuild", "--offline", "--ignore-scripts"])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert_eq!(root.join("node_modules/.bin/b").exists(), linked, "{args:?}");
+        assert!(!child.join("node_modules").exists());
+        assert_eq!(fs::read_to_string(root.join("package.json")).unwrap(), owner);
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/rebuild.js loads the actual tree before
+// validating filters. Arborist reports the first component realpath cannot read.
+#[test]
+fn missing_rebuild_prefix_precedes_filter_validation_and_has_no_side_effects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join("regular"), "untouched").unwrap();
+    let cases = [
+        ("missing/child", "ENOENT", "missing"),
+        #[cfg(unix)]
+        ("regular/part/child", "ENOTDIR", "regular/part"),
+    ];
+    for (prefix, code, first) in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["rebuild", "--prefix", prefix, "--offline", "--json"])
+            .arg("b@latest")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["code"], code, "{body}");
+        let summary = body["error"]["summary"].as_str().unwrap();
+        let path = summary.split_once(", lstat '").unwrap().1;
+        assert!(std::path::Path::new(path.trim_end_matches('\'')).ends_with(first));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("syscall lstat"));
+        assert!(!root.join("missing").exists());
+        assert!(!root.join("node_modules").exists());
+        assert_eq!(fs::read_to_string(root.join("regular")).unwrap(), "untouched");
+    }
+}

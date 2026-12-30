@@ -395,10 +395,8 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         }
     }
     values.iter_mut().for_each(super::pkg::normalize_projection);
-    println!(
-        "{}",
-        modpkg_cli::display::pretty_json(&values).map_err(|e| e.to_string())?
-    );
+    let text = modpkg_cli::display::pretty_json(&values).map_err(|e| e.to_string())?;
+    println!("{}", crate::utils::error_message::terminal_json(&text));
     let actual = values.len();
     if let Some(number) = count
         && expected.is_none()

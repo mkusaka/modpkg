@@ -111,6 +111,7 @@ pub struct ExitHandler {
     pub silent: bool,
     pub versions: bool,
     pub written: bool,
+    pub json_overwrite_warning_color: Option<bool>,
     pub listing: Option<(&'static str, bool)>,
     diagnostics: diagnostics::Diagnostics,
     pub timers: modpkg_cli::timers::Timers,
@@ -146,6 +147,11 @@ impl ExitHandler {
         let error = result.err();
         let code = if let Some(message) = &error {
             self.report(message);
+            // display.js warns at flush time, after the primary diagnostic.
+            if let Some(color) = self.json_overwrite_warning_color {
+                let prefix = modpkg_cli::display::log_prefix("mod", "warn", "", color);
+                eprintln!("{prefix} overwriting existing error on json output");
+            }
             // npm forwards signed system and zlib errors through process.exit.
             match message.split_once(": ") {
                 _ if error_message::missing_file(message).is_some() => missing_errno(),

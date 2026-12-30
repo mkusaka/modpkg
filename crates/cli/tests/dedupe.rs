@@ -164,6 +164,8 @@ fn preview_reports_paths_without_modifying_disk() {
         fs::create_dir_all(root.join(loc)).unwrap();
         fs::write(root.join(loc).join("package.json"), pkg.to_string()).unwrap();
     }
+    let child = root.join("child");
+    fs::create_dir(&child).unwrap();
     for flags in [
         vec!["find-dupes"],
         vec!["dedupe", "--dry-run"],
@@ -197,6 +199,18 @@ fn preview_reports_paths_without_modifying_disk() {
             report["remove"].as_array().unwrap().len(),
             report["removed"].as_u64().unwrap() as usize
         );
+        // npm/cli 7acc3775 dedupe.js and find-dupes.js preview npm.prefix.
+        let nested = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&child)
+            .args(&flags)
+            .args(["--json", "--offline"])
+            .output()
+            .unwrap();
+        assert!(nested.status.success(), "{nested:?}");
+        let preview: Value = serde_json::from_slice(&nested.stdout).unwrap();
+        assert_eq!(preview, report);
+        assert!(!child.join("node_modules").exists());
+        assert!(!child.join("package-lock.json").exists());
         assert!(invoke(&["--silent"]).stdout.is_empty());
         assert!(
             root.join("node_modules/a/node_modules/x/package.json")

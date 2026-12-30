@@ -597,6 +597,12 @@ fn from_file_with(
         )
     })?);
     let source = res.raw_spec.strip_prefix("file:").unwrap_or(&res.raw_spec);
+    // fromFile rewrites a leading dot segment before URL parsing. The URL
+    // then discards trailing C0 controls except those that pathToFileURL
+    // already escaped (NUL, tab, newline and carriage return).
+    let first = source.trim_start_matches('/').split('/').next();
+    let unescaped = |c| c <= '\x1f' && !matches!(c, '\0' | '\t' | '\r' | '\n');
+    let source = source.trim_end_matches(unescaped);
     #[cfg(unix)]
     let original = source;
     let trimmed = source.trim_start_matches('/');
@@ -604,7 +610,8 @@ fn from_file_with(
     // Four or more keep a rooted POSIX path, including a literal /~/ directory.
     let source = if cfg!(unix) && source.starts_with("////") {
         source
-    } else if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))
+    } else if matches!(first, Some("." | ".."))
+        || trimmed.split('/').next() == Some("~")
         || (cfg!(windows) && trimmed.as_bytes().get(1) == Some(&b':'))
     {
         trimmed
@@ -920,6 +927,27 @@ mod tests {
             let spec = npa(raw, base).unwrap();
             assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
             assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js pathToFileURL and fromFile,
+    // extending test/basic.js file URL cases to unescaped trailing controls.
+    #[cfg(unix)]
+    #[test]
+    fn file_urls_trim_only_controls_not_escaped_by_path_to_file_url() {
+        let base = Path::new("/project/sub");
+        for (raw, fetch, save) in [
+            ("file:lib\x0b\x1f", "/project/sub/lib", "file:lib"),
+            ("file:a\x1fb", "/project/sub/a\x1fb", "file:a\x1fb"),
+            ("file:a\x1f\t", "/project/sub/a\x1f\t", "file:a\x1f\t"),
+            ("file:foo.tgz\x0c", "/project/sub/foo.tgz", "file:foo.tgz"),
+            ("file:/..\x1f", "/", "file:/"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.raw_spec, raw);
+            assert_eq!(spec.kind, Kind::Directory);
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw:?}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw:?}");
         }
     }
 

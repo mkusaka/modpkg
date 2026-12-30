@@ -297,7 +297,7 @@ impl Partial {
                 }
                 continue;
             }
-            if idx != precision || idx >= 2 {
+            if idx != precision || idx >= 2 || (o.loose && part.len() > crate::MAX_LENGTH) {
                 return Err(InvalidRange);
             }
             digits[idx] = number(part, o.loose)?;
@@ -315,27 +315,37 @@ impl Partial {
             precision,
         })
     }
-    fn next(&self, precision: usize) -> String {
+    // Only the incremented field passes through unary + in range.js.
+    // Keep preceding digits until SemVer checks the expanded bound's length.
+    fn next(&self, raw: &str, precision: usize) -> String {
         let [a, b, c] = self.version.core();
-        match precision {
-            1 => format!("{}.0.0", a + 1),
-            2 => format!("{a}.{}.0", b + 1),
-            _ => format!("{a}.{b}.{}", c + 1),
+        if precision == 1 {
+            return format!("{}.0.0", a + 1);
+        }
+        let mut fields = raw.trim_start_matches(['v', '=', ' ']).split('.');
+        let major = fields.next().unwrap();
+        if precision == 2 {
+            format!("{major}.{}.0", b + 1)
+        } else {
+            let minor = fields.next().unwrap();
+            format!("{major}.{minor}.{}", c + 1)
+        }
+    }
+    fn partial_bound(&self, raw: &str, op: &str, suffix: &str) -> String {
+        // replaceGTE0 compares the expanded spelling before Comparator
+        // normalizes leading zeros in loose mode. Keep captured digits.
+        let mut fields = raw.trim_start_matches(['v', '=', ' ']).split('.');
+        let major = fields.next().unwrap();
+        if self.precision == 1 {
+            format!("{op}{major}.0.0{suffix}")
+        } else {
+            let minor = fields.next().unwrap();
+            format!("{op}{major}.{minor}.0{suffix}")
         }
     }
     fn lower(&self, raw: &str, o: Options) -> String {
-        // replaceGTE0 compares the expanded spelling before Comparator
-        // normalizes leading zeros in loose mode. Keep captured digits.
-        let raw = raw.trim_start_matches(['v', '=', ' ']);
         let z = if o.include_prerelease { "-0" } else { "" };
-        let mut fields = raw.split('.');
-        let major = fields.next().unwrap();
-        if self.precision == 1 {
-            format!(">={major}.0.0{z}")
-        } else {
-            let minor = fields.next().unwrap();
-            format!(">={major}.{minor}.0{z}")
-        }
+        self.partial_bound(raw, ">=", z)
     }
 }
 // replaceCaret, replaceTilde and upper hyphen bounds insert a separator
@@ -369,7 +379,7 @@ fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
     }
     if hi.precision > 0 {
         if hi.precision < 3 || (o.include_prerelease && hi.version.prerelease.is_empty()) {
-            out.push(format!("<{}-0", hi.next(hi.precision)));
+            out.push(format!("<{}-0", hi.next(b, hi.precision)));
         } else if hi.version.prerelease.is_empty() {
             out.push(format!("<={b}"));
         } else {
@@ -389,7 +399,7 @@ fn split_range_token(token: &str) -> (&'static str, &str) {
 }
 
 // Loose parsing drops tokens that fail the comparator grammar. A valid
-// numeric token above MAX_SAFE_INTEGER instead fails in the constructor.
+// token exceeding MAX_LENGTH or MAX_SAFE_INTEGER fails in the constructor.
 // Recheck only rejected long tokens, substituting safe numbers to distinguish
 // syntax errors from overflow without duplicating the wildcard grammar.
 fn loose_bound_overflows(token: &str, options: Options) -> bool {
@@ -400,7 +410,17 @@ fn loose_bound_overflows(token: &str, options: Options) -> bool {
     let mut rest = raw.trim_start_matches(['v', '=']);
     let mut checked = String::new();
     let mut start = 0;
-    for _ in 0..3 {
+    for index in 0..3 {
+        if index == 2 && raw.len() > crate::MAX_LENGTH {
+            // Both core fields already match the loose regex. A valid
+            // patch and suffix complete a comparator whose constructor
+            // will reject its total length, even beside a valid range.
+            let patch = super::semver::patch_width(rest, true);
+            if patch > 0 {
+                return patch == rest.len()
+                    || super::semver::check_range_suffix(&rest[patch..], true).is_ok();
+            }
+        }
         let width = rest.bytes().take_while(u8::is_ascii_digit).count();
         if width == 0 || width > crate::MAX_LENGTH {
             break;
@@ -478,7 +498,7 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
         } else {
             format!(">={s}")
         };
-        return Ok(vec![lo, format!("<{}-0", p.next(idx))]);
+        return Ok(vec![lo, format!("<{}-0", p.next(s, idx))]);
     }
     if p.precision == 3 {
         // The >=0.0.0 wildcard check precedes comparator normalization.
@@ -486,9 +506,9 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
     }
     let z = if o.include_prerelease { "-0" } else { "" };
     Ok(vec![match op {
-        ">" => format!(">={}{z}", p.next(p.precision)),
-        "<=" => format!("<{}-0", p.next(p.precision)),
-        "<" => format!("<{v}-0"),
+        ">" => format!(">={}{z}", p.next(s, p.precision)),
+        "<=" => format!("<{}-0", p.next(s, p.precision)),
+        "<" => p.partial_bound(s, "<", "-0"),
         _ => p.lower(s, o),
     }])
 }
@@ -533,10 +553,15 @@ fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
     if !valid {
         let normalized = crate::trim_comparator_whitespace(&stripped);
         crate::debug(format_args!("comparator trim {normalized}"));
-        valid = normalized.is_empty();
+        valid = normalized.is_empty() || (o.loose && normalized.starts_with(' '));
         let mut iter = normalized.split(' ').peekable();
         while let Some(word) = iter.next() {
             if word.is_empty() {
+                // Stripping a build can expose spaces after trim(). The
+                // final split(/\s+/) keeps empty edge comparators, but
+                // collapses interior runs. A trailing tilde or caret may
+                // already have consumed the last space below.
+                valid |= o.loose && iter.peek().is_none();
                 if !o.loose && iter.peek() == Some(&"=") {
                     return Err(InvalidRange);
                 }
@@ -861,6 +886,25 @@ mod tests {
         }
     }
 
+    // npm/node-semver 10745038 classes/range.js parseRange removes
+    // builds before filtering loose comparators, after trimming each arm.
+    #[test]
+    fn loose_build_only_tokens_leave_wildcards_only_at_the_edges() {
+        let options = Options {
+            loose: true,
+            include_prerelease: false,
+        };
+        for raw in ["bad +build", "+build bad", "bad +build || ^2"] {
+            let range = Range::parse_with(raw, options).unwrap();
+            assert_eq!(range.format(), "", "{raw}");
+            assert!(range.test_str("1.2.3"));
+            assert!(Range::parse(raw).is_err(), "{raw}");
+        }
+        for raw in ["bad +build worse", "^ +build", "~> +build"] {
+            assert!(Range::parse_with(raw, options).is_err(), "{raw}");
+        }
+    }
+
     #[test]
     fn range_build_metadata_is_removed_globally() {
         // npm/node-semver@10745038 test/fixtures/range-parse.js, extended to adjacent builds.
@@ -883,6 +927,36 @@ mod tests {
             assert!(Range::parse(spec).is_err(), "{spec}");
         }
         assert!(SemVer::parse_with("1.2.3+build+local", Options::default()).is_err());
+    }
+
+    // npm/node-semver 10745038 classes/range.js replaceXRange and
+    // hyphenReplace, extending test/fixtures/range-parse.js at MAX_LENGTH.
+    #[test]
+    fn expanded_comparators_keep_unincremented_digits_until_length_validation() {
+        let options = Options {
+            loose: true,
+            include_prerelease: true,
+        };
+        for width in [250, 251] {
+            let a = "0".repeat(width);
+            for spec in [
+                format!("<{a}.x"),
+                format!(">{a}.1.x"),
+                format!("<={a}.2"),
+                format!("1 - {a}.2"),
+                format!("1 - {a}.2.3"),
+            ] {
+                let parsed = Range::parse_with(&spec, options);
+                assert_eq!(parsed.is_ok(), width == 250, "{spec}");
+            }
+        }
+        for width in [256, 257] {
+            let a = "0".repeat(width);
+            for spec in [format!(">{a}.x"), format!(">1.{a}.x")] {
+                let parsed = Range::parse_with(&spec, options);
+                assert_eq!(parsed.is_ok(), width == 256, "{spec}");
+            }
+        }
     }
 
     // npm/node-semver@10745038 classes/range.js replaceGTE0, extending
@@ -1055,6 +1129,26 @@ mod tests {
             assert!(Range::parse(spec).is_err(), "{spec}");
             let range = Range::parse_with(spec, loose).unwrap();
             assert_eq!(range.format(), expected, "{spec}");
+        }
+    }
+
+    // npm/node-semver 10745038 classes/range.js parseRange applies
+    // COMPARATORLOOSE before constructing each full SemVer.
+    #[test]
+    fn loose_conjunctions_distinguish_length_errors_from_invalid_identifiers() {
+        let options = Options {
+            loose: true,
+            ..Options::default()
+        };
+        for (part, limit) in [("a", 251), ("1", 256)] {
+            for op in ["", ">=", "~", "^"] {
+                let spec = |n| format!(">=1 {op}1.2.3-{}", part.repeat(n));
+                assert!(Range::parse_with(&spec(250), options).is_ok());
+                assert!(Range::parse_with(&spec(limit), options).is_err());
+                assert!(!crate::satisfies_with("2.0.0", &spec(limit), options));
+                let range = Range::parse_with(&spec(limit + 1), options).unwrap();
+                assert_eq!(range.format(), ">=1.0.0");
+            }
         }
     }
 

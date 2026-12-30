@@ -112,7 +112,8 @@ fn output(rows: Vec<Entry>, json: bool, long: bool, parseable: bool, color: bool
             }
         }
         super::pkg::order_properties(&mut result);
-        println!("{}", serde_json::to_string_pretty(&result).unwrap());
+        let text = modpkg_cli::display::pretty_json(&result).unwrap();
+        println!("{}", crate::utils::error_message::terminal_json(&text));
         return;
     }
     if rows.is_empty() {

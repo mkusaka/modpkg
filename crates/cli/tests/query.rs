@@ -192,3 +192,32 @@ fn query_forces_json_before_engine_validation_and_lock_loading() {
         assert!(out.stderr.is_empty(), "{args:?} {out:?}");
     }
 }
+
+// npm/cli 7acc3775 lib/commands/{query,explain}.js output.buffer and
+// lib/utils/format.js render DEL and C1 after JSON.stringify escapes C0.
+#[test]
+fn inspection_json_formats_controls_without_changing_the_installed_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/item");
+    fs::create_dir_all(&dep).unwrap();
+    let text = "1.0.0\u{7f}mid\u{85}end\u{1}";
+    let owner = json!({"name":"app","description":text,"dependencies":{"item":"1.0.0"}});
+    let pkg = json!({"name":"item","version":text}).to_string();
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    fs::write(dep.join("package.json"), &pkg).unwrap();
+    for (cmd, selector, field) in [
+        ("query", ":root", "description"),
+        ("explain", "item", "version"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args([cmd, selector, "--json", "--offline", "--no-color"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows[0][field], "1.0.0^?mid^Eend\u{1}", "{cmd}");
+        assert_eq!(fs::read_to_string(dep.join("package.json")).unwrap(), pkg);
+    }
+}

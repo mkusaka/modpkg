@@ -311,3 +311,35 @@ fn lock_only_no_save_prune_uses_the_public_graph_without_writing_it() {
         assert!(!modules.join("x").exists());
     }
 }
+
+// npm/cli 7acc3775 lib/commands/prune.js uses npm.prefix, not process.cwd().
+#[test]
+fn nested_prune_previews_and_removes_only_from_the_discovered_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let caller = root.join("child");
+    let unused = root.join("node_modules/unused");
+    fs::create_dir(&caller).unwrap();
+    fs::create_dir_all(&unused).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let pkg = r#"{"name":"unused","version":"1.0.0"}"#;
+    fs::write(unused.join("package.json"), pkg).unwrap();
+    for dry in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        cmd.current_dir(&caller)
+            .args(["prune", "--json", "--offline", "--ignore-scripts"]);
+        if dry {
+            cmd.arg("--dry-run");
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["removed"], 1);
+        assert_eq!(body["remove"][0]["name"], "unused");
+        let path = std::path::Path::new(body["remove"][0]["path"].as_str().unwrap());
+        assert!(path.ends_with("node_modules/unused"));
+        assert_eq!(unused.exists(), dry);
+        assert!(!caller.join("package-lock.json").exists());
+        assert!(!caller.join("node_modules").exists());
+    }
+}

@@ -3,6 +3,7 @@ mod auth_repair;
 pub use auth_repair::PlaceholderRepair;
 mod basic_auth;
 pub use basic_auth::{BasicCredentials, RegistryCredentials};
+pub mod ci_info;
 pub mod definition;
 mod definitions;
 mod diagnostics;

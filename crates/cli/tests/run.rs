@@ -3575,7 +3575,7 @@ console.log(JSON.stringify([...opts, ...process.argv.slice(2)]))"#;
     assert_eq!(row, expected);
 }
 
-// npm/cli 7acc3775 lib/commands/run.js and workspaces/package-json/lib/normalize.js
+// npm/cli 7acc3775 lib/commands/run.js and node_modules/@npmcli/package-json/lib/normalize.js
 // reject non-string bin entries before running any hooks.
 #[test]
 fn invalid_bin_keeps_the_node_path_error_before_running_scripts() {
@@ -3667,4 +3667,49 @@ fn a_bad_workspace_owner_is_skipped_only_during_ancestor_discovery() {
         .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "local");
+}
+
+// npm/cli 7acc3775 lib/commands/run.js #list and lib/utils/display.js
+// getJsonBuffer keep earlier workspaces when Object.entries(null) fails.
+#[test]
+fn workspace_json_keeps_buffered_scripts_on_a_later_listing_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = r#"{"name":"root","workspaces":["a","b","c"]}"#;
+    fs::write(root.join("package.json"), owner).unwrap();
+    for dir in ["a", "b", "c"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let broken = r#"{"name":"b","scripts":null}"#;
+    fs::write(root.join("b/package.json"), broken).unwrap();
+    fs::write(root.join("c/package.json"), r#"{"name":"c"}"#).unwrap();
+    let scripts = serde_json::json!({"probe":"echo ok"});
+    let error = serde_json::json!({
+        "summary":"Cannot convert undefined or null to object","detail":""
+    });
+    for name in ["a", "error", "0"] {
+        let pkg = serde_json::json!({"name":name,"scripts":scripts});
+        fs::write(root.join("a/package.json"), pkg.to_string()).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["run", "--workspaces", "--json", "--no-color"])
+            .arg("--loglevel=warn")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let expected = match name {
+            "0" => serde_json::json!([scripts]),
+            "error" => serde_json::json!({"error":error}),
+            _ => serde_json::json!({"a":scripts,"error":error}),
+        };
+        assert_eq!(body, expected, "{name}");
+        let log = String::from_utf8(out.stderr).unwrap();
+        let warning = "overwriting existing error on json output";
+        assert_eq!(log.contains(warning), name == "error", "{log}");
+        if let Some(warn) = log.find(warning) {
+            let primary = log.find("Cannot convert undefined or null").unwrap();
+            assert!(primary < warn, "{log}");
+        }
+    }
 }

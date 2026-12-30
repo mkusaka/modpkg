@@ -395,3 +395,83 @@ fn view_rejects_null_only_for_a_selected_release() {
     let err = select(&cfg, pack, "1", &fields, false).unwrap_err();
     assert_eq!(err, "E404: app: Unpublished on null");
 }
+
+// npm/cli 7acc3775 lib/commands/view.js execWorkspaces buffers each E404
+// separately. lib/utils/display.js getJsonBuffer merges the two streams.
+#[test]
+fn numeric_workspace_results_and_errors_use_independent_json_arrays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let run = |first: &str, second: &str, value: Value| {
+        let mut warnings = Vec::new();
+        let mut result = String::new();
+        let failed = workspace(
+            &cfg,
+            [first.to_owned(), second.to_owned()],
+            "",
+            &["answer".to_owned()],
+            true,
+            |_, spec| {
+                if spec.name.as_deref() == Some(second) {
+                    return Err("E404: 404".into());
+                }
+                Ok(serde_json::json!({
+                    "_id":first, "name":first, "dist-tags":{"latest":"1.0.0"},
+                    "versions":{"1.0.0":{"name":first,"version":"1.0.0","answer":value}}
+                }))
+            },
+            |diagnostic, text| {
+                if diagnostic {
+                    warnings.push(text);
+                } else {
+                    result.push_str(&text);
+                }
+            },
+        )
+        .unwrap();
+        assert!(failed);
+        (serde_json::from_str::<Value>(&result).unwrap(), warnings)
+    };
+    let (output, warnings) = run("0", "missing", "ok".into());
+    assert_eq!(output, serde_json::json!([["ok"]]));
+    assert!(warnings.is_empty());
+    let (output, warnings) = run("normal", "0", false.into());
+    assert_eq!(output["normal"], serde_json::json!([false]));
+    assert_eq!(output["error"][0]["code"], "E404");
+    assert!(warnings.is_empty());
+    let (output, warnings) = run("error", "missing", "ok".into());
+    assert_eq!(output["error"]["missing"]["code"], "E404");
+    assert_eq!(warnings, ["warn overwriting existing error on json output"]);
+}
+
+// npm/cli 7acc3775 lib/commands/view.js #viewPackage and #packageOutput
+// pass workspace headers and version labels through display formatting.
+#[test]
+fn workspace_field_labels_keep_quotes_and_render_terminal_controls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = modpkg_config::Config::load_with_cli(tmp.path(), &Default::default()).unwrap();
+    let mut lines = Vec::new();
+    let failed = workspace(
+        &cfg,
+        ["a'b".to_owned()],
+        "@>=1",
+        &["version".to_owned()],
+        false,
+        |_, _| {
+            Ok(serde_json::json!({
+                "name":"a'b", "_id":"demo\x1b🚀",
+                "versions":{
+                    "1.0.0":{"name":"a'b","version":"1.0.0"},
+                    "2.0.0":{"name":"a'b","version":"2.0.0"}
+                }
+            }))
+        },
+        |_, text| lines.push(text),
+    )
+    .unwrap();
+    assert!(!failed);
+    assert_eq!(
+        lines.join("\n"),
+        "a'b@>=1:\ndemo^[🚀@1.0.0 '1.0.0'\ndemo^[🚀@2.0.0 '2.0.0'"
+    );
+}

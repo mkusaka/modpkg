@@ -534,6 +534,21 @@ impl Tree {
         for (node, size) in self.inventory.nodes.values_mut().zip(filled) {
             node.edges_in.truncate(size);
         }
+        // A post-prune peer fallback lasts only while the edge stays
+        // attached to that provider. If a private provider intervenes,
+        // removing it later creates an ordinary edge to the ancestor.
+        let nodes = &self.inventory.nodes;
+        self.inventory.pruned_peer_fallbacks.retain(|from, targets| {
+            let Some(source) = nodes.get(from) else {
+                return false;
+            };
+            targets.retain(|to| {
+                source.edges_out.values().any(|edge| {
+                    edge.kind == crate::EdgeType::PeerOptional && edge.to.as_ref() == Some(to)
+                })
+            });
+            !targets.is_empty()
+        });
     }
 
     pub(crate) fn resolve(&self, from: &str, name: &str) -> Option<String> {

@@ -259,3 +259,57 @@ fn workspace_filter_distinguishes_live_link_targets_from_private_extras() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/arborist/index.js workspaceDependencySet,
+// lib/calc-dep-flags.js and lib/node.js shouldOmit. A case collision
+// retains two filter targets but only the last dependency edge is live.
+#[test]
+fn workspace_filter_spelling_and_omission_follow_different_maps() {
+    use modpkg_arborist::Flags;
+    use std::path::Path;
+
+    let left = "packages/left";
+    let right = "packages/right";
+    let shared = "node_modules/k";
+    let base = Path::new("/project");
+    for active in ["foo", "FOO"] {
+        let mut entries = [("foo", left), ("FOO", right)];
+        if active == "foo" {
+            entries.reverse();
+        }
+        let slot = format!("node_modules/{active}");
+        let target = entries[1].1;
+        let mut tree = graph(json!({
+            "":{"name":"r","devDependencies":{"k":"1"}},
+            (left):{"name":"foo","dependencies":{"k":"1"}},
+            (right):{"name":"FOO","optionalDependencies":{"k":"1"}},
+            (slot):{"link":true,"resolved":target},
+            (shared):{"version":"1.0.0"}
+        }));
+        let members = entries
+            .into_iter()
+            .map(|(name, path)| (name.to_owned(), base.join(path)))
+            .collect();
+        tree.set_workspaces(members, base).unwrap();
+        let flags = tree.calc_dep_flags(Flags::default());
+        for (name, location) in entries {
+            let deps = tree.workspace_dependency_set(&[name], false, |_, _| panic!());
+            check(deps, &[location, shared]);
+            let node = tree.inventory.get(location).unwrap();
+            assert_eq!(tree.is_workspace(node), active == name);
+            assert_eq!(flags[location].extraneous, active != name);
+        }
+        let overlap = active == "FOO";
+        assert_eq!(flags[shared].dev_optional, overlap);
+        assert!(!flags[shared].dev && !flags[shared].optional);
+        for (dev, optional) in [(true, false), (false, true), (true, true)] {
+            let omit = Flags {
+                dev,
+                optional,
+                ..Default::default()
+            };
+            let omitted = tree.should_omit_at(shared, flags[shared], omit);
+            assert_eq!(omitted, overlap && dev && optional);
+        }
+    }
+}

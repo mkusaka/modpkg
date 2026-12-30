@@ -812,7 +812,7 @@ fn workspace_map_rejects_archive_specs_without_replacing_existing_members() {
         assert_eq!(root.workspaces(base).as_ref(), Some(&original));
         assert!(!root.edges_out.contains_key("other"));
     }
-    for path in ["a.tgz/child", "a.tgz.org", "a"] {
+    for path in ["a.tgz/child", "a.tgz.org", "a", "a.tar.zst", "a.tzst"] {
         let mut members = original.clone();
         members.insert("other".to_owned(), base.join(path));
         tree.set_workspaces(members, base).unwrap();

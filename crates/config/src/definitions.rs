@@ -8,6 +8,17 @@ use std::{collections::BTreeMap, io::IsTerminal, path::Path};
 // Keep only the environment inputs needed by the display layer. In
 // particular never retain the caller's full environment or credentials.
 pub(crate) fn display_env(env: &Env, windows: bool) -> Env {
+    let lookup = |key: &str| {
+        env.get(key).or_else(|| {
+            if windows {
+                env.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v)
+            } else {
+                None
+            }
+        })
+    };
     let mut filtered = Env::new();
     for key in [
         "EDITOR",
@@ -20,22 +31,15 @@ pub(crate) fn display_env(env: &Env, windows: bool) -> Env {
         "LANG",
         "NO_COLOR",
         "NODE_ENV",
-        "CI",
         "TERM",
-        "GITHUB_ACTIONS",
     ] {
-        let value = env.get(key).or_else(|| {
-            if windows {
-                env.iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                    .map(|(_, v)| v)
-            } else {
-                None
-            }
-        });
-        if let Some(value) = value.filter(|s| !s.is_empty()) {
+        if let Some(value) = lookup(key).filter(|s| !s.is_empty()) {
             filtered.insert(key.to_owned(), value.clone());
         }
+    }
+    // Keep only ci-info's decision, never runner identifiers or URLs.
+    if crate::ci_info::detect(|key| lookup(key).cloned()).active {
+        filtered.insert("CI".into(), "true".into());
     }
     filtered
 }
@@ -92,7 +96,7 @@ fn dynamic_defaults(
                 "vi".into()
             }
         });
-    let ci = var("CI") != Some("false") && (var("CI").is_some() || var("GITHUB_ACTIONS").is_some());
+    let ci = var("CI").is_some_and(|value| !value.is_empty() && value != "false");
     BTreeMap::from([
         ("color".into(), json!(color_default(env))),
         ("unicode".into(), json!(unicode_default(env))),
@@ -401,6 +405,30 @@ mod environment {
         for locale in ["UTF-16", "en_US.UTF-8@variant"] {
             env.insert("LC_CTYPE".into(), locale.into());
             assert!(!unicode_default(&env));
+        }
+    }
+
+    // npm/cli 7acc3775 workspaces/config/test/definitions/definitions.js
+    // "progress" / "default value consistency" uses ci-info.isCI.
+    #[test]
+    fn progress_defaults_use_runner_markers_and_respect_the_ci_override() {
+        for (key, value, windows, enabled) in [
+            ("BUILD_NUMBER", "42", false, false),
+            ("CIRCLECI", "true", false, false),
+            ("TEAMCITY_VERSION", "", false, true),
+            ("JENKINS_URL", "test", false, true),
+            ("gitlab_ci", "true", false, true),
+            ("gitlab_ci", "true", true, false),
+        ] {
+            let mut env = Env::from([(key.into(), value.into())]);
+            let progress = |env: &Env| {
+                let display = display_env(env, windows);
+                assert!(!display.contains_key(key));
+                dynamic_defaults(&display, windows, true, true)["progress"].clone()
+            };
+            assert_eq!(progress(&env), enabled, "{key}");
+            env.insert("CI".into(), "false".into());
+            assert_eq!(progress(&env), true);
         }
     }
 

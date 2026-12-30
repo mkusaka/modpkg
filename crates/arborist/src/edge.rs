@@ -57,8 +57,16 @@ impl Edge {
         use modpkg_npm_package_arg::{npa, Kind};
 
         // Parse the full request before interpreting slashes as paths.
-        let parsed = npa(spec, std::path::Path::new("."));
-        if parsed.is_ok_and(|arg| arg.kind == Kind::Directory) {
+        let directory = npa(spec, std::path::Path::new(".")).is_ok_and(|arg| {
+            // npm/cli 7acc3775 bundles an older npm-package-arg whose
+            // isFileType excludes zstd. A bare lib.tzst remains a name,
+            // but an explicit path with that suffix denotes a directory.
+            arg.kind == Kind::Directory
+                || arg.kind == Kind::File
+                    && (arg.raw_spec.starts_with("file:") || arg.raw_spec.contains('/'))
+                    && !modpkg_pacote::file::archive_suffix(spec)
+        });
+        if directory {
             Ok(())
         } else {
             Err(crate::Error::new(

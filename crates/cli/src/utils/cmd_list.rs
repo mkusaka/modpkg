@@ -2419,6 +2419,9 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                             let _ = MISSING_PROJECT_PREFIX.set(prefix);
                         }
                     }
+                    Err(e) if command == "rebuild" => {
+                        return Err(crate::commands::prefix::rebuild_prefix_error(&prefix, e));
+                    }
                     result => result.map_err(|e| e.to_string())?,
                 }
             }

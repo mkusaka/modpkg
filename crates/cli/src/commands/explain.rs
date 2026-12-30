@@ -224,10 +224,8 @@ pub fn explain(
     }
     let results = explain.command_nodes(entries)?;
     if json {
-        println!(
-            "{}",
-            modpkg_cli::display::pretty_json(&results).map_err(|e| e.to_string())?
-        );
+        let text = modpkg_cli::display::pretty_json(&results).map_err(|e| e.to_string())?;
+        println!("{}", crate::utils::error_message::terminal_json(&text));
     } else {
         let color = config.color_for_tty(std::io::stdout().is_terminal());
         println!(

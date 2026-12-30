@@ -12,9 +12,8 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         return Err("EDEDUPEGLOBAL: `mod dedupe` does not work in global mode.".into());
     }
     let mut selection = super::workspaces::select_implicit(args)?;
-    if let Some(root) = &selection.workspace_prefix {
-        std::env::set_current_dir(root).map_err(|e| e.to_string())?;
-    }
+    let ignored_config = selection.ignored_config();
+    selection.enter_install_root()?;
     // Config can select a root-only reify after parsing. find-dupes always
     // needs the dry-run option on that path, including after --no-dry-run.
     if find {
@@ -43,6 +42,7 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         selection.args.push("--json".into());
     }
     let cfg = ci::config(&selection.args)?;
+    super::workspaces::report_ignored_config(&cfg, ignored_config);
     super::script_env::report_legacy(&cfg, &selection.args);
     crate::base_cmd::warn_force(&cfg);
     super::run_script::engines::check_project_developer(&cfg)?;

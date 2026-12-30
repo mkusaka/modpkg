@@ -88,23 +88,8 @@ fn publication_time(date: &str) -> Option<i64> {
     {
         return Some(ms);
     }
-    // V8 also accepts slash-separated legacy dates with an explicit
-    // zone. Keep the ISO-only T separator and two-digit years out.
-    let trimmed = date.trim_ascii();
-    let slash_date;
-    let date = if trimmed.as_bytes().get(4) == Some(&b'/')
-        && trimmed.as_bytes().get(7) == Some(&b'/')
-        && trimmed
-            .as_bytes()
-            .get(10)
-            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))
-        && !trimmed.starts_with("00")
-    {
-        slash_date = trimmed.replacen('/', "-", 2);
-        slash_date.as_str()
-    } else {
-        date
-    };
+    let legacy = legacy_day(date.trim_ascii());
+    let date = legacy.as_deref().unwrap_or(date);
     if date.starts_with(['+', '-']) {
         let (year, tail) = date.split_at_checked(7)?;
         if year == "-000000"
@@ -161,6 +146,36 @@ fn publication_time(date: &str) -> Option<i64> {
     }
     let suffix = if prefix == 4 { "-01-01" } else { "-01" };
     publication_timestamp(&format!("{day}{suffix}{time}"))
+}
+
+// V8 accepts a one-digit month or day in a legacy date with an explicit
+// zone. Never pad an ISO timestamp with a T separator, or infer local time.
+fn legacy_day(date: &str) -> Option<String> {
+    let sep = match date.as_bytes().get(4)? {
+        b'/' => '/',
+        b'-' if date.as_bytes().get(10) != Some(&b'T') => '-',
+        _ => return None,
+    };
+    let end = date
+        .bytes()
+        .take(11)
+        .position(|b| b.is_ascii_whitespace() || matches!(b, b'Z' | b'z'))?;
+    if !(8..=10).contains(&end) || (end == 10 && sep == '-') || date.starts_with("00") {
+        return None;
+    }
+    let (day, tail) = date.split_at_checked(end)?;
+    let (year, rest) = day.split_once(sep)?;
+    let (month, day) = rest.split_once(sep)?;
+    if year.len() != 4
+        || !(1..=2).contains(&month.len())
+        || !(1..=2).contains(&day.len())
+        || !year.bytes().all(|b| b.is_ascii_digit())
+        || !month.bytes().all(|b| b.is_ascii_digit())
+        || !day.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("{year}-{month:0>2}-{day:0>2}{tail}"))
 }
 
 // Date.prototype.toString includes a local display name in parentheses.
@@ -396,6 +411,12 @@ fn legacy_clocks_accept_attached_zones_and_truncate_before_midnight_rollover() {
 fn legacy_slash_dates_keep_the_explicit_zone() {
     for (legacy, iso) in [
         ("2026/02/28 13:04 UTC", "2026-02-28T13:04:00Z"),
+        ("2026/2/8 13:04 UTC", "2026-02-08T13:04:00Z"),
+        ("2026/02/8 13:04 UTC", "2026-02-08T13:04:00Z"),
+        ("2026/2/08 GMT", "2026-02-08T00:00:00Z"),
+        ("2026-2-8 1:04 PM EST", "2026-02-08T18:04:00Z"),
+        ("2026-02-8Z", "2026-02-08T00:00:00Z"),
+        ("2026/2/31 13:04 UTC", "2026-03-03T13:04:00Z"),
         (" 2026/02/28 13:04 UTC ", "2026-02-28T13:04:00Z"),
         ("2026/02/28\t13:04:05 +0530", "2026-02-28T07:34:05Z"),
         ("2026/02/28\n1:04 PM EST", "2026-02-28T18:04:00Z"),
@@ -408,6 +429,9 @@ fn legacy_slash_dates_keep_the_explicit_zone() {
         assert_eq!(publication_time(legacy), timestamp(iso), "{legacy}");
     }
     assert_eq!(publication_time("2026/02/28T13:04Z"), None);
+    for date in ["2026/2/08T13:04Z", "2026-2-08T13:04Z"] {
+        assert_eq!(publication_time(date), None, "{date}");
+    }
 }
 
 // npm/npm-pick-manifest 32e5062c lib/index.js isBefore uses Date.parse.

@@ -99,13 +99,9 @@ impl PeerSet {
             peer.check_remote(false)?;
             // Skipping a missing optional peer must not suppress a later
             // required request for the same name.
-            // A newly introduced alias can itself require private peers.
-            // Only a provider visible from this source can satisfy it.
-            // A private pin elsewhere in the lock cannot replace that check.
-            let alias = peer.spec.starts_with("npm:")
-                && !peer.optional()
-                && alias_range_name(peer).is_some();
-            if (alias || Range::parse(&peer.spec).is_ok()) && !seen.contains(&peer.name) {
+            // A private pin elsewhere in the lock cannot replace a
+            // provider visible from this source.
+            if !seen.contains(&peer.name) && needs_peer_lookahead(peer) {
                 let existing = tree
                     .resolve(source, &peer.name)
                     .and_then(|loc| tree.inventory.get(&loc));
@@ -1029,6 +1025,20 @@ impl PeerSet {
     }
 }
 
+// Required registry aliases and tags can introduce private peers of
+// their own. Optional requests retain the normal deferred fetch policy.
+fn needs_peer_lookahead(edge: &Edge) -> bool {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    if Range::parse(&edge.spec).is_ok() {
+        return true;
+    }
+    !edge.optional()
+        && edge.spec == edge.raw_spec
+        && resolve(Some(&edge.name), &edge.spec, std::path::Path::new("."))
+            .is_ok_and(|spec| matches!(spec.kind, Kind::Alias | Kind::Tag))
+}
+
 // A plain peer range constrains the slot. Explicit aliases on either
 // peers or ordinary requests must agree on the registry identity.
 fn promotion_range(edge: &Edge, identity: &str) -> bool {
@@ -1036,6 +1046,25 @@ fn promotion_range(edge: &Edge, identity: &str) -> bool {
         return (edge.peer() || edge.name == identity) && Range::parse(&edge.spec).is_ok();
     }
     alias_range_name(edge).as_deref() == Some(identity)
+}
+
+// A locked owner or optional peer may use a dist-tag. #findHoistableNode
+// tests the peer against the existing provider without resolving that
+// tag again. Only reuse a registry pin matching the primary identity.
+fn promotion_pin_request(edge: &Edge, node: &Node, identity: &str) -> bool {
+    use modpkg_npm_package_arg::{resolve, Kind};
+
+    if promotion_range(edge, identity) {
+        return true;
+    }
+    if edge.spec != edge.raw_spec || !node.dep_valid(&edge.spec) {
+        return false;
+    }
+    let Ok(spec) = resolve(Some(&edge.name), &edge.spec, std::path::Path::new(".")) else {
+        return false;
+    };
+    let request = spec.sub_spec.as_deref().unwrap_or(&spec);
+    request.kind == Kind::Tag && request.name.as_deref() == Some(identity)
 }
 
 fn alias_range_name(edge: &Edge) -> Option<String> {
@@ -1291,8 +1320,9 @@ impl Tree {
                 && self.edge_valid(request))
             .then_some(request)
         };
-        let mut candidate = others.next()?;
-        let first = nested(candidate)?;
+        let first_pin = others.next()?;
+        let first = nested(first_pin)?;
+        let mut candidate = first_pin;
         if let Some(second) = others.next() {
             // Independent branches can offer different releases.
             // Validate every private copy before considering dedupe.
@@ -1345,7 +1375,7 @@ impl Tree {
                     && node.edges_in.len() == 1
                     && node.package_name() == identity
                     && crate::node::package_parent(&edge.from) == Some("")
-                    && promotion_range(edge, identity)
+                    && promotion_pin_request(edge, node, identity)
                     && agrees(node)
             };
             if !leaf(candidate, first) {
@@ -1372,7 +1402,7 @@ impl Tree {
             };
             let peer = source.edges_out.get(key)?;
             if peer.kind != crate::EdgeType::PeerOptional
-                || !promotion_range(peer, candidate.package_name())
+                || !promotion_pin_request(peer, candidate, candidate.package_name())
             {
                 return None;
             }
@@ -1390,7 +1420,7 @@ impl Tree {
             && !root.has_overrides()
             && candidate.edges_out.is_empty()
             && (candidate.package_name() == name && current.package_name() == name
-                || promotion_range(first, candidate.package_name()))
+                || promotion_pin_request(first, first_pin, candidate.package_name()))
             && self.satisfied_by(peer, candidate);
         Some((peer.clone(), blocked))
     }
@@ -1446,7 +1476,7 @@ impl Tree {
         } else {
             old.package_name()
         };
-        if !promotion_range(peer, identity) {
+        if !promotion_pin_request(peer, pin, identity) {
             return None;
         }
         let alias = identity != peer.name;
@@ -1484,7 +1514,12 @@ impl Tree {
             }
             let source = self.inventory.get(from)?;
             let request = source.edges_out.get(name)?;
-            if !plain(source) || !promotion_range(request, identity) {
+            let eligible = if request.kind == PeerOptional {
+                promotion_pin_request(request, pin, identity)
+            } else {
+                promotion_range(request, identity)
+            };
+            if !plain(source) || !eligible {
                 return None;
             }
             if from.is_empty() {
@@ -1644,7 +1679,7 @@ impl Tree {
                         && !self.satisfied_by(owner, node)
                 })
                 || !self.edge_valid(request)
-                || !promotion_range(request, identity)
+                || !promotion_pin_request(request, node, identity)
                 || self
                     .bundler(&node.location)
                     .is_some_and(|bundler| !bundler.location.is_empty())
@@ -1669,7 +1704,7 @@ impl Tree {
                     || !plain(sibling)
                     || self.in_dependency_bundle(sibling)
                     || !matches!(edge.kind, Prod | Optional | Peer | PeerOptional)
-                    || !promotion_range(edge, identity)
+                    || !promotion_pin_request(edge, node, identity)
                     || !self.edge_valid(edge)
                 {
                     return None;
@@ -1814,6 +1849,54 @@ fn optional_peer_promotion_rebases_only_stable_hoisted_dependencies() {
             assert_eq!(flags[child].optional, field == "optionalDependencies");
             assert!(!flags[child].extraneous);
         }
+    }
+}
+
+// npm/cli 7acc3775 lib/dep-valid.js tag and registry-package-name.js.
+// A fallback may satisfy the dependency without authorizing the primary
+// identity for promotion. Reject those moves without disturbing the graph.
+#[cfg(test)]
+#[test]
+fn advisory_tag_promotion_requires_the_owners_own_registry_pin() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let url = "https://registry.npmjs.org/real/-/real-2.0.0.tgz";
+    let nested = "node_modules/b/node_modules/util";
+    let slot = "node_modules/util";
+    for (request, resolved, allowed) in [
+        ("npm:real@next", url, true),
+        ("npm:other@next", url, false),
+        ("latest", url, false),
+        ("npm:real@next", "file:./real.tgz", false),
+        ("npm:real@next", "", false),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"dependencies":{"b":"1","plugin":"1"}},
+                "node_modules/b":{
+                    "version":"1.0.0","dependencies":{"util":request},
+                    "acceptDependencies":{"util":"2"}
+                },
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                (slot):{"name":"real","version":"1.0.0"},
+                (nested):{"name":"real","version":"2.0.0","resolved":resolved}
+            }
+        }))
+        .unwrap();
+        let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        let owner = tree.inventory.get("node_modules/b").unwrap();
+        assert!(tree.edge_valid(&owner.edges_out["util"]));
+        let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+        let peer = plugin.edges_out["util"].clone();
+        let moved = tree.promote_optional_peer(&peer).is_some();
+        assert_eq!(moved, allowed, "{request} {resolved}");
+        assert_eq!(tree.inventory.get(nested).is_none(), allowed);
+        let expected = if allowed { "2.0.0" } else { "1.0.0" };
+        assert_eq!(tree.inventory.get(slot).unwrap().version(), expected);
     }
 }
 

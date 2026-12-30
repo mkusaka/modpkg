@@ -256,11 +256,19 @@ fn workspace_edges_parse_full_package_requests() {
         "@scope/pkg@latest",
         "dep@https://host/path",
         "foo@bar/baz",
+        "lib.tzst",
+        "file:lib.tar.gz",
     ] {
         let error = parse(spec).unwrap_err();
         assert_eq!(error.message, "workspace edges must be a symlink", "{spec}");
     }
-    for spec in ["file:dir", "@scope/pkg@file:./dir", "./dir"] {
+    for spec in [
+        "file:dir",
+        "@scope/pkg@file:./dir",
+        "./dir",
+        "file:lib.tzst",
+        "./lib.tar.zst",
+    ] {
         let edge = parse(spec).unwrap();
         assert!(edge.workspace());
         assert_eq!(edge.raw_spec, spec);

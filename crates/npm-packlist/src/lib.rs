@@ -542,11 +542,12 @@ fn add_ignore_variants(
 }
 
 // An optional prefix can start a filename when omitting it still
-// leaves a literal name. Never expose a rule marker, collapse a path
-// component, or join two stars into a recursive wildcard.
+// leaves a literal name or single wildcard. Never expose a rule marker,
+// collapse a path component, or join two stars into a recursive wildcard.
 fn can_omit_group(prefix: &str, suffix: &str) -> bool {
     if matches!(prefix, "" | "!") || prefix.ends_with('/') {
-        return suffix.starts_with(|c: char| c.is_ascii_alphanumeric());
+        return suffix.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || (suffix.starts_with('*') && !suffix.starts_with("**"));
     }
     !prefix.ends_with('*') || !suffix.starts_with('*')
 }
@@ -555,13 +556,15 @@ fn can_omit_group(prefix: &str, suffix: &str) -> bool {
 // Split one optional literal group into two rules without constructing
 // a Cartesian product or changing the meaning of adjacent wildcards.
 fn optional_brace(line: &str) -> Option<[String; 2]> {
-    if !line.contains('{') || line.contains(['[', ']', '(', ')']) {
+    if !line.contains('{') || line.contains(['(', ')']) {
         return None;
     }
     let mut rest = line;
-    while let Some((_, tail)) = rest.split_once('{') {
+    while let Some((before, tail)) = rest.split_once('{') {
         let (group, suffix) = tail.split_once('}')?;
-        if group.contains('{') {
+        // Independent classes include those emitted for numeric ranges.
+        // Leave groups that cross a class boundary to the base matcher.
+        if before.rsplit(']').next()?.contains('[') || group.contains(['{', '[', ']']) {
             return None;
         }
         rest = suffix;

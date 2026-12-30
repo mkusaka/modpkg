@@ -1054,10 +1054,9 @@ pub fn ls(
                 "",
             );
         }
-        println!(
-            "{}",
-            modpkg_cli::display::pretty_json(&items[0].output).map_err(|e| e.to_string())?
-        );
+        let output = &items[0].output;
+        let text = modpkg_cli::display::pretty_json(output).map_err(|e| e.to_string())?;
+        println!("{}", crate::utils::error_message::terminal_json(&text));
         exit.written = true;
     } else if parseable {
         let mut printed = false;
