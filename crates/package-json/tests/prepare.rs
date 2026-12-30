@@ -83,6 +83,33 @@ fn errors_and_internal_fields() {
     assert!(value.get("_lodash").is_none());
     assert_eq!(value["_id"], "underscore@1.2.3");
 }
+// npm/package-json v8.0.0 test/prepare.js "directories.bin no prefix",
+// extended to repeated basenames across multiple levels of glob("**").
+#[test]
+fn bin_directory_nested_targets_replace_parent_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for file in [
+        "ztool",
+        "a/ztool",
+        "z",
+        "nested/z",
+        "nested/deeper/z",
+        "a/.hidden",
+        ".dot",
+    ] {
+        write(root, &format!("bin/{file}"), "");
+    }
+    let data = prepare(root, json!({"name":"demo","directories":{"bin":"bin"}}));
+    let bins = data["bin"].as_object().unwrap();
+    assert_eq!(bins["ztool"], "bin/a/ztool");
+    assert_eq!(bins["z"], "bin/nested/deeper/z");
+    assert_eq!(bins["nested"], "bin/nested");
+    assert_eq!(bins["deeper"], "bin/nested/deeper");
+    let keys: Vec<_> = bins.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["ztool", "z", "nested", "a", "deeper"]);
+}
+
 #[test]
 fn bin() {
     let dir = tempfile::tempdir().unwrap();

@@ -292,17 +292,31 @@ fn outdated() {
         r#"{"name":"root","peerDependencies":{"example":"^1"}}"#,
     )
     .unwrap();
-    for flag in ["--legacy-peer-deps", "--omit=peer", "--no-legacy-peer-deps"] {
-        let out = invoke(d, &["outdated", "--json", "--offline", flag]);
+    let check = |flags: &[&str], visible: bool| {
+        let mut args = vec!["outdated", "--json", "--offline"];
+        args.extend_from_slice(flags);
+        let out = invoke(d, &args);
+        assert!(out.stderr.is_empty(), "{args:?} {out:?}");
         let data: Value = serde_json::from_slice(&out.stdout).unwrap();
-        if flag == "--no-legacy-peer-deps" {
-            assert_eq!(out.status.code(), Some(1), "{out:?}");
+        if visible {
+            assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
             assert_eq!(data["example"]["wanted"], "1.1.0");
         } else {
-            assert!(out.status.success(), "{out:?}");
+            assert!(out.status.success(), "{args:?} {out:?}");
             assert_eq!(data, json!({}));
         }
-    }
+    };
+    check(&["--legacy-peer-deps"], false);
+    check(&["--legacy-peer-deps", "true"], false);
+    check(&["--omit=peer"], false);
+    check(&["--no-legacy-peer-deps"], true);
+    let rc = d.join(".npmrc");
+    let registry = fs::read_to_string(&rc).unwrap();
+    fs::write(rc, format!("{registry}\nlegacy-peer-deps=true\n")).unwrap();
+    check(&[], false);
+    check(&["--no-legacy-peer-deps"], true);
+    check(&["--legacy-peer-deps=false"], true);
+    check(&["--legacy-peer-deps", "false"], true);
 }
 
 // npm/cli 7acc3775 test/lib/commands/view.js "throws when unpublished" and
@@ -987,4 +1001,67 @@ fn registry_output_uses_js_numbers_in_pretty_and_compact_json() {
     let text = String::from_utf8(out.stdout).unwrap();
     let compact = r#""values":[0,1,0.000001,1e+21,9007199254740992,"1e-6"]"#;
     assert!(text.contains(compact), "{text:?}");
+}
+
+// npm/cli 7acc3775 lib/npm.js execCommandClass and test/lib/commands/search.js
+// "no args": workspace support is checked first, then local devEngines,
+// then command-specific argument validation or registry access.
+#[test]
+fn registry_reads_check_developer_engines_before_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let owner = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(d.join("package.json"), owner).unwrap();
+    for args in [
+        &["view", "mint", "version"][..],
+        &["search", "mint"],
+        &["search"],
+    ] {
+        let mut command = args.to_vec();
+        command.extend(["--offline", "--json", "--silent"]);
+        let out = invoke(d, &command);
+        assert!(!out.status.success(), "{args:?} {out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["error"]["code"], "EBADDEVENGINES", "{args:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+    let out = invoke(d, &["search", "--workspaces", "--offline"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ENOWORKSPACES"), "{err}");
+    assert!(!err.contains("EBADDEVENGINES"), "{err}");
+    for flag in ["--force", "-f", "--global"] {
+        let out = invoke(d, &["search", flag, "--offline"]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("search must be called with arguments"), "{err}");
+        assert_eq!(err.contains("warn EBADDEVENGINES"), flag != "--global");
+    }
+}
+
+// npm/cli 7acc3775 lib/npm.js execCommandClass applies the owner check
+// before resolving a path, printing the PING notice or inspecting packages.
+#[test]
+fn developer_engines_precede_local_paths_and_registry_requests() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let owner = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(d.join("package.json"), owner).unwrap();
+    for args in [
+        &["prefix"][..],
+        &["root"],
+        &["ping"],
+        &["dist-tag", "ls", "mint"],
+        &["fund"],
+        &["rebuild"],
+    ] {
+        let mut command = args.to_vec();
+        if matches!(args[0], "ping" | "dist-tag") {
+            command.push("--offline");
+        }
+        let out = invoke(d, &command);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("mod error code EBADDEVENGINES"), "{err}");
+        assert!(!err.contains("notice PING"), "{err}");
+        assert!(out.stdout.is_empty(), "{args:?} {out:?}");
+    }
 }

@@ -1047,26 +1047,41 @@ impl Tree {
             || owners
                 .iter()
                 .any(|edge| edge.optional() || edge.from.is_empty());
-        // The winner may depend on already-hoisted registry leaves.
-        // Moving it to the root cannot change those providers. A local
-        // or unresolved dependency still requires the ordinary queue.
-        let stable_dependency = |edge: &Edge| {
-            let Some(dep) = edge.to.as_deref().and_then(|loc| self.inventory.get(loc)) else {
-                return false;
-            };
-            top(&dep.location)
-                && dep.location != slot
-                && plain(dep)
-                && dep.name == dep.package_name()
-                && dep.edges_out.is_empty()
-                && matches!(edge.kind, Prod | Optional)
-                && edge.spec == edge.raw_spec
-                && Range::parse(&edge.spec).is_ok()
-                && self.edge_valid(edge)
-        };
+        // The winner must see the same root dependencies after moving.
+        // Below those anchors, private children and cycles can stay put.
+        // A path back into the displaced slot needs the ordinary queue.
         let stable_children = |node: &Node| {
-            node.edges_out.values().all(stable_dependency)
-                && !node.edges_out.keys().any(|name| node.bundles(name))
+            if node.edges_out.is_empty() {
+                return true;
+            }
+            let mut pending = vec![node];
+            let mut seen = HashSet::new();
+            while let Some(owner) = pending.pop() {
+                for edge in owner.edges_out.values() {
+                    let target = edge.to.as_deref().and_then(|loc| self.inventory.get(loc));
+                    let Some(dep) = target else {
+                        return false;
+                    };
+                    let private = owner.location != node.location
+                        && dep.in_node_modules() == Some(owner.location.as_str());
+                    if !(top(&dep.location) || private)
+                        || dep.location == slot
+                        || !plain(dep)
+                        || dep.name != dep.package_name()
+                        || owner.bundles(&edge.name)
+                        || !matches!(edge.kind, Prod | Optional)
+                        || edge.spec != edge.raw_spec
+                        || Range::parse(&edge.spec).is_err()
+                        || !self.edge_valid(edge)
+                    {
+                        return false;
+                    }
+                    if !dep.edges_out.is_empty() && seen.insert(dep.location.as_str()) {
+                        pending.push(dep);
+                    }
+                }
+            }
+            true
         };
         if !stable_children(old) {
             return None;
@@ -1990,6 +2005,68 @@ mod refinement_tests {
             json!({"dependencies":{"shared":"1"},"peerDependencies":{"extra":"*"}}),
         ] {
             assert!(!preserves_dependencies(&prior, &provider(changed)));
+        }
+    }
+}
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode (npm/cli#9249).
+// npm 11.21.3 promotes util@2 without fetching for each stable graph.
+// A dependency back to util@1 requires a new resolution at deep instead.
+#[cfg(test)]
+#[test]
+fn optional_peer_promotion_checks_transitive_paths_before_moving() {
+    use crate::{Arborist, Shrinkwrap};
+    use serde_json::json;
+
+    let slot = "node_modules/util";
+    let nested = "node_modules/b/node_modules/util";
+    let child = "node_modules/ch";
+    for field in ["dependencies", "optionalDependencies"] {
+        for scenario in ["root", "private", "cycle", "provider"] {
+            let deep = if scenario == "private" {
+                "node_modules/ch/node_modules/deep"
+            } else {
+                "node_modules/deep"
+            };
+            let mut packages = json!({
+                "":{"dependencies":{"a":"1","b":"1","plugin":"1"}},
+                "node_modules/a":{"version":"1.0.0","dependencies":{"util":"1 || 2"}},
+                "node_modules/b":{"version":"1.0.0","dependencies":{"util":"2"}},
+                "node_modules/plugin":{
+                    "version":"1.0.0","peerDependencies":{"util":"2"},
+                    "peerDependenciesMeta":{"util":{"optional":true}}
+                },
+                (slot):{"version":"1.0.0"},
+                (nested):{"version":"2.0.0",(field):{"ch":"1"}},
+                (child):{"version":"1.0.0","dependencies":{"deep":"1"}},
+                (deep):{"version":"1.0.0"}
+            });
+            if scenario == "cycle" {
+                packages[deep]["dependencies"] = json!({"ch":"1"});
+            } else if scenario == "provider" {
+                packages[deep]["dependencies"] = json!({"util":"1"});
+            }
+            let data = json!({"lockfileVersion":3,"packages":packages});
+            let lock = Shrinkwrap::from_json(data).unwrap();
+            let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let plugin = tree.inventory.get("node_modules/plugin").unwrap();
+            let peer = plugin.edges_out["util"].clone();
+            let promoted = tree.promote_optional_peer(&peer).is_some();
+            assert_eq!(promoted, scenario != "provider");
+            let dest = if promoted { slot } else { nested };
+            let provider = tree.inventory.get(dest).unwrap();
+            assert_eq!(provider.version(), "2.0.0");
+            assert_eq!(provider.edges_out["ch"].from, dest);
+            if !promoted {
+                assert_eq!(tree.inventory.get(slot).unwrap().version(), "1.0.0");
+            }
+            let flags = tree.calc_dep_flags(Default::default());
+            for path in [child, deep] {
+                assert_eq!(flags[path].optional, field == "optionalDependencies");
+                assert!(!flags[path].extraneous);
+                let node = tree.inventory.get(path).unwrap();
+                assert!(node.edges_out.values().all(|edge| tree.edge_valid(edge)));
+            }
         }
     }
 }

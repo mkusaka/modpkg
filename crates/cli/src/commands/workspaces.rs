@@ -606,6 +606,7 @@ impl Selection {
         args: &[String],
         cfg: &modpkg_config::Config,
     ) -> Result<Scope, String> {
+        super::run_script::engines::check_project_developer(cfg)?;
         let configured = self.inspection_targets(args, cfg)?;
         let selected = configured.as_ref().unwrap_or(self);
         selected.require_workspace_member(args, cfg)?;

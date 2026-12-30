@@ -1,4 +1,5 @@
-use crate::{Options, Range, RangeInput, SemVer};
+use crate::{Options, Range, RangeInput, SemVer, VersionInput, parse_with};
+use std::borrow::Cow;
 pub fn valid_range<'a>(s: impl Into<RangeInput<'a>>) -> Option<String> {
     valid_range_with(s, Options::default())
 }
@@ -10,16 +11,16 @@ pub fn valid_range_with<'a>(s: impl Into<RangeInput<'a>>, o: Options) -> Option<
         normalized
     })
 }
-fn select<'a, 'r>(
-    versions: &[&'a str],
+fn select<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
     r: impl Into<RangeInput<'r>>,
     max: bool,
     o: Options,
-) -> Option<&'a str> {
+) -> Option<T> {
     let range = Range::from_input(r, o).ok()?;
-    let mut best: Option<(SemVer, &str)> = None;
+    let mut best: Option<(Cow<'a, SemVer>, T)> = None;
     for &s in versions {
-        let Ok(v) = SemVer::parse_with(s, o) else {
+        let Some(v) = parse_with(s, o) else {
             continue;
         };
         if range.test(&v)
@@ -44,13 +45,28 @@ pub fn min_satisfying<'a, 'r>(
 ) -> Option<&'a str> {
     select(versions, r, false, Options::default())
 }
+/// Return the original candidate. Entries of equal precedence retain input order.
+pub fn max_satisfying_input<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
+    range: impl Into<RangeInput<'r>>,
+    options: Options,
+) -> Option<T> {
+    select(versions, range, true, options)
+}
+pub fn min_satisfying_input<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
+    versions: &[T],
+    range: impl Into<RangeInput<'r>>,
+    options: Options,
+) -> Option<T> {
+    select(versions, range, false, options)
+}
 mod min_version;
 mod outside;
 pub use min_version::{min_version, min_version_with};
 pub use outside::{gtr, gtr_with, ltr, ltr_with, outside, outside_input};
 mod simplify;
 mod subset;
-pub use simplify::{simplify, simplify_with};
+pub use simplify::{simplify, simplify_in_place, simplify_with};
 pub use subset::{subset, subset_with};
 
 pub fn max_satisfying_with<'a, 'r>(
@@ -92,6 +108,36 @@ pub fn to_comparators_with<'a>(
         .iter()
         .map(|g| g.iter().map(ToString::to_string).collect())
         .collect())
+}
+
+// npm/node-semver@10745038 test/ranges/{max,min}-satisfying.js,
+// extended to parsed candidates, build ties and both prerelease policies.
+#[test]
+fn satisfying_candidates_keep_the_original_object() {
+    let check = |raw: &[&str], spec: &str, pre, low: usize, high: usize| {
+        let versions: Vec<_> = raw.iter().map(|s| SemVer::parse(s).unwrap()).collect();
+        let refs: Vec<_> = versions.iter().collect();
+        let range = Range::parse(spec).unwrap();
+        let options = Options {
+            include_prerelease: pre,
+            ..Options::default()
+        };
+        let min = min_satisfying_input(&refs, &range, options).unwrap();
+        let max = max_satisfying_input(&refs, &range, options).unwrap();
+        assert!(std::ptr::eq(min, refs[low]));
+        assert!(std::ptr::eq(max, refs[high]));
+        assert!(min_satisfying_input(&refs, "invalid", options).is_none());
+        assert!(max_satisfying_input(&refs, "invalid", options).is_none());
+    };
+    let patch = ["1.2.3", "1.2.4", "1.2.5", "1.2.6"];
+    let candidates = ["1.2.4-alpha", "1.2.3", "1.2.4-beta"];
+    for pre in [false, true] {
+        check(&["1.2.3", "1.2.4"], "1.2", pre, 0, 1);
+        check(&["1.2.4", "1.2.3"], "1.2", pre, 1, 0);
+        check(&patch, "~1.2.3", pre, 0, 3);
+        check(&["1.2.3+one", "1.2.3+two"], "1.2", pre, 0, 0);
+        check(&candidates, "1.2", pre, 1, if pre { 2 } else { 1 });
+    }
 }
 
 // npm/node-semver 10745038 test/ranges/to-comparators.js, "comparators test".

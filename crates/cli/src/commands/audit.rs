@@ -42,6 +42,12 @@ pub fn audit(args: &[String], json: bool) -> Result<i32, String> {
         })
         .collect::<Vec<_>>();
     let (cfg, rest) = super::config::parse_options(&options)?;
+    crate::base_cmd::warn_force(&cfg);
+    let owner = selection
+        .workspace_prefix
+        .as_deref()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    super::run_script::engines::check_developer(owner, &cfg)?;
     if rest == ["signatures"] {
         return signatures::audit(&cfg, &selection, args, json);
     }

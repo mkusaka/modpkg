@@ -165,7 +165,9 @@ impl Tree {
                     .get(from)
                     .and_then(|n| n.edges_out.get(key))
                     .is_some_and(|edge| {
-                        modpkg_npm_package_arg::resolve(Some(key), &edge.spec, Path::new("."))
+                        // Node.isRegistryDependency calls npa(edge.spec).
+                        // The spec can already include a registry name.
+                        modpkg_npm_package_arg::npa(&edge.spec, Path::new("."))
                             .is_ok_and(|spec| spec.registry == Some(true))
                     })
             })

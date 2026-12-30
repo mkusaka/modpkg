@@ -28,11 +28,22 @@ fn current_version(engine: &str, launcher: Option<&str>) -> Option<String> {
 }
 
 pub(super) fn check(pkg: &Value, cfg: &modpkg_config::Config) -> Result<(), String> {
+    check_command(pkg, cfg, false, None)
+}
+
+pub(super) fn check_command(
+    pkg: &Value,
+    cfg: &modpkg_config::Config,
+    lifecycle: bool,
+    nested_log: Option<(Option<&str>, bool)>,
+) -> Result<(), String> {
     let Some(wanted) = pkg.get("devEngines") else {
         return Ok(());
     };
     let force = cfg.get("force") == Some("true");
-    let suppress_warnings = matches!(cfg.get("loglevel"), Some("silent" | "error"));
+    let configured = || (cfg.get("loglevel"), super::log_color(cfg));
+    let (level, color) = nested_log.unwrap_or_else(configured);
+    let suppress_warnings = matches!(level, Some("silent" | "error"));
     let launcher = cfg.launcher_node();
     let env = Environment::current();
     let mut current = json!({
@@ -57,25 +68,38 @@ pub(super) fn check(pkg: &Value, cfg: &modpkg_config::Config) -> Result<(), Stri
         }
     }
     let issues = check_dev_engines(wanted, &current, Default::default())?;
-    if !suppress_warnings {
+    // LifecycleCmd.exec delegates to npm.exec('run'), so a successful
+    // first check reports its warnings again. Reuse the runtime probes.
+    let failure = issues.iter().find(|issue| !force && issue.is_error);
+    if !suppress_warnings && !issues.is_empty() {
+        let prefix = modpkg_cli::display::log_prefix("mod", "warn", "EBADDEVENGINES", color);
         let warnings = issues.iter().filter(|issue| issue.is_warn);
         let forced = issues.iter().filter(|issue| force && issue.is_error);
-        for (index, issue) in warnings.chain(forced).enumerate() {
-            let message = diagnostic(issue, index == 0, launcher);
-            let output = crate::utils::error_message::terminal(&message);
-            for line in output.lines() {
-                eprintln!("mod warn EBADDEVENGINES {line}");
+        let messages = warnings
+            .chain(forced)
+            .enumerate()
+            .map(|(index, issue)| {
+                let message = diagnostic(issue, index == 0, launcher, color);
+                crate::utils::error_message::terminal(&message).into_owned()
+            })
+            .collect::<Vec<_>>();
+        let passes = 1 + usize::from(lifecycle && failure.is_none());
+        for _ in 0..passes {
+            for message in &messages {
+                for line in message.lines() {
+                    eprintln!("{prefix} {line}");
+                }
             }
         }
     }
-    if !force && let Some(issue) = issues.iter().find(|issue| issue.is_error) {
-        let message = diagnostic(issue, true, launcher);
+    if let Some(issue) = failure {
+        let message = diagnostic(issue, true, launcher, false);
         return Err(format!("EBADDEVENGINES: {message}"));
     }
     Ok(())
 }
 
-fn diagnostic(issue: &DevEngineIssue, first: bool, launcher: Option<&str>) -> String {
+fn diagnostic(issue: &DevEngineIssue, first: bool, launcher: Option<&str>, color: bool) -> String {
     let intro = if first {
         "The developer of this package has specified the following through devEngines\n"
     } else {
@@ -89,6 +113,6 @@ fn diagnostic(issue: &DevEngineIssue, first: bool, launcher: Option<&str>) -> St
     {
         detail["current"]["version"] = version.into();
     }
-    let detail = super::super::pkg::inspect_default(&detail, false);
+    let detail = super::super::pkg::inspect_default(&detail, color);
     format!("{intro}{issue}\n{}\n{detail}", issue.errors.join("\n"))
 }

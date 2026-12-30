@@ -75,6 +75,8 @@ pub fn dist_tag(args: &[String], _json: bool) -> Result<(), String> {
         None,
         |action| change_for(action).is_none(),
     )?;
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
     let action = fields.first().map(String::as_str);
     if let Some(change) = change_for(action) {
         let selection = super::workspaces::select(args)?;

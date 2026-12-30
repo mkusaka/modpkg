@@ -263,9 +263,11 @@ fn linked_peer_edit(locked: &Value, live: &Value) -> Option<Value> {
     Some(projected)
 }
 
-// A production pin shared with the project survives the edit independently
-// of this consumer. Never promote a transitive pin or a local link here.
+// The project must request the registry pin independently of this
+// consumer. A peerOptional alone cannot keep an installed provider.
 fn linked_peer_valid(tree: &Tree, location: &str, old: &Value, name: &str) -> bool {
+    use crate::EdgeType::{Dev, Optional, Peer, Prod};
+
     let owner = &tree.inventory.nodes[location];
     let live = &owner.package;
     if old["peerDependencies"][name] == live["peerDependencies"][name]
@@ -278,16 +280,15 @@ fn linked_peer_valid(tree: &Tree, location: &str, old: &Value, name: &str) -> bo
         return false;
     }
     let Some(to) = tree.resolve(location, name) else {
-        return edge.map_or_else(
-            || old["peerDependenciesMeta"][name]["optional"] == true,
-            crate::Edge::optional,
-        );
+        // A removed peer no longer needs a provider, even when the
+        // original request was required. A new required peer still does.
+        return edge.is_none_or(crate::Edge::optional);
     };
     let provider = &tree.inventory.nodes[&to];
     let Some(root) = tree.root().and_then(|root| root.edges_out.get(name)) else {
         return false;
     };
-    root.prod()
+    matches!(root.kind, Prod | Dev | Optional | Peer)
         && root.spec == root.raw_spec
         && modpkg_node_semver::Range::parse(&root.spec).is_ok()
         && root.to.as_deref() == Some(to.as_str())
@@ -296,6 +297,30 @@ fn linked_peer_valid(tree: &Tree, location: &str, old: &Value, name: &str) -> bo
         && provider.package_name() == name
         && tree.registry_package_names(provider) == [name]
         && edge.is_none_or(|peer| peer.optional() || tree.edge_valid(peer))
+}
+
+fn activate_locked_peer(tree: &mut Tree, pkg: &Value, name: &str) -> bool {
+    let Some(edge) = tree.root().and_then(|root| root.edges_out.get(name)) else {
+        return false;
+    };
+    let Some(node) = edge.to.as_deref().and_then(|to| tree.inventory.get(to)) else {
+        return false;
+    };
+    if edge.kind != crate::EdgeType::PeerOptional
+        || edge.override_key.is_some()
+        || edge.spec != edge.raw_spec
+        || node.target.is_some()
+        || node.package_name() != name
+        || tree.registry_package_names(node) != [name]
+        || !modpkg_node_semver::satisfies(node.version(), &edge.spec)
+        || !pkg["peerDependencies"][name]
+            .as_str()
+            .is_some_and(|spec| modpkg_node_semver::satisfies(node.version(), spec))
+    {
+        return false;
+    }
+    tree.inventory.nodes[""].edges_out[name].kind = crate::EdgeType::Peer;
+    true
 }
 
 fn check_supported(pkg: &Value) -> Result<(), Error> {
@@ -549,7 +574,40 @@ impl Arborist {
     ) -> Result<bool, Error> {
         let mut original = lock.packages[""].clone();
         restore_overrides(&mut original, pkg);
-        let previous = self.read_virtual_shared(std::sync::Arc::clone(lock), Some(original))?;
+        let mut previous = self.read_virtual_shared(std::sync::Arc::clone(lock), Some(original))?;
+        // A removed or newly optional peer cannot require a missing pin.
+        // Only retire unresolved registry edges from this validation view.
+        // Keep installed providers and all their incoming constraints.
+        previous.inventory.nodes[""].edges_out.retain(|name, edge| {
+            if edge.kind != crate::EdgeType::Peer
+                || edge.to.is_some()
+                || edge.override_key.is_some()
+                || edge.raw_spec != edge.spec
+                || modpkg_node_semver::Range::parse(&edge.spec).is_err()
+            {
+                return true;
+            }
+            pkg["peerDependencies"].get(name).is_some()
+                && pkg["peerDependenciesMeta"][name]["optional"] != true
+        });
+        // A peer-only pin becomes reachable when its optional marker is
+        // removed. Check both ranges before counting that provider in the
+        // validation graph. The public lock retains its original flags.
+        if !self.legacy_peer_deps {
+            if let Some(meta) = lock.packages[""]["peerDependenciesMeta"].as_object() {
+                for (name, prior) in meta {
+                    if prior["optional"] != true
+                        || pkg["peerDependenciesMeta"][name]["optional"] == true
+                        || pkg["peerDependencies"].get(name).is_none()
+                    {
+                        continue;
+                    }
+                    if !activate_locked_peer(&mut previous, pkg, name) {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
         self.validate_graph(&previous, true)?;
         let flags = previous.calc_dep_flags(Flags::default());
         let empty = serde_json::Map::new();
@@ -642,7 +700,8 @@ impl Arborist {
                 continue;
             }
             if !(same_field(root, &pkg, key)
-                || key == "peerDependenciesMeta" && saved_optional_peer(root, &pkg))
+                || key == "peerDependenciesMeta"
+                    && (saved_optional_peer(root, &pkg) || saved_optional_peer(&pkg, root)))
             {
                 return Err(Error::new("EUSAGE", format!("Lockfile out of sync: {key}")));
             }

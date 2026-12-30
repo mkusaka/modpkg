@@ -23,12 +23,52 @@ fn comparisons() {
             assert_eq!(right.cmp(&parse(a)), order.reverse());
             assert_eq!(left.cmp(&parse(a)), Ordering::Equal);
             assert_eq!(right.cmp(&parse(b)), Ordering::Equal);
+            assert_eq!(left.compare_str(b), Ok(order));
+            assert_eq!(right.compare_str(a), Ok(order.reverse()));
+            assert_eq!(left.compare_str(a), Ok(Ordering::Equal));
+            assert_eq!(right.compare_str(b), Ok(Ordering::Equal));
             if order == Ordering::Equal {
                 assert_eq!(left.compare_pre(&right), Ordering::Equal);
             }
         }
     }
 }
+// npm/node-semver@10745038 test/classes/semver.js, "compare main vs pre",
+// "compareBuild" and "comparisons" with raw string operands.
+#[test]
+fn compare_components_as_strings() {
+    use Ordering::{Equal, Greater, Less};
+    let stable = SemVer::parse("1.2.3").unwrap();
+    for (raw, expected) in [
+        ("2.3.4", Less),
+        ("1.2.4", Less),
+        ("0.1.2", Greater),
+        ("1.2.2", Greater),
+        ("1.2.3-pre", Equal),
+    ] {
+        assert_eq!(stable.compare_main_str(raw), Ok(expected));
+    }
+    let pre = SemVer::parse("1.2.3-alpha.0.pr.1").unwrap();
+    for (raw, expected) in [
+        ("9.9.9-alpha.0.pr.1", Equal),
+        ("1.2.3", Less),
+        ("1.2.3-alpha.0.pr.2", Less),
+        ("1.2.3-alpha.0.2", Greater),
+    ] {
+        assert_eq!(pre.compare_pre_str(raw), Ok(expected));
+    }
+    let build = SemVer::parse("1.0.0+0").unwrap();
+    assert_eq!(build.compare_build_str("1.0.0+0.0"), Ok(Less));
+    assert!(stable.compare_str("bad").is_err());
+
+    let raw = format!("1.2.3{}", "a".repeat(MAX_LENGTH - 5));
+    let loose = SemVer::parse_with(&raw, options(1)).unwrap();
+    let normalized = loose.to_string();
+    assert_eq!(normalized.len(), MAX_LENGTH + 1);
+    assert_eq!(loose.compare_str(&normalized), Ok(Equal));
+    assert!(loose.compare_main_str(&normalized).is_err());
+}
+
 #[test]
 fn satisfies_matrix() {
     for (pairs, expected) in [
@@ -37,6 +77,7 @@ fn satisfies_matrix() {
     ] {
         for &(r, v, m) in pairs {
             let actual = Range::parse_with(r, options(m)).is_ok_and(|range| {
+                assert_eq!(range.test_str(v), expected, "{r} {v} {m}");
                 SemVer::parse_with(v, options(m)).is_ok_and(|version| range.test(&version))
             });
             assert_eq!(actual, expected, "{r} {v} {m}");
@@ -206,10 +247,21 @@ fn subset_ranges() {
 }
 #[test]
 fn version_difference() {
+    // npm/node-semver@10745038 test/functions/diff.js "diff versions test",
+    // extended to SemVer objects and mixed operands.
     for (a, b, expected) in include!("fixtures/diff.in") {
         assert_eq!(diff(a, b), Ok(expected));
+        let left = SemVer::parse(a).unwrap();
+        let right = SemVer::parse(b).unwrap();
+        assert_eq!(diff_input(&left, &right), Ok(expected));
+        assert_eq!(diff_input(&right, &left), Ok(expected));
+        assert_eq!(diff_input(a, &right), Ok(expected));
+        assert_eq!(diff_input(&left, b), Ok(expected));
     }
     assert!(diff("bad", "1.2.3").is_err());
+    let beta = SemVer::parse_with("01.02.03beta", options(1)).unwrap();
+    assert_eq!(diff_input(&beta, "1.2.3"), Ok(Some("patch")));
+    assert!(diff_input(&beta, "bad").is_err());
 }
 #[test]
 fn minimum_version() {

@@ -24,6 +24,8 @@ pub fn dedupe(args: &[String], json: bool, find: bool) -> Result<(), String> {
         selection.args.push("--json".into());
     }
     let cfg = ci::config(&selection.args)?;
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
     let scope = selection.effective_scope(args, &cfg)?;
     if selection.workspace_prefix.is_some() && !scope.filtered() {
         return Err("No workspaces found!".into());

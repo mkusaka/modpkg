@@ -652,3 +652,27 @@ fn ordinary_candidate_matches_an_installed_link_by_its_own_resolution() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/node.js "node with only registry edges in a
+// registry dep" and "node with non registry edge in is not a registry
+// dep". Classification uses the standalone spec even on invalid edges.
+#[test]
+fn registry_dependency_parses_each_spec_without_an_extra_package_name() {
+    for (spec, expected) in [
+        ("@org/dep@1", true),
+        ("@org/dep", true),
+        ("dep@1", true),
+        ("dep@latest", true),
+        ("npm:other@1", true),
+        ("1", true),
+        ("file:foo", false),
+        ("github:user/pkg", false),
+    ] {
+        let tree = graph(json!({
+            "":{"name":"root","dependencies":{"a":spec}},
+            "node_modules/a":{"version":"1.0.0"}
+        }));
+        let node = tree.inventory.get("node_modules/a").unwrap();
+        assert_eq!(tree.is_registry_dependency(node), expected, "{spec}");
+    }
+}

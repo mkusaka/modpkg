@@ -123,6 +123,9 @@ pub fn query(input: &[String], exit_json: &mut bool) -> Result<i32, String> {
         // A failure while loading npmrc precedes Query.exec's forced JSON.
         *exit_json = config.get("json") == Some("true");
     })?;
+    // Query's constructor forces JSON before execCommandClass checks the
+    // local owner's engines, including lock-only queries.
+    super::run_script::engines::check_project_developer(&config)?;
     let frozen = config.get("package-lock-only") == Some("true");
     let expected = config
         .get("expect-results")

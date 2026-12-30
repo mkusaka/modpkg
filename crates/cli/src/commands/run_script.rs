@@ -436,16 +436,18 @@ pub(super) fn run_selected(
     let mut exit = 0;
     // npm checks development engines on local invocations only. Workspace
     // selection has already rejected global mode before any script can run.
+    let lifecycle = matches!(command, "start" | "stop" | "restart" | "test");
+    let check = |pkg: &Value| dev_engines::check_command(pkg, &cfg, lifecycle, None);
     if selection.workspace_prefix.is_some() {
         let pkg = super::pkg::load_manifest(prefix, false)?;
-        dev_engines::check(&pkg.content, &cfg)?;
+        check(&pkg.content)?;
     }
     let count = selection.targets.len();
     for (index, (workspace, root)) in selection.targets.into_iter().enumerate() {
         let last = index + 1 == count;
         let mut manifest = super::pkg::load_manifest(&root, false)?;
         if workspace.is_none() && !global {
-            dev_engines::check(&manifest.content, &cfg)?;
+            check(&manifest.content)?;
         }
         manifest.normalize()?;
         let mut pkg = manifest.content;
@@ -1032,10 +1034,6 @@ fn run_at(
                 // Each nested invocation reads its own package.json. Keep the
                 // original manifest for the outer postrestart hook.
                 let mut manifest = super::pkg::load_manifest(root, false)?;
-                if flags.local {
-                    dev_engines::check(&manifest.content, flags.config)?;
-                }
-                manifest.normalize()?;
                 nested.env.insert("npm_command".into(), command.into());
                 let mut color = log_color(flags.config);
                 let forwarded = if command == "start" {
@@ -1047,6 +1045,15 @@ fn run_at(
                 // Each command has its own notice history in npm.
                 let level = nested.env.get("npm_config_loglevel").map(String::as_str);
                 let level = level.or_else(|| flags.config.get("loglevel"));
+                if flags.local {
+                    dev_engines::check_command(
+                        &manifest.content,
+                        flags.config,
+                        true,
+                        Some((level, color)),
+                    )?;
+                }
+                manifest.normalize()?;
                 let mut child_notice = notices(level, None, color);
                 let failure = run_at(
                     root,

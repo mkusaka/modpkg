@@ -50,7 +50,10 @@ pub fn compare_build_input<'a>(
 ) -> Result<Ordering, Error> {
     let left = a.into().construct(options)?;
     let right = b.into().construct(options)?;
-    Ok(left.compare_build(&right))
+    Ok(order_with_build(&left, &right))
+}
+fn order_with_build(left: &SemVer, right: &SemVer) -> Ordering {
+    left.cmp(right).then_with(|| left.compare_build(right))
 }
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
     rcompare_with(a, b, Options::default())
@@ -58,24 +61,48 @@ pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
 pub fn rcompare_with(a: &str, b: &str, options: Options) -> Result<Ordering, Error> {
     compare_with(b, a, options)
 }
-fn sorted<'a>(list: &[&'a str], reverse: bool, options: Options) -> Result<Vec<&'a str>, Error> {
+fn sorted<'a, T: Copy + Into<VersionInput<'a>>>(
+    list: &[T],
+    reverse: bool,
+    options: Options,
+) -> Result<Vec<T>, Error> {
     // Array.sort never calls the comparator for a singleton.
     if list.len() < 2 {
         return Ok(list.to_vec());
     }
     let mut pairs = list
         .iter()
-        .map(|&s| SemVer::parse_with(s, options).map(|v| (v, s)))
+        .map(|&s| s.into().construct(options).map(|v| (v, s)))
         .collect::<Result<Vec<_>, _>>()?;
     pairs.sort_by(|a, b| {
         if reverse {
-            b.0.compare_build(&a.0)
+            order_with_build(&b.0, &a.0)
         } else {
-            a.0.compare_build(&b.0)
+            order_with_build(&a.0, &b.0)
         }
     });
     Ok(pairs.into_iter().map(|(_, s)| s).collect())
 }
+/// Mirror Array.sort: return the same slice with the original entries in
+/// stable order, including parsed versions whose build fields compare equal.
+pub fn sort_in_place<'a, T: Copy + Into<VersionInput<'a>>>(
+    list: &mut [T],
+    options: Options,
+) -> Result<&mut [T], Error> {
+    let ordered = sorted(list, false, options)?;
+    list.copy_from_slice(&ordered);
+    Ok(list)
+}
+
+pub fn rsort_in_place<'a, T: Copy + Into<VersionInput<'a>>>(
+    list: &mut [T],
+    options: Options,
+) -> Result<&mut [T], Error> {
+    let ordered = sorted(list, true, options)?;
+    list.copy_from_slice(&ordered);
+    Ok(list)
+}
+
 pub fn sort<'a>(list: &[&'a str]) -> Result<Vec<&'a str>, Error> {
     sort_with(list, Options::default())
 }
@@ -156,6 +183,36 @@ fn named_predicates_respect_loose_options() {
     }
 }
 
+// npm/node-semver@10745038 test/functions/{sort,rsort}.js, "sorting",
+// extended to object identity and stable ties after options change.
+#[test]
+fn in_place_sort_reorders_original_entries() {
+    let raw = ["1.2.3+1", "1.2.3+0", "1.2.3", "5.9.6", "0.1.2"];
+    let parsed = raw.map(|v| SemVer::parse(v).unwrap());
+    let options = Options::default();
+    let mut items = parsed.each_ref();
+    let ptr = items.as_ptr();
+    let ordered = sort_in_place(&mut items, options).unwrap();
+    assert_eq!(ordered.as_ptr(), ptr);
+    let check = |values: &[&SemVer], order: [usize; 5]| {
+        for (v, i) in values.iter().zip(order) {
+            assert!(std::ptr::eq(*v, &parsed[i]));
+        }
+    };
+    check(ordered, [4, 2, 1, 0, 3]);
+    rsort_in_place(&mut items, options).unwrap();
+    check(&items, [3, 0, 1, 2, 4]);
+    let loose = Options {
+        loose: true,
+        ..options
+    };
+    sort_in_place(&mut items, loose).unwrap();
+    check(&items, [4, 0, 1, 2, 3]);
+    let mut invalid = ["bad", "1.2.3"];
+    assert!(sort_in_place(&mut invalid, options).is_err());
+    assert_eq!(invalid, ["bad", "1.2.3"]);
+}
+
 // npm/node-semver 10745038 test/functions/{sort,rsort}.js, "sorting".
 // Keep the input spelling and compare build fields in both directions.
 #[test]
@@ -182,6 +239,28 @@ fn invalid_operator_precedes_operand_errors() {
     }
     assert!(cmp("bad", "===", "bad").unwrap());
     assert!(cmp("bad", "==", "bad").is_err());
+}
+
+// npm/node-semver@10745038 test/classes/semver.js and test/functions/compare-build.js,
+// both named "compareBuild", extended to mixed core and prerelease versions.
+#[test]
+fn build_only_and_full_comparisons_have_different_precedence() {
+    use Ordering::{Equal, Greater, Less};
+    for (a, b, build, full) in [
+        ("1.0.0+2", "2.0.0+1", Greater, Less),
+        ("2.0.0-beta+2", "2.0.0+1", Greater, Less),
+        ("2.0.0+2", "1.0.0+2", Equal, Greater),
+        ("1.0.0+10", "1.0.0+2", Greater, Greater),
+    ] {
+        let left = SemVer::parse(a).unwrap();
+        let right = SemVer::parse(b).unwrap();
+        assert_eq!(left.compare_build(&right), build);
+        assert_eq!(right.compare_build(&left), build.reverse());
+        assert_eq!(compare_build(a, b), Ok(full));
+        let [lo, hi] = if full.is_lt() { [a, b] } else { [b, a] };
+        assert_eq!(sort(&[hi, lo]).unwrap(), [lo, hi]);
+        assert_eq!(rsort(&[lo, hi]).unwrap(), [hi, lo]);
+    }
 }
 
 // npm/node-semver@10745038 test/functions/compare-build.js, "compareBuild",

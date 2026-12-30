@@ -456,16 +456,29 @@ fn frozen_missing_optional_peer_can_be_added_or_removed_without_a_pin() {
         "name":"root","peerDependencies":{"peer":"1"},
         "peerDependenciesMeta":{"peer":{"optional":true}}
     });
-    for (old, live) in [(&empty, &optional), (&optional, &empty)] {
+    let required = json!({"name":"root","peerDependencies":{"peer":"1"}});
+    let mut changed = optional.clone();
+    changed["peerDependencies"]["peer"] = "2".into();
+    for (old, live) in [
+        (&empty, &optional),
+        (&optional, &empty),
+        (&required, &empty),
+        (&required, &optional),
+        (&required, &changed),
+    ] {
         let lock = json!({"lockfileVersion":3,"packages":{"":old}});
         fs::write(&path, lock.to_string()).unwrap();
         fs::write(&manifest, live.to_string()).unwrap();
         let tree = arb.frozen_tree().unwrap();
         let root = tree.root().unwrap();
-        assert_eq!(root.edges_out.contains_key("peer"), live == &optional);
+        assert_eq!(root.edges_out.contains_key("peer"), live != &empty);
+        if live != &empty {
+            let peer = &root.edges_out["peer"];
+            assert!(peer.optional() && peer.to.is_none());
+            assert_eq!(live["peerDependencies"]["peer"], peer.spec);
+        }
         assert!(tree.inventory.get("node_modules/peer").is_none());
         assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
-        let required = json!({"name":"root","peerDependencies":{"peer":"1"}});
         fs::write(&manifest, required.to_string()).unwrap();
         assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
     }
@@ -598,6 +611,7 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
             (&empty, &optional),
             (&optional, &empty),
             (&required, &optional),
+            (&required, &empty),
             (&optional, &changed),
         ] {
             let lock = json!({
@@ -633,9 +647,11 @@ fn frozen_link_targets_refresh_missing_optional_registry_peers() {
         }
         let mut local = optional.clone();
         local["peerDependencies"]["peer"] = "file:peer".into();
-        for invalid in [&local, &required] {
+        // Local discovery rejects the absent owner/peer directory before
+        // registry pin validation examines the required peer.
+        for (invalid, code) in [(&local, "EINVALIDLOCATION"), (&required, "EUSAGE")] {
             fs::write(&manifest, invalid.to_string()).unwrap();
-            assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+            assert_eq!(arb.frozen_tree().unwrap_err().code, code, "{invalid}");
         }
     }
 }
@@ -698,10 +714,12 @@ fn frozen_workspace_peer_edits_can_share_a_direct_production_pin() {
     assert_eq!(peer.spec, "2");
     assert_eq!(peer.to.as_deref(), Some("node_modules/peer"));
 
-    for invalid in ["2", "file:peer"] {
+    // The file request conflicts with the project's registry declaration
+    // in load_link_dependencies, before the peer range check.
+    for (invalid, code) in [("2", "EUSAGE"), ("file:peer", "ERESOLVE")] {
         live["peerDependencies"]["peer"] = invalid.into();
         fs::write(&manifest, live.to_string()).unwrap();
-        assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+        assert_eq!(arb.frozen_tree().unwrap_err().code, code, "{invalid}");
     }
 }
 
@@ -747,6 +765,124 @@ fn hoisted_optional_peer_keeps_the_flags_of_its_ordinary_owners() {
             let state = flags["node_modules/util"];
             assert!(!state.extraneous && !state.peer);
             assert_eq!(state.optional, a == "optionalDependencies" && b == a);
+        }
+    }
+}
+
+// npm/cli 7acc3775 load-virtual.js #resolveLinks and calc-dep-flags.js.
+// npm 11.21.3 ci --offline --package-lock-only recomputes the provider
+// flags from both the direct request and the live workspace peer.
+#[test]
+fn frozen_workspace_peer_edits_reclassify_shared_registry_pins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    let dir = path.join("owner");
+    fs::create_dir(&dir).unwrap();
+    let arb = Arborist::new(path);
+    let empty = json!({"name":"owner","version":"1.0.0"});
+    let mut required = empty.clone();
+    required["peerDependencies"] = json!({"peer":"1"});
+    let mut optional = required.clone();
+    optional["peerDependenciesMeta"] = json!({"peer":{"optional":true}});
+    for (field, flag, shared) in [
+        ("devDependencies", "dev", "devOptional"),
+        ("optionalDependencies", "optional", "optional"),
+        ("peerDependencies", "peer", "peer"),
+    ] {
+        let root = json!({"name":"root","workspaces":["owner"],(field):{"peer":"1"}});
+        fs::write(path.join("package.json"), root.to_string()).unwrap();
+        let retained = if flag == "peer" { flag } else { "" };
+        for (old, live, expected) in [
+            (&empty, &required, retained),
+            (&empty, &optional, shared),
+            (&optional, &required, retained),
+            (&required, &empty, flag),
+        ] {
+            let lock = json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,"owner":old,
+                    "node_modules/owner":{"link":true,"resolved":"owner"},
+                    "node_modules/peer":{
+                        "version":"1.2.3",(flag):true,
+                        "resolved":"https://registry.npmjs.org/peer/-/peer-1.2.3.tgz",
+                        "integrity":"sha512-fixture"
+                    }
+                }
+            });
+            fs::write(path.join("package-lock.json"), lock.to_string()).unwrap();
+            fs::write(dir.join("package.json"), live.to_string()).unwrap();
+            let tree = arb.frozen_tree().unwrap();
+            let hidden = tree.hidden_lockfile().unwrap();
+            let provider = &hidden["packages"]["node_modules/peer"];
+            assert_eq!(provider["version"], "1.2.3");
+            for key in ["dev", "optional", "devOptional", "peer", "extraneous"] {
+                assert_eq!(provider[key] == true, key == expected, "{field} {live} {key}");
+            }
+            assert_eq!(tree.loaded_lock_snapshot().unwrap().packages["owner"], *old);
+        }
+    }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js and lib/utils/validate-lockfile.js.
+// npm 11.21.3 ci --offline --package-lock-only keeps a compatible pin
+// when the project starts requiring a previously optional peer.
+#[test]
+fn frozen_required_peer_reuses_only_a_compatible_registry_pin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let path = tmp.path().join("package-lock.json");
+    let manifest = tmp.path().join("package.json");
+    let slot = "node_modules/peer";
+    for shared in [false, true] {
+        let mut root = json!({
+            "name":"root","peerDependencies":{"peer":"1"},
+            "peerDependenciesMeta":{"peer":{"optional":true}}
+        });
+        let mut packages = json!({
+            (slot):{
+                "version":"1.2.3",
+                "resolved":"https://registry.npmjs.org/peer/-/peer-1.2.3.tgz",
+                "integrity":"sha512-fixture"
+            }
+        });
+        if shared {
+            root["dependencies"] = json!({"host":"1"});
+            packages["node_modules/host"] = json!({
+                "version":"1.2.3","dependencies":{"peer":"1"},
+                "resolved":"https://registry.npmjs.org/host/-/host-1.2.3.tgz",
+                "integrity":"sha512-fixture"
+            });
+        } else {
+            packages[slot]["peer"] = true.into();
+            packages[slot]["optional"] = true.into();
+        }
+        packages[""] = root.clone();
+        let lock = json!({"lockfileVersion":3,"packages":packages});
+        fs::write(&path, lock.to_string()).unwrap();
+        for (spec, explicit) in [("1", false), ("1", true), ("^1.2.0", false), ("2", false)] {
+            let mut live = root.clone();
+            live["peerDependencies"]["peer"] = spec.into();
+            if explicit {
+                live["peerDependenciesMeta"]["peer"]["optional"] = false.into();
+            } else {
+                live.as_object_mut()
+                    .unwrap()
+                    .shift_remove("peerDependenciesMeta");
+            }
+            fs::write(&manifest, live.to_string()).unwrap();
+            if spec == "2" {
+                assert_eq!(arb.frozen_tree().unwrap_err().code, "EUSAGE");
+                continue;
+            }
+            let tree = arb.frozen_tree().unwrap();
+            let edge = &tree.root().unwrap().edges_out["peer"];
+            assert!(edge.peer() && !edge.optional() && tree.edge_valid(edge));
+            let hidden = tree.hidden_lockfile().unwrap();
+            let pin = &hidden["packages"][slot];
+            assert_eq!(pin["version"], "1.2.3");
+            assert_eq!(pin["peer"] == true, !shared);
+            assert!(pin.get("optional").is_none());
+            assert_eq!(fs::read_to_string(&path).unwrap(), lock.to_string());
         }
     }
 }

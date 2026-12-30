@@ -2616,3 +2616,89 @@ console.log(JSON.stringify([e.npm_lifecycle_event, e.npm_config_rebuild_bundle,
     );
     assert!(!root.join("package-lock.json").exists());
 }
+
+// npm/cli 7acc3775 lib/lifecycle-cmd.js delegates to npm.exec('run').
+// Each successful execCommandClass checks the owner's devEngines.
+#[test]
+fn lifecycle_wrappers_repeat_the_warning_but_run_the_script_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({
+        "devEngines":{"cpu":{"name":"impossible","onFail":"warn"}},
+        "scripts":{"test":"echo ran","start":"echo ran"}
+    });
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    for command in ["test", "start"] {
+        for (args, count) in [(&[command][..], 2), (&["run", command], 1)] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .arg("--loglevel=warn")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?} {out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(err.matches("Invalid devEngines.cpu").count(), count, "{err}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ran");
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "default env, start, and
+// restart scripts": stop can change the manifest before nested start.
+#[test]
+fn restart_uses_the_nested_start_loglevel_for_new_engine_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("update.cjs"),
+        r#"const fs = require('fs')
+const pkg = JSON.parse(fs.readFileSync('package.json'))
+pkg.devEngines = {cpu: {name: 'impossible', onFail: 'warn'}}
+fs.writeFileSync('package.json', JSON.stringify(pkg))"#,
+    )
+    .unwrap();
+    for (outer, inner, count) in [("warn", "silent", 0), ("silent", "warn", 2)] {
+        let pkg = r#"{"scripts":{"stop":"node update.cjs","start":"echo started"}}"#;
+        fs::write(root.join("package.json"), pkg).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(["restart", "--loglevel", outer, "--", "--loglevel", inner])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.matches("Invalid devEngines.cpu").count(), count, "{err}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "started");
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js "should utilize devEngines
+// 2x warning case" uses the same display prefix and inspected values as run.
+#[test]
+fn developer_warnings_color_the_heading_and_inspected_fields_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = serde_json::json!({
+        "devEngines":{"cpu":{"name":"impossible","onFail":"warn"}},
+        "scripts":{"start":"echo started"}
+    });
+    fs::write(tmp.path().join("package.json"), pkg.to_string()).unwrap();
+    for flag in ["--color=always", "--no-color"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["run", "start", "--loglevel=warn", flag])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        if flag == "--color=always" {
+            let prefix = "\x1b[1mmod\x1b[22m \x1b[33mwarn\x1b[39m \x1b[94mEBADDEVENGINES\x1b[39m";
+            let title = format!("{prefix} Invalid devEngines.cpu");
+            assert!(err.contains(&title), "{err}");
+            assert!(err.contains("\x1b[32m'impossible'\x1b[39m"), "{err}");
+        } else {
+            assert!(err.contains("mod warn EBADDEVENGINES Invalid devEngines.cpu"));
+            assert!(!err.contains('\x1b'));
+        }
+    }
+}

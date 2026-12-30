@@ -116,8 +116,7 @@ impl Shrinkwrap {
         if allow_early_stale && modules_meta.modified().is_ok_and(|mtime| mtime > time) {
             return Err(stale("out of date, updated: node_modules".into()));
         }
-        let data = serde_json::from_slice(&fs::read(&path).map_err(io)?)
-            .map_err(|e| Error::new("EJSONPARSE", e.to_string()))?;
+        let data = Self::decode_document(&fs::read(&path).map_err(io)?)?;
         let lock = Self::from_json(data)?;
         // Borrow paths from the independently observed inventory. A large
         // flat install otherwise allocates the same absolute parent for
@@ -252,6 +251,51 @@ impl Shrinkwrap {
 mod tests {
     use crate::{Arborist, Flags, Shrinkwrap};
     use serde_json::json;
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js load reads both lockfiles
+    // through parse-conflict-json. npm 11.21.3 reuses the hidden cache
+    // with up to two consecutive BOMs but not a third or a separated BOM.
+    #[test]
+    fn public_and_hidden_locks_share_the_bounded_bom_rule() {
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let modules = root.join("node_modules");
+        fs::create_dir(&modules).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let actual = Arborist::new(root).load_actual_force().unwrap();
+        let public = root.join("package-lock.json");
+        let hidden = modules.join(".package-lock.json");
+        let data = json!({"lockfileVersion":3,"packages":{}});
+        for (prefix, valid) in [
+            ("", true),
+            ("\u{feff}", true),
+            ("\u{feff}\u{feff}", true),
+            ("\u{feff}\u{feff}\u{feff}", false),
+            ("\u{feff} \u{feff}", false),
+        ] {
+            let bytes = format!("{prefix}{data}");
+            fs::write(&public, &bytes).unwrap();
+            fs::write(&hidden, &bytes).unwrap();
+            let time = modules.metadata().unwrap().modified().unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&hidden)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+            let disk = Shrinkwrap::load(root);
+            let cache = Shrinkwrap::load_hidden(root, &actual);
+            for lock in [disk, cache] {
+                if valid {
+                    assert_eq!(lock.unwrap().version, 3);
+                } else {
+                    assert_eq!(lock.unwrap_err().code, "EJSONPARSE");
+                }
+            }
+        }
+    }
 
     #[test]
     fn stale_modules_short_circuit_only_for_cache_lookups() {

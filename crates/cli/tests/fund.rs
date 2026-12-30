@@ -84,3 +84,47 @@ fn loading_tree_from_path() {
         json!({"length":2})
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/fund.js "fund with no package
+// containing funding". fund.js forwards flatOptions to loadActual.
+#[test]
+fn funding_counts_only_reachable_peer_dependencies() {
+    use serde_json::{Value, json};
+    use std::{fs, process::Command};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dep = root.join("node_modules/lib");
+    fs::create_dir_all(&dep).unwrap();
+    let owner = json!({"name":"app","version":"1.0.0","peerDependencies":{"lib":"^1"}});
+    let pkg = json!({"name":"lib","version":"1.0.0","funding":"https://example.invalid/lib"});
+    fs::write(root.join("package.json"), owner.to_string()).unwrap();
+    fs::write(dep.join("package.json"), pkg.to_string()).unwrap();
+    let check = |args: &[&str], count: usize| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_legacy_peer_deps")
+            .env_remove("NPM_CONFIG_LEGACY_PEER_DEPS")
+            .args(["fund", "--json", "--offline"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["length"], count);
+        if count == 0 {
+            assert_eq!(report["dependencies"], json!({}));
+        } else {
+            let funding = &report["dependencies"]["lib"]["funding"];
+            assert_eq!(funding["url"], "https://example.invalid/lib");
+        }
+    };
+    check(&[], 1);
+    check(&["--legacy-peer-deps"], 0);
+    fs::write(root.join(".npmrc"), "legacy-peer-deps=true\n").unwrap();
+    check(&[], 0);
+    check(&["--no-legacy-peer-deps"], 1);
+    check(&["--legacy-peer-deps", "false"], 1);
+}

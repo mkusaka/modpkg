@@ -332,6 +332,8 @@ pub(super) fn hydrate_links(
 }
 
 pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
+    use crate::case_insensitive_map::normalize;
+
     let mut packages = Map::new();
     let mut root = json!({});
     for key in ["name", "version"] {
@@ -341,6 +343,7 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
     }
     packages.insert(String::new(), root);
     let mut directory_targets = HashSet::new();
+    let mut bundled_children = HashMap::new();
     let mut pending = vec![(String::new(), data)];
     while let Some((parent, entry)) = pending.pop() {
         let Some(deps) = entry.get("dependencies") else {
@@ -497,28 +500,19 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                     meta.insert("version".into(), version.into());
                 }
             }
-            // load-virtual.js #assignBundles visits children in package
-            // order, not requires order. A nested dev-only request does
-            // not create an outgoing edge on an installed dependency.
+            // #assignBundles visits children in package order, after
+            // #fixDependencies has classified the parent's requires.
             if !parent.is_empty()
                 && packages[&parent]["inBundle"] != true
                 && meta.get("inBundle").is_some_and(|flag| flag == true)
-                && entry["requires"].get(name).is_some()
             {
-                let optional = dep["optional"] == true && entry["optional"] != true;
-                if optional
-                    || dep["dev"] != true
-                    || entry["dev"] == true
-                    || directory_targets.contains(&parent)
-                {
-                    bundle_roots.push(name);
-                }
+                bundle_roots.push(name);
             }
             packages.insert(loc.clone(), Value::Object(meta));
             pending.push((loc, dep));
         }
         if !bundle_roots.is_empty() {
-            packages[&parent]["bundleDependencies"] = json!(bundle_roots);
+            bundled_children.insert(parent, bundle_roots);
         }
     }
     let mut archive_children: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -534,6 +528,8 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         let Some(fields) = requires.as_object() else {
             continue;
         };
+        let mut candidates = bundled_children.remove(&loc).unwrap_or_default();
+        let mut active = HashSet::new();
         for (name, spec) in fields {
             let mut parent = loc.as_str();
             let dep = loop {
@@ -574,6 +570,17 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                 "dependencies"
             };
             packages[&loc][field][name] = spec.clone();
+            // The legacy lookup above is exact. Node.edgesOut.has() is
+            // case insensitive and ignores dev-only edges below a top.
+            if !candidates.is_empty()
+                && (field != "devDependencies" || directory_targets.contains(&loc))
+            {
+                active.insert(normalize(name));
+            }
+        }
+        candidates.retain(|name| active.contains(&normalize(name)));
+        if !candidates.is_empty() {
+            packages[&loc]["bundleDependencies"] = json!(candidates);
         }
     }
     let mut pending: Vec<_> = archive_children
@@ -1034,6 +1041,37 @@ mod tests {
             assert_eq!(host["bundleDependencies"], expected);
             assert_eq!(host["optionalDependencies"]["gamma"], "1");
             assert_eq!(host["devDependencies"]["alpha"].is_string(), dev);
+        }
+    }
+
+    // npm/cli 7acc3775 test/arborist/load-virtual.js "do not bundle
+    // the entire universe". Use the active edge after exact legacy
+    // lookup, then retain the spelling of the physical bundled child.
+    #[test]
+    fn legacy_bundle_assignment_uses_the_normalized_active_edge() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        for (request, child) in [("foo", "Foo"), ("Foo", "foo"), ("foo", "Ｆｏｏ")] {
+            for hoisted_dev in [false, true] {
+                let mut deps = json!({"host":{
+                    "version":"1.0.0","requires":{(request):"1"},
+                    "dependencies":{(child):{"version":"1.0.0","dev":true,"bundled":true}}
+                }});
+                if hoisted_dev {
+                    deps[request] = json!({"version":"1.0.0","dev":true});
+                }
+                let data = json!({"lockfileVersion":1,"requires":true,"dependencies":deps});
+                let lock = Shrinkwrap::from_json(data).unwrap();
+                let host = &lock.packages["node_modules/host"];
+                if hoisted_dev {
+                    assert_eq!(host["devDependencies"][request], "1");
+                    assert!(host.get("bundleDependencies").is_none());
+                } else {
+                    assert_eq!(host["dependencies"][request], "1");
+                    assert_eq!(host["bundleDependencies"], json!([child]));
+                }
+            }
         }
     }
 

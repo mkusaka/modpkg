@@ -618,6 +618,11 @@ fn parse_with_loader(
                 continue;
             }
         }
+        if validate && a == "-f" {
+            let enabled = boolean_operand(None, &mut iter)?;
+            cli.insert("force".into(), enabled.to_string());
+            continue;
+        }
         let Some(flag) = a.strip_prefix("--") else {
             fields.push(a.clone());
             continue;
@@ -626,7 +631,9 @@ fn parse_with_loader(
             .split_once('=')
             .map_or((flag, None), |(k, v)| (k, Some(v)));
         let name = key.strip_prefix("no-").unwrap_or(key);
-        if matches!(name, "update-notifier" | "fund" | "audit") {
+        if matches!(name, "update-notifier" | "fund" | "audit" | "force")
+            || (validate && name == "legacy-peer-deps")
+        {
             let enabled = boolean_operand(value, &mut iter)? == (key == name);
             cli.insert(name.into(), enabled.to_string());
             continue;
@@ -1580,6 +1587,7 @@ pub fn config(caller: &str, args: &[String], ordinary_command: Option<&str>) -> 
     {
         return Err("EUSAGE: invalid config location".into());
     }
+    super::run_script::engines::check_project_developer(&cfg)?;
     // npm set checks its own required arguments before delegating to config.
     let usage = || super::help::usage_error(if caller == "set" { "set" } else { "config" }, "");
     let [command, keys @ ..] = fields.as_slice() else {

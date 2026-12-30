@@ -156,3 +156,30 @@ fn bundled_selector_matches_workspace_link_but_reports_target() {
     assert_eq!(items[0]["location"], "packages/a");
     assert_eq!(items[0]["inBundle"], false);
 }
+
+// npm/cli 7acc3775 test/lib/commands/query.js "simple query" and
+// "package-lock-only" run after the owner's developer engine check.
+#[test]
+fn query_forces_json_before_engine_validation_and_lock_loading() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(tmp.path().join("package.json"), owner).unwrap();
+    for args in [
+        &["query"][..],
+        &["query", ":root"],
+        &["query", ":root", "--package-lock-only"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .args(args)
+            .args(["--offline", "--silent"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["error"]["code"], "EBADDEVENGINES");
+        assert!(out.stderr.is_empty(), "{args:?} {out:?}");
+    }
+}

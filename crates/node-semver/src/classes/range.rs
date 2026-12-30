@@ -13,6 +13,10 @@ thread_local! {
 }
 
 fn parsed_group(raw: &str, options: Options) -> Result<Group, Error> {
+    // Range.parseRange strips builds before the cache lookup. Preserve the
+    // original range.raw separately for reconstruction with other options.
+    let stripped = strip_build_metadata(raw);
+    let raw = stripped.as_ref();
     // Do not retain unusually large untrusted inputs in worker-local caches.
     if raw.len() > 1024 {
         return parse_range(raw, options).map(Arc::from);
@@ -280,8 +284,8 @@ impl Partial {
 fn hyphen_replace(a: &str, b: &str, o: Options) -> Result<Vec<String>, Error> {
     // hyphenReplace retains full endpoints verbatim, but reconstructs partial
     // bounds and upper prereleases from the captured numeric components.
-    let lo = Partial::parse(a.trim_start_matches(['v', '=']), o, false)?;
-    let hi = Partial::parse(b.trim_start_matches(['v', '=']), o, false)?;
+    let lo = Partial::parse(a.trim_start_matches(['v', '=', ' ']), o, false)?;
+    let hi = Partial::parse(b.trim_start_matches(['v', '=', ' ']), o, false)?;
     let mut out = vec![];
     if lo.precision == 3 {
         let suffix = if o.include_prerelease && lo.version.prerelease.is_empty() {
@@ -317,7 +321,21 @@ fn expand(token: &str, o: Options) -> Result<Vec<String>, Error> {
     } else {
         s
     };
-    let p = Partial::parse(s, o, !matches!(op, "^" | "~"))?;
+    let p = match Partial::parse(s, o, !matches!(op, "^" | "~")) {
+        Ok(p) => p,
+        Err(error) => {
+            // replaceStars runs once after caret, tilde and X-range expansion.
+            // The remainder must already be a comparator, not another range.
+            let Some((before, after)) = token.split_once('*') else {
+                return Err(error);
+            };
+            let before = before.strip_suffix('=').unwrap_or(before);
+            let before = before.strip_suffix(['<', '>']).unwrap_or(before);
+            let value = format!("{before}{after}");
+            Comparator::parse_with(&value, o)?;
+            return Ok(vec![value]);
+        }
+    };
     let v = &p.version;
     if p.precision == 0 {
         return Ok(if matches!(op, ">" | "<") {
@@ -369,6 +387,9 @@ fn strip_build_metadata(s: &str) -> Cow<'_, str> {
     let Some((first, rest)) = s.split_once('+') else {
         return Cow::Borrowed(s);
     };
+    if !rest.is_empty() && crate::internal::identifiers::identifier_len(rest, false) == rest.len() {
+        return Cow::Borrowed(first);
+    }
     let mut stripped = String::with_capacity(s.len());
     stripped.push_str(first);
     for part in rest.split('+') {
@@ -382,20 +403,27 @@ fn strip_build_metadata(s: &str) -> Cow<'_, str> {
 }
 
 fn parse_range(s: &str, o: Options) -> Result<Vec<Comparator>, Error> {
-    let normalized = s.trim_matches(crate::internal::constants::whitespace);
-    let stripped = strip_build_metadata(normalized);
-    let normalized = crate::trim_comparator_whitespace(&stripped);
-    crate::debug(format_args!("comparator trim {normalized}"));
-    let words: Vec<_> = normalized.split(' ').collect();
+    let mut stripped = Cow::Borrowed(s);
     let mut list = vec![];
-    let mut valid = normalized.is_empty();
-    if let [from, "-", to] = words.as_slice()
-        && let Ok(expanded) = hyphen_replace(from, to, o)
+    let mut valid = false;
+    // Hyphen matching precedes comparator whitespace removal. Partial
+    // endpoints discard their prefixes, but complete bounds may retain
+    // spaces that must pass through the ordinary comparator parser.
+    if let Some((from, to)) = stripped.trim_matches(' ').split_once(" - ")
+        && let Ok(bounds) = hyphen_replace(from, to, o)
     {
-        list = expanded;
-        valid = true;
-    } else {
-        let mut iter = words.iter().copied().peekable();
+        if bounds.iter().any(|bound| bound.contains(' ')) {
+            stripped = Cow::Owned(bounds.join(" "));
+        } else {
+            list = bounds;
+            valid = true;
+        }
+    }
+    if !valid {
+        let normalized = crate::trim_comparator_whitespace(&stripped);
+        crate::debug(format_args!("comparator trim {normalized}"));
+        valid = normalized.is_empty();
+        let mut iter = normalized.split(' ').peekable();
         while let Some(word) = iter.next() {
             if word.is_empty() {
                 if !o.loose && iter.peek() == Some(&"=") {
@@ -519,6 +547,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn residual_stars_are_removed_once_after_expansion() {
+        // npm/node-semver@10745038 classes/range.js replaceStars and
+        // test/fixtures/range-parse.js "* >=1.2.3 *", extended to adjacent stars.
+        for loose in [false, true] {
+            let options = Options {
+                loose,
+                ..Options::default()
+            };
+            for (raw, expected) in [
+                ("* >=1.2.3 *", ">=1.2.3"),
+                ("*>=1.2.3", ">=1.2.3"),
+                ("1.2.3*", "1.2.3"),
+                ("1.2.3>=*", "1.2.3"),
+                ("1.2.3-rc*", "1.2.3-rc"),
+                (">=1.2.3* <2", ">=1.2.3 <2.0.0-0"),
+                ("<*", "<0.0.0-0"),
+                ("1.2.*", ">=1.2.0 <1.3.0-0"),
+            ] {
+                let parsed = Range::parse_with(raw, options).unwrap();
+                assert_eq!(parsed.format(), expected, "{raw}");
+            }
+            for raw in ["1.2.3**", "1.2.3-rc.*", "~1.2.3*", "1.*.5"] {
+                assert!(Range::parse_with(raw, options).is_err(), "{raw}");
+            }
+        }
+    }
+
+    #[test]
     fn string_tests_use_the_ranges_own_options() {
         // npm/node-semver@10745038 test/classes/range.js "range tests" and
         // "negative range tests", test/fixtures/range-{include,exclude}.js.
@@ -598,6 +654,34 @@ mod tests {
     }
 
     #[test]
+    fn hyphen_ranges_match_before_comparator_whitespace_is_trimmed() {
+        // npm/node-semver@10745038 classes/range.js hyphenReplace and
+        // internal/re.js XRANGEPLAIN, extending test/fixtures/range-parse.js.
+        for (spec, expected) in [
+            ("v 1.2 - v 2.3", ">=1.2.0 <2.4.0-0"),
+            ("= 1.2 - = 2.3", ">=1.2.0 <2.4.0-0"),
+            ("1.2 - v 2.3.4-alpha", ">=1.2.0 <=2.3.4-alpha"),
+            ("1.2 - 2.3 +build", ">=1.2.0 <2.4.0-0"),
+            ("+build 1.2 - 2.3", ">=1.2.0 <2.4.0-0"),
+        ] {
+            assert_eq!(Range::parse(spec).unwrap().format(), expected, "{spec}");
+        }
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        for (spec, expected) in [
+            ("v 1.2.3 - 2", "1.2.3 <3.0.0-0"),
+            ("1.2 - v 2.3.4", ">=1.2.0 2.3.4"),
+            ("v 1.2.3 - v 2.3.4", "1.2.3 2.3.4"),
+        ] {
+            assert!(Range::parse(spec).is_err(), "{spec}");
+            let range = Range::parse_with(spec, loose).unwrap();
+            assert_eq!(range.format(), expected, "{spec}");
+        }
+    }
+
+    #[test]
     fn empty_sets_still_validate_later_expanded_bounds() {
         // npm/node-semver@10745038 test/fixtures/range-parse.js, extending
         // ">=1.2.3 <* <2.0.0" to bounds exceeding MAX_SAFE_INTEGER.
@@ -619,6 +703,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cache_keys_ignore_build_metadata_but_not_options() {
+        // npm/node-semver@10745038 test/classes/range.js "cache", extended
+        // to the build stripping that precedes Range.parseRange's cache key.
+        for (left, right) in [
+            ("1.2.3+first", "1.2.3+second"),
+            ("~1.2.3+foo", "~1.2.3"),
+            ("1.2.3+foo - 2.3.4+bar", "1.2.3 - 2.3.4"),
+        ] {
+            let a = Range::parse(left).unwrap();
+            let b = Range::parse(right).unwrap();
+            assert_eq!(a.raw, left);
+            assert_eq!(b.raw, right);
+            assert!(Arc::ptr_eq(&a.set[0], &b.set[0]));
+            let loose = Options {
+                loose: true,
+                ..Options::default()
+            };
+            let c = Range::parse_with(left, loose).unwrap();
+            assert!(!Arc::ptr_eq(&a.set[0], &c.set[0]));
+        }
+        let result = strip_build_metadata("1.2.3+build.4");
+        assert!(matches!(result, Cow::Borrowed("1.2.3")));
     }
 
     #[test]

@@ -48,6 +48,8 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         None,
     )?;
     super::config::log_discovery(&cfg);
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
     let selection = super::workspaces::select_for_package(args, &cfg)?;
     let which = cfg.get("which")
         .filter(|v| !matches!(*v, "null" | "false"))
@@ -64,6 +66,7 @@ pub fn fund(args: &[String], json: bool) -> Result<(), String> {
         .and_then(Path::parent)
         .ok_or("Missing project configuration path")?;
     let tree = Arborist::new(root)
+        .with_legacy_peer_deps(cfg.get("legacy-peer-deps") == Some("true"))
         .load_actual()
         .map_err(|e| e.to_string())?;
     if let Some(spec) = fields.first().filter(|spec| !spec.is_empty()) {

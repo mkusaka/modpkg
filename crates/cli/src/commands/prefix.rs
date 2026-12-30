@@ -221,6 +221,7 @@ pub fn display(args: &[String], modules: bool) -> Result<(), String> {
         return Err("ENOWORKSPACES: This command does not support workspaces.".into());
     }
     crate::base_cmd::validate_cli(&cfg, &unknown, |warning| eprintln!("mod warn {warning}"))?;
+    super::run_script::engines::check_project_developer(&cfg)?;
     let prefix = if global {
         global_prefix.as_path()
     } else {

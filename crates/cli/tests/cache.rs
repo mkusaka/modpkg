@@ -100,3 +100,44 @@ fn npm_index_replay_and_explicit_add() {
     }
     assert_eq!(fs::read_to_string(path).unwrap(), raw);
 }
+
+// npm/cli 7acc3775 test/lib/commands/cache.js "cache verify" and "cache ls"
+// run after the devEngines check. Configured force cannot approve deletion.
+#[test]
+fn cache_checks_engines_before_inspection_and_keeps_clean_opt_in_explicit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let cache = root.join("fixture");
+    let store = cache.join("_cacache");
+    fs::create_dir_all(store.join("index-v5")).unwrap();
+    let marker = store.join("marker");
+    fs::write(&marker, b"keep").unwrap();
+    let pkg = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(root.join("package.json"), pkg).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .env_remove("npm_config_force")
+            .env_remove("NPM_CONFIG_FORCE")
+            .args(["cache", "--cache"])
+            .arg(&cache)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for action in ["ls", "verify"] {
+        let out = run(&[action]);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("code EBADDEVENGINES"));
+    }
+    let out = run(&["ls", "--force"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("warn EBADDEVENGINES"));
+    fs::write(root.join(".npmrc"), "force=true\n").unwrap();
+    let out = run(&["clean"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("rerun this command with --force"));
+    assert_eq!(fs::read_to_string(marker).unwrap(), "keep");
+}

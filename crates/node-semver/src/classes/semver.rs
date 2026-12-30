@@ -111,6 +111,25 @@ impl SemVer {
     pub fn core(&self) -> [u64; 3] {
         [self.major, self.minor, self.patch]
     }
+    /// SemVer.compare accepts its own normalized version even if loose
+    /// parsing added a separator and pushed it over the input length limit.
+    pub fn compare_str(&self, raw: &str) -> Result<Ordering, Error> {
+        match Self::parse_with(raw, self.options) {
+            Ok(other) => Ok(self.cmp(&other)),
+            Err(_) if raw == self.to_string() => Ok(Ordering::Equal),
+            Err(error) => Err(error),
+        }
+    }
+    pub fn compare_main_str(&self, raw: &str) -> Result<Ordering, Error> {
+        Ok(self.compare_main(&Self::parse_with(raw, self.options)?))
+    }
+    pub fn compare_pre_str(&self, raw: &str) -> Result<Ordering, Error> {
+        Ok(self.compare_pre(&Self::parse_with(raw, self.options)?))
+    }
+    pub fn compare_build_str(&self, raw: &str) -> Result<Ordering, Error> {
+        Ok(self.compare_build(&Self::parse_with(raw, self.options)?))
+    }
+
     pub fn compare_main(&self, other: &Self) -> Ordering {
         self.core().cmp(&other.core())
     }
@@ -119,9 +138,10 @@ impl SemVer {
         let b = &other.prerelease;
         a.is_empty().cmp(&b.is_empty()).then_with(|| cmp_ids(a, b))
     }
+    /// SemVer.prototype.compareBuild compares only build identifiers.
+    /// The top-level compare_build function checks version precedence first.
     pub fn compare_build(&self, other: &Self) -> Ordering {
-        self.cmp(other)
-            .then_with(|| cmp_ids(&self.build, &other.build))
+        cmp_ids(&self.build, &other.build)
     }
 }
 impl fmt::Display for SemVer {

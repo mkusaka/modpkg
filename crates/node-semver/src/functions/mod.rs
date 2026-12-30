@@ -45,7 +45,7 @@ pub fn satisfies_input<'a>(
 mod diff;
 mod inc;
 mod truncate;
-pub use diff::diff;
+pub use diff::{diff, diff_input};
 pub use inc::{inc, inc_input, inc_with};
 pub use truncate::{truncate, truncate_with};
 mod coerce;

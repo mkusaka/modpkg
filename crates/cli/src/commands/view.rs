@@ -188,6 +188,8 @@ pub fn view(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let json = cfg.get("json") == Some("true");
     *exit_json = json;
     super::config::log_discovery(&cfg);
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
     let mut pkg = if fields.is_empty() {
         ".".to_owned()
     } else {

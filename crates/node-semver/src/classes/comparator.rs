@@ -92,13 +92,12 @@ impl Comparator {
                             .is_some_and(|r| !r.prerelease.is_empty() && r.core() == v.core()));
             }
         }
-        if [self, other].iter().any(|c| {
-            if o.include_prerelease {
-                c.to_string() == "<0.0.0-0"
-            } else {
-                c.to_string().starts_with("<0.0.0")
-            }
-        }) {
+        // Compare the parsed components directly. Formatting both operands
+        // here would allocate for every pair in a range intersection.
+        let empty = |op: &str, v: &SemVer| {
+            op == "<" && v.core() == [0, 0, 0] && (!o.include_prerelease || v.prerelease == ["0"])
+        };
+        if empty(self.operator, a) || empty(other.operator, b) {
             return false;
         }
         let increasing = self.operator.starts_with('>');
@@ -115,6 +114,34 @@ impl fmt::Display for Comparator {
             write!(f, "{}{v}", self.operator)?;
         }
         Ok(())
+    }
+}
+
+// npm/node-semver@10745038 classes/comparator.js intersects, extending
+// test/ranges/intersects.js "intersect comparators" at the zero boundary.
+#[test]
+fn zero_bound_intersections_distinguish_the_lowest_prerelease() {
+    for include_prerelease in [false, true] {
+        let options = Options {
+            include_prerelease,
+            ..Options::default()
+        };
+        let upper = Comparator::parse_with("<2.0.0", options).unwrap();
+        for (spec, expected) in [
+            ("<0.0.0", include_prerelease),
+            ("<0.0.0-0", false),
+            ("<0.0.0-0.1", include_prerelease),
+            ("<0.0.0-alpha", include_prerelease),
+            ("<=0.0.0", true),
+            ("<0.0.1", true),
+            ("<0.1.0", true),
+            (">0.0.0", true),
+            (">=0.0.0-0", true),
+        ] {
+            let cmp = Comparator::parse_with(spec, options).unwrap();
+            assert_eq!(cmp.intersects(&upper, options), expected, "{spec}");
+            assert_eq!(upper.intersects(&cmp, options), expected, "{spec}");
+        }
     }
 }
 

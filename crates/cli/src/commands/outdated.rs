@@ -188,6 +188,15 @@ pub fn outdated(args: &[String], exit_json: &mut bool) -> Result<(), String> {
             list.push_str(value);
             continue;
         }
+        // loadActual takes legacyPeerDeps from flatOptions. Bind this
+        // inspection switch before validating the remaining registry flags.
+        if matches!(key, "--legacy-peer-deps" | "--no-legacy-peer-deps")
+            && super::ls::listing_option(arg, &mut iter, &mut dependencies, |arg| {
+                rest.push(arg.to_owned())
+            })?
+        {
+            continue;
+        }
         if !matches!(key, "--global" | "--location")
             && options.dependency(arg, &mut iter, &mut dependencies, |arg| {
                 rest.push(arg.to_owned())

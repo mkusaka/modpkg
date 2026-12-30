@@ -578,3 +578,25 @@ fn workspace_bulk_requests_filter_the_virtual_inventory() {
         lock
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/audit.js "audit fix no package lock":
+// execCommandClass first validates the developer environment of the owner.
+#[test]
+fn developer_engines_precede_missing_lock_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let owner = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(d.join("package.json"), owner).unwrap();
+    for args in [
+        &["audit", "--offline"][..],
+        &["audit", "fix", "--offline", "--dry-run"],
+        &["audit", "fix", "--offline", "--no-package-lock"],
+    ] {
+        let out = invoke(d, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("mod error code EBADDEVENGINES"), "{err}");
+        assert!(!d.join("package-lock.json").exists());
+        assert_eq!(fs::read_to_string(d.join("package.json")).unwrap(), owner);
+    }
+}

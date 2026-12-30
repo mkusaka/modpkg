@@ -157,6 +157,7 @@ pub fn search(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let options = super::workspaces::package_args(&args)?;
     let (cfg, mut terms) = super::config::parse_registry_read(&options, &args, "search")?;
     super::config::log_discovery(&cfg);
+    crate::base_cmd::warn_force(&cfg);
     let json = cfg.get("json") == Some("true");
     *exit_json = json;
     // Search ignores the implicit workspace from prefix discovery. Explicit
@@ -168,6 +169,7 @@ pub fn search(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     {
         return Err("ENOWORKSPACES: This command does not support workspaces.".into());
     }
+    super::run_script::engines::check_project_developer(&cfg)?;
     if let Some(literal) = parts.next() {
         terms.extend_from_slice(literal);
     }

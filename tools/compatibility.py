@@ -4030,6 +4030,45 @@ def outdated_output(root, command, registry):
     return results
 
 
+def frozen_optional_file_peer(root, command):
+    """npm/cli 7acc3775 load-virtual.js refreshes the linked package in ci."""
+    snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
+    results = {}
+    for source in ("workspace", "file"):
+        app = root / source
+        owner = app / "owner"
+        owner.mkdir(parents=True)
+        project = {"name": "root", "version": "1.0.0"}
+        if source == "workspace":
+            project["workspaces"] = ["owner"]
+        else:
+            project["dependencies"] = {"owner": "file:owner"}
+        old = {"name": "owner", "version": "1.0.0"}
+        packages = {"": project, "owner": old,
+                    "node_modules/owner": {"link": True, "resolved": "owner"}}
+        live = {**old, "peerDependencies": {"peer": "file:peer"},
+                "peerDependenciesMeta": {"peer": {"optional": True}}}
+        (app / "package.json").write_text(json.dumps(project))
+        manifest = owner / "package.json"
+        manifest.write_text(json.dumps(live))
+        lock = app / "package-lock.json"
+        original = json.dumps({"lockfileVersion": 3, "packages": packages}).encode()
+        lock.write_bytes(original)
+        env = dict(PATH=os.environ["PATH"], HOME=str(root), USERPROFILE=str(root),
+                   npm_config_update_notifier="false")
+        result = subprocess.run(command + ["ci", "--offline", "--ignore-scripts", "--no-audit",
+                                            "--no-fund", "--silent"], cwd=app, env=env,
+                                capture_output=True, timeout=30)
+        assert result.returncode == 0, (source, result)
+        assert lock.read_bytes() == original and manifest.read_text() == json.dumps(live)
+        hidden = (app / "node_modules/.package-lock.json").read_bytes()
+        entry = json.loads(hidden)["packages"]["owner"]
+        for key in ("peerDependencies", "peerDependenciesMeta"):
+            assert entry[key] == live[key], (source, entry)
+        results[source] = (snapshot(app), hidden, result.stdout, result.stderr)
+    return results
+
+
 def funding_output(root, command):
     """Ambiguous funding choices stay on stdout even when JSON is requested."""
     root.mkdir()
@@ -4062,6 +4101,29 @@ def funding_output(root, command):
             assert result.returncode == 1 and code in result.stderr, (flags, result)
             assert (root / "package.json").read_bytes() == before
             assert not (root / "node_modules").exists()
+    # fund forwards flatOptions to Arborist.loadActual. Only a peer edge
+    # reaches this funded package, so legacy-peer-deps changes the report.
+    env.pop("npm_config_prefix")
+    dep = root / "node_modules/lib"
+    dep.mkdir(parents=True)
+    (dep / "package.json").write_text(json.dumps({
+        "name": "lib", "version": "1.0.0", "funding": "https://example.invalid/lib",
+    }))
+    (root / "package.json").write_text(json.dumps({
+        "name": "app", "version": "1.0.0", "peerDependencies": {"lib": "^1"},
+    }))
+    for configured, flags, count in (
+        (False, [], 1), (False, ["--legacy-peer-deps"], 0),
+        (True, [], 0), (True, ["--no-legacy-peer-deps"], 1),
+        (True, ["--legacy-peer-deps", "false"], 1),
+    ):
+        if configured:
+            (root / ".npmrc").write_text("legacy-peer-deps=true\n")
+        result = subprocess.run([*command, "fund", "--json", *flags], cwd=root, env=env,
+                                timeout=30, capture_output=True, check=True)
+        report = json.loads(result.stdout)
+        assert report["length"] == count, (configured, flags, report)
+        outputs.append((report, result.stderr))
     return outputs
 
 
@@ -4831,6 +4893,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
     for key, report in expected.items():
         assert found[key] == report, (key, found[key], report)
     print("Matched npm outdated explicit flags and report formats")
+    expected = frozen_optional_file_peer(Path(d) / "npm-optional-peer", oracle)
+    found = frozen_optional_file_peer(Path(d) / "mod-optional-peer", [binary])
+    assert found == expected, (found, expected)
+    print("Matched frozen file and workspace links with absent optional file peers")
     expected = funding_output(Path(d) / "npm-fund", oracle)
     found = funding_output(Path(d) / "mod-fund", [binary])
     assert found == expected, (found, expected)

@@ -12,26 +12,18 @@ fn usage(prefix: &str) -> String {
 }
 
 pub fn cache(args: &[String], json: bool) -> Result<(), String> {
-    let mut force = false;
     let mut parts = args.splitn(2, |arg| arg == "--");
-    let rest: Vec<_> = parts
-        .next()
-        .unwrap_or_default()
-        .iter()
-        .filter(|s| match s.as_str() {
-            "--force" | "-f" | "--force=true" => {
-                force = true;
-                false
-            }
-            "--no-force" | "--no-force=true" | "--force=false" => {
-                force = false;
-                false
-            }
-            _ => true,
-        })
-        .cloned()
-        .collect();
-    let (cfg, mut rest) = super::config::parse_options(&rest)?;
+    let options = parts.next().unwrap_or_default();
+    let (cfg, mut rest) = super::config::parse_options(options)?;
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
+    // The owner check uses effective config. Removing a cache still
+    // requires a positive CLI opt-in, never a project or environment flag.
+    let force = cfg.source("force") == Some(modpkg_config::Source::Cli)
+        && cfg.get("force") == Some("true")
+        && options
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--force" | "-f" | "--force=true"));
     if let Some(literals) = parts.next() {
         rest.extend_from_slice(literals);
     }

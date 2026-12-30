@@ -10,6 +10,8 @@ pub fn prune(args: &[String], json: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let root = selection.workspace_prefix.as_ref().unwrap_or(&cwd);
     let cfg = super::ci::config_at(&selection.args, root)?;
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
     let selection = selection
         .configured_targets(args, &cfg)?
         .unwrap_or(selection);

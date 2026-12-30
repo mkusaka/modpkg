@@ -1927,3 +1927,39 @@ fn loglevel_aliases_expand_before_nopt_negation_and_value_lookahead() {
         "silent\n"
     );
 }
+
+// npm/cli 7acc3775 test/lib/commands/config.js "config get single key",
+// "config set key" and "config delete single key" run after the owner
+// check in lib/npm.js, including when the destination is project config.
+#[test]
+fn developer_engines_block_config_writes_and_reads_before_dispatch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let manifest = r#"{"name":"app","devEngines":{"cpu":{"name":"impossible"}}}"#;
+    fs::write(project.join("package.json"), manifest).unwrap();
+    let rc = project.join(".npmrc");
+    let original = "tag=stable\n";
+    fs::write(&rc, original).unwrap();
+    for args in [
+        &["get", "tag"][..],
+        &["list"],
+        &["set", "tag=next", "--location=project"],
+        &["delete", "tag", "--location=project"],
+    ] {
+        let out = invoke(root, args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {out:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("mod error code EBADDEVENGINES"), "{err}");
+        assert!(out.stdout.is_empty(), "{args:?} {out:?}");
+        assert_eq!(fs::read_to_string(&rc).unwrap(), original);
+    }
+    let out = invoke(root, &["get", "tag", "--force"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "stable");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("mod warn EBADDEVENGINES"), "{err}");
+    assert_eq!(ok(root, &["get", "tag", "--global"]).trim(), "latest");
+    assert_eq!(fs::read_to_string(rc).unwrap(), original);
+}

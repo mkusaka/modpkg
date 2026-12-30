@@ -295,6 +295,9 @@ impl Shrinkwrap {
     }
 
     fn decode_document(bytes: &[u8]) -> Result<Value, Error> {
+        // parse-conflict-json and json-parse-even-better-errors each
+        // remove one leading BOM. This applies only to lock documents.
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
             .map_err(|err| Error::new("EJSONPARSE", err.to_string()))
     }

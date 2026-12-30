@@ -68,11 +68,12 @@ pub(super) fn normalize_bin(
         if path.is_dir() {
             let walk = walkdir::WalkDir::new(&path)
                 .min_depth(1)
-                .sort_by_file_name()
+                .sort_by(|a, b| b.file_name().cmp(a.file_name()))
                 .into_iter()
                 .filter_entry(|e| {
                     e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
                 });
+            let mut entries = Vec::new();
             for item in walk {
                 let item = item.map_err(|e| e.to_string())?;
                 // npm's glob("**") includes nested directories as well as files.
@@ -82,7 +83,13 @@ pub(super) fn normalize_bin(
                 }
                 let file = item.path().strip_prefix(&path).map_err(|e| e.to_string())?;
                 let target = crate::prepare::relative(&file.to_string_lossy());
-                result.insert(name.into_owned(), format!("{prefix}/{target}").into());
+                entries.push((item.depth(), name.into_owned(), target));
+            }
+            // glob emits immediate matches before nested ones. A later
+            // basename replaces its target without moving the original key.
+            entries.sort_by_key(|entry| entry.0);
+            for (_, name, target) in entries {
+                result.insert(name, format!("{prefix}/{target}").into());
             }
         }
         data["bin"] = result.into();

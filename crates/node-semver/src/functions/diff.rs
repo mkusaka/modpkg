@@ -1,7 +1,17 @@
-use crate::{Error, SemVer};
+use crate::{Error, VersionInput, parse};
 
 pub fn diff(a: &str, b: &str) -> Result<Option<&'static str>, Error> {
-    let (a, b) = (SemVer::parse(a)?, SemVer::parse(b)?);
+    diff_input(a, b)
+}
+
+/// npm's diff uses parse(), preserving already parsed versions even if
+/// their original spelling required loose mode.
+pub fn diff_input<'a>(
+    a: impl Into<VersionInput<'a>>,
+    b: impl Into<VersionInput<'a>>,
+) -> Result<Option<&'static str>, Error> {
+    let a = parse(a).ok_or(Error::InvalidVersion)?;
+    let b = parse(b).ok_or(Error::InvalidVersion)?;
     if a == b {
         return Ok(None);
     }

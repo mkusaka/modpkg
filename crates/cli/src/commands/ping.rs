@@ -25,6 +25,8 @@ pub fn ping(args: &[String], exit_json: &mut bool) -> Result<(), String> {
     let (cfg, _) = super::config::parse_registry_read(&options, args, "ping")?;
     super::config::log_discovery(&cfg);
     *exit_json = cfg.get("json") == Some("true");
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_project_developer(&cfg)?;
     let reg = cfg.get("registry").ok_or("Invalid registry")?;
     let url = endpoint(reg, "-/ping")?;
     let clean_registry = modpkg_cli::error_message::redact(reg);

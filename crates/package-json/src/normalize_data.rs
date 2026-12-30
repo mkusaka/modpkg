@@ -172,9 +172,13 @@ fn keywords(raw: &str) -> Vec<String> {
     result
 }
 
-fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
+fn normalize_list(
+    data: &mut Fields,
+    key: &str,
+    mut changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     let Some(value) = data.get(key).filter(|v| present(v)) else {
-        return;
+        return Ok(());
     };
     let Some(items) = value.as_array() else {
         data.shift_remove(key);
@@ -184,7 +188,7 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
             _ => "Invalid 'bundleDependencies' list. Must be array of package names",
         };
         change!(changes, "{message}");
-        return;
+        return Ok(());
     };
     let mut valid = Vec::new();
     let mut deps = Fields::new();
@@ -200,43 +204,46 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
                 change!(changes, "Non-dependency in bundleDependencies: {name}");
                 deps.insert(name.to_owned(), "*".into());
             }
+        } else if key == "keywords" {
+            change!(changes, "keywords should be an array of strings");
         } else if changes.is_some() {
-            // Template interpolation uses JavaScript string conversion,
-            // not a JSON dump of the invalid member and its fields.
+            // changes?.push skips template interpolation when there is no log.
+            // Keyword diagnostics never interpolate the invalid member.
             let display = if item.is_null() {
                 "null".into()
             } else {
-                super::field_label(item).unwrap_or_else(|_| "[object Object]".into())
+                super::field_label(item)?
             };
-            match key {
-                "files" => {
-                    change!(changes, "Invalid filename in 'files' list: {display}");
-                }
-                "keywords" => {
-                    change!(changes, "keywords should be an array of strings");
-                }
-                _ => {
-                    change!(changes, "Invalid bundleDependencies member: {display}");
-                }
+            if key == "files" {
+                change!(changes, "Invalid filename in 'files' list: {display}");
+            } else {
+                change!(changes, "Invalid bundleDependencies member: {display}");
             }
         }
     }
-    if !deps.is_empty()
-        && let Some(map) = data
-            .entry("dependencies")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-    {
-        map.extend(deps);
+    if !deps.is_empty() {
+        // npm initializes a missing or falsy dependencies field only when
+        // the first valid bundled name needs to be declared.
+        let dependencies = data.entry("dependencies").or_insert(Value::Null);
+        if !present(dependencies) {
+            *dependencies = json!({});
+        }
+        if let Some(map) = dependencies.as_object_mut() {
+            map.extend(deps);
+        }
     }
     data.insert(key.into(), Value::Array(valid));
+    Ok(())
 }
 
-pub(crate) fn normalize_keywords(data: &mut Fields, changes: Option<&mut Vec<String>>) {
+pub(crate) fn normalize_keywords(
+    data: &mut Fields,
+    changes: Option<&mut Vec<String>>,
+) -> Result<(), String> {
     if let Some(raw) = data.get("keywords").and_then(Value::as_str) {
         data.insert("keywords".into(), json!(keywords(raw)));
     }
-    list(data, "keywords", changes);
+    normalize_list(data, "keywords", changes)
 }
 
 pub(crate) fn normalize_people(data: &mut Fields) -> Result<(), String> {
@@ -277,7 +284,7 @@ pub(super) fn normalize_data(
         data.shift_remove("modules");
         change!(changes, "modules field is deprecated");
     }
-    list(data, "files", changes.as_deref_mut());
+    normalize_list(data, "files", changes.as_deref_mut())?;
     if let Some(man) = data.get_mut("man").filter(|v| v.is_string() && present(v)) {
         *man = json!([man]);
     }
@@ -290,14 +297,14 @@ pub(super) fn normalize_data(
         hosted.as_ref().and_then(|host| host.bugs()),
         changes.as_deref_mut(),
     )?;
-    normalize_keywords(data, changes.as_deref_mut());
+    normalize_keywords(data, changes.as_deref_mut())?;
     if !data.get("bundleDependencies").is_some_and(present)
         && data.get("bundledDependencies").is_some_and(present)
         && let Some(items) = data.shift_remove("bundledDependencies")
     {
         data.insert("bundleDependencies".into(), items);
     }
-    list(data, "bundleDependencies", changes.as_deref_mut());
+    normalize_list(data, "bundleDependencies", changes.as_deref_mut())?;
     if !data.get("homepage").is_some_and(present)
         && let Some(host) = hosted
     {
@@ -418,6 +425,58 @@ fn bugs_url_coercion_keeps_the_original_field_value() {
     assert_eq!(error, "Cannot convert object to primitive value");
 }
 
+// npm/package-json v8.0.0 test/normalize-data.js fixBundleDependenciesField,
+// "non-dependency", including the lazy initialization of dependencies.
+#[test]
+fn inferred_bundles_replace_falsy_dependencies_only_for_valid_members() {
+    let message = "Non-dependency in bundleDependencies: demo";
+    for deps in [Value::Null, json!(false), json!(0), json!("")] {
+        let mut data = json!({"dependencies":deps,"bundleDependencies":[null, false]});
+        let fields = data.as_object_mut().unwrap();
+        normalize_list(fields, "bundleDependencies", None).unwrap();
+        assert_eq!(fields["dependencies"], deps);
+        fields.insert("bundleDependencies".into(), json!(["demo", "demo"]));
+        let mut changes = Vec::new();
+        normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
+        assert_eq!(fields["dependencies"], json!({"demo":"*"}));
+        assert_eq!(fields["bundleDependencies"], json!(["demo", "demo"]));
+        assert_eq!(changes, [message]);
+    }
+
+    let mut data = json!({"dependencies":{"demo":false},"bundleDependencies":["demo"]});
+    let fields = data.as_object_mut().unwrap();
+    let mut changes = Vec::new();
+    normalize_list(fields, "bundleDependencies", Some(&mut changes)).unwrap();
+    assert!(changes.is_empty());
+    assert_eq!(fields["dependencies"], json!({"demo":false}));
+}
+
+// npm/package-json v8.0.0 test/normalize-data.js "invalid entry" and
+// "filters non strings", extended to optional diagnostic interpolation.
+#[test]
+fn list_errors_only_coerce_values_used_in_diagnostics() {
+    for key in ["files", "bundleDependencies"] {
+        for item in [json!({"toString":1}), json!([{"toString":1}])] {
+            let mut data = json!({(key):[item,"kept"]});
+            let mut changes = Vec::new();
+            let fields = data.as_object_mut().unwrap();
+            let error = normalize_list(fields, key, Some(&mut changes)).unwrap_err();
+            assert_eq!(error, "Cannot convert object to primitive value");
+            assert!(changes.is_empty());
+            assert_eq!(fields[key], json!([item, "kept"]));
+            normalize_list(fields, key, None).unwrap();
+            assert_eq!(fields[key], json!(["kept"]));
+        }
+    }
+
+    let mut data = json!({"keywords":[{"toString":1},"kept"]});
+    let mut changes = Vec::new();
+    let fields = data.as_object_mut().unwrap();
+    normalize_keywords(fields, Some(&mut changes)).unwrap();
+    assert_eq!(fields["keywords"], json!(["kept"]));
+    assert_eq!(changes, ["keywords should be an array of strings"]);
+}
+
 // npm/package-json v8.0.0 test/normalize-data.js fixFilesField and
 // fixBundleDependenciesField. Keep duplicate valid entries but infer
 // each missing dependency only once, in its first occurrence order.
@@ -432,7 +491,7 @@ fn list_diagnostics_use_javascript_string_conversion() {
         ("bundleDependencies", "Invalid bundleDependencies member"),
     ] {
         changes.clear();
-        list(fields, key, Some(&mut changes));
+        normalize_list(fields, key, Some(&mut changes)).unwrap();
         assert_eq!(fields[key], json!(["z", "a", "z"]));
         let mut expected = ["[object Object]", "x,,y", "null", "1"]
             .into_iter()

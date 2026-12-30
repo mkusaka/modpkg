@@ -29,6 +29,18 @@ pub(crate) fn node_runtime_at(node: &std::path::Path) -> Option<String> {
         .and_then(|s| modpkg_node_semver::clean(s.trim()))
 }
 
+// npm/cli lib/npm.js checks the local prefix before command execution.
+// A selected workspace never supplies the owner's developer requirements.
+pub(crate) fn check_project_developer(cfg: &Config) -> Result<(), String> {
+    if let Some(root) = cfg
+        .path(modpkg_config::Source::Project)
+        .and_then(std::path::Path::parent)
+    {
+        check_developer(root, cfg)?;
+    }
+    Ok(())
+}
+
 // npm/cli lib/base-cmd.js ignores manifest read failures in checkDevEngines.
 // Commands that need a manifest handle those errors during their own load.
 pub(crate) fn check_developer(root: &std::path::Path, cfg: &Config) -> Result<(), String> {
