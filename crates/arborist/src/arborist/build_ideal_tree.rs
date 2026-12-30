@@ -293,7 +293,17 @@ impl Arborist {
         // Pre-requires locks have no transitive edges until inflation.
         // Pruning these entries first discards their exact versions.
         let ancient = tree.original.as_ref().is_some_and(|lock| lock.ancient);
+        let mut mutated = !update_names.is_empty();
         if !ancient {
+            // A provider referenced only by optional peers would be
+            // pruned before #findHoistableNode can see the conflict.
+            if !mutated
+                && self.save
+                && self.install_strategy == crate::InstallStrategy::Hoisted
+                && tree.original.is_some()
+            {
+                mutated = tree.promote_root_peer_pins();
+            }
             tree.prune_for_install(true);
         }
         tree.inflate_legacy(update_names, &mut fetch, self.legacy_warnings);
@@ -302,7 +312,6 @@ impl Arborist {
             tree.prune_for_install(true);
         }
 
-        let mut mutated = !update_names.is_empty();
         // A stale nested dependency can shadow a valid hoisted copy. Remove
         // it before indexing requests, but only if every consumer can reuse
         // the ancestor (including consumers other than the direct parent).

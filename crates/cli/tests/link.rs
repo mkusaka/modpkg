@@ -993,3 +993,114 @@ fn link_new_locks_retain_installed_and_extraneous_packages() {
         assert_eq!(packages["node_modules/untracked"]["extraneous"], true);
     }
 }
+
+// npm/cli 7acc3775 workspaces/arborist/lib/arborist/reify.js saves
+// the public lock with formatPackageLock and the hidden lock separately.
+#[test]
+fn link_compact_shrinkwrap_and_hidden_header_follow_separate_options() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let project = home.join("app");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(home.join("lib")).unwrap();
+    fs::write(
+        home.join("lib/package.json"),
+        r#"{"name":"lib","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(project.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    let public = project.join("package-lock.json");
+    let shrink = project.join("npm-shrinkwrap.json");
+    let hidden = project.join("node_modules/.package-lock.json");
+    fs::write(&public, "untouched").unwrap();
+    fs::write(&shrink, r#"{"lockfileVersion":3,"packages":{}}"#).unwrap();
+    let link = |flag: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join("store"))
+            .args(["link", "--offline", "--save", flag, "../lib"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    link("--no-format-package-lock");
+    let compact = fs::read_to_string(&shrink).unwrap();
+    assert!(!compact.contains('\n'));
+    let lock: serde_json::Value = serde_json::from_str(&compact).unwrap();
+    assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "../lib");
+    let text = fs::read_to_string(&hidden).unwrap();
+    assert!(text.contains("\n  \"name\": \"app\""));
+    assert!(text.ends_with('\n'));
+    link("--no-package-lock");
+    assert_eq!(fs::read_to_string(&public).unwrap(), "untouched");
+    assert_eq!(fs::read_to_string(&shrink).unwrap(), compact);
+    let lock: serde_json::Value = serde_json::from_slice(&fs::read(hidden).unwrap()).unwrap();
+    assert!(lock.get("name").is_none());
+    assert_eq!(lock["packages"]["node_modules/lib"]["resolved"], "../lib");
+}
+
+// npm/cli 7acc3775 Link.linkInstall calls reifyFinish only on the local
+// tree. lib/utils/reify-output.js reports the diff, including empty replays.
+#[test]
+fn link_reports_the_local_addition_once_and_an_empty_diff_on_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let lib = home.join("lib");
+    fs::create_dir(&lib).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"lib","version":"1.2.3"}"#,
+    )
+    .unwrap();
+    for json in [false, true] {
+        let app = home.join(format!("app-{json}"));
+        fs::create_dir(&app).unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let mut link = Command::new(env!("CARGO_BIN_EXE_mod"));
+        link.current_dir(&app)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env("npm_config_prefix", home.join(format!("global-{json}")))
+            .args(["link", "--offline", "--ignore-scripts", "--save", "../lib"]);
+        if json {
+            link.arg("--json");
+        }
+        for first in [true, false] {
+            let out = link.output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let text = String::from_utf8(out.stdout).unwrap();
+            if json {
+                let mut report: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let mut expected = serde_json::json!({
+                    "add":[],"added":0,"audited":0,"change":[],"changed":0,
+                    "funding":0,"remove":[],"removed":0
+                });
+                if first {
+                    let path = std::path::Path::new(report["add"][0]["path"].as_str().unwrap());
+                    assert!(path.ends_with("node_modules/lib"));
+                    assert_eq!(path.canonicalize().unwrap(), lib.canonicalize().unwrap());
+                    report["add"][0].as_object_mut().unwrap().remove("path");
+                    expected["add"] = serde_json::json!([{"name":"lib","version":"1.2.3"}]);
+                    expected["added"] = 1.into();
+                }
+                assert_eq!(report, expected);
+            } else {
+                let prefix = if first {
+                    "\nadded 1 package in "
+                } else {
+                    "\nup to date in "
+                };
+                let duration = text.strip_prefix(prefix).unwrap();
+                assert!(duration.trim_end().ends_with('s'), "{text}");
+                assert_eq!(duration.lines().count(), 1);
+            }
+        }
+        let silent = link.arg("--silent").output().unwrap();
+        assert!(silent.status.success(), "{silent:?}");
+        assert!(silent.stdout.is_empty(), "{silent:?}");
+    }
+}

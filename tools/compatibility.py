@@ -4030,7 +4030,7 @@ def outdated_output(root, command, registry):
     return results
 
 
-def saved_local_link(root, command):
+def saved_local_link(root, command, version):
     """Compare npm/cli 7acc3775 Link.linkInstall with a fresh local sibling."""
     app = root / "app"
     source = root / "lib"
@@ -4044,16 +4044,35 @@ def saved_local_link(root, command):
                npm_config_offline="true", npm_config_update_notifier="false",
                npm_config_prefix=str(prefix), npm_config_ignore_scripts="true",
                npm_config_fund="false", npm_config_audit="false")
-    subprocess.run([*command, "link", "--save", "../lib"], cwd=app, env=env,
-                   timeout=40, capture_output=True, check=True)
-    for link in (app / "node_modules/lib", prefix / "lib/node_modules/lib"):
-        assert link.is_symlink() and link.resolve() == source, link
     snapshot = runpy.run_path(str(Path(__file__).with_name("tree-parity.py")))["snapshot"]
-    public = (app / "package-lock.json").read_bytes()
-    hidden = (app / "node_modules/.package-lock.json").read_bytes()
-    assert json.loads(public)["packages"][""]["dependencies"]["lib"] == "file:../lib"
-    assert "" not in json.loads(hidden)["packages"]
-    return snapshot(app), public, hidden, (source / "package.json").read_bytes()
+    options = [] if version == 3 else ["--lockfile-version", str(version)]
+    states = []
+    for added in (1, 0):
+        result = subprocess.run([*command, "link", "--save", "../lib", "--json", *options],
+                                cwd=app, env=env, timeout=40, capture_output=True, check=True)
+        for link in (app / "node_modules/lib", prefix / "lib/node_modules/lib"):
+            assert link.is_symlink() and link.resolve() == source, link
+        report = json.loads(result.stdout)
+        assert report["added"] == added and len(report["add"]) == added, report
+        if added:
+            entry = report["add"][0]
+            assert entry["path"] == str(app / "node_modules/lib"), entry
+            entry["path"] = "node_modules/lib"
+        public = (app / "package-lock.json").read_bytes()
+        hidden = (app / "node_modules/.package-lock.json").read_bytes()
+        lock = json.loads(public)
+        assert lock["lockfileVersion"] == version
+        if version > 1:
+            assert lock["packages"][""]["dependencies"]["lib"] == "file:../lib"
+        if version < 3:
+            assert lock["dependencies"]["lib"]["version"] == "file:../lib"
+        assert json.loads(hidden)["lockfileVersion"] == 3
+        assert "" not in json.loads(hidden)["packages"]
+        tree = snapshot(app), public, hidden, (source / "package.json").read_bytes()
+        if states:
+            assert tree == states[0][0], (version, states[0][0], tree)
+        states.append((tree, report, result.stderr))
+    return states
 
 
 def frozen_optional_file_peer(root, command):
@@ -4943,9 +4962,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(("127.0.0.1", 0), R
         print("Matched npm outdated explicit flags and report formats")
 
     def compare_saved_link(root):
-        expected = saved_local_link(root / "npm", oracle)
-        found = saved_local_link(root / "mod", [binary])
-        assert found == expected, (found, expected)
+        for version in (3, 2, 1):
+            expected = saved_local_link(root / f"npm-{version}", oracle, version)
+            found = saved_local_link(root / f"mod-{version}", [binary], version)
+            assert found == expected, (version, found, expected)
         print("Matched local link publication, manifest and both lockfiles")
 
     def compare_optional_peer(root):

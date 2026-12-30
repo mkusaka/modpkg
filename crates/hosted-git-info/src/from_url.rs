@@ -1,7 +1,7 @@
 use crate::{
     GitHost,
     hosts::{HOSTS, extract, supports},
-    parse_url,
+    parse_url::parse_host_url,
 };
 use percent_encoding::percent_decode_str;
 
@@ -44,7 +44,7 @@ pub fn from_url(input: &str) -> Option<GitHost> {
     {
         return shortcut_host(path, hash, provider, domain);
     }
-    let url = parse_url(input)?;
+    let url = parse_host_url(input)?;
     let hostname = url.host_str()?;
     let hostname = hostname.strip_prefix("www.").unwrap_or(hostname);
     let &(provider, domain) = HOSTS.iter().find(|(_, domain)| *domain == hostname)?;
@@ -123,7 +123,7 @@ impl HostRegistry {
         if !base.contains(':') {
             return from_url(input);
         }
-        let url = parse_url(input)?;
+        let url = parse_host_url(input)?;
         let hostname = url.host_str().unwrap_or("");
         let Some(host) = self.hosts.iter().rev().find(|h| h.domain == hostname) else {
             return from_url(input);

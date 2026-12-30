@@ -341,7 +341,14 @@ impl<'a> QueryView<'a> {
                 // child when its resolving parent owns a physical link.
                 // Other consumers of a hoisted link see just the link.
                 let actual = &items[target].node;
-                if items[target].logical_top && (self.virtual_tree || !actual.is_in_store()) {
+                // loadActual tests the real path, including store parents
+                // above the project or outside the standard slot layout.
+                let stored = !self.virtual_tree
+                    && !actual.location.is_empty()
+                    && (tree.inventory.actual_root_in_store
+                        || actual.location.starts_with("node_modules/.store/")
+                        || actual.location.contains("/node_modules/.store/"));
+                if items[target].logical_top && !stored {
                     if let Some(parent) = tree.parent_of(loc).filter(|p| {
                         tree.resolve_parent_of(&actual.location)
                             .is_some_and(|owner| owner.location == p.location)

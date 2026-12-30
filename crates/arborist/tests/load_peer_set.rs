@@ -932,3 +932,47 @@ fn frozen_required_peer_reuses_only_a_compatible_registry_pin() {
         }
     }
 }
+
+// npm/cli 7acc3775 build-ideal-tree.js #findHoistableNode (#9249).
+// Checked against npm 11.21.3 with an offline manifest provider. A
+// compatible direct peer and the plugin share the existing nested util.
+#[test]
+fn direct_peers_consume_the_existing_nested_pin_without_a_fetch() {
+    use modpkg_arborist::Shrinkwrap;
+
+    for (optional, range) in [(false, "1 || 2"), (true, "1 || 2"), (true, "2")] {
+        for field in ["dependencies", "optionalDependencies"] {
+            let root = json!({
+                "name":"root","dependencies":{"b":"1","plugin":"1"},
+                "peerDependencies":{"util":range},
+                "peerDependenciesMeta":{"util":{"optional":optional}}
+            });
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":3,"packages":{
+                    "":root,
+                    "node_modules/b":{"version":"1.0.0",(field):{"util":"2"}},
+                    "node_modules/plugin":{
+                        "version":"1.0.0","peerDependencies":{"util":"2"},
+                        "peerDependenciesMeta":{"util":{"optional":true}}
+                    },
+                    "node_modules/util":{"version":"1.0.0"},
+                    "node_modules/b/node_modules/util":{"version":"2.0.0"}
+                }
+            }))
+            .unwrap();
+            let current = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+            let tree = Arborist::build_ideal_tree_with_lock(root, Some(&current), |edge| {
+                panic!("unexpected request for {}@{}", edge.name, edge.spec)
+            })
+            .unwrap();
+            let slot = "node_modules/util";
+            let provider = tree.inventory.get(slot).unwrap();
+            assert_eq!(provider.version(), "2.0.0");
+            assert_eq!(provider.edges_in.len(), 3);
+            assert_eq!(tree.inventory.query("name", Some("util")).count(), 1);
+            let flags = tree.calc_dep_flags(Default::default())[slot];
+            assert_eq!(flags.optional, optional && field == "optionalDependencies");
+            assert!(!flags.peer && !flags.dev && !flags.extraneous);
+        }
+    }
+}

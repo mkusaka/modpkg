@@ -49,6 +49,33 @@ fn truthy_files_fields_cannot_fall_back_to_packing_everything() {
     }
 }
 
+// npm/npm-packlist v11.3.0 test/package-json-main.js "follows npm package
+// ignoring rules" and processPackage's strict main/browser rules.
+#[test]
+fn main_and_browser_keep_dot_components_in_strict_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut pkg = serde_json::json!({
+        "name":"demo","files":[],"main":"./entry.js","browser":"./browser.js",
+        "bin":{"demo":"./cli.js"}
+    });
+    materialize(
+        tmp.path(),
+        &serde_json::json!({
+            "package.json":pkg.to_string(),"entry.js":"","browser.js":"","cli.js":""
+        }),
+    );
+    let list = |pkg: &Value| modpkg_npm_packlist::packlist(tmp.path(), pkg).unwrap();
+    assert_eq!(list(&pkg), ["cli.js", "package.json"]);
+    pkg["main"] = "/entry.js".into();
+    pkg["browser"] = "browser.js/".into();
+    assert_eq!(list(&pkg), ["cli.js", "entry.js", "package.json"]);
+    pkg["files"] = serde_json::json!(["./browser.js"]);
+    assert_eq!(
+        list(&pkg),
+        ["browser.js", "cli.js", "entry.js", "package.json"]
+    );
+}
+
 // npm/npm-packlist v11.3.0 test/package-json-main.js:52 and
 // test/package-json-bin-multiple.js:37, with different on-disk spelling.
 #[test]

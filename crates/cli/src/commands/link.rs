@@ -5,8 +5,9 @@ use modpkg_config::{Config, Source};
 use modpkg_npm_package_arg::{Kind, PackageSpec, npa};
 use modpkg_package_json::PackageJson;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
+    io::IsTerminal,
     path::{Path, PathBuf},
 };
 
@@ -174,6 +175,8 @@ fn global_error() -> String {
 }
 
 pub fn link(args: &[String], json: bool) -> Result<(), String> {
+    use crate::utils::reify_output::{self, diff};
+    let started = std::time::Instant::now();
     let mut flags = Vec::new();
     let mut selected = super::workspaces::select_implicit(args)?;
     let mut allow_all = false;
@@ -189,6 +192,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         }
         let key = match key {
             "-f" => "--force",
+            "-l" => "--long",
             "-E" => "--save-exact",
             "-B" => "--save-bundle",
             "-S" => "--save",
@@ -200,6 +204,9 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             Some(
                 "bin-links"
                     | "dry-run"
+                    | "long"
+                    | "fund"
+                    | "json"
                     | "offline"
                     | "ignore-scripts"
                     | "strict-allow-scripts"
@@ -240,6 +247,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 | "--fetch-timeout"
                 | "--allow-directory"
                 | "--lockfile-version"
+                | "--loglevel"
         );
         match arg.as_str() {
             "--prefix" => prefix = Some(it.next().ok_or("Missing prefix")?.as_str()),
@@ -253,7 +261,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 flags.push(arg.clone());
             }
             _ if takes_value => flags.push(arg.clone()),
-            "--no-audit" | "--no-fund" => flags.push(arg.clone()),
+            "--no-audit" | "-s" | "--silent" => flags.push(arg.clone()),
             "--global" | "-g" | "--global=true" => return Err(global_error()),
             "--global=false" | "--location=user" | "--location=project" => flags.push(arg.clone()),
             s if s.starts_with('-') => return Err(format!("EUSAGE: unsupported link option {s}")),
@@ -355,8 +363,22 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         specs.is_empty(),
         strict && !ignore && !allow_all,
     )?;
-    let mut linked = vec![];
-    if specs.is_empty() {
+    // Link.linkInstall calls reifyFinish for the local Arborist only.
+    // Registering a source globally must not count as a second addition.
+    let registration = specs.is_empty();
+    let modules = if registration { &global } else { &local };
+    let mut linked = BTreeMap::new();
+    let mut record = |name: String, added: bool, dir: Option<&Path>| {
+        let package = dir.and_then(|path| PackageJson::load(path).ok());
+        let version = package
+            .as_ref()
+            .and_then(|p| p.content["version"].as_str())
+            .map(str::to_owned);
+        let funded = package
+            .is_some_and(|p| modpkg_libnpmfund::is_valid_funding(&p.content["funding"]));
+        linked.entry(name).or_insert((added, version, funded));
+    };
+    if registration {
         for (_, dir) in &selected.targets {
             review.check(dir, true)?;
         }
@@ -370,8 +392,8 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
         }
         batch::transaction(|changes| {
             for (_, dir) in &selected.targets {
-                let (name, _) = place_tracked(dir, &global, true, bins, dry, changes)?;
-                linked.push(name);
+                let (name, added) = place_tracked(dir, &global, true, bins, dry, changes)?;
+                record(name, added, Some(dir));
             }
             Ok(())
         })?;
@@ -516,7 +538,7 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
                 if !is_path && let Some(Some(request)) = requests.get(&name) {
                     if dry {
                         super::global::install_for(&cfg, &base, &request.raw, true, Some(project))?;
-                        linked.push(name);
+                        record(name, true, None);
                         continue;
                     }
                     review.check(&source, false)?;
@@ -541,15 +563,16 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             }
             for (_, dir) in &selected.targets {
                 if dir != project {
-                    place_tracked(dir, &local, false, bins, dry, changes)?;
+                    let (name, added) = place_tracked(dir, &local, false, bins, dry, changes)?;
+                    record(name, added, Some(dir));
                 }
             }
             for (source, is_path) in &sources {
                 if *is_path {
                     place_tracked(source, &global, true, bins, dry, changes)?;
                 }
-                let (name, _) = place_tracked(source, &local, false, bins, dry, changes)?;
-                linked.push(name);
+                let (name, added) = place_tracked(source, &local, false, bins, dry, changes)?;
+                record(name, added, Some(source));
             }
             if write {
                 for (_, pkg) in edits {
@@ -565,11 +588,39 @@ pub fn link(args: &[String], json: bool) -> Result<(), String> {
             Ok(())
         })?;
     }
+    if cfg.get("loglevel") == Some("silent") {
+        return Ok(());
+    }
+    let json = json || cfg.get("json") == Some("true");
+    let long = cfg.get("long") == Some("true");
+    let color = cfg.color_for_tty(std::io::stdout().is_terminal());
+    let mut details = diff::Details::new(dry && !lock_only, long, json).with_color(color);
+    let mut added = 0;
+    let mut funding = 0;
+    for (name, (new, version, funded)) in linked {
+        if funded && cfg.get("fund") != Some("false") {
+            funding += 1;
+        }
+        if new && !lock_only {
+            added += 1;
+            let package = diff::Package {
+                name: &name,
+                version: version.as_deref(),
+                path: &modules.join(&name),
+            };
+            details.add(package, true);
+        }
+    }
     if json {
-        println!("{}", serde_json::json!({"linked":linked}));
+        println!("{:#}", details.report(funding));
     } else {
-        for name in linked {
-            println!("linked {name}");
+        for line in details.lines() {
+            println!("{line}");
+        }
+        let elapsed = started.elapsed().as_millis();
+        println!("{}", reify_output::summary(added, 0, 0, 0, elapsed));
+        if let Some(message) = reify_output::funding(funding, false) {
+            println!("{message}");
         }
     }
     Ok(())

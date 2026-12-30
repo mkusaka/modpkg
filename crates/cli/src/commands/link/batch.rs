@@ -129,6 +129,8 @@ fn merge_lock(raw: Option<&str>, patch: &Value, requested: Option<u64>) -> Resul
     for key in ["name", "version", "requires"] {
         if let Some(value) = patch.get(key) {
             lock[key] = value.clone();
+        } else {
+            lock.as_object_mut().unwrap().remove(key);
         }
     }
     let entries = patch["packages"].as_object().unwrap();
@@ -435,7 +437,9 @@ impl Changes {
         if !only {
             lock["packages"].as_object_mut().unwrap().remove("");
             let hidden = project.join("node_modules/.package-lock.json");
-            self.write_lock(hidden, &lock, &manifest, compact, Some(3))?;
+            // Reify passes formatPackageLock only to saveIdealTree.
+            // The hidden write uses meta.save() with its default format.
+            self.write_lock(hidden, &lock, &manifest, false, Some(3))?;
         }
         Ok(())
     }

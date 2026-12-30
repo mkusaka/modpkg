@@ -111,10 +111,16 @@ fn load_with_scratch(
         // including a linked directory outside a conventional store slot.
         // Preserve its manifest without granting it store-slot semantics
         // for sibling traversal or writes.
+        // The project itself can live in a store. npm exempts the
+        // loaded root, but still checks its members' physical paths.
         let skip_dev = target.is_none()
+            && !location.is_empty()
             && pkg.get("devDependencies").is_some()
-            && (location.starts_with("node_modules/.store/")
-                || location.contains("/node_modules/.store/"));
+            && crate::node::package_parent(location).is_none()
+            && dir
+                .ancestors()
+                .skip(1)
+                .any(|parent| parent.ends_with("node_modules/.store"));
         let dev = skip_dev.then(|| pkg["devDependencies"].take());
         let mut node = Node::with_target_mode(location, pkg, target, legacy)?;
         if let Some(dev) = dev {
@@ -842,6 +848,9 @@ impl Arborist {
             }
             inventory.add(container);
         }
+        inventory.actual_root_in_store = root
+            .ancestors()
+            .any(|parent| parent.ends_with("node_modules/.store"));
         let original = None;
         let mut tree = Tree {
             supplied_virtual_root: false,

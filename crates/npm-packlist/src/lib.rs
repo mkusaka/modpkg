@@ -313,7 +313,10 @@ fn walk(
     let mut required = bins(pkg);
     for key in ["main", "browser"] {
         if let Some(path) = pkg[key].as_str() {
-            required.push(normalized(path));
+            // processPackage interpolates main and browser directly into
+            // anchored ignore rules. Unlike files[] or a normalized bin,
+            // a leading "./" or a directory suffix does not match a file.
+            required.push(path.trim_start_matches('/').to_owned());
         }
     }
     // npm-packlist uses Object.values on any object, including arrays.

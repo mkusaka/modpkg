@@ -540,6 +540,33 @@ mod store {
         }
     }
 
+    // npm/cli 7acc3775 query-selector-all.js hasParent and
+    // load-actual.js #loadFSNode. The link remains a direct child.
+    #[test]
+    fn direct_queries_distinguish_members_under_a_physical_store_root() {
+        for (prefix, direct) in [
+            ("node_modules/.store/project@1/node_modules/project", 1),
+            ("project", 2),
+            (".store/project", 2),
+            ("node_modules/.store-bak/project", 2),
+        ] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path().join(prefix);
+            package(&root, "", json!({"name":"root","workspaces":["lib"]}));
+            package(&root, "lib", json!({"name":"lib","version":"1.0.0"}));
+            fs::create_dir_all(root.join("node_modules")).unwrap();
+            symlink("../lib", root.join("node_modules/lib")).unwrap();
+            let tree = Arborist::new(&root).load_actual_force().unwrap();
+            for (selector, count) in [(":root > *", direct), (":root *", 2), (":link", 2)] {
+                let items = tree.query_selector_all(selector, "").unwrap();
+                assert_eq!(items.len(), count, "{prefix} {selector}");
+                assert!(items
+                    .iter()
+                    .any(|item| item.node.location == "node_modules/lib"));
+            }
+        }
+    }
+
     #[test]
     fn reject_external_sibling() {
         let tmp = tempdir().unwrap();
@@ -688,5 +715,35 @@ fn shared_git_provider_keeps_per_owner_branch_requests() {
             assert_eq!(edge.to.as_deref(), Some(slot));
             assert_eq!(tree.edge_valid(edge), branch == prior);
         }
+    }
+}
+
+// npm/cli 7acc3775 test/arborist/load-actual.js root under .store,
+// extended with a workspace. Only the loaded project root is exempt.
+#[test]
+fn workspace_under_a_store_root_skips_its_own_dev_edges() {
+    for (prefix, stored) in [
+        ("node_modules/.store/project@1/node_modules/project", true),
+        ("project", false),
+        (".store/project", false),
+        ("node_modules/.store-bak/project", false),
+    ] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join(prefix);
+        package(
+            &root,
+            "",
+            json!({"name":"root","workspaces":["lib"],"devDependencies":{"rootdev":"1"}}),
+        );
+        package(
+            &root,
+            "lib",
+            json!({"name":"lib","version":"1.0.0","devDependencies":{"libdev":"1"}}),
+        );
+        let tree = Arborist::new(&root).load_actual_force().unwrap();
+        assert!(tree.root().unwrap().edges_out.contains_key("rootdev"));
+        let member = tree.inventory.get("lib").unwrap();
+        assert_eq!(member.package["devDependencies"]["libdev"], "1");
+        assert_eq!(member.edges_out.contains_key("libdev"), !stored, "{prefix}");
     }
 }
