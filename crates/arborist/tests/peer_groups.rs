@@ -1181,3 +1181,52 @@ fn overlapping_private_ranges_may_still_conflict() {
         }
     }
 }
+
+// npm/cli 7acc3775 #loadPeerSet and calc-dep-flags.js. An installed
+// optional pin is still a provider, and even an invalid required peer
+// clears its optional flag when the consumer itself is required.
+#[test]
+fn depth_limited_optional_siblings_keep_their_actual_dependency_flags() {
+    use modpkg_arborist::InstallStrategy::{Nested, Shallow};
+
+    let root = json!({"dependencies":{"a":"1"}});
+    for strategy in [Nested, Shallow] {
+        for optional in ["j", "w", "both"] {
+            for (strict, advisory) in [(false, false), (true, false), (false, true), (true, true)] {
+                let result = Arborist::new(".")
+                    .with_install_strategy(strategy)
+                    .with_strict_peer_deps(strict)
+                    .build_ideal_tree_at(root.clone(), None, &[], |edge| {
+                        let version = format!("{}.0.0", edge.spec);
+                        let mut pkg = json!({"name":edge.name,"version":version});
+                        if edge.name == "a" {
+                            for name in ["j", "w"] {
+                                let field = if optional == name || optional == "both" {
+                                    "optionalDependencies"
+                                } else {
+                                    "dependencies"
+                                };
+                                pkg[field][name] = json!("1");
+                            }
+                        } else if edge.name == "w" {
+                            pkg["peerDependencies"] = json!({"j":"2"});
+                            if advisory {
+                                pkg["peerDependenciesMeta"] = json!({"j":{"optional":true}});
+                            }
+                        }
+                        Ok(pkg)
+                    });
+                if strict {
+                    assert_eq!(result.unwrap_err().code, "ERESOLVE");
+                    continue;
+                }
+                let tree = result.unwrap();
+                let flags = tree.calc_dep_flags(Default::default());
+                let host_optional = optional == "both" || advisory && optional == "j";
+                assert_eq!(flags["node_modules/a/node_modules/j"].optional, host_optional);
+                assert_eq!(flags["node_modules/a/node_modules/w"].optional, optional != "j");
+                assert_eq!(tree.peer_overrides().count(), 1);
+            }
+        }
+    }
+}

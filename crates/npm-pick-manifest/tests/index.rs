@@ -441,6 +441,11 @@ fn partial_iso_dates_keep_their_time_and_offset() {
     let mut p = versions(&["1.0.0", "1.1.0"]);
     for (date, cutoff) in [
         ("2026T00:00Z", 1_767_225_600_000),
+        ("+002026", 1_767_225_600_000),
+        ("+002026-03", 1_772_323_200_000),
+        ("+002026-03-01T00:00:00Z", 1_772_323_200_000),
+        ("+002026-03-01T24:00Z", 1_772_409_600_000),
+        ("+002026-02-31T00:00Z", 1_772_496_000_000),
         ("2026-03t04:00:01.000+0400", 1_772_323_201_000),
         ("2024-02T24:00:00Z", 1_706_832_000_000),
         ("2026T00:00:00+02:30", 1_767_216_600_000),
@@ -458,6 +463,31 @@ fn partial_iso_dates_keep_their_time_and_offset() {
         p["time"] = json!({"1.1.0":date});
         assert_eq!(version(&p, "*", &Options::default()), "1.0.0", "{date}");
     }
+}
+
+// npm/npm-pick-manifest 32e5062c test/index.js "accepts opts.before
+// option to do date-based cutoffs", extending new Date(before) to TimeClip.
+#[test]
+fn invalid_cutoffs_exclude_only_versions_with_release_times() {
+    let mut p = versions(&["1.0.0", "2.0.0"]);
+    p["name"] = "x".into();
+    p["time"] = json!({"1.0.0":"1969-01-01","2.0.0":"1971-01-01"});
+    let limit = 8_640_000_000_000_000;
+    let mut opts = Options {
+        before: Some(limit),
+        ..Default::default()
+    };
+    assert_eq!(version(&p, "*", &opts), "2.0.0");
+    for cutoff in [limit + 1, -limit - 1, i64::MIN] {
+        opts.before = Some(cutoff);
+        let missing = pick_manifest(&p, "*", &opts).unwrap_err();
+        assert_eq!(missing.code, "ENOVERSIONS");
+        let err = pick_manifest(&p, "2.0.0", &opts).unwrap_err();
+        assert_eq!(err.code, "ETARGET");
+        assert!(err.message.ends_with("with a date before Invalid Date."));
+    }
+    p["time"]["1.0.0"] = Value::Null;
+    assert_eq!(version(&p, "*", &opts), "1.0.0");
 }
 
 #[test]

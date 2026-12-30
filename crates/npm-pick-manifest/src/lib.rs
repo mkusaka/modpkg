@@ -63,6 +63,16 @@ pub fn timestamp(date: &str) -> Option<i64> {
 // zoned ISO dates with minute precision and rejects leap seconds. Keep
 // these rules local to selection, independent of the public timestamp parser.
 fn publication_time(date: &str) -> Option<i64> {
+    // ISO expanded years in the ordinary 0000..9999 range have the
+    // same calendar as their four-digit form, including partial dates.
+    let date = date
+        .strip_prefix("+00")
+        .filter(|rest| {
+            rest.get(..4)
+                .is_some_and(|year| year.bytes().all(|b| b.is_ascii_digit()))
+                && matches!(rest.as_bytes().get(4), None | Some(b'-' | b'T' | b't'))
+        })
+        .unwrap_or(date);
     // V8 accepts explicit zone names and offsets on space-separated dates.
     // ISO timestamps with a literal T must still use Z or a numeric offset.
     let zoned;
@@ -363,10 +373,18 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     // npm's isBefore skips the cutoff for missing or empty release dates.
     // A nonempty invalid date still fails Date.parse(date) <= Infinity
     // when there is no cutoff. A configured cutoff includes its exact ms.
+    // ECMAScript TimeClip invalidates dates beyond 100 million days.
+    // Undated versions still bypass that comparison in isBefore.
+    let invalid_cutoff = o
+        .before
+        .is_some_and(|ms| ms.unsigned_abs() > 8_640_000_000_000_000);
     let before = |v: &str| {
         let date = &pack["time"][v];
         if !truthy(date) {
             return true;
+        }
+        if invalid_cutoff {
+            return false;
         }
         let parsed = match date {
             Value::String(text) => publication_time(text),
@@ -393,7 +411,13 @@ fn pick(pack: &Value, wanted: &str, o: &Options) -> Result<(String, Value), Erro
     let target_error = || {
         let suffix = o
             .before
-            .map(|t| format!(" with a date before {t}"))
+            .map(|t| {
+                if invalid_cutoff {
+                    " with a date before Invalid Date".to_owned()
+                } else {
+                    format!(" with a date before {t}")
+                }
+            })
             .unwrap_or_default();
         error(
             "ETARGET",

@@ -448,7 +448,6 @@ mod tests {
     // package.json with optionalDependencies", extended to indexed inputs.
     #[test]
     fn update_enumerates_array_entries_before_optional_dedupe() {
-
         let mut pkg = PackageJson::from_content(json!({"peerDependencies":{"x":"*"}})).unwrap();
         let edits = json!({
             "dependencies": ["a", "b"],

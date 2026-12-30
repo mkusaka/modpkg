@@ -388,13 +388,15 @@ impl Tree {
         if target.target.is_some() || consumer.target.is_some() || target.dep_valid(&edge.spec) {
             return false;
         }
-        let direct = owner.edges_out.get(&consumer.name).is_some_and(|e| {
-            e.kind == crate::EdgeType::Prod
-                && e.to.as_deref() == Some(&consumer.location)
-                && self.edge_valid(e)
-        });
+        let kind = owner
+            .edges_out
+            .get(&consumer.name)
+            .filter(|e| e.to.as_deref() == Some(&consumer.location) && self.edge_valid(e))
+            .map(|e| e.kind);
+        let direct = kind == Some(crate::EdgeType::Prod);
+        let optional = kind == Some(crate::EdgeType::Optional);
         if edge.optional() {
-            if !direct || self.trust_optional_peers || self.edge_valid(edge) {
+            if !(direct || optional) || self.trust_optional_peers || self.edge_valid(edge) {
                 return false;
             }
             // A required sibling can install a previously absent provider
@@ -415,11 +417,6 @@ impl Tree {
         let Some(declared) = owner.edges_out.get(&edge.name) else {
             return direct && self.sibling_peer_wins(edge, owner, target);
         };
-        let optional = owner.edges_out.get(&consumer.name).is_some_and(|request| {
-            request.kind == crate::EdgeType::Optional
-                && request.to.as_deref() == Some(&consumer.location)
-                && self.edge_valid(request)
-        });
         if optional || direct && declared.kind == crate::EdgeType::Optional {
             return self.sibling_peer_wins(edge, owner, target);
         }

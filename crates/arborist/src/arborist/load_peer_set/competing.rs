@@ -88,15 +88,9 @@ impl Tree {
                         || self.competing_peer(edge, other))
             })
         };
-        let Some(outer) = outer else {
-            // A depth-limited install can only place a provider in the
-            // owner's private slot. On replay that peer still takes
-            // precedence, even when the requested strategy has changed.
-            return owner.edges_out.get(&edge.name).is_none_or(|request| {
-                request.kind == EdgeType::Prod && request.to == edge.to && self.edge_valid(request)
-            }) && anchored(target);
-        };
-        if outer.target.is_some() || !anchored(outer) {
+        // A depth-limited install has only the owner's private slot.
+        // If an outer slot exists it must be fixed by its own consumer.
+        if outer.is_some_and(|top| top.target.is_some() || !anchored(top)) {
             return false;
         }
         // An installed optional sibling constrains placement just like a
@@ -106,7 +100,9 @@ impl Tree {
                 && request.to == edge.to
                 && self.edge_valid(request)
                 && (modpkg_node_semver::intersects(&request.spec, &edge.spec) == Ok(false)
-                    || request.kind == EdgeType::Prod && !edge.optional() && anchored(target));
+                    || request.kind == EdgeType::Prod
+                        && (outer.is_none() || !edge.optional())
+                        && anchored(target));
         }
         anchored(target)
     }

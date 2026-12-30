@@ -220,25 +220,28 @@ impl Tree {
                 // Keep the explicit pin and apply strict/force to the real
                 // edge in check_peer_override.
                 let allow_override = |peer: &Edge, provider: &Node| {
+                    use crate::EdgeType::{Optional, Prod};
                     let last = strategy == InstallStrategy::Nested
                         || strategy == InstallStrategy::Shallow
                             && !parent.contains("/node_modules/");
                     last && parent == edge.from
                         && parent.starts_with("node_modules/")
-                        && edge.kind == crate::EdgeType::Prod
+                        && matches!(edge.kind, Prod | Optional)
                         && peer.peer()
                         && peer.override_key.is_none()
                         && dep.edges_out.get(&peer.name) == Some(peer)
                         && dep.target.is_none()
                         && provider.target.is_none()
                         && target.edges_out.get(&peer.name).is_some_and(|pin| {
-                            pin.kind == crate::EdgeType::Prod
+                            matches!(pin.kind, Prod | Optional)
                                 && pin.to.as_deref() == Some(&provider.location)
                                 && self.edge_valid(pin)
                                 && modpkg_node_semver::intersects(&pin.spec, &peer.spec)
                                     .is_ok_and(|overlap| {
                                         !overlap
-                                            || !peer.optional()
+                                            || pin.kind == Prod
+                                                && edge.kind == Prod
+                                                && !peer.optional()
                                                 && self.original.is_none()
                                                 && provider.edges_out.is_empty()
                                     })
