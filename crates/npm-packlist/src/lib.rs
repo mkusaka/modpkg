@@ -19,6 +19,26 @@ fn normalized(s: &str) -> String {
         .to_owned()
 }
 
+// globSync walks repeated separators and standalone dots as the same
+// directory. Do not collapse parent components or rewrite bin paths.
+fn files_pattern(entry: &str) -> String {
+    let pattern = normalized(entry.trim_start_matches('!'));
+    if !pattern.contains("//") && !pattern.contains("/./") && !pattern.ends_with("/.") {
+        return pattern;
+    }
+    let mut result = String::with_capacity(pattern.len());
+    for part in pattern.split('/') {
+        if matches!(part, "" | ".") {
+            continue;
+        }
+        if !result.is_empty() {
+            result.push('/');
+        }
+        result.push_str(part);
+    }
+    result
+}
+
 // globSync recognizes alternation and optional groups inside files
 // patterns. Keep the groups independent instead of expanding every
 // combination. Leave nested groups and character classes untouched.
@@ -34,14 +54,22 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
         let optional = prefix.ends_with('?');
         let prefix = prefix.strip_suffix(['@', '?'])?;
         let (body, suffix) = rest.split_once(')')?;
-        if prefix.contains(')')
-            || body.contains(['(', '/', ','])
-            || body.contains("**")
-            || body.split('|').any(str::is_empty)
-        {
+        if prefix.contains(')') || body.contains(['(', '/', ',']) || body.contains("**") {
             return None;
         }
         result.push_str(prefix);
+        if body.trim_matches('|').is_empty() {
+            // Removing an empty inline group must not expose a leading
+            // rule marker or turn two independent stars into a globstar.
+            if result.is_empty()
+                || result.ends_with('/')
+                || result.ends_with('*') && suffix.starts_with('*')
+            {
+                return None;
+            }
+            pattern = suffix;
+            continue;
+        }
         if optional || body.contains('|') {
             result.push('{');
             if optional {
@@ -65,6 +93,29 @@ fn file_extglobs(mut pattern: &str) -> Option<String> {
         return None;
     }
     result.push_str(pattern);
+    Some(result)
+}
+
+// A class or brace in one directory does not prevent an independent
+// extglob in another segment. Keep nested or split groups unsupported.
+fn file_pattern_groups(pattern: &str) -> Option<String> {
+    if !pattern.contains('/') || !pattern.contains(['[', ']', '{', '}']) {
+        return file_extglobs(pattern);
+    }
+    if !pattern.contains("@(") && !pattern.contains("?(") {
+        return None;
+    }
+    let mut result = String::with_capacity(pattern.len());
+    for (i, part) in pattern.split('/').enumerate() {
+        if i != 0 {
+            result.push('/');
+        }
+        if part.contains(['(', ')']) {
+            result.push_str(&file_extglobs(part)?);
+        } else {
+            result.push_str(part);
+        }
+    }
     Some(result)
 }
 
@@ -347,27 +398,64 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
         }
         // GitignoreBuilder drops empty brace alternatives. Emit a
         // single optional group as two adjacent rules of the same sign.
+        let ranged;
         let translated;
         if !line.contains('\\') {
-            if let Some([without, with]) = optional_ignore(line) {
+            ranged = brace_range(line);
+            line = ranged.as_deref().unwrap_or(line);
+            let pattern = line.strip_prefix('!').unwrap_or(line);
+            if !pattern.contains("?(") && !pattern.contains(['!', '#']) {
+                translated = file_pattern_groups(line);
+                line = translated.as_deref().unwrap_or(line);
+            }
+            let optional = optional_ignore(line).or_else(|| optional_brace(line));
+            if let Some([without, with]) = optional {
                 add_ignore_rule(builder, &without)?;
                 add_ignore_rule(builder, &with)?;
                 continue;
-            }
-            translated = brace_range(line).or_else(|| {
-                let pattern = line.strip_prefix('!').unwrap_or(line);
-                if pattern.contains("?(") || pattern.contains(['!', '#']) {
-                    return None;
-                }
-                file_extglobs(line)
-            });
-            if let Some(rule) = translated.as_deref() {
-                line = rule;
             }
         }
         add_ignore_rule(builder, line)?;
     }
     Ok(())
+}
+
+// GitignoreBuilder discards the empty arm in e.g. index{,.min}.js.
+// Split one optional literal group into two rules without constructing
+// a Cartesian product or changing the meaning of adjacent wildcards.
+fn optional_brace(line: &str) -> Option<[String; 2]> {
+    if !line.contains('{') || line.contains(['[', ']', '(', ')']) {
+        return None;
+    }
+    let mut rest = line;
+    while let Some((_, tail)) = rest.split_once('{') {
+        let (group, suffix) = tail.split_once('}')?;
+        if group.contains('{') {
+            return None;
+        }
+        rest = suffix;
+        if !group.contains(',') || !group.split(',').any(str::is_empty) {
+            continue;
+        }
+        let prefix = &line[..line.len() - tail.len() - 1];
+        if matches!(prefix, "" | "!")
+            || prefix.ends_with('/')
+            || prefix.ends_with('*') && suffix.starts_with('*')
+            || !group
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-_,+".contains(&b))
+        {
+            return None;
+        }
+        let parts: Vec<_> = group.split(',').filter(|s| !s.is_empty()).collect();
+        let with = match parts.as_slice() {
+            [] => return None,
+            [one] => format!("{prefix}{one}{suffix}"),
+            _ => format!("{prefix}{{{}}}{suffix}", parts.join(",")),
+        };
+        return Some([format!("{prefix}{suffix}"), with]);
+    }
+    None
 }
 
 // Keep expansion bounded and never join two stars or path segments.
@@ -380,14 +468,16 @@ fn optional_ignore(line: &str) -> Option<[String; 2]> {
         || suffix.contains("?(")
         || prefix.ends_with('*') && suffix.starts_with('*')
         || line.strip_prefix('!').unwrap_or(line).contains(['!', '#'])
-        || !body.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'|')
+        || !body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.|".contains(&b))
     {
         return None;
     }
-    let with = file_extglobs(&line.replacen("?(", "@(", 1))?;
+    let with = file_pattern_groups(&line.replacen("?(", "@(", 1))?;
     let mut without = format!("{prefix}{suffix}");
     if without.contains("@(") {
-        without = file_extglobs(&without)?;
+        without = file_pattern_groups(&without)?;
     }
     Some([without, with])
 }
@@ -645,7 +735,7 @@ fn walk(
                 }
                 _ => return Err(io::Error::other("entry.startsWith is not a function")),
             };
-            let mut pattern = normalized(value.trim_start_matches('!'));
+            let mut pattern = files_pattern(value);
             // A literal brace without alternatives is not a one-item
             // selection. Keep existing character classes and ranges intact.
             if pattern.contains(['{', '}'])
@@ -656,14 +746,20 @@ fn walk(
             }
             if let Some(range) = brace_range(&pattern) {
                 pattern = range;
-            } else if let Some(extglob) = file_extglobs(&pattern) {
+            }
+            if let Some(extglob) = file_pattern_groups(&pattern) {
                 pattern = extglob;
             }
             if !pattern.is_empty() {
                 // npm-packlist v11 treats malformed globs as matching nothing.
                 // globSync expands both branches of e.g. index{,.min}.js,
                 // including when the entry re-excludes files.
+                // glob inherits nocase from PathScurryWin32/Darwin.
+                // Match wildcard entries of either sign with that policy.
+                let nocase = cfg!(any(windows, target_os = "macos"));
+                let magic = pattern.contains(['*', '?', '[']);
                 if let Ok(glob) = GlobBuilder::new(&pattern)
+                    .case_insensitive(nocase && magic)
                     .literal_separator(true)
                     .empty_alternates(true)
                     .build()
@@ -837,6 +933,32 @@ fn walk(
     Ok(result)
 }
 
+// Both sort fields are suffixes of the original path. Most packed names
+// already use lowercase ASCII, so retain an offset instead of two copies.
+enum SortSuffix {
+    Original(usize),
+    Lowercase(String),
+}
+
+impl SortSuffix {
+    fn new(path: &str, start: usize) -> Self {
+        let part = &path[start..];
+        let unchanged = |b: u8| b.is_ascii() && !b.is_ascii_uppercase();
+        if part.bytes().all(unchanged) {
+            Self::Original(start)
+        } else {
+            Self::Lowercase(part.to_lowercase())
+        }
+    }
+
+    fn get<'a>(&'a self, path: &'a str) -> &'a str {
+        match self {
+            Self::Original(start) => &path[*start..],
+            Self::Lowercase(text) => text,
+        }
+    }
+}
+
 fn sort_paths(paths: &mut [String]) {
     // PackWalker.sort compares lowercased extensions and basenames before the
     // original relative paths. All three comparisons use English collation.
@@ -853,20 +975,21 @@ fn sort_paths(paths: &mut [String]) {
         .map(|key| {
             // node:path.extname includes the separator. In particular,
             // a trailing dot sorts after names without any extension.
-            let base = key.rsplit('/').next().unwrap_or_default();
-            let extension = match base.rfind('.') {
-                Some(index) if index > 0 => base[index..].to_lowercase(),
-                _ => String::new(),
+            let start = key.rfind('/').map_or(0, |i| i + 1);
+            let dot = match key[start..].rfind('.') {
+                Some(index) if index > 0 => start + index,
+                _ => key.len(),
             };
-            let name = base.to_lowercase();
+            let extension = SortSuffix::new(key, dot);
+            let name = SortSuffix::new(key, start);
             (extension, name, std::mem::take(key))
         })
         .collect();
-    keys.sort_by(|a, b| {
+    keys.sort_by(|(ext_a, name_a, a), (ext_b, name_b, b)| {
         collator
-            .compare(&a.0, &b.0)
-            .then_with(|| collator.compare(&a.1, &b.1))
-            .then_with(|| collator.compare(&a.2, &b.2))
+            .compare(ext_a.get(a), ext_b.get(b))
+            .then_with(|| collator.compare(name_a.get(a), name_b.get(b)))
+            .then_with(|| collator.compare(a, b))
     });
     for (path, (_, _, key)) in paths.iter_mut().zip(keys) {
         *path = key;
@@ -948,6 +1071,23 @@ mod tests {
         let mut paths = files.map(str::to_owned);
         super::sort_paths(&mut paths);
         assert_eq!(paths, expected);
+    }
+
+    // npm/npm-packlist v11.3.0 PackWalker.sort lowercases basename and
+    // extname separately. An uppercase parent is outside both fields.
+    #[test]
+    fn lowercase_sort_suffixes_share_the_original_path() {
+        use super::SortSuffix;
+
+        let path = "DIR/index.js";
+        for start in [4, 9, path.len()] {
+            let field = SortSuffix::new(path, start);
+            assert!(std::ptr::eq(field.get(path), &path[start..]));
+        }
+        for (path, expected) in [("Main.JS", "main.js"), ("É.TS", "é.ts")] {
+            let field = SortSuffix::new(path, 0);
+            assert_eq!(field.get(path), expected);
+        }
     }
 
     // npm/npm-packlist v11.3.0 processPackage, match.relativePosix().

@@ -366,14 +366,10 @@ impl Tree {
                 if kind == Prod && dependency_metadata(optional, name).is_some() {
                     continue;
                 }
-                if !raw.is_string()
-                    || dependency_metadata(&pkg["acceptDependencies"], name)
-                        .is_some_and(|v| !v.is_string())
-                {
-                    // Reuse the original validation order for malformed locks.
-                    Node::for_install("", pkg.clone(), self.legacy_peer_deps)?;
-                    return Ok(true);
-                }
+                // #checkRootEdges compares type and spec only. The live
+                // root already validated its own declarations. A stale
+                // non-string lock spec compares unequal below, and the
+                // lock's acceptDependencies do not participate.
                 let expected = if kind == Peer
                     && dependency_metadata(peers, name).is_some_and(optional_peer)
                 {

@@ -1,5 +1,6 @@
 //! npm/cli lib/commands/version.js, local package.
 mod update_workspaces;
+use crate::utils::cmd_list::version_value;
 use modpkg_arborist::{Arborist, Error, Shrinkwrap};
 use modpkg_libnpmversion::Options;
 use modpkg_package_json::PackageJson;
@@ -106,15 +107,19 @@ pub fn version(args: &[String], json: bool, silent: bool) -> Result<(), String> 
             typed.record(&flag[5..], Some("null"));
             continue;
         }
-        if matches!(flag, "--preid" | "--tag-version-prefix") {
-            let value = inline
-                .or_else(|| iter.next_if(|s| !s.starts_with('-')).map(String::as_str))
-                .unwrap_or_default();
-            cli_flags.insert(flag[2..].to_owned(), value.to_owned());
-            if flag == "--preid" {
-                value.clone_into(&mut options.preid);
-            } else {
-                value.clone_into(&mut options.tag_version_prefix);
+        // Keep explicit message operands opaque (including option-like text).
+        let next = iter.peek().copied().map(String::as_str);
+        if !matches!(flag, "-m" | "--message")
+            && let Some((key, value, width)) = version_value(flag, inline, next)
+        {
+            if width == 2 {
+                iter.next();
+            }
+            cli_flags.insert(key[2..].to_owned(), value.to_owned());
+            match key {
+                "--preid" => value.clone_into(&mut options.preid),
+                "--message" => value.clone_into(&mut options.message),
+                _ => value.clone_into(&mut options.tag_version_prefix),
             }
             continue;
         }

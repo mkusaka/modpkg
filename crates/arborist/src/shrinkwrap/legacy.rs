@@ -83,7 +83,7 @@ impl super::Shrinkwrap {
             }
         }
         if legacy {
-            normalize_inspected_legacy(&mut document);
+            normalize_inspected_legacy(root, &mut document);
         }
         let (mut lock, raw) = Self::from_document(root, document)?;
         if legacy {
@@ -129,7 +129,7 @@ impl super::Shrinkwrap {
 // #metaFromLock tests truthiness before #fixDependencies classifies
 // requires and #assignBundles visits children. Keep this coercion local
 // to inspection so malformed flags cannot affect installation policy.
-fn normalize_inspected_legacy(document: &mut Value) {
+fn normalize_inspected_legacy(root: &Path, document: &mut Value) {
     let mut pending = vec![document];
     while let Some(parent) = pending.pop() {
         // #loadAll and #fixDependencies enumerate array indices as
@@ -148,10 +148,31 @@ fn normalize_inspected_legacy(document: &mut Value) {
         let Some(children) = parent.get_mut("dependencies").and_then(Value::as_object_mut) else {
             continue;
         };
-        for child in children.values_mut() {
+        for (name, child) in children {
+            // #metaFromLock returns before copying bundled for an
+            // unverified Git version. Clear it before #assignBundles.
+            let early_git = crate::node::truthy(&child["bundled"])
+                && crate::node::truthy(&child["version"])
+                && !crate::node::truthy(&child["integrity"])
+                && crate::spec_from_lock::spec_from_lock(name, child, root)
+                    .is_some_and(|spec| spec.kind == Kind::Git);
             let Some(fields) = child.as_object_mut() else {
                 continue;
             };
+            if early_git {
+                fields.shift_remove("bundled");
+            }
+            // Only requires and bundled carry this information in v1.
+            // Never mistake stale v2 fields for #fixDependencies or
+            // #assignBundles output when projecting the migrated table.
+            for key in [
+                "devDependencies",
+                "optionalDependencies",
+                "bundleDependencies",
+                "inBundle",
+            ] {
+                fields.shift_remove(key);
+            }
             for flag in ["dev", "optional", "bundled"] {
                 if let Some(value) = fields.get_mut(flag) {
                     if crate::node::truthy(value) {
@@ -193,17 +214,20 @@ fn project_legacy_entry(root: &Path, name: &str, raw: &Value, meta: &mut Value) 
     // #metaFromLock uses the parsed request even for hosted shortcuts
     // that do not carry a git: prefix. Keep this projection independent
     // from the exact archive pin used during installation.
-    if spec.kind == Kind::Git
-        && crate::node::truthy(&raw["version"])
-        && !crate::node::truthy(&raw["integrity"])
-    {
-        let request = Value::String(spec.raw_spec);
-        projected["resolved"] = json!(crate::consistent_resolve::consistent_resolve(
-            Some(&request),
-            root,
-            None,
-            false,
-        ));
+    if spec.kind == Kind::Git {
+        if crate::node::truthy(&raw["version"]) && !crate::node::truthy(&raw["integrity"]) {
+            let request = Value::String(spec.raw_spec);
+            projected["resolved"] = json!(crate::consistent_resolve::consistent_resolve(
+                Some(&request),
+                root,
+                None,
+                false,
+            ));
+        } else if let Some(fetch) = spec.fetch_spec {
+            // Other non-registry sources use fetchSpec, not the
+            // committish-bearing saveSpec. Shortcuts have no fetchSpec.
+            projected["resolved"] = json!(fetch);
+        }
         finish_projection(meta, projected);
         return;
     }
@@ -1584,6 +1608,75 @@ mod tests {
             let pkg = &lock.packages["node_modules/pkg"];
             assert_eq!(pkg["resolved"], resolved, "{raw}");
             assert!(pkg.get("version").is_none(), "{raw}");
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #metaFromLock, exercised
+    // with npm 11.21.3 loadVirtual. Only an unverified Git version
+    // returns early, before copying the bundled flag.
+    #[test]
+    fn inspected_git_pins_distinguish_integrity_and_shortcuts() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("package-lock.json");
+        let url = "git+https://example.com/owner/project.git#main";
+        let data = json!({
+            "lockfileVersion":1,"requires":true,
+            "dependencies":{
+                "early":{"version":url,"bundled":true},
+                "full":{"version":url,"integrity":"sha512-fake","bundled":true},
+                "short":{"version":"owner/project#main","integrity":"sha512-fake","bundled":true}
+            }
+        });
+        std::fs::write(&file, data.to_string()).unwrap();
+        let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+        let early = &lock.packages["node_modules/early"];
+        assert_eq!(early["resolved"], url);
+        assert!(early.get("inBundle").is_none());
+        let full = &lock.packages["node_modules/full"];
+        assert_eq!(full["resolved"], "https://example.com/owner/project.git");
+        let short = &lock.packages["node_modules/short"];
+        assert!(short.get("resolved").is_none());
+        for pkg in [full, short] {
+            assert_eq!(pkg["integrity"], "sha512-fake");
+            assert_eq!(pkg["inBundle"], true);
+            assert!(pkg.get("version").is_none());
+        }
+    }
+
+    // npm/cli 7acc3775 #metaFromLock and #fixDependencies. Checked
+    // with npm 11.21.3 loadVirtual, including table-only newer headers.
+    #[test]
+    fn inspected_legacy_requests_ignore_stale_modern_dependency_fields() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("package-lock.json");
+        for version in [1, 2] {
+            let data = json!({
+                "lockfileVersion":version,"requires":true,
+                "dependencies":{
+                    "a":{
+                        "version":"1.0.0","requires":{"b":"1","c":"1"},
+                        "optionalDependencies":{"ghost":"2"},
+                        "devDependencies":{"ghost":"3"},
+                        "bundleDependencies":["ghost"],"inBundle":true
+                    },
+                    "b":{"version":"1.0.0"},
+                    "c":{"version":"1.0.0","optional":true}
+                }
+            });
+            std::fs::write(&file, data.to_string()).unwrap();
+            let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+            let pkg = &lock.packages["node_modules/a"];
+            assert_eq!(pkg["dependencies"], json!({"b":"1"}));
+            assert_eq!(pkg["optionalDependencies"], json!({"c":"1"}));
+            for key in ["devDependencies", "bundleDependencies", "inBundle"] {
+                assert!(pkg.get(key).is_none(), "{version}: {key}");
+            }
         }
     }
 

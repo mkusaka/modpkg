@@ -1020,6 +1020,7 @@ fn project_boolean(flag: &str) -> bool {
                     | "diff-ignore-all-space"
                     | "diff-text"
                     | "description"
+                    | "link"
                     | "desc"
                     | "allow-same-version"
                     | "commit-hooks"
@@ -1600,6 +1601,25 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             i += 2;
             continue;
         }
+        // Resolve release strings before command lookup. A second option
+        // starts a new value, while a negated string can consume a boolean.
+        if matches!(
+            args[i].as_str(),
+            "--preid" | "--tag-version-prefix" | "--no-preid" | "--no-tag-version-prefix"
+        ) && let Some((flag, width)) = version_assignment(&args[i..])
+        {
+            leading_version.get_or_insert(i);
+            if width == 2 && !args[i].starts_with("--no-") {
+                i += 2;
+                continue;
+            }
+            args[i] = flag;
+            if width == 2 {
+                args.remove(i + 1);
+            }
+            i += 1;
+            continue;
+        }
         // Keep yes/no aliases and boolean operands together while
         // looking for the command. Retain the previous boundary elsewhere.
         if let Some(("yes", _, width)) = exec_switch(&args[i..]) {
@@ -1689,7 +1709,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                     i += 1;
                 }
             }
-            flag if version_operand(flag) => {
+            "--message" | "-m" => {
                 leading_version.get_or_insert(i);
                 i += 2;
             }
@@ -1946,7 +1966,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && !read
         && !install
         && !run
-        && !matches!(family, Some("version" | "exec"))
+        && !matches!(family, Some("version" | "exec" | "init"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -1961,7 +1981,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && !read
         && !matches!(
             family,
-            Some("exec" | "run" | "start" | "stop" | "test" | "restart")
+            Some("exec" | "init" | "run" | "start" | "stop" | "test" | "restart")
         )
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
@@ -2093,7 +2113,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
         && !pkg
         && !package
         && !selectors
-        && family != Some("exec")
+        && !matches!(family, Some("exec" | "version"))
         && !path_command
         && let Some(value) = first_value.filter(|&value| value < i)
     {

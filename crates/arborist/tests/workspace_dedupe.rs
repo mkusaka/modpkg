@@ -425,3 +425,164 @@ fn dedupe_query_rechecks_the_owner_of_marked_payloads() {
         }
     }
 }
+
+// Two workspace copies of plugin, optionally requesting the same host.
+// A missing host request models a plugin with no outgoing edges.
+fn workspace_plugins(field: &str, optional: bool, host: Option<bool>) -> Value {
+    let mut packages = json!({"":{"name":"root","workspaces":["packages/*"]}});
+    let mut plugin = json!({"version":"1.0.0"});
+    if let Some(advisory) = host {
+        plugin["peerDependencies"] = json!({"host":"1"});
+        plugin["peerDependenciesMeta"] = json!({"host":{"optional":advisory}});
+        packages["node_modules/host"] = json!({"version":"1.0.0"});
+    }
+    for name in ["a", "b"] {
+        let path = format!("packages/{name}");
+        let mut member = json!({"name":name,"version":"1.0.0",(field):{"plugin":"1"}});
+        if optional {
+            member["peerDependenciesMeta"] = json!({"plugin":{"optional":true}});
+        }
+        packages[format!("node_modules/{name}")] = json!({"link":true,"resolved":path});
+        packages[path.as_str()] = member;
+        packages[format!("{path}/node_modules/plugin")] = plugin.clone();
+    }
+    packages
+}
+
+// npm 11.21.3 Arborist.dedupe({dryRun:true, packageLockOnly:true}).
+// With no direct project request for host, its only incoming edges
+// are the required peer requests of the two workspace-local plugins.
+#[test]
+fn workspace_plugins_keep_a_shared_peer_when_promoted() {
+    use modpkg_arborist::Flags;
+
+    for field in [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+    ] {
+        let mut tree = graph(workspace_plugins(field, false, Some(false)));
+        assert_eq!(tree.hoist_with_changes().unwrap(), (1, 2, 0), "{field}");
+        let flags = tree.calc_dep_flags(Flags::default());
+        let provider = flags["node_modules/host"];
+        assert!(provider.peer);
+        assert!(!provider.extraneous);
+        assert_eq!(provider.dev, field == "devDependencies");
+        assert_eq!(provider.optional, field == "optionalDependencies");
+        for member in ["packages/a", "packages/b"] {
+            let node = tree.inventory.get(member).unwrap();
+            assert!(tree.is_workspace(node));
+            let edge = &node.edges_out["plugin"];
+            assert_eq!(edge.to.as_deref(), Some("node_modules/plugin"));
+            assert!(tree.edge_valid(edge));
+        }
+    }
+}
+
+// npm 11.21.3 dedupe, workspaces and root peerDependenciesMeta.
+// A required request on either side keeps one promoted provider.
+#[test]
+fn workspace_only_optional_peers_do_not_create_a_root_install() {
+    for required_root in [None, Some(false), Some(true)] {
+        for optional in [true, false] {
+            let mut packages = workspace_plugins("peerDependencies", optional, None);
+            if let Some(required) = required_root {
+                packages[""]["peerDependencies"] = json!({"plugin":"1"});
+                packages[""]["peerDependenciesMeta"] = json!({"plugin":{"optional":!required}});
+            }
+            let mut tree = graph(packages);
+            let promote = !optional || required_root == Some(true);
+            assert_eq!(tree.hoist_with_changes().unwrap(), (usize::from(promote), 2, 0));
+            assert_eq!(tree.inventory.get("node_modules/plugin").is_some(), promote);
+            for member in ["packages/a", "packages/b"] {
+                let node = tree.inventory.get(member).unwrap();
+                let edge = &node.edges_out["plugin"];
+                assert_eq!(edge.to.as_deref(), promote.then_some("node_modules/plugin"));
+                assert!(tree.edge_valid(edge));
+            }
+        }
+    }
+}
+
+// npm 11.21.3 dedupe: both workspaces treat the plugin as advisory.
+// Its own peer cannot cause installation of the plugin. A production
+// request for host at root or in one workspace keeps host in place.
+#[test]
+fn dropping_workspace_advisories_keeps_independently_pinned_peers() {
+    for owner in [Some(""), Some("packages/a"), None] {
+        for optional in [false, true] {
+            let mut packages = workspace_plugins("peerDependencies", true, Some(optional));
+            if let Some(name) = owner {
+                packages[name]["dependencies"] = json!({"host":"1"});
+            }
+            let mut tree = graph(packages);
+            let removed = if owner.is_some() { 2 } else { 3 };
+            assert_eq!(tree.hoist_with_changes().unwrap(), (0, removed, 0));
+            assert!(tree.inventory.get("node_modules/plugin").is_none());
+            let provider = tree.inventory.get("node_modules/host");
+            if let Some(name) = owner {
+                let provider = provider.unwrap();
+                assert_eq!(provider.edges_in.len(), 1);
+                assert_eq!(provider.edges_in[0].0, name);
+            } else {
+                assert!(provider.is_none());
+            }
+        }
+    }
+}
+
+// npm 11.21.3 dedupe: two advisory workspace copies, with independent
+// optionality on both project peers and on the plugin's provider edge.
+#[test]
+fn project_peer_requests_retain_their_own_required_providers() {
+    for mask in 0..8 {
+        let plugin_optional = mask & 1 != 0;
+        let host_optional = mask & 2 != 0;
+        let nested_optional = mask & 4 != 0;
+        let mut packages = workspace_plugins("peerDependencies", true, Some(nested_optional));
+        packages[""]["peerDependencies"] = json!({"plugin":"1","host":"1"});
+        packages[""]["peerDependenciesMeta"] = json!({
+            "plugin":{"optional":plugin_optional},"host":{"optional":host_optional}
+        });
+        let mut tree = graph(packages);
+        let drop_host = host_optional && (plugin_optional || nested_optional);
+        let changes = (usize::from(!plugin_optional), 2 + usize::from(drop_host), 0);
+        assert_eq!(tree.hoist_with_changes().unwrap(), changes, "{mask}");
+        let flags = tree.calc_dep_flags(Default::default());
+        for (name, removed) in [("plugin", plugin_optional), ("host", drop_host)] {
+            let key = format!("node_modules/{name}");
+            assert_eq!(flags.contains_key(key.as_str()), !removed, "{mask} {name}");
+            if !removed {
+                let actual = flags[key.as_str()];
+                assert!(actual.peer && !actual.extraneous, "{mask} {name}");
+            }
+        }
+    }
+}
+
+// npm 11.21.3 dedupe, missing ordinary plugin declaration at root.
+// The provider is only advisory at root and follows the plugin's peer.
+#[test]
+fn project_install_requests_recover_required_workspace_peers() {
+    for field in ["dependencies", "optionalDependencies", "devDependencies"] {
+        for advisory in [false, true] {
+            let mut packages = workspace_plugins("peerDependencies", true, Some(advisory));
+            packages[""][field] = json!({"plugin":"1"});
+            packages[""]["peerDependencies"] = json!({"host":"1"});
+            packages[""]["peerDependenciesMeta"] = json!({"host":{"optional":true}});
+            let mut tree = graph(packages);
+            let changes = (1, 2 + usize::from(advisory), 0);
+            assert_eq!(tree.hoist_with_changes().unwrap(), changes, "{field}");
+            let flags = tree.calc_dep_flags(Default::default());
+            assert!(flags.contains_key("node_modules/plugin"));
+            let host = flags.get("node_modules/host");
+            assert_eq!(host.is_none(), advisory);
+            if let Some(host) = host {
+                assert!(host.peer && !host.extraneous);
+                assert_eq!(host.optional, field == "optionalDependencies");
+                assert_eq!(host.dev_optional, field == "devDependencies");
+            }
+        }
+    }
+}

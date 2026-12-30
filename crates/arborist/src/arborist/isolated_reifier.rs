@@ -12,6 +12,9 @@ pub struct IsolatedTree {
     pub links: IndexMap<String, String>,
     /// Project-relative workspace and local directory targets.
     pub workspaces: IndexSet<String>,
+    // Root links created by the workspace pass for optional local
+    // dependencies have no corresponding #processDeps traversal.
+    deferred_root_links: HashSet<String>,
 }
 
 /// A store dependency excluded from the physical installation. Only a
@@ -149,6 +152,13 @@ fn resolved(node: &Node, base: &Path) -> String {
 
 type Graph<'a> = IndexMap<&'a str, Proxy<'a>>;
 
+struct Projection<'a> {
+    plan: IsolatedTree,
+    graph: Graph<'a>,
+    // Multiple logical packages can map to one physical store identity.
+    aliases: HashMap<&'a str, &'a str>,
+}
+
 /// Port of getKey. treeverse visits each proxy once, assigning shared
 /// descendants to the first branch that reached them (including cycles).
 fn get_key(graph: &Graph<'_>, start: &str) -> String {
@@ -213,7 +223,7 @@ impl IsolatedTree {
     // makeIdealGraph walks a stack initialized with the root followed by
     // its fsChildren. Rank only materialized sources so omitted proxies
     // cannot change order and bundled records remain at the end.
-    fn order_packages(&mut self, graph: &Graph<'_>) {
+    fn order_packages(&mut self, graph: &Graph<'_>, aliases: &HashMap<&str, &str>) {
         let mut ranks: HashMap<_, _> = self
             .packages
             .values()
@@ -233,7 +243,11 @@ impl IsolatedTree {
         }
         let mut rank = 0;
         while let Some(loc) = stack.pop() {
-            let Some(slot) = ranks.get_mut(loc) else {
+            // makeIdealGraph walks every logical alias. The first visit
+            // determines output order, independently of which source
+            // was selected for extraction.
+            let source = aliases.get(loc).copied().unwrap_or(loc);
+            let Some(slot) = ranks.get_mut(source) else {
                 continue;
             };
             if *slot != usize::MAX {
@@ -248,6 +262,66 @@ impl IsolatedTree {
         let position = |source: &str| ranks.get(source).copied().unwrap_or(usize::MAX);
         self.packages
             .sort_by(|_, a, _, b| position(a).cmp(&position(b)));
+    }
+
+    // #processEdges expands each store key once, even if two aliases
+    // reach the same child packages through different dependency names.
+    // Run after validating all link destinations so a conflicting target
+    // is still rejected, even when the later alias would be skipped.
+    fn retain_first_alias_links<'a>(
+        &mut self,
+        graph: &Graph<'a>,
+        aliases: &HashMap<&'a str, &'a str>,
+        paths: &HashMap<&'a str, (String, String)>,
+    ) {
+        if aliases.keys().all(|&p| graph[p].dependencies.is_empty()) {
+            return;
+        }
+        let mut selected = HashMap::new();
+        let mut stack: Vec<_> = self.workspaces.iter().rev().map(String::as_str).collect();
+        stack.push("");
+        while let Some(loc) = stack.pop() {
+            if !paths.contains_key(loc) {
+                continue;
+            }
+            let canonical = aliases.get(loc).copied().unwrap_or(loc);
+            let std::collections::hash_map::Entry::Vacant(slot) = selected.entry(canonical) else {
+                continue;
+            };
+            slot.insert(loc);
+            // The stack pops local proxies before the external groups.
+            let deps = &graph[loc].dependencies;
+            for local in [false, true] {
+                for dep in deps.iter().rev() {
+                    if !dep.optional_local && graph[dep.target].node.is_top() == local {
+                        stack.push(dep.target);
+                    }
+                }
+            }
+        }
+        let mut discarded = HashSet::new();
+        for (&loc, proxy) in graph {
+            let canonical = aliases.get(loc).copied().unwrap_or(loc);
+            let Some(&winner) = selected.get(canonical) else {
+                continue;
+            };
+            if winner == loc {
+                continue;
+            }
+            let kept: HashSet<_> = graph[winner]
+                .dependencies
+                .iter()
+                .map(|dep| dep.name)
+                .collect();
+            for dep in &proxy.dependencies {
+                if !kept.contains(dep.name) {
+                    discarded.insert(format!("{}/{}", paths[loc].0, dep.name));
+                }
+            }
+        }
+        if !discarded.is_empty() {
+            self.links.retain(|path, _| !discarded.contains(path));
+        }
     }
 
     /// Return link actions in isolated-reifier.js processEdges order. Each
@@ -279,11 +353,18 @@ impl IsolatedTree {
             match step {
                 Step::Emit(link, target) => result.push((link, target)),
                 Step::Visit(owner) => {
-                    let Some(edges) = outgoing.remove(owner) else {
+                    let Some(mut edges) = outgoing.remove(owner) else {
                         continue;
                     };
+                    // #processEdges visits local dependencies before the
+                    // external groups. Keep this stable ordering separate
+                    // from getKey, where external dependencies come first.
+                    edges.sort_by_key(|(_, target)| target.starts_with("node_modules/.store/"));
                     for (link, target) in edges.into_iter().rev() {
                         stack.push(Step::Emit(link, target));
+                        if owner.is_empty() && self.deferred_root_links.contains(link) {
+                            continue;
+                        }
                         let slot = target.rsplit_once("/node_modules/");
                         stack.push(Step::Visit(slot.map_or(target, |(path, _)| path)));
                     }
@@ -357,8 +438,24 @@ impl Tree {
         inert: &IndexSet<String>,
         include_keys: bool,
     ) -> Result<(IsolatedTree, HashMap<String, String>), Error> {
-        let (mut plan, graph) = self.project_isolated(base, options, inert, None, None)?;
-        plan.order_packages(&graph);
+        let Projection {
+            mut plan,
+            graph,
+            aliases,
+        } = self.project_isolated(base, options, inert, None, None)?;
+        // makeIdealGraph seeds its stack with the root's fsChildren in
+        // inventory order. The physical planner queues workspaces first
+        // and discovers ordinary file links later. Only adjust diff order.
+        if plan.workspaces.len() > 1
+            && plan.workspaces.iter().all(|loc| {
+                self.fs_parent_of(loc)
+                    .is_some_and(|parent| parent.location.is_empty())
+            })
+        {
+            plan.workspaces
+                .sort_by_key(|loc| self.inventory.nodes.get_index_of(loc));
+        }
+        plan.order_packages(&graph, &aliases);
         let mut keys = HashMap::new();
         if !include_keys {
             return Ok((plan, keys));
@@ -380,7 +477,7 @@ impl Tree {
         omitted_links: Option<&mut Vec<OmittedLink>>,
     ) -> Result<IsolatedTree, Error> {
         self.project_isolated(base, options, inert, diagnostics, omitted_links)
-            .map(|(plan, _)| plan)
+            .map(|projection| projection.plan)
     }
 
     fn project_isolated(
@@ -390,7 +487,7 @@ impl Tree {
         inert: &IndexSet<String>,
         mut diagnostics: Option<&mut Vec<Error>>,
         mut omitted_links: Option<&mut Vec<OmittedLink>>,
-    ) -> Result<(IsolatedTree, Graph<'_>), Error> {
+    ) -> Result<Projection<'_>, Error> {
         let root = self
             .root()
             .ok_or_else(|| Error::new("EUSAGE", "Missing project root"))?;
@@ -673,6 +770,7 @@ impl Tree {
             );
         }
         let mut paths = HashMap::new();
+        let mut aliases = HashMap::new();
         for (loc, proxy) in &graph {
             if virtual_only.contains(loc) {
                 continue;
@@ -688,9 +786,14 @@ impl Tree {
             } else {
                 let folder = format!("node_modules/.store/{}/node_modules", get_key(&graph, loc));
                 let path = format!("{folder}/{}", proxy.package_name);
-                plan.packages
+                let source = plan
+                    .packages
                     .entry(path.clone())
                     .or_insert_with(|| loc.to_string());
+                if source.as_str() != *loc {
+                    let canonical = graph[source.as_str()].node;
+                    aliases.insert(*loc, canonical.location.as_str());
+                }
                 (folder, path)
             };
             paths.insert(*loc, (folder, path));
@@ -770,10 +873,18 @@ impl Tree {
                         format!("Conflicting isolated link at {link}"),
                     ));
                 }
+                if loc.is_empty() && dep.optional_local {
+                    plan.deferred_root_links.insert(link.clone());
+                }
                 plan.links.insert(link, target.clone());
             }
         }
-        Ok((plan, graph))
+        plan.retain_first_alias_links(&graph, &aliases, &paths);
+        Ok(Projection {
+            plan,
+            graph,
+            aliases,
+        })
     }
 }
 

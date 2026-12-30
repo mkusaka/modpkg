@@ -473,3 +473,61 @@ fn virtual_flags_compare_array_entries_to_live_numeric_names() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/arborist/load-virtual.js edited package.json,
+// extended with stale declarations checked against npm 11.21.3.
+#[test]
+fn edited_manifest_does_not_validate_discarded_lock_edges() {
+    use serde_json::json;
+
+    let live = json!({"name":"root","dependencies":{"x":"1"}});
+    for (field, key, stale, changed) in [
+        ("dependencies", "x", json!(false), true),
+        ("devDependencies", "y", json!(2), true),
+        ("acceptDependencies", "x", json!(false), false),
+    ] {
+        let mut old = live.clone();
+        old[field][key] = stale;
+        let document = json!({
+            "lockfileVersion":3,"requires":true,
+            "packages":{"":old,"node_modules/x":{"version":"1.0.0","dev":true}}
+        });
+        let lock = Shrinkwrap::from_json(document.clone()).unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, Some(live.clone())).unwrap();
+        assert_eq!(tree.flags_suspect(true).unwrap(), changed, "{field}");
+        assert_eq!(tree.virtual_flags().unwrap()["node_modules/x"].dev, !changed);
+
+        // With no manifest the lock entry itself constructs the root.
+        let lock = Shrinkwrap::from_json(document).unwrap();
+        assert!(Arborist::load_from_shrinkwrap(lock, None).is_err());
+    }
+}
+
+// npm 11.21.3 loadVirtual and PackageJson.syncNormalize optionalDedupe.
+// Deleting an array index leaves a hole without renumbering later edges.
+#[test]
+fn inspected_optional_arrays_shadow_production_before_reading_edges() {
+    use serde_json::json;
+
+    for (production, remaining) in [
+        (json!({"0":"1","1":"2"}), json!({"1":"2"})),
+        (json!(["1", "2"]), json!([null, "2"])),
+        (json!(["1"]), Value::Null),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{
+                "":{"name":"root","dependencies":{"child":"1"}},
+                "node_modules/child":{
+                    "version":"1.0.0","dependencies":production,"optionalDependencies":["3"]
+                }
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(".").load_inspection_tree(lock, None).unwrap();
+        let child = tree.inventory.get("node_modules/child").unwrap();
+        assert_eq!(child.package["dependencies"], remaining);
+        assert!(child.edges_out["0"].optional());
+        assert_eq!(child.edges_out["0"].spec, "3");
+        assert_eq!(child.edges_out.contains_key("1"), !remaining.is_null());
+    }
+}

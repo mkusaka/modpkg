@@ -1009,3 +1009,196 @@ fn a_root_file_alias_does_not_restore_an_omitted_workspace() {
         }
     }
 }
+
+// npm/cli 7acc3775 isolated-reifier.js #processEdges vs getKey.
+// npm 11.21.3 createIsolatedTree visits the local branch first for
+// links, while the external branch owns the shared leaf in the key.
+#[test]
+fn linked_diff_visits_workspaces_before_external_and_optional_deps() {
+    for deps in [json!({"right":"1","w":"1"}), json!({"w":"1","right":"1"})] {
+        let mut entry = reg("entry", deps);
+        entry["optionalDependencies"] = json!({"opt":"1"});
+        let tree = load(json!({
+            "":{
+                "name":"r","version":"1.0.0",
+                "dependencies":{"entry":"1"},"workspaces":["packages/*"]
+            },
+            "node_modules/entry":entry,
+            "node_modules/opt":reg("opt",json!({})),
+            "node_modules/right":reg("right",json!({"left":"1"})),
+            "node_modules/w":{"link":true,"resolved":"packages/w"},
+            "packages/w":{"name":"w","version":"1.0.0","dependencies":{"left":"1"}},
+            "node_modules/left":reg("left",json!({}))
+        }));
+        let plan = tree
+            .isolated_tree(Flags::default(), &Default::default())
+            .unwrap();
+        let entry = "node_modules/.store/entry@1.0.0-ameZ3baQqNb_vanThIxUIw/node_modules";
+        let right = "node_modules/.store/right@1.0.0-QVXsv1P0RNAwqUl6_-v3Rg/node_modules";
+        let order: Vec<_> = plan
+            .ordered_links()
+            .into_iter()
+            .map(|(link, _)| link.to_owned())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "packages/w/node_modules/left".to_owned(),
+                format!("{entry}/w"),
+                format!("{right}/left"),
+                format!("{entry}/right"),
+                format!("{entry}/opt"),
+                "node_modules/entry".to_owned(),
+            ]
+        );
+    }
+}
+
+// npm 11.21.3 isolated-reifier.js makeIdealGraph uses a stack. A
+// later alias visits the shared store slot before an intervening sibling.
+#[test]
+fn linked_diff_ranks_a_shared_slot_by_its_first_stack_visit() {
+    for deps in [
+        json!({"alias":"npm:real@1","other":"1","real":"1"}),
+        json!({"real":"1","other":"1","alias":"npm:real@1"}),
+    ] {
+        let real = reg("real", json!({"leaf":"1"}));
+        let tree = load(json!({
+            "":{"name":"r","version":"1.0.0","dependencies":deps},
+            "node_modules/other":reg("other",json!({})),
+            "node_modules/alias":real,
+            "node_modules/real":real,
+            "node_modules/leaf":reg("leaf",json!({}))
+        }));
+        let (plan, _) = tree
+            .isolated_diff(
+                std::path::Path::new(""),
+                Default::default(),
+                &Default::default(),
+                false,
+            )
+            .unwrap();
+        let order: Vec<_> = plan
+            .packages
+            .keys()
+            .map(|path| path.rsplit('/').next().unwrap())
+            .collect();
+        assert_eq!(order, ["real", "leaf", "other"]);
+        assert_eq!(plan.links["node_modules/real"], plan.links["node_modules/alias"]);
+    }
+}
+
+// npm 11.21.3 makeIdealGraph seeds the stack from fsChildren, including
+// ordinary file links. The last child contributes store packages first.
+#[test]
+fn linked_diff_interleaves_local_and_workspace_targets_in_lock_order() {
+    for local_first in [true, false] {
+        let mut packages = json!({
+            "":{
+                "name":"r","version":"1.0.0","workspaces":["packages/*"],
+                "dependencies":{"local":"file:local","entry":"1"}
+            }
+        });
+        let local = json!({"name":"local","version":"1.0.0","dependencies":{"right":"1"}});
+        let ws = json!({"name":"w","version":"1.0.0","dependencies":{"left":"1"}});
+        if local_first {
+            packages["local"] = local;
+            packages["packages/w"] = ws;
+        } else {
+            packages["packages/w"] = ws;
+            packages["local"] = local;
+        }
+        packages["node_modules/entry"] = reg("entry", json!({}));
+        packages["node_modules/right"] = reg("right", json!({}));
+        packages["node_modules/local"] = json!({"link":true,"resolved":"local"});
+        packages["node_modules/w"] = json!({"link":true,"resolved":"packages/w"});
+        packages["node_modules/left"] = reg("left", json!({}));
+        let tree = load(packages);
+        let (plan, _) = tree
+            .isolated_diff(
+                std::path::Path::new(""),
+                Default::default(),
+                &Default::default(),
+                false,
+            )
+            .unwrap();
+        let order: Vec<_> = plan.packages.values().map(String::as_str).collect();
+        let left = "node_modules/left";
+        let right = "node_modules/right";
+        let entry = "node_modules/entry";
+        if local_first {
+            assert_eq!(order, [left, right, entry]);
+        } else {
+            assert_eq!(order, [right, left, entry]);
+        }
+    }
+}
+
+// npm 11.21.3 #processEdges visits one proxy per getKey. The child
+// identities coincide, even though one parent calls it x and one y.
+#[test]
+fn linked_aliases_expand_the_shared_store_slot_only_once() {
+    for (deps, keep, skip) in [
+        (json!({"alias":"npm:real@1","other":"1","real":"1"}), "x", "y"),
+        (json!({"real":"1","other":"1","alias":"npm:real@1"}), "y", "x"),
+    ] {
+        let tree = load(json!({
+            "":{"name":"r","version":"1.0.0","dependencies":deps},
+            "node_modules/other":reg("other",json!({})),
+            "node_modules/alias":reg("real",json!({"x":"npm:leaf@1"})),
+            "node_modules/real":reg("real",json!({"y":"npm:leaf@1"})),
+            "node_modules/x":reg("leaf",json!({})),
+            "node_modules/y":reg("leaf",json!({}))
+        }));
+        let plan = tree
+            .isolated_tree(Flags::default(), &Default::default())
+            .unwrap();
+        let owner = "node_modules/.store/real@1.0.0-qET4nJy8camjc-y164CKtQ/node_modules";
+        assert_eq!(plan.links["node_modules/real"], format!("{owner}/real"));
+        assert_eq!(plan.links["node_modules/alias"], format!("{owner}/real"));
+        assert_eq!(
+            plan.links[&format!("{owner}/{keep}")],
+            "node_modules/.store/leaf@1.0.0-1JP792VP3kzaDVTxkyOKzw/node_modules/leaf"
+        );
+        assert!(!plan.links.contains_key(&format!("{owner}/{skip}")));
+    }
+}
+
+// npm 11.21.3 createIsolatedTree adds the optional local root link
+// during workspace creation. Only the final fsChildren pass processes
+// that target's outgoing links, after all ordinary root dependencies.
+#[test]
+fn optional_local_diff_defers_child_links_until_the_workspace_pass() {
+    for optional in [false, true] {
+        let mut packages = json!({
+            "":{"name":"r","dependencies":{"entry":"1"}},
+            "local":{"name":"local","version":"1.0.0","dependencies":{"right":"1"}},
+            "node_modules/entry":reg("entry",json!({})),
+            "node_modules/right":reg("right",json!({})),
+            "node_modules/local":{"link":true,"resolved":"local"}
+        });
+        let field = if optional {
+            "optionalDependencies"
+        } else {
+            "dependencies"
+        };
+        packages[""][field]["local"] = json!("file:local");
+        let tree = load(packages);
+        let plan = tree
+            .isolated_tree(Default::default(), &Default::default())
+            .unwrap();
+        assert_eq!(plan.links["node_modules/local"], "local");
+        let order: Vec<_> = plan
+            .ordered_links()
+            .into_iter()
+            .filter_map(|(link, target)| (target != "local").then_some(link))
+            .collect();
+        let entry = "node_modules/entry";
+        let child = "local/node_modules/right";
+        if optional {
+            assert_eq!(order, [entry, child]);
+        } else {
+            assert_eq!(order, [child, entry]);
+        }
+    }
+}

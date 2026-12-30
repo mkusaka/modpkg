@@ -836,3 +836,26 @@ fn null_scripts_do_not_abort_later_workspace_events() {
     assert!(errors.contains("Cannot convert undefined or null to object"));
     assert!(String::from_utf8_lossy(&out.stdout).contains("b doing the glerp glop"));
 }
+
+// npm/cli 7acc3775 test/lib/commands/run.js "list scripts", no args.
+// lib/commands/run.js #list renders _id || name, including names from
+// a raw unversioned manifest that npm has not validated for publication.
+#[test]
+fn list_scripts_coerces_the_unversioned_name_like_chalk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (name, label) in [
+        (Value::Null, "null"),
+        (json!(false), "false"),
+        (json!(0), "0"),
+        (json!(42), "42"),
+        (json!(["a", null, "b"]), "a,,b"),
+        (json!({"key":"name"}), "[object Object]"),
+    ] {
+        let pkg = json!({"name":name,"scripts":{"test":"echo test"}});
+        manifest(root, pkg);
+        let text = output(root, &["run", "--no-color"]);
+        let title = format!("Lifecycle scripts included in {label}:");
+        assert_eq!(text, format!("{title}\n  test\n    echo test\n"));
+    }
+}

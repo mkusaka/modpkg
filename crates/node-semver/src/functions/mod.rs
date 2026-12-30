@@ -33,12 +33,16 @@ pub fn satisfies_input<'a>(
     range: impl Into<RangeInput<'a>>,
     options: Options,
 ) -> bool {
-    let Some(version) = parse_with(version, options) else {
-        return false;
-    };
     match range.into() {
-        RangeInput::Raw(raw) => Range::test_spec(raw, &version, options),
-        input => Range::from_input(input, options).is_ok_and(|range| range.test(&version)),
+        RangeInput::Raw(raw) => {
+            let Some(version) = parse_with(version, options) else {
+                return false;
+            };
+            Range::test_spec(raw, &version, options)
+        }
+        input => Range::from_input(input, options).is_ok_and(|range| {
+            parse_with(version, range.test_options()).is_some_and(|v| range.test(&v))
+        }),
     }
 }
 

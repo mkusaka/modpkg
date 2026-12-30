@@ -1183,11 +1183,12 @@ require('fs').writeFileSync('observed', JSON.stringify([...row, ...process.argv.
             .env("npm_config_offline", "true");
         if command == "restart" {
             cmd.args(["restart", "--silent", "--", "--no-git-tag-version"]);
+        } else if command == "version" {
+            cmd.args(["--git-tag-version", "false", "version", "1.0.0"])
+                .arg("--silent");
         } else {
             cmd.args(["--no-git-tag-version", command, "--silent"]);
-            if command == "version" {
-                cmd.arg("1.0.0");
-            } else if command == "run" {
+            if command == "run" {
                 cmd.arg("version");
             }
         }
@@ -1207,5 +1208,32 @@ require('fs').writeFileSync('observed', JSON.stringify([...row, ...process.argv.
         let expected = json!(["true", "", "", "true", "true", "", "", ""]);
         assert_eq!(read(root, "observed"), expected, "{command}");
         fs::remove_file(root.join("observed")).unwrap();
+    }
+}
+
+#[test]
+fn version_string_options_use_nopt_negation_and_separator_rules() {
+    // npm/cli 7acc3775, workspaces/libnpmversion/test/version.js "pre with
+    // preid", extended through the CLI's nopt String option handling.
+    for (flags, expected, version) in [
+        (
+            &["--no-preid", "--no-tag-version-prefix"][..],
+            "false1.1.0-false.0",
+            "1.1.0-false.0",
+        ),
+        (
+            &["--no-preid", "false", "--tag-version-prefix", "-"],
+            "-1.1.0-true.0",
+            "1.1.0-true.0",
+        ),
+        (&["--preid", "--"], "v1.1.0-true.0", "1.1.0-true.0"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("package.json"), r#"{"name":"p","version":"1.0.0"}"#).unwrap();
+        let mut args = vec!["preminor", "--no-git-tag-version"];
+        args.extend_from_slice(flags);
+        assert_eq!(run(root, &args, true), expected);
+        assert_eq!(read(root, "package.json")["version"], version);
     }
 }

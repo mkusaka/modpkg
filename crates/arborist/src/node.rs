@@ -42,6 +42,7 @@ pub(crate) fn inspected_package(package: Value, live: bool) -> Result<Value, Err
     let needs_steps = package.get("bundleDependencies").is_some()
         || package.get("bundledDependencies").is_some()
         || package["optionalDependencies"].is_object()
+        || package["optionalDependencies"].is_array()
         || live && package.get("bin").is_some();
     if !needs_steps {
         return Ok(package);

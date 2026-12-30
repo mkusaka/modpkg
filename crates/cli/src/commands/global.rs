@@ -1931,6 +1931,22 @@ pub(super) fn run_with_config(
     if cmd == "install" {
         preflight_npm(&cfg, &specs)?;
     }
+    // npm resolves an explicit relative prefix against the invoking cwd.
+    // Use the same absolute CLI value as the prefix config and lifecycle
+    // environment. Keep unsafe or ambiguous inputs on the rejection path.
+    let prefix = prefix.map(|raw| {
+        if Path::new(raw).is_absolute()
+            || raw.trim().is_empty()
+            || raw.contains(['\r', '\n'])
+            || cfg.source("prefix") != Some(Source::Cli)
+            || cfg.interpolated("prefix")
+        {
+            return raw;
+        }
+        cfg.get("prefix")
+            .filter(|path| !Path::new(path).ancestors().any(Path::is_symlink))
+            .unwrap_or(raw)
+    });
     // npm filters the destination before inferring "." for a bare global install.
     if cmd == "install"
         && !specs.is_empty()

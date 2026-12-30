@@ -2591,3 +2591,59 @@ fn workspace_update_reports_unknown_project_settings_once() {
         }
     }
 }
+
+// npm/cli 7acc3775 test/lib/commands/init.js "classic npm init -y" and
+// "user-set init-private IS forwarded when false", with leading operands.
+#[test]
+fn leading_answers_and_private_values_are_not_initializer_names() {
+    for (answer, value, alias, private) in [
+        ("--yes", "true", "init", "true"),
+        ("--no-yes", "false", "create", "false"),
+        ("-n", "false", "innit", "true"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        fs::create_dir(&root).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&root)
+            .env("HOME", &root)
+            .env("USERPROFILE", &root)
+            .env("npm_config_offline", "true")
+            .args([answer, value, "--init-private", private, alias])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{alias}: {out:?}");
+        let pkg = read(&root);
+        assert_eq!(pkg["name"], "demo");
+        assert_eq!(pkg["private"], private == "true");
+        assert!(!root.join("node_modules").exists());
+    }
+}
+
+// npm/cli 7acc3775 node_modules/init-package-json/lib/default-input.js
+// getConfig and workspaces/config/lib/type-defs.js validateSemver.
+#[test]
+fn init_compares_the_dotted_version_with_its_normalized_default() {
+    for (dotted, expected) in [
+        ("1.0.0", "3.2.1"),
+        ("v1.0.0", "3.2.1"),
+        ("1.0.0+build", "3.2.1"),
+        ("2.0.0", "2.0.0"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("demo");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(".npmrc"), "init.version=4.0.0\n").unwrap();
+        let args = ["-y", "--init.version", dotted, "--init-version=3.2.1"];
+        init(&root, &args, true);
+        assert_eq!(read(&root)["version"], expected, "{dotted}");
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("demo");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("user.rc"), "init.version=2.0.0\n").unwrap();
+    fs::write(root.join(".npmrc"), "init.version=invalid\n").unwrap();
+    let args = ["-y", "--userconfig=user.rc", "--init-version=3.2.1"];
+    init(&root, &args, true);
+    assert_eq!(read(&root)["version"], "2.0.0");
+}

@@ -3048,6 +3048,26 @@ require('fs').writeFileSync('observed', JSON.stringify(row))"#;
         assert_eq!(fs::read_to_string(&path).unwrap(), r#"["rc","release-"]"#);
         fs::remove_file(path).unwrap();
     }
+    let check = |flags: &[&str], expected: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(flags)
+            .args(["run", "show", "--silent"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flags:?}: {out:?}");
+        let path = root.join("observed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        fs::remove_file(path).unwrap();
+    };
+    check(&["--preid", "--tag-version-prefix", "r"], r#"[null,"r"]"#);
+    check(&["--tag-version-prefix", "--preid", "a"], r#"["a",""]"#);
+    check(
+        &["--no-preid", "false", "--no-tag-version-prefix", "true"],
+        r#"["true","false"]"#,
+    );
 }
 
 // npm/cli test/lib/commands/run.js "default env, start, and restart scripts".
@@ -3181,4 +3201,89 @@ console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
         r#"["start",null,null,null,null,"tail"]"#,
     );
     check(&["--no", "false"], r#"["start","true",null,null,null]"#);
+}
+
+// npm/cli 7acc3775 test/lib/commands/run.js "skip pre/post hooks when
+// using ignoreScripts", with node_modules/nopt/lib/nopt-lib.js isBool
+// lookahead and arguments on both sides of the literal separator.
+#[test]
+fn run_keeps_plain_inline_boolean_operands_in_script_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"scripts":{
+        "show":"node args.cjs","pretest":"echo pre","test":"node args.cjs","posttest":"echo post"
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_lifecycle_event, e.npm_config_dry_run, e.npm_config_ignore_scripts]
+console.log(JSON.stringify([...row, ...process.argv.slice(2)]))"#;
+    fs::write(root.join("args.cjs"), script).unwrap();
+    let check = |args: &[&str], expected: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mod"));
+        for key in ["npm_config_dry_run", "npm_config_ignore_scripts"] {
+            cmd.env_remove(key).env_remove(key.to_ascii_uppercase());
+        }
+        let out = cmd
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .arg("--silent")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text.trim(), expected);
+    };
+    check(
+        &["run", "--if-present=show", "a", "--dry-run=b", "c"],
+        r#"["show","true",null,"a","b","c"]"#,
+    );
+    check(
+        &["test", "--ignore-scripts=0", "--", "--ignore-scripts=1"],
+        r#"["test",null,"true","0","--ignore-scripts=1"]"#,
+    );
+    check(
+        &["run", "--dry-run=show", "--json=", "--parseable=-"],
+        r#"["show","true",null,"","-"]"#,
+    );
+}
+
+// npm/cli 7acc3775 workspaces/config/test/set-envs.js "boolean edition"
+// and the display options in workspaces/config/lib/definitions/definitions.js.
+#[test]
+fn display_options_reach_owner_scripts_without_becoming_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let pkg = serde_json::json!({"name":"app","version":"1.0.0","scripts":{
+        "preinstall":"node probe.cjs","show":"node probe.cjs","start":"node probe.cjs"
+    }});
+    fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+    let script = r#"const e = process.env
+const row = [e.npm_config_description, e.npm_config_link, e.npm_config_diff_name_only,
+  e.npm_config_diff_text, e.npm_config_diff_no_prefix, e.npm_config_diff_ignore_all_space,
+  ...process.argv.slice(2)]
+require('fs').writeFileSync('observed', JSON.stringify(row))"#;
+    fs::write(root.join("probe.cjs"), script).unwrap();
+    for args in [
+        &["install", "--offline", "--package-lock-only"][..],
+        &["ci", "--offline", "--dry-run"],
+        &["run", "show"],
+        &["restart", "--"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(args)
+            .args(["--no-description", "--link", "true", "--diff-name-only"])
+            .args(["--diff-text", "--diff-no-prefix", "--diff-ignore-all-space"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let path = root.join("observed");
+        let row = fs::read_to_string(&path).unwrap();
+        assert_eq!(row, r#"["","true","true","true","true","true"]"#, "{args:?}");
+        fs::remove_file(path).unwrap();
+    }
 }

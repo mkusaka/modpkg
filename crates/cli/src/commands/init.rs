@@ -235,6 +235,17 @@ pub fn init(
         let (flag, value) = arg
             .split_once('=')
             .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
+        // Leading -m and long version options can precede the initializer.
+        // Preserve the arguments after -- even when a value was omitted.
+        let next = iter.peek().map(|arg| arg.as_str());
+        let version = crate::utils::cmd_list::version_value(flag, value, next);
+        if let Some((name, raw, width)) = version {
+            values.insert(name[2..].into(), raw.to_owned());
+            if width == 2 {
+                let _ = iter.next();
+            }
+            continue;
+        }
         let key = match flag {
             "-y" | "--no" | "-n" => "yes",
             "-f" => "force",
@@ -279,6 +290,11 @@ pub fn init(
         if matches!(
             key,
             "yes"
+                | "allow-same-version"
+                | "commit-hooks"
+                | "git-tag-version"
+                | "sign-git-commit"
+                | "sign-git-tag"
                 | "force"
                 | "global"
                 | "production"
@@ -625,6 +641,13 @@ pub fn init(
             "strict-peer-deps",
             "prefer-dedupe",
             "engine-strict",
+            "allow-same-version",
+            "commit-hooks",
+            "git-tag-version",
+            "sign-git-commit",
+            "sign-git-tag",
+            "preid",
+            "tag-version-prefix",
             "force",
             "bin-links",
             "rebuild-bundle",

@@ -30,8 +30,15 @@ pub(crate) fn platform_path(value: &str, home: &Path, cwd: &Path, windows: bool)
     let path = if let Some(v) = value
         .strip_prefix("~/")
         .or_else(|| value.strip_prefix("~\\").filter(|_| windows))
+        .filter(|_| !home.as_os_str().is_empty())
     {
-        home.join(v)
+        // parse-field uses resolve(home, suffix), so a relative home
+        // still starts from cwd. Without a home the tilde stays literal.
+        if home.is_absolute() {
+            home.join(v)
+        } else {
+            cwd.join(home).join(v)
+        }
     } else {
         cwd.join(value)
     };

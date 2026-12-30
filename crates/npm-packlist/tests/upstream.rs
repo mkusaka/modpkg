@@ -44,6 +44,80 @@ fn ignore_files_allow_extglob_alternation_and_later_negation() {
     }
 }
 
+// npm/cli 7acc3775 ignore-walk passes whole lines to minimatch.
+// Brace expansion precedes optional groups and later negations.
+#[test]
+fn ignore_directories_can_mix_ranges_and_extglobs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "lib1":{"a.js":"", "a.jsx":""},
+            "lib2":{"a.ts":"", "b.jsx":""},
+            "lib3":{"a.ts":"", "b.css":""}
+        }),
+    );
+    let rules = "lib{1..2}/*.@(js|ts)?(x)\n!lib[12]/@(a|b).jsx\n";
+    fs::write(root.join(".npmignore"), rules).unwrap();
+    let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+    let expected = [
+        "lib3/b.css",
+        "package.json",
+        "lib1/a.jsx",
+        "lib2/b.jsx",
+        "lib3/a.ts",
+    ];
+    assert_eq!(files, expected);
+}
+
+// npm/npm-packlist v11.3.0 processPackage and npm/cli 7acc3775
+// ignore-walk: empty extglob arms match an empty inline suffix.
+#[test]
+fn empty_extglob_alternatives_survive_files_and_ignore_translation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "file.js":"", "file-p.js":"", "file-dev.js":"", "filename.js":""
+        }),
+    );
+    let pkg = serde_json::json!({"files":["file@().js"]});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(paths, ["file.js", "package.json"]);
+    let patterns = ["file@(-p|).js", "file@(|-p).js", "file?(-p|).js"];
+    for pattern in patterns {
+        let pkg = serde_json::json!({"files":[pattern]});
+        let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths, ["file-p.js", "file.js", "package.json"]);
+        fs::write(root.join(".npmignore"), pattern).unwrap();
+        let paths = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        assert_eq!(paths, ["file-dev.js", "filename.js", "package.json"]);
+    }
+}
+
+// npm/cli 7acc3775 ignore-walk uses minimatch brace expansion,
+// including empty alternatives in negative rules.
+#[test]
+fn optional_brace_suffixes_in_ignores_keep_the_empty_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "a.js":"", "a.min.js":"", "a.map.js":"",
+            "b.js":"", "b.min.js":"", "sub":{"a.js":""}
+        }),
+    );
+    for rules in ["a{,.min,.map}.js", "a{.min,.map,}.js", "*.js\n!b{,.min}.js"] {
+        fs::write(root.join(".npmignore"), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(root, &serde_json::json!({})).unwrap();
+        assert_eq!(files, ["b.js", "b.min.js", "package.json"], "{rules}");
+    }
+}
+
 // npm/cli 7acc3775 ignore-walk passes optional extglobs to minimatch
 // with matchBase. Both forms of a later negation can restore a file.
 #[test]
@@ -270,6 +344,77 @@ fn file_ranges_select_and_exclude_in_both_directions() {
         let files = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
         assert_eq!(files, ["i1.js", "ia.js", "ib.js", "package.json"]);
     }
+}
+
+// npm/npm-packlist v11.3.0 processPackage uses globSync. The glob
+// defaults in npm/cli 7acc3775 use nocase for Windows and macOS.
+#[test]
+fn files_wildcards_use_native_glob_case_for_both_signs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}", "base.js":"", "extra.JS":"", "skip-Doc.js":"", "extra.txt":""
+        }),
+    );
+    let pkg = serde_json::json!({"files":["*.js", "!skip-*.JS"]});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    if cfg!(any(windows, target_os = "macos")) {
+        assert_eq!(paths, ["base.js", "extra.JS", "package.json"]);
+    } else {
+        assert_eq!(paths, ["base.js", "skip-Doc.js", "package.json"]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 test/package-json-files-with-slashes.js
+// "package with slash files" and test/package-json-directory-glob.js,
+// extended to internal separators and dot components.
+#[test]
+fn file_patterns_normalize_internal_separators_before_negation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    materialize(
+        root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "lib":{"sub":{"a.js":"", "b.js":"", "other.txt":""}, "top.js":""},
+            "outside.js":""
+        }),
+    );
+    for files in [
+        vec!["lib//sub/./*.js", "!lib/./sub/b.js"],
+        vec!["./lib/./sub/.", "!lib///sub/b.js", "!lib//sub/other.txt"],
+        vec!["lib//*/a.js"],
+    ] {
+        let pkg = serde_json::json!({"files":files});
+        let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+        assert_eq!(paths, ["lib/sub/a.js", "package.json"]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 lib/index.js processPackage uses globSync
+// per entry, allowing different glob features in each path segment.
+#[test]
+fn files_ranges_and_classes_can_precede_extglobs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    for dir in ["lib1", "lib2", "lib3"] {
+        let sub = root.join(dir);
+        fs::create_dir(&sub).unwrap();
+        for name in ["a.js", "a.jsx", "a.ts", "b.tsx", "a.css"] {
+            fs::write(sub.join(name), "").unwrap();
+        }
+    }
+    let files = [
+        "lib{1..2}/*.@(js|ts)?(x)",
+        "!lib[12]/@(a|b).ts?(x)",
+        "!lib{1,2}/@(a|b).js",
+    ];
+    let pkg = serde_json::json!({"files":files});
+    let paths = modpkg_npm_packlist::packlist(root, &pkg).unwrap();
+    assert_eq!(paths, ["package.json", "lib1/a.jsx", "lib2/a.jsx"]);
 }
 
 // npm/npm-packlist v11.3.0 processPackage calls globSync on both

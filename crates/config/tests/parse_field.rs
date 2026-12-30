@@ -3,6 +3,31 @@ use modpkg_config::typed_field::{Field, Parser};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+// npm/cli 7acc3775 workspaces/config/test/parse-field.js "path supports
+// ~/" with the home guard in workspaces/config/lib/parse-field.js.
+#[test]
+fn tilde_resolution_uses_cwd_for_empty_or_relative_home() {
+    use std::path::Path;
+
+    let cwd = std::env::current_dir().unwrap();
+    let env = BTreeMap::new();
+    for (home, expected) in [("", "~"), ("relative-home", "relative-home")] {
+        let parser = Parser {
+            env: &env,
+            home: Path::new(home),
+            cwd: &cwd,
+            windows: false,
+        };
+        let expected = cwd.join(expected).join("foo");
+        for raw in ["~/foo", "~/dir/../foo"] {
+            let parsed = parser.parse("cache", json!(raw));
+            assert_eq!(parsed, Field::Value(json!(expected)));
+        }
+        let literal = Field::Value(json!(cwd.join("~")));
+        assert_eq!(parser.parse("cache", json!("~")), literal);
+    }
+}
+
 #[test]
 fn typed_fields() {
     let cwd = std::env::current_dir().unwrap();

@@ -19,16 +19,49 @@ pub struct Parser<'a> {
     pub windows: bool,
 }
 
+fn iso_calendar(s: &str) -> bool {
+    matches!(s.len(), 4 | 7 | 10)
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+}
+
+// Date's time range extends beyond chrono's calendar. As in registry
+// selection, parse an equivalent Gregorian year, then apply TimeClip to
+// the final instant after accounting for the requested zone.
+fn expanded_year(s: &str) -> Option<i64> {
+    let (year, tail) = s.split_at_checked(7)?;
+    if year == "-000000"
+        || !year[1..].bytes().all(|b| b.is_ascii_digit())
+        || !tail.is_empty() && !tail.starts_with(['-', 'T', 't', 'Z', 'z'])
+    {
+        return None;
+    }
+    let year = year.parse::<i64>().ok()?;
+    let equivalent = 2000 + year.rem_euclid(400);
+    let cycles = (year - equivalent) / 400;
+    let ms = timestamp(&format!("{equivalent}{tail}"))? + cycles * 146_097 * 86_400_000;
+    (ms.unsigned_abs() <= 8_640_000_000_000_000).then_some(ms)
+}
+
 pub fn timestamp(s: &str) -> Option<i64> {
+    if s.starts_with(['+', '-']) {
+        return expanded_year(s);
+    }
+    // V8 treats a trailing Z on a date without a clock as UTC.
+    // Avoid the legacy two-digit year rules for 0000 through 0099.
+    let s = s
+        .strip_suffix(['Z', 'z'])
+        .filter(|date| !date.starts_with("00") && iso_calendar(date))
+        .unwrap_or(s);
     // Date.parse fills omitted ISO date components even before a clock.
     // Only expand the date portion, keeping the ordinary zone validation.
     let expanded;
-    let s = if let Some(index @ (4 | 7)) = s.find(['T', 't'])
-        && s[..index].bytes().enumerate().all(|(i, b)| match i {
-            4 => b == b'-',
-            _ => b.is_ascii_digit(),
-        })
-    {
+    let split = s
+        .find(['T', 't'])
+        .filter(|&i| matches!(i, 4 | 7) && iso_calendar(&s[..i]));
+    let s = if let Some(index) = split {
         let (date, clock) = s.split_at(index);
         let suffix = if index == 4 { "-01-01" } else { "-01" };
         expanded = format!("{date}{suffix}{clock}");
@@ -84,10 +117,65 @@ pub fn timestamp(s: &str) -> Option<i64> {
         7 => format!("{s}-01"),
         _ => s.to_owned(),
     };
-    NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-        .ok()?
-        .and_hms_opt(0, 0, 0)
-        .map(|d| d.and_utc().timestamp_millis())
+    if let Ok(day) = NaiveDate::parse_from_str(&date, "%Y-%m-%d") {
+        return Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp_millis());
+    }
+
+    // Date accepts calendar days through 31 even in shorter months.
+    // Revalidate the clock and offset on day 28 before rolling forward.
+    let (day, clock) = s.split_at_checked(10)?;
+    if !iso_calendar(day) || !clock.is_empty() && !clock.starts_with(['T', 't']) {
+        return None;
+    }
+    let extra = match &day[8..] {
+        "29" => 1,
+        "30" => 2,
+        "31" => 3,
+        _ => return None,
+    };
+    timestamp(&format!("{}28{clock}", &day[..8]))?.checked_add(extra * 86_400_000)
+}
+
+// npm/cli 7acc3775 workspaces/config/test/parse-field.js "date is parsed":
+// before values are passed to new Date, including explicit UTC cutoffs.
+#[test]
+fn before_accepts_date_only_utc_and_short_month_rollovers() {
+    for (raw, expected) in [
+        ("2024Z", "2024-01-01"),
+        ("2024-02z", "2024-02-01"),
+        ("2024-02-29Z", "2024-02-29"),
+        ("2024-02-30", "2024-03-01"),
+        ("2024-02-31Z", "2024-03-02"),
+        ("2023-02-29T24:00Z", "2023-03-02"),
+        ("2024-04-31T10:02:03+09:00", "2024-05-01T01:02:03Z"),
+    ] {
+        assert_eq!(timestamp(raw), Some(timestamp(expected).unwrap()), "{raw}");
+    }
+    for raw in ["2024-04-32T10:02Z", "2024-13-31", "2024-02-31T12:01:60Z"] {
+        assert_eq!(timestamp(raw), None, "{raw}");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/parse-field.js uses new Date
+// for the before field. Both TimeClip endpoints are inclusive.
+#[test]
+fn before_expanded_years_clip_after_applying_the_zone() {
+    for (raw, ms) in [
+        ("+010000", 253_402_300_800_000),
+        ("+010000-02-29T00:00Z", 253_407_398_400_000),
+        ("+275760-09-13T01:00+01:00", 8_640_000_000_000_000),
+        ("-271821-04-20T00:00Z", -8_640_000_000_000_000),
+        ("+000000-01-01T00:00Z", -62_167_219_200_000),
+    ] {
+        assert_eq!(timestamp(raw), Some(ms), "{raw}");
+    }
+    for raw in [
+        "+275760-09-13T00:00:00.001Z",
+        "-271821-04-19T23:59:59.999Z",
+        "-000000-01-01T00:00Z",
+    ] {
+        assert_eq!(timestamp(raw), None, "{raw}");
+    }
 }
 
 pub(super) fn js_space(c: char) -> bool {

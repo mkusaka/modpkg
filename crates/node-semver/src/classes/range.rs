@@ -84,6 +84,7 @@ pub struct Range {
     pub raw: String,
     pub set: Vec<Group>,
     pub options: Options,
+    direct_comparator: bool,
     formatted: std::sync::OnceLock<String>,
 }
 
@@ -131,6 +132,7 @@ impl Range {
             set,
             options,
             raw,
+            direct_comparator: false,
             formatted: Default::default(),
         })
     }
@@ -159,7 +161,16 @@ impl Range {
     /// Parse a string with the range's options. An invalid version never
     /// matches, even when the range contains an ANY comparator.
     pub fn test_str(&self, raw: &str) -> bool {
-        SemVer::parse_with(raw, self.options).is_ok_and(|version| self.test(&version))
+        SemVer::parse_with(raw, self.test_options()).is_ok_and(|version| self.test(&version))
+    }
+
+    // The Comparator constructor branch returns before assigning loose.
+    // Range.test parses strings strictly but accepts existing SemVer objects.
+    pub(crate) fn test_options(&self) -> Options {
+        Options {
+            loose: self.options.loose && !self.direct_comparator,
+            ..self.options
+        }
     }
 
     pub fn test(&self, v: &SemVer) -> bool {
@@ -629,11 +640,14 @@ impl Range {
         options: Options,
     ) -> Result<std::borrow::Cow<'a, Self>, Error> {
         match input.into() {
-            RangeInput::Parsed(r) if r.options == options => Ok(Cow::Borrowed(r)),
+            RangeInput::Parsed(r) if !r.direct_comparator && r.options == options => {
+                Ok(Cow::Borrowed(r))
+            }
             RangeInput::Parsed(r) => Self::parse_with(&r.raw, options).map(Cow::Owned),
             RangeInput::Raw(raw) => Self::parse_with(raw, options).map(Cow::Owned),
             RangeInput::Comparator(c) => Ok(Cow::Owned(Self {
                 raw: c.to_string(),
+                direct_comparator: true,
                 set: vec![Arc::from([c.clone()])],
                 formatted: Default::default(),
                 options,
@@ -645,6 +659,30 @@ impl Range {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // npm/node-semver 10745038 test/classes/range.js "convert comparator
+    // to range" and "range as argument to range ctor".
+    #[test]
+    fn direct_comparator_ranges_parse_strings_strictly_until_rebuilt() {
+        let loose = Options {
+            loose: true,
+            ..Options::default()
+        };
+        let cmp = Comparator::parse_with(">=1.2.3", loose).unwrap();
+        let direct = Range::from_input(&cmp, loose).unwrap();
+        let version = SemVer::parse_with("01.02.03", loose).unwrap();
+        assert!(!direct.test_str("01.02.03"));
+        assert!(direct.test(&version));
+        assert!(!crate::satisfies_input("01.02.03", &cmp, loose));
+        assert!(crate::satisfies_input(&version, &cmp, loose));
+        let rebuilt = Range::from_input(direct.as_ref(), loose).unwrap();
+        assert!(rebuilt.test_str("01.02.03"));
+        let zero = Comparator::parse_with(">=0.0.0", loose).unwrap();
+        let direct = Range::from_input(&zero, loose).unwrap();
+        assert_eq!(direct.format(), ">=0.0.0");
+        let rebuilt = Range::from_input(direct.as_ref(), loose).unwrap();
+        assert_eq!(rebuilt.format(), "");
+    }
 
     // npm/node-semver 10745038 classes/range.js keeps one all-null
     // comparator set or one ANY, after parsing every branch.

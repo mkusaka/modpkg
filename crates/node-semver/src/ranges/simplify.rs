@@ -72,8 +72,14 @@ fn simplified<'a, T: Copy + Into<VersionInput<'a>>>(
     };
     let mut first = None;
     let mut result = String::new();
-    for (i, (v, _)) in sorted.iter().enumerate() {
-        if r.test(v) {
+    let strict_strings = o.loose && !r.test_options().loose;
+    for (i, (v, raw)) in sorted.iter().enumerate() {
+        let included = if strict_strings && let VersionInput::Text(text) = (*raw).into() {
+            r.test_str(text)
+        } else {
+            r.test(v)
+        };
+        if included {
             first.get_or_insert(i);
         } else if let Some(j) = first.take() {
             if !result.is_empty() {

@@ -81,9 +81,8 @@ impl Tree {
                 continue;
             }
             let fallback = || {
-                let accept = source.package["acceptDependencies"][key.as_str()].as_str();
                 !node
-                    .check_dependency(Some(&edge.spec), accept)
+                    .check_dependency(Some(&edge.spec), edge.accept(source))
                     .unwrap_or(false)
             };
             let requested = if bundled || (edge.override_key.is_some() && fallback()) {
@@ -108,7 +107,10 @@ impl Tree {
                 peers.insert(name.clone());
             } else {
                 names.insert(name.clone());
-                if source.is_top() {
+                // Only the project and its declared workspace targets
+                // outrank ordinary incoming declarations. A file-linked
+                // package can be a top without being either of these.
+                if source.is_top() && (self.is_project_root(source) || self.is_workspace(source)) {
                     roots.insert(name.clone());
                 }
             }

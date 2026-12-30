@@ -99,7 +99,13 @@ pub fn inspect(data: &[u8]) -> io::Result<Value> {
     inspect_manifest(data).map(|(contents, _)| contents)
 }
 
+const MAX_ENTRIES: usize = 100_000;
+
 pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
+    inspect_with_limit(data, MAX_ENTRIES)
+}
+
+fn inspect_with_limit(data: &[u8], max_entries: usize) -> io::Result<(Value, Value)> {
     let limit = 1024 * 1024 * 1024u64;
     let mut decoder = tar_reader(data)?.take(limit);
     let mut manifest = Value::Null;
@@ -107,7 +113,12 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
     let mut files = vec![];
     let mut unpacked = 0;
     let mut invalid_header = false;
-    for entry in tar::Archive::new(&mut decoder).entries()? {
+    for (index, entry) in tar::Archive::new(&mut decoder).entries()?.enumerate() {
+        // A global PAX record is omitted from getContents but still
+        // consumes the same inspection budget as an ordinary member.
+        if index >= max_entries {
+            return Err(Error::other("invalid archive entry"));
+        }
         let mut entry = match entry {
             Err(e) if names.is_empty() && modpkg_pacote::archive_error_code(&e) == "ETAR" => {
                 invalid_header = true;
@@ -144,7 +155,6 @@ pub fn inspect_manifest(data: &[u8]) -> io::Result<(Value, Value)> {
                 && component_path
                     .split('/')
                     .any(|s| matches!(s, "" | ".." | ".")))
-            || names.len() >= 100_000
             || !names.insert(component_path.to_owned())
         {
             return Err(Error::other("invalid archive entry"));
@@ -219,7 +229,10 @@ impl crate::Archive {
         }
         let wanted = format!("package/{name}");
         let decoder = tar_reader(&self.data)?.take(1024 * 1024 * 1024);
-        for entry in tar::Archive::new(decoder).entries()? {
+        for (index, entry) in tar::Archive::new(decoder).entries()?.enumerate() {
+            if index >= MAX_ENTRIES {
+                return Err(Error::other("invalid archive entry"));
+            }
             let mut entry = entry?;
             if entry.header().entry_type().is_pax_global_extensions() {
                 read_global_metadata(&mut entry)?;
@@ -349,7 +362,8 @@ fn global_pax_comments_are_not_pack_files() {
     let comment = "52 comment=0123456789012345678901234567890123456789\n";
     for path in ["pax_global_header", "package/README"] {
         let data = archive(path, comment);
-        let (contents, manifest) = inspect_manifest(&data).unwrap();
+        assert!(inspect_with_limit(&data, 2).is_err());
+        let (contents, manifest) = inspect_with_limit(&data, 3).unwrap();
         assert_eq!(contents["entryCount"], 2);
         assert_eq!(contents["files"], expected["files"]);
         assert_eq!(contents["unpackedSize"], expected["unpackedSize"]);

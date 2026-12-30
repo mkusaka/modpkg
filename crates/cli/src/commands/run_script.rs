@@ -138,15 +138,20 @@ fn listing_style<'a>(
 
 // A workspace can be selected by its directory name even if its manifest
 // has no name. Run diagnostics use pkg._id || pkg.name, not the selector.
-fn package_id(pkg: &Value) -> &str {
-    pkg["_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .or_else(|| pkg["name"].as_str())
-        .unwrap_or("undefined")
+fn package_id(pkg: &Value) -> Result<std::borrow::Cow<'_, str>, String> {
+    if let Some(id) = pkg["_id"].as_str().filter(|id| !id.is_empty()) {
+        return Ok(id.into());
+    }
+    // run.js uses _id || name in Chalk and workspace diagnostics. With
+    // no _id, String(null) differs from an absent name or an array hole.
+    match pkg.get("name") {
+        None => Ok("undefined".into()),
+        Some(Value::Null) => Ok("null".into()),
+        Some(value) => modpkg_package_json::field_label(value),
+    }
 }
 
-fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
+fn list(id: &str, scripts: &serde_json::Map<String, Value>, color: bool) {
     let lifecycle = [
         "prepare",
         "prepublishOnly",
@@ -178,7 +183,6 @@ fn list(pkg: &Value, scripts: &serde_json::Map<String, Value>, color: bool) {
         "version",
         "postversion",
     ];
-    let id = package_id(pkg);
     let title = |s| listing_style(s, color, "\x1b[0m\x1b[1m", "\x1b[22m\x1b[0m");
     let id = listing_style(id, color, "\x1b[36m", "\x1b[39m");
     let run = listing_style("mod run", color, "\x1b[34m", "\x1b[39m");
@@ -386,9 +390,19 @@ pub fn run(
                     cli.insert(key.into(), "null".into());
                     continue;
                 }
+                // nopt splits --boolean=value into two tokens. A plain
+                // non-boolean is positional, even when it names the event.
+                let positional = matches!(
+                    key,
+                    "if-present" | "ignore-scripts" | "dry-run" | "json" | "parseable"
+                );
                 let enabled = match value {
                     Some("false") => false,
                     None | Some("true") => true,
+                    Some(arg) if positional && (!arg.starts_with('-') || arg == "-") => {
+                        pos.push(arg.to_owned());
+                        true
+                    }
                     _ => return Err(format!("EUSAGE: unsupported run option {s}")),
                 };
                 cli.insert(key.into(), (enabled == (flag == key)).to_string());
@@ -577,7 +591,7 @@ pub(super) fn run_selected(
                 }
             } else {
                 let color = cfg.color_for_tty(std::io::stdout().is_terminal());
-                list(&pkg, &scripts, color);
+                list(&package_id(&pkg)?, &scripts, color);
                 if !last {
                     println!();
                 }
@@ -609,7 +623,7 @@ pub(super) fn run_selected(
             code
         };
         if !flags.silent {
-            let id = package_id(&pkg);
+            let id = package_id(&pkg)?;
             let color = log_color(&cfg);
             let log = |key: &str, message: &str| workspace_error(color, key, message);
             log(
@@ -625,7 +639,7 @@ pub(super) fn run_selected(
                 log("code", &code.to_string());
                 log("path", &root.to_string_lossy());
             }
-            log("workspace", id);
+            log("workspace", &id);
             log("location", &root.to_string_lossy());
             match (&detail, missing) {
                 (Ok(command), _) => {
@@ -974,6 +988,12 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             _ if flag == "-D" => Some("npm_config_save_dev"),
             _ if flag == "-P" => Some("npm_config_save_prod"),
             _ if flag == "-O" => Some("npm_config_save_optional"),
+            Some("description") => Some("npm_config_description"),
+            Some("diff-ignore-all-space") => Some("npm_config_diff_ignore_all_space"),
+            Some("diff-name-only") => Some("npm_config_diff_name_only"),
+            Some("diff-no-prefix") => Some("npm_config_diff_no_prefix"),
+            Some("diff-text") => Some("npm_config_diff_text"),
+            Some("link") => Some("npm_config_link"),
             Some("bin-links") => Some("npm_config_bin_links"),
             Some("rebuild-bundle") => Some("npm_config_rebuild_bundle"),
             Some("audit") => Some("npm_config_audit"),
@@ -1060,6 +1080,7 @@ fn restart_start_args(args: &mut Vec<String>, flags: &mut Flags<'_>) -> Result<b
             "npm_config_package_lock" => Some("package-lock"),
             "npm_config_format_package_lock" => Some("format-package-lock"),
             "npm_config_save" => Some("save"),
+            "npm_config_description" => Some("description"),
             "npm_config_bin_links" => Some("bin-links"),
             "npm_config_rebuild_bundle" => Some("rebuild-bundle"),
             "npm_config_audit" => Some("audit"),
@@ -1149,12 +1170,15 @@ fn run_at(
             _ if flags.if_present => return Ok(None),
             _ => {
                 let suggestions = did_you_mean::suggest(pkg, event);
-                let workspace = flags
+                let workspace = if flags
                     .env
                     .get("npm_config_local_prefix")
-                    .filter(|prefix| Path::new(prefix) != root)
-                    .map(|_| format!(" --workspace={}", package_id(pkg)))
-                    .unwrap_or_default();
+                    .is_some_and(|prefix| Path::new(prefix) != root)
+                {
+                    format!(" --workspace={}", package_id(pkg)?)
+                } else {
+                    String::new()
+                };
                 return Err(format!(
                     "Missing script: \"{event}\"{suggestions}\n\nTo see a list of scripts, run:\n  mod run{workspace}"
                 ));

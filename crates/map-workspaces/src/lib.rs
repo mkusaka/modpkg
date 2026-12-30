@@ -747,14 +747,20 @@ fn workspace_entries<'a>(
             false
         }
     });
-    let excluded: IndexSet<&str> = patterns
-        .negated
-        .iter()
-        .filter_map(|pattern| match pattern.parts.as_slice() {
-            [Segment::Literal(name), Segment::Globstar] => Some(name.as_ref()),
-            _ => None,
-        })
-        .collect();
+    // A literal prefix followed by /** excludes the entire subtree at
+    // any depth. Never apply this shortcut to a bare directory exclusion.
+    let mut excluded = IndexSet::new();
+    let mut deepest = 0;
+    for pattern in &patterns.negated {
+        let Some(prefix) = pattern.full.glob().glob().strip_suffix("/**") else {
+            continue;
+        };
+        if has_glob(prefix) || prefix.split('/').any(|s| matches!(s, "" | "." | "..")) {
+            continue;
+        }
+        excluded.insert(Path::new(prefix));
+        deepest = deepest.max(pattern.parts.len().saturating_sub(1));
+    }
     let allow_hidden = patterns.patterns.iter().any(|pattern| {
         let source = pattern.full.glob().glob();
         source != "." && source.contains('.')
@@ -785,10 +791,14 @@ fn workspace_entries<'a>(
         if name == "node_modules" || (!allow_hidden && name.starts_with('.')) {
             return false;
         }
-        if entry.depth() != 1 {
+        if entry.depth() == 1 && literals_only && !roots.contains(name) {
+            return false;
+        }
+        if entry.depth() > deepest {
             return true;
         }
-        (!literals_only || roots.contains(name)) && !excluded.contains(name)
+        let relative = entry.path().strip_prefix(cwd).expect("walk rooted in cwd");
+        !excluded.contains(relative)
     })
 }
 
@@ -804,6 +814,16 @@ fn map_with_reader(
     let mut patterns = get_patterns(pkg)?;
     if patterns.patterns.is_empty() {
         return Ok(Workspaces::new());
+    }
+    // glob walks terminal dot components as the directory itself, which
+    // passes the subsequent partial minimatch ordering step. Negative
+    // patterns and virtual lockfile matching do not get this treatment.
+    for pattern in &mut patterns.patterns {
+        let raw = pattern.full.glob().glob();
+        let directory = raw.trim_end_matches("/.");
+        if directory.len() != raw.len() && !directory.is_empty() {
+            *pattern = Pattern::new(directory)?;
+        }
     }
     for p in ignore {
         patterns.negated.push(Pattern::new(p)?);
@@ -989,6 +1009,33 @@ mod tests {
             lock["packages"][name] = pkg;
         }
         lock
+    }
+
+    // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js uses glob
+    // plus partial minimatch on disk, but ordinary minimatch in virtual().
+    #[test]
+    fn only_positive_disk_patterns_walk_terminal_dot_components() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut lock = workspace_fixture(root, &["one", "two", ".hidden"]);
+        for (patterns, expected) in [
+            (json!(["*/."]), vec!["one", "two"]),
+            (json!(["one/./."]), vec!["one"]),
+            (json!(["*/./", "!two"]), vec!["one"]),
+            (json!([".hidden/."]), vec![".hidden"]),
+            (json!(["two/.", "one/."]), vec!["two", "one"]),
+        ] {
+            lock["packages"][""]["workspaces"] = patterns;
+            let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+            assert_eq!(disk.into_keys().collect::<Vec<_>>(), expected);
+            assert!(map_virtual(&lock, root).unwrap().is_empty());
+        }
+        lock["packages"][""]["workspaces"] = json!(["*", "!two/."]);
+        let disk = map_workspaces(&lock["packages"][""], root, &[]).unwrap();
+        let cached = map_virtual(&lock, root).unwrap();
+        for result in [disk, cached] {
+            assert_eq!(result.into_keys().collect::<Vec<_>>(), ["one", "two"]);
+        }
     }
 
     // npm/cli 7acc3775 @npmcli/map-workspaces/lib/index.js guards
@@ -1715,6 +1762,16 @@ mod tests {
         assert!(!visited(json!(["**", "!target/**"])).contains(&root.join("target")));
         assert!(visited(json!(["**", "!target"])).contains(&root.join("target/debug")));
         assert!(visited(json!(["**", ".git/pkg"])).contains(&root.join(".git/pkg")));
+
+        // npm/cli 7acc3775 @npmcli/map-workspaces getGlobOpts passes
+        // nested exclusions to glob before package.json reads.
+        let child = root.join("packages/a/generated");
+        fs::create_dir_all(&child).unwrap();
+        assert!(visited(json!(["**", "!packages/a"])).contains(&child));
+        let pruned = visited(json!(["**", "!packages/a/**"]));
+        assert!(!pruned.contains(&child));
+        assert!(!pruned.contains(&root.join("packages/a")));
+        assert!(pruned.contains(&root.join("packages/b")));
     }
 
     #[test]

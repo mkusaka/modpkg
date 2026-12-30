@@ -237,7 +237,10 @@ const values = args[0] === 'template'
     ? [e.npm_config_parseable, e.npm_config_all, e.npm_config_long,
        e.npm_config_rebuild_bundle, e.npm_config_if_present,
        e.npm_config_strict_npmrc, ...args.slice(1)]
-    : [e.npm_config_init_private, ...args]
+    : args[0] === 'release'
+      ? [e.npm_config_preid, e.npm_config_tag_version_prefix, e.npm_config_git_tag_version,
+         e.npm_config_allow_same_version, ...args.slice(1)]
+      : [e.npm_config_init_private, ...args]
 require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
 "#,
     )
@@ -283,6 +286,25 @@ require('fs').writeFileSync('npm-init-test-success', JSON.stringify(values))
     assert_eq!(
         read(root, "npm-init-test-success"),
         json!(["MIT", "module", "2.3.4", "--init-license=ISC"])
+    );
+    let release = [
+        "@npmcli",
+        "--preid",
+        "rc",
+        "--tag-version-prefix=rel",
+        "--no-git-tag-version",
+        "--allow-same-version",
+        "-m",
+        "release %s",
+        "--",
+        "release",
+        "--preid",
+        "child",
+    ];
+    invoke(root, &release, true);
+    assert_eq!(
+        read(root, "npm-init-test-success"),
+        json!(["rc", "rel", "", "true", "--preid", "child"])
     );
     let long = ["--all", "--parseable", "--long"];
     for flags in [["-a", "-p", "-l"], long] {

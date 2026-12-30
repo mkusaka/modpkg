@@ -3319,3 +3319,55 @@ fn global_npm_self_update_checks_local_and_aliased_manifests_before_reify() {
     assert_eq!(err.matches(warning).count(), 1, "{err}");
     assert!(modules.join("npm/package.json").is_file());
 }
+
+// npm/cli 7acc3775 lib/commands/{install,update,uninstall}.js all use
+// npm.globalDir, derived from the resolved CLI path rather than its raw
+// spelling. The operand stays relative to the invocation directory.
+#[test]
+fn global_edits_share_the_resolved_relative_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let source = root.join("lib");
+    manifest(&source, json!({"name":"lib","version":"1.0.0"}));
+    let before = fs::read(source.join("package.json")).unwrap();
+    let prefix = root.join("store");
+    let target = global_modules(&prefix).join("lib");
+    run(
+        root,
+        &[
+            "-g",
+            "--prefix",
+            "./missing/../store",
+            "install",
+            "--ignore-scripts",
+            "./lib",
+        ],
+        true,
+    );
+    assert!(!root.join("missing").exists());
+    let expected = source.canonicalize().unwrap();
+    assert_eq!(target.canonicalize().unwrap(), expected);
+    let update = ["update", "-g", "--prefix=./store", "--dry-run"];
+    run(root, &update, true);
+    assert!(target.join("package.json").is_file());
+    run(root, &["rm", "-g", "--prefix", "./store", "lib"], true);
+    assert!(target.symlink_metadata().is_err());
+    assert_eq!(fs::read(source.join("package.json")).unwrap(), before);
+    assert!(!root.join("node_modules").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_global_prefix_cannot_traverse_a_directory_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+    manifest(&root.join("lib"), json!({"name":"lib","version":"1.0.0"}));
+    let args = ["install", "-g", "--prefix=./alias/store", "./lib"];
+    let out = run(root, &args, false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("global prefix without symlinks"), "{err}");
+    assert!(!outside.join("store").exists());
+}

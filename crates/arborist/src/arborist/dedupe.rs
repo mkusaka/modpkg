@@ -293,6 +293,7 @@ impl Tree {
         &self,
         node: &crate::Node,
         paths: &[String],
+        drop_only: bool,
         retired: &mut Vec<String>,
     ) -> bool {
         use crate::EdgeType::{Optional, Prod};
@@ -336,17 +337,20 @@ impl Tree {
                     && self.registry_package_names(to) == [edge.name.as_str()]
                     && (!edge.peer()
                         || self.fixed_peer_provider(to, node)
-                        || edge.optional() && self.retire_advisory_leaf(to, paths, retired))
+                        || self.retire_peer_leaf(to, paths, drop_only, retired))
             })
     }
 
     // During dedupe, #problemEdges does not request an optional peer
     // merely because the old copy of a plugin could see it. Limit this
     // to a unique leaf used only by the moving group and the root.
-    fn retire_advisory_leaf(
+    // When the whole group is being dropped even its required peers
+    // can become unused, but a required root peer must still be kept.
+    fn retire_peer_leaf(
         &self,
         provider: &crate::Node,
         paths: &[String],
+        drop_only: bool,
         retired: &mut Vec<String>,
     ) -> bool {
         if retired.contains(&provider.location) {
@@ -365,9 +369,13 @@ impl Tree {
             || !provider.edges_in.iter().all(|(from, key)| {
                 let owner = &self.inventory.nodes[from];
                 let edge = &owner.edges_out[key];
-                !owner.bundles(key)
-                    && (from.is_empty() || paths.contains(from))
-                    && edge.kind == crate::EdgeType::PeerOptional
+                let removable = if from.is_empty() {
+                    edge.kind == crate::EdgeType::PeerOptional
+                } else {
+                    paths.contains(from) && edge.peer() && (drop_only || edge.optional())
+                };
+                removable
+                    && !owner.bundles(key)
                     && edge.override_key.is_none()
                     && self.edge_valid(edge)
             })
@@ -409,17 +417,26 @@ impl Tree {
             node.edges_in.iter().any(|(from, key)| {
                 let owner = &self.inventory.nodes[from];
                 let request = &owner.edges_out[key];
-                owner.in_node_modules() == Some("")
+                // A workspace link pins its target as firmly as a direct
+                // registry request, and its dev edges participate too.
+                let workspace = self.is_workspace(owner)
+                    && root
+                        .edges_out
+                        .get(owner.package_name())
+                        .is_some_and(|edge| edge.workspace() && self.edge_valid(edge));
+                let direct = owner.in_node_modules() == Some("")
+                    && root.edges_out.get(&owner.name).is_some_and(|edge| {
+                        matches!(edge.kind, Prod | Dev | Optional | Peer)
+                            && edge.to.as_deref() == Some(from.as_str())
+                            && self.edge_valid(edge)
+                    });
+                (workspace || direct)
                     && owner.target.is_none()
                     && !owner.inert()
                     && owner.override_context.is_none()
                     && !owner.bundles(key)
-                    && root.edges_out.get(&owner.name).is_some_and(|direct| {
-                        matches!(direct.kind, Prod | Dev | Optional | Peer)
-                            && direct.to.as_deref() == Some(from.as_str())
-                            && self.edge_valid(direct)
-                    })
-                    && matches!(request.kind, Prod | Optional | Peer)
+                    && (matches!(request.kind, Prod | Optional | Peer)
+                        || workspace && request.kind == Dev)
                     && self.edge_valid(request)
             })
         };
@@ -430,7 +447,55 @@ impl Tree {
                 .edges_out
                 .get(&provider.name)
                 .is_some_and(|edge| edge.kind == Peer)
-                && anchored(plugin)
+                && (anchored(plugin)
+                    || root.edges_out.get(&plugin.name).is_some_and(|request| {
+                        // The root may currently lack the very plugin that
+                        // this promotion would install. Its required peer
+                        // must then survive even if every workspace only
+                        // requested the plugin as an optional peer.
+                        matches!(request.kind, Prod | Dev | Optional | Peer)
+                            && request.to.is_none()
+                            && request.override_key.is_none()
+                            && modpkg_node_semver::Range::parse(&request.spec).is_ok()
+                            && self.satisfied_by(request, plugin)
+                    }))
+    }
+
+    // A named update drops workspace-local copies that were requested
+    // only as optional peers. Do not promote them into a new root slot.
+    // All outgoing peers must still pass shared_root_dependencies,
+    // which checks whether each provider is retained or also retired.
+    fn advisory_workspace_group(&self, name: &str, paths: &[String]) -> bool {
+        let advisory = paths.iter().all(|path| {
+            let Some(node) = self.inventory.get(path) else {
+                return false;
+            };
+            let [(from, key)] = node.edges_in.as_slice() else {
+                return false;
+            };
+            let owner = &self.inventory.nodes[from];
+            let edge = &owner.edges_out[key];
+            let source = &node.package["resolved"];
+            edge.kind == crate::EdgeType::PeerOptional
+                && node.in_node_modules() == Some(from.as_str())
+                && self.is_workspace(owner)
+                && !owner.bundles(key)
+                && node.edges_out.values().all(crate::Edge::peer)
+                && node.errors.is_empty()
+                && !node.inert()
+                && node.override_context.is_none()
+                && edge.override_key.is_none()
+                && self.edge_valid(edge)
+                && (source.is_null()
+                    || source.as_str().is_some_and(|url| {
+                        url.starts_with("https://") || url.starts_with("http://")
+                    }))
+        });
+        advisory
+            && self.inventory.query("name", Some(name)).count() == paths.len()
+            && self.inventory.nodes[""]
+                .placement_edge(name)
+                .is_none_or(|edge| edge.kind == crate::EdgeType::PeerOptional)
     }
 
     fn hoist_registry_packages(&mut self, shared: bool) -> Result<(usize, usize, usize), Error> {
@@ -470,18 +535,22 @@ impl Tree {
             };
             // Earlier groups can change which provider is visible. Check
             // the active graph before each move, including every consumer.
+            let target = format!("node_modules/{name}");
+            let replacing = self.inventory.get(&target).is_some();
+            if !replacing && paths.len() < 2 {
+                continue;
+            }
+            let drop_only = !replacing && self.advisory_workspace_group(&name, &paths);
             let mut retired = Vec::new();
             if paths.iter().any(|path| {
                 self.inventory.get(path).is_none_or(|n| {
                     n.package != first.package
                         || !n.edges_out.is_empty()
-                            && !self.shared_root_dependencies(n, &paths, &mut retired)
+                            && !self.shared_root_dependencies(n, &paths, drop_only, &mut retired)
                 })
             }) {
                 continue;
             }
-            let target = format!("node_modules/{name}");
-            let replacing = self.inventory.get(&target).is_some();
             if let Some(current) = self.inventory.get(&target) {
                 if !first.edges_out.is_empty()
                     || current.target.is_some()
@@ -510,17 +579,21 @@ impl Tree {
                 if !valid(current) || invalid {
                     continue;
                 }
-            } else if paths.len() < 2 {
-                continue;
             }
-            let promoted = crate::Node::new(&target, first.package.clone())?;
+            let promoted = if drop_only {
+                None
+            } else {
+                Some(crate::Node::new(&target, first.package.clone())?)
+            };
             let old: Vec<_> = paths
                 .iter()
                 .chain(&retired)
                 .chain(replacing.then_some(&target))
                 .filter_map(|p| self.inventory.delete(p))
                 .collect();
-            self.inventory.add(promoted);
+            if let Some(promoted) = promoted {
+                self.inventory.add(promoted);
+            }
             self.resolve_edges();
             if self.apply_overrides().is_err()
                 || self
@@ -536,7 +609,7 @@ impl Tree {
                 self.apply_overrides()?;
                 continue;
             }
-            added += usize::from(!replacing);
+            added += usize::from(!replacing && !drop_only);
             changed += usize::from(replacing);
             removed += paths.len() + retired.len();
         }

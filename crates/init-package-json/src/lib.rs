@@ -18,6 +18,25 @@ fn setting<'a>(cfg: &'a Config, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty() && (key != "private" || explicit(&dashed)))
 }
 
+// @npmcli/config validates a Semver in each layer, then default-input.js
+// compares the canonical dotted value with config.defaults["init.version"].
+// Explicitly setting the default leaves the dashed version in effect.
+fn default_version(cfg: &Config) -> String {
+    use Source::{Builtin, Cli, Environment, Global, Project, User};
+
+    const DEFAULT: &str = "1.0.0";
+    let version = |key: &str| {
+        [Cli, Environment, Project, User, Global, Builtin]
+            .into_iter()
+            .filter_map(|source| cfg.get_all_at(source, key).last())
+            .find_map(|raw| modpkg_node_semver::valid(raw))
+    };
+    version("init.version")
+        .filter(|v| v != DEFAULT)
+        .or_else(|| version("init-version"))
+        .unwrap_or_else(|| DEFAULT.to_owned())
+}
+
 fn entry_names(dir: &Path) -> Vec<String> {
     let mut files: Vec<_> = fs::read_dir(dir)
         .into_iter()
@@ -113,7 +132,7 @@ fn default_input(dir: &Path, cfg: &Config, pkg: &mut Value) -> Result<(), String
     }
     pkg["name"] = name.into();
     if pkg.get("version").is_none() {
-        pkg["version"] = setting(cfg, "version").unwrap_or("1.0.0").into();
+        pkg["version"] = default_version(cfg).into();
     }
     if missing_default(&pkg["description"]) {
         pkg["description"] = "".into();

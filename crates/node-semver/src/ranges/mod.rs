@@ -20,7 +20,7 @@ fn select<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
     let range = Range::from_input(r, o).ok()?;
     let mut best: Option<(Cow<'a, SemVer>, T)> = None;
     for &s in versions {
-        let Some(v) = parse_with(s, o) else {
+        let Some(v) = parse_with(s, range.test_options()) else {
             continue;
         };
         if !range.test(&v) {
@@ -35,6 +35,23 @@ fn select<'a, 'r, T: Copy + Into<VersionInput<'a>>>(
     }
     best.map(|(_, s)| s)
 }
+// npm/node-semver 10745038 ranges/{min,max}-satisfying.js and
+// ranges/simplify.js all test the original strings against the range.
+#[test]
+fn direct_bounds_do_not_accept_loose_candidate_strings() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let bound = crate::Comparator::parse_with(">=1.2.3", loose).unwrap();
+    let low = ["01.2.3", "2.0.0"];
+    let high = ["1.2.3", "02.0.0"];
+    assert_eq!(min_satisfying_with(&low, &bound, loose), Some("2.0.0"));
+    assert_eq!(max_satisfying_with(&high, &bound, loose), Some("1.2.3"));
+    assert_eq!(simplify_with(&low, &bound, loose).unwrap(), ">=1.2.3");
+    assert_eq!(simplify_with(&low, ">=1.2.3", loose).unwrap(), "*");
+}
+
 pub fn max_satisfying<'a, 'r>(
     versions: &[&'a str],
     r: impl Into<RangeInput<'r>>,

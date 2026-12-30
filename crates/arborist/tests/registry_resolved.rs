@@ -158,3 +158,57 @@ fn invalid_urls_fail_closed() {
         None
     );
 }
+
+// npm/cli 7acc3775 lib/registry-package-name.js executed against
+// npm 11.21.3 loadVirtual. A plain file dependency cannot suppress
+// another consumer's identity when resolving a shared alias slot.
+#[test]
+fn ordinary_file_targets_do_not_select_a_registry_for_other_consumers() {
+    for workspace in [false, true] {
+        let mut packages = json!({
+            "":{"name":"root","dependencies":{"consumer":"1"}},
+            "node_modules/consumer":{"version":"1.0.0","dependencies":{"alias":"1"}},
+            "node_modules/alias":{"name":"@private/pkg","version":"1.0.0"},
+            "node_modules/local":{"link":true,"resolved":"local"},
+            "local":{
+                "name":"local","version":"1.0.0",
+                "dependencies":{"alias":"npm:@private/pkg@1"}
+            }
+        });
+        if workspace {
+            packages[""]["workspaces"] = json!(["local"]);
+            assert_eq!(identities(packages, "node_modules/alias"), ["@private/pkg"]);
+        } else {
+            packages[""]["dependencies"]["local"] = json!("file:local");
+            assert_eq!(
+                identities(packages, "node_modules/alias"),
+                ["@private/pkg", "alias"]
+            );
+        }
+    }
+}
+
+// npm/cli 7acc3775 registry-package-name.js uses edge.accept for
+// overrides. Numeric names index array declarations, and an empty
+// accepted range means "*", just as in Edge.satisfiedBy.
+#[test]
+fn registry_alias_selection_uses_the_validated_accept_range() {
+    for accept in [json!({"0":"1"}), json!(["1"]), json!([""]), json!(["3"])] {
+        let packages = json!({
+            "":{
+                "name":"root","dependencies":{"consumer":"1"},
+                "overrides":{"0":"npm:@private/pkg@2"}
+            },
+            "node_modules/consumer":{
+                "version":"1.0.0","dependencies":{"0":"1"},"acceptDependencies":accept
+            },
+            "node_modules/0":{"name":"@private/pkg","version":"1.0.0"}
+        });
+        let names = identities(packages, "node_modules/0");
+        if accept == json!(["3"]) {
+            assert!(names.is_empty());
+        } else {
+            assert_eq!(names, ["@private/pkg"]);
+        }
+    }
+}
