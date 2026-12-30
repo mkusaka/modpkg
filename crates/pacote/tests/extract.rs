@@ -44,6 +44,30 @@ fn empty_old_pax_linkpath_keeps_the_regular_file() {
     }
 }
 
+// npm/cli 7acc3775 node-tar header.js and parse.js: a missing path
+// rejects the header before EX is cleared, but a later X can replace it.
+#[test]
+fn empty_extended_paths_skip_files_until_the_next_name() {
+    use EntryType::Regular;
+    let pax = EntryType::new(b'X');
+    for record in ["8 path=\n", "9 path=\0\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive(&[
+            ("package/keep", Regular, 0o644, b"keep"),
+            ("pax", pax, 0o644, record.as_bytes()),
+            ("package/keep", Regular, 0o644, b"skip"),
+            ("package/skip", Regular, 0o644, b"skip"),
+            ("pax", pax, 0o644, b"22 path=package/other\n"),
+            ("package/after", Regular, 0o644, b"after"),
+        ]);
+        extract(&bytes, dir.path()).unwrap();
+        assert_eq!(fs::read(dir.path().join("keep")).unwrap(), b"keep");
+        assert_eq!(fs::read(dir.path().join("other")).unwrap(), b"after");
+        assert!(!dir.path().join("skip").exists());
+        assert!(!dir.path().join("after").exists());
+    }
+}
+
 // npm/cli 7acc3775 node-tar parse.js "path is required". A missing
 // name does not hide a valid following member or become a filename.
 #[test]
@@ -493,6 +517,28 @@ fn npmignore_precedence_uses_archive_paths_before_stripping_and_normalization() 
         assert_eq!(fs::read_to_string(dir.join(".npmignore")).unwrap(), content);
         assert!(!dir.join(".gitignore").exists());
     }
+}
+
+// npm/cli 7acc3775 pacote/lib/fetcher.js #tarxOptions: basename
+// precedes node-tar's path normalization in unpack.js.
+#[test]
+fn trailing_dot_segments_preserve_the_literal_ignore_name() {
+    use EntryType::Regular;
+    let d = tempfile::tempdir().unwrap();
+    let data = archive(&[
+        ("package/.gitignore/.", Regular, 0o644, b"literal"),
+        ("package/./.gitignore", Regular, 0o644, b"renamed"),
+        ("package/lib/.gitignore//.", Regular, 0o644, b"nested"),
+    ]);
+    extract(&data, d.path()).unwrap();
+    for (name, content) in [
+        (".gitignore", "literal"),
+        (".npmignore", "renamed"),
+        ("lib/.gitignore", "nested"),
+    ] {
+        assert_eq!(fs::read_to_string(d.path().join(name)).unwrap(), content);
+    }
+    assert!(!d.path().join("lib/.npmignore").exists());
 }
 
 #[test]

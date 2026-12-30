@@ -393,3 +393,27 @@ fn load_error_stops_at_the_first_attempted_slot() {
         assert!(ancestor.errors.is_empty());
     }
 }
+
+// npm/cli 7acc3775 lib/place-dep.js start.ancestry() and shallow
+// resolveParent.isProjectRoot. These are in-memory graph nodes only.
+#[test]
+fn placement_never_hoists_past_a_filesystem_top() {
+    use InstallStrategy::{Hoisted, Nested, Shallow};
+    for (outer, hoist) in [("../external", "../external"), ("owner", "")] {
+        let inner = format!("{outer}/sub");
+        for (strategy, expected) in [(Hoisted, hoist), (Nested, inner.as_str()), (Shallow, outer)] {
+            let mut tree = graph(json!({"":{"name":"project"}}));
+            let owner = Node::new(outer, json!({"name":"owner"})).unwrap();
+            tree.inventory.add(owner);
+            let pkg = json!({"name":"sub","dependencies":{"leaf":"1"}});
+            tree.inventory.add(Node::new(&inner, pkg).unwrap());
+            let edge = tree.inventory.nodes[inner.as_str()].edges_out["leaf"].clone();
+            let dep = Node::new("node_modules/leaf", json!({"version":"1.0.0"})).unwrap();
+            let location = tree
+                .place_dep_with_options(&edge, &dep, CanPlaceDep::default(), strategy)
+                .unwrap();
+            assert_eq!(location, child_location(expected, "leaf"));
+            assert_eq!(tree.resolve(&inner, "leaf"), Some(location));
+        }
+    }
+}

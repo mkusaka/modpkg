@@ -29,7 +29,7 @@ fn resolve(name: &str, exclusions: &[&str], expected: &str, args: &[&str]) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}/", socket.local_addr().unwrap());
     let manifest = |version: &str| json!({"name":PACKAGE,"version":version,"dist":{"tarball":format!("{origin}pkg-{version}.tgz"),"shasum":"0123456789abcdef0123456789abcdef01234567"}});
-    let metadata = json!({"name":PACKAGE,"dist-tags":{"latest":"2.1.0"},
+    let metadata = json!({"name":PACKAGE,"dist-tags":{"latest":"2.1.0","previous":"2.0.0"},
         "versions":{"2.0.0":manifest("2.0.0"),"2.1.0":manifest("2.1.0")},
         "time":{"2.0.0":"2021-04-23T16:23:59Z","2.1.0":"2021-04-23T16:25:15Z"}});
     let server = registry::serve(socket, vec![("200 OK", metadata)]);
@@ -134,4 +134,15 @@ fn release_cutoff_resets_follow_cli_order() {
     for reset in ["--no-min-release-age", "--min-release-age=false"] {
         resolve(PACKAGE, &[], "2.1.0", &["install", age, reset]);
     }
+}
+
+// npm/cli 7acc3775 lib/utils/update-workspaces.js forwards the default
+// tag to Arborist. Both versions satisfy the owner's major range.
+#[test]
+fn workspace_init_uses_the_last_matching_dist_tag() {
+    let args = ["init", "-y", "-w", "member", "--tag", "previous"];
+    resolve(PACKAGE, &[], "2.0.0", &args);
+    let mut overridden = args.to_vec();
+    overridden.push("--tag=latest");
+    resolve(PACKAGE, &[], "2.1.0", &overridden);
 }

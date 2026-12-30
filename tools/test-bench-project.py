@@ -272,6 +272,20 @@ class Replay(unittest.TestCase):
         self.assertEqual(result["median_mod_minus_npm"], {"elapsed_ms": 0, "max_rss_bytes": 0})
         self.assertEqual(self.seed.read_bytes(), b"original")
 
+    def test_rejects_an_executable_replaced_after_warmup(self):
+        for name, path in (("mod", self.mod), ("baseline", self.base), ("npm", self.npm)):
+            self.calls.clear()
+
+            def mutate(command, **opts):
+                value = self.measure(command, **opts)
+                if len(self.calls) == 4:
+                    path.write_bytes(b"replacement")
+                return value
+
+            with self.subTest(name=name), patch("subprocess.check_output", mutate):
+                with self.assertRaisesRegex(ValueError, f"{name} executable changed"):
+                    self.replay(baseline=self.base)
+
     def test_refuses_input_and_tree_drift_even_after_warmup(self):
         for name in ("package.json", "package-lock.json", "node_modules/.package-lock.json",
                      "node_modules/dep/index.js"):

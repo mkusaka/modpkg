@@ -206,19 +206,14 @@ impl Tree {
         strategy: InstallStrategy,
     ) -> Result<String, Error> {
         let mut best = None;
-        let mut parent = self
+        let mut target = self
             .deepest_nesting_target(&edge.from, &edge.name)
-            .ok_or_else(|| Error::new("ENOENT", &edge.from))?
-            .location
-            .as_str();
+            .ok_or_else(|| Error::new("ENOENT", &edge.from))?;
         loop {
-            let target = self
-                .inventory
-                .get(parent)
-                .ok_or_else(|| Error::new("ENOENT", parent))?;
-            if self.is_top_for_peers(target)
-                || !target.placement_edge(&edge.name).is_some_and(Edge::peer)
-            {
+            let parent = target.location.as_str();
+            let eligible = self.is_top_for_peers(target)
+                || !target.placement_edge(&edge.name).is_some_and(Edge::peer);
+            if eligible {
                 let action = policy.check(self, target, edge, dep);
                 if action == Placement::Conflict
                     || peer_constraints.iter().any(|peer| {
@@ -233,18 +228,22 @@ impl Tree {
                 // provider must live alongside its consumer, never inside it.
                 // A failed load belongs to the first attempted slot. Continuing
                 // would let the placeholder replace an unrelated ancestor.
-                if !dep.errors.is_empty()
-                    || strategy == InstallStrategy::Nested
-                    || strategy == InstallStrategy::Shallow
-                        && self.placement_parent(target).is_empty()
-                {
+                if !dep.errors.is_empty() || strategy == InstallStrategy::Nested {
                     break;
                 }
             }
-            if parent.is_empty() {
+            // An external filesystem top has no resolveParent. The project
+            // root is not a placement candidate for its dependencies.
+            let Some(next) = self.resolve_parent_location(target) else {
+                break;
+            };
+            target = self
+                .inventory
+                .get(next)
+                .ok_or_else(|| Error::new("ENOENT", next))?;
+            if eligible && strategy == InstallStrategy::Shallow && self.is_project_root(target) {
                 break;
             }
-            parent = self.placement_parent(target);
         }
         if best.is_none()
             && strategy == InstallStrategy::Hoisted

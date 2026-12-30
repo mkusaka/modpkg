@@ -37,10 +37,6 @@ impl Tree {
             .map(|parent| parent.location.as_str())
     }
 
-    pub(crate) fn placement_parent<'a>(&'a self, node: &'a Node) -> &'a str {
-        self.resolve_parent_location(node).unwrap_or("")
-    }
-
     pub fn deepest_nesting_target(&self, start: &str, name: &str) -> Option<&Node> {
         // A parent outside the project can itself have filesystem
         // children. Stop at the final resolveParent, not the first "..".

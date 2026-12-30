@@ -892,6 +892,30 @@ printf '%s\n' "$npm_config_long" "$npm_config_parseable" "$npm_config_depth" "$@
         let expected = "true\ntrue\n2\n--no-parseable\n--no-long\n--depth=4\n";
         assert_eq!(text, expected);
     }
+    // npm/cli 7acc3775 init.js execCreate and update-workspaces.js use
+    // npm's tag, save-prefix and user-agent rather than initializer argv.
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+printf '%s\n' "$npm_config_tag" "$npm_config_save_prefix" "$npm_config_user_agent" "$@" > options
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["--tag", "beta", "init", "demo", "--save-prefix=~"][..],
+        &["init", "--tag=beta", "--save-prefix", "~", "demo"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .args(args)
+            .args(["--offline", "--user-agent", "demo-test"])
+            .args(["--", "--tag", "child"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let values = fs::read_to_string(root.join("options")).unwrap();
+        assert_eq!(values, "beta\n~\ndemo-test\n--tag\nchild\n");
+    }
     // An explicit false is still an initializer option. The child receives
     // an empty env value only when it resets a non-default inherited value.
     fs::write(

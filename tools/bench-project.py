@@ -179,6 +179,11 @@ def paired_changes(samples, runs, reference):
     }
 
 
+def executable_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=None):
     if not 1 <= runs <= 10:
         raise ValueError("Expected 1 to 10 measured pairs")
@@ -196,6 +201,10 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
         if baseline.samefile(mod):
             raise ValueError("Expected a separate baseline executable")
         commands["baseline"] = [baseline]
+    # Hash outside the measured commands. Do not attribute a run to a
+    # different build if an executable was replaced during the trials.
+    executables = {name: command[-1] for name, command in commands.items()}
+    digests = {name: executable_digest(path) for name, path in executables.items()}
     timeout = install_timeout(project)
     expected = None
     samples = []
@@ -225,20 +234,20 @@ def replay(mod, npm, project, checkout, cache, runs, *, cold=False, baseline=Non
                     samples.append(dict(runner=name, pair=pair, **sample))
     medians = {name: statistics.median(row["elapsed_ms"] for row in samples
                                        if row["runner"] == name) for name in commands}
-    with mod.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    for name, path in executables.items():
+        if executable_digest(path) != digests[name]:
+            raise ValueError(f"{name} executable changed during benchmark")
     result = dict(project=project, revision=PINS[project][0], platform=sys.platform,
                   arch=platform.machine(), kernel=platform.release(), logical_cpus=os.cpu_count(),
                   python=platform.python_version(), command="ci", offline=not cold, ignore_scripts=True,
                   cache_state="empty" if cold else "seeded", validation_offline=True,
-                  npm_version=NPM, mod_sha256=digest, runs=runs, warmup_pairs=1,
+                  npm_version=NPM, mod_sha256=digests["mod"], runs=runs, warmup_pairs=1,
                   tree=TREE["summary"](expected), median_ms=medians, samples=samples,
                   seed_archives=seed_archives(seed, files["package-lock.json"], expected),
                   command_timeout_seconds=timeout,
                   median_mod_minus_npm=paired_changes(samples, runs, "npm"))
     if baseline is not None:
-        with baseline.open("rb") as stream:
-            result["baseline_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        result["baseline_sha256"] = digests["baseline"]
         result["median_mod_minus_baseline"] = paired_changes(samples, runs, "baseline")
     return result
 

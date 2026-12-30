@@ -453,7 +453,7 @@ mod borrowed_lock {
                 assert_eq!(node.edges_out["foo"].to.as_deref(), expected);
                 assert_eq!(tree.resolve(consumer, "foo").as_deref(), expected);
                 let parent = if attached { "node_modules/missing" } else { "" };
-                assert_eq!(tree.placement_parent(node), parent);
+                assert_eq!(tree.resolve_parent_location(node), Some(parent));
             }
         }
     }

@@ -521,7 +521,13 @@ fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
             continue;
         }
         let mut chars = rest.chars();
-        if chars.next().is_none_or(|c| c.is_ascii_digit()) {
+        // JS slice skips one UTF-16 code unit after the decimal count.
+        // An astral separator leaves its low surrogate in the field name,
+        // so it cannot introduce a recognized key.
+        let Some(separator) = chars.next() else {
+            continue;
+        };
+        if separator.is_ascii_digit() || separator.len_utf16() != 1 {
             continue;
         }
         let fields = chars.as_str();
@@ -739,6 +745,13 @@ fn visit_entries(
                 "conflicting old PAX size",
             ));
         }
+        // node-tar rejects an explicitly empty extended path before
+        // clearing EX. Drain each physical body until metadata replaces it.
+        if pending.path.as_deref() == Some("") && matches!(kind.as_byte(), 0 | b'0'..=b'7') {
+            charge_member(&mut remaining, size)?;
+            drain_filtered(entry, size)?;
+            continue;
+        }
         // node-tar parse.js clears EX only after constructing a valid
         // entry. A rejected link header does not consume the pending name.
         let long_path = if forbidden_link || missing_link {
@@ -833,12 +846,12 @@ fn visit_entries(
             }
         } else if !mode.preserve_git_ignore()
             && rel.file_name().is_some_and(|n| n == ".gitignore")
+            && let Some(parent) = raw_path.strip_suffix(b".gitignore")
         {
+            // pacote checks basename before normalization. A final "/."
+            // is a different basename even if it resolves to the same file.
             rel.set_file_name(".npmignore");
-            if raw_path
-                .strip_suffix(b".gitignore")
-                .is_some_and(|parent| ignores.contains(parent))
-            {
+            if ignores.contains(parent) {
                 drain_filtered(entry, size)?;
                 continue;
             }
@@ -1441,10 +1454,13 @@ mod tests {
             "+23 path=package/alias\n",
             "23  path=package/alias\n",
             "220path=package/alias\n",
+            "25😀path=package/alias\n",
         ] {
             old_pax_records(record.as_bytes(), &mut pending).unwrap();
             assert_eq!(pending.path.as_deref(), Some("package/first"));
         }
+        old_pax_records("24：path=package/other\n".as_bytes(), &mut pending).unwrap();
+        assert_eq!(pending.path.as_deref(), Some("package/other"));
         old_pax_records(b"22:path=package/alias\n", &mut pending).unwrap();
         assert_eq!(pending.path.as_deref(), Some("package/alias"));
     }

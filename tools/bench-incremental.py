@@ -158,7 +158,7 @@ def check_alias_manifest(root, targets, name, development, asset, cache, binary,
             if result.returncode == 0 or b"EINVALIDPACKAGEDATA" not in result.stderr:
                 raise RuntimeError(f"Unexpected result for {actual}@{version}: {result.stderr!r}")
             if before != snapshot(root) or observed_before != retained_state(root, targets, asset, locks=True):
-                raise RuntimeError("Rejecting an alias identity replaced files or locks")
+                raise RuntimeError("Rejecting an alias identity replaced directories, files or locks")
         else:
             # The same fixture with the target identity must actually reuse
             # its files. A fallback that always rejects aliases would fail.
@@ -439,7 +439,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
                 invoke(label, "install", "--offline", "--include=dev")
                 after = retained_state(root, names, asset)
                 if before != after or server.connections != connections:
-                    raise RuntimeError(f"{label}: scope creation changed another file or used the network")
+                    raise RuntimeError(f"{label}: scope creation changed a retained directory or file, or used the network")
                 if snapshot(root) != snapshot(npm):
                     raise RuntimeError(f"{label}: creating a new scope differs from npm")
             print("Scope creation matched npm with all production identities retained", file=sys.stderr)
@@ -533,7 +533,7 @@ def run(args, *, nested=False, scoped=False, aliases=False, last_child=False, co
             invoke(label, "install", "--offline", "--omit=dev")
             after = retained_state(root, names, asset)
             if before != after or snapshot(root) != oracle or server.connections != connections:
-                raise RuntimeError(f"{label}: production addition changed retained files or diverged from npm")
+                raise RuntimeError(f"{label}: production addition changed retained directories or files, or diverged from npm")
         if nested:
             if (outside / "asset.bin").read_bytes() != payload or target.parent.is_symlink():
                 raise RuntimeError("The edit altered an external directory or retained its symlink")

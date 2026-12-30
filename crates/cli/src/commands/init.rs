@@ -335,6 +335,9 @@ pub fn init(
             | "--script-shell"
             | "--node-gyp"
             | "--registry"
+            | "--tag"
+            | "--save-prefix"
+            | "--user-agent"
             | "--before"
             | "--depth"
             | "--min-release-age"
@@ -367,6 +370,9 @@ pub fn init(
                 let scalar = matches!(
                     flag,
                     "--scope"
+                        | "--tag"
+                        | "--save-prefix"
+                        | "--user-agent"
                         | "--init.author.name"
                         | "--init.author.email"
                         | "--init.license"
@@ -574,6 +580,9 @@ pub fn init(
             "strict-allow-scripts",
             "ignore-scripts",
             "registry",
+            "tag",
+            "save-prefix",
+            "user-agent",
             "cache",
             "allow-git",
             "allow-directory",
@@ -616,10 +625,13 @@ fn initialize_packages(
     if !workspace_mode {
         return Ok(false);
     }
-    if project.join("package.json").is_symlink() {
-        return Err("Refusing symlinked root manifest".into());
-    }
-    let mut root = super::pkg::load_manifest(project, false).inspect_err(|e| {
+    let load_root = || {
+        if project.join("package.json").is_symlink() {
+            return Err("Refusing symlinked root manifest".into());
+        }
+        super::pkg::load_manifest(project, false)
+    };
+    let root = load_root().inspect_err(|e| {
         if e.starts_with("ENOENT") && !quiet {
             eprintln!("mod warn init Missing package.json. Try with `--include-workspace-root`.");
         }
@@ -643,6 +655,9 @@ fn initialize_packages(
             continue;
         }
         initialized = true;
+        // init.js setWorkspace loads the owner again after execCreate.
+        // Preserve edits made by the initializer and recheck the write target.
+        let mut root = load_root()?;
         let existing = modpkg_map_workspaces::map_workspaces(&root.content, project, &[])
             .map_err(|e| e.to_string())?;
         if existing.values().any(|p| p == &path) {
@@ -702,6 +717,47 @@ mod tests {
         assert_eq!(selected, json!({"native":true}));
         let project = PackageJson::load(root).unwrap().content;
         assert_eq!(project["workspaces"], json!(["packages/a"]));
+    }
+
+    // npm/cli 7acc3775 lib/commands/init.js setWorkspace reloads the
+    // manifest before appending the new workspace. Never restore stale data.
+    #[test]
+    fn initializer_changes_to_the_owner_are_not_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        fs::write(&file, r#"{"name":"root"}"#).unwrap();
+        let member = root.join("member");
+        let initialize = |path: &Path| {
+            fs::write(path.join("package.json"), r#"{"name":"member"}"#).unwrap();
+            let updated = r#"{"name":"root","custom":true,"workspaces":["other/*"]}"#;
+            fs::write(&file, updated).unwrap();
+            Ok(true)
+        };
+        let result = initialize_packages(root, root, vec![member], true, false, false, initialize);
+        assert!(result.unwrap());
+        let owner = PackageJson::load(root).unwrap().content;
+        assert_eq!(owner["custom"], true);
+        let workspaces = serde_json::json!(["other/*", "member"]);
+        assert_eq!(owner["workspaces"], workspaces);
+    }
+
+    #[test]
+    fn initializer_parse_errors_do_not_restore_the_previous_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let file = root.join("package.json");
+        fs::write(&file, r#"{"name":"root"}"#).unwrap();
+        let member = root.join("member");
+        let initialize = |path: &Path| {
+            fs::write(path.join("package.json"), r#"{"name":"member"}"#).unwrap();
+            fs::write(&file, "{invalid").unwrap();
+            Ok(true)
+        };
+        let result = initialize_packages(root, root, vec![member], true, false, false, initialize);
+        let error = result.unwrap_err();
+        assert!(error.contains("EJSONPARSE"), "{error}");
+        assert_eq!(fs::read_to_string(file).unwrap(), "{invalid");
     }
 
     #[test]

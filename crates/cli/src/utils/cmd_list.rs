@@ -1985,7 +1985,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             expand_group(args, end);
             // A bare String option releases the next flag before scanning
             // operands. In particular, never take --ignore-scripts as a tag.
-            if (run || install || command == "exec")
+            if (run || install || matches!(command.as_str(), "exec" | "init"))
                 && bare_script_string(&args[end], args.get(end + 1))
             {
                 args[end].push('=');
