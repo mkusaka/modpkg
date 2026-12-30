@@ -338,11 +338,14 @@ pub fn run(
                 }
                 // Match nopt's lookahead for lifecycle booleans. Stop
                 // at -- so child arguments remain byte-for-byte intact.
+                let nullable = matches!(key, "production" | "optional" | "yes");
                 let value = inline.or_else(|| {
-                    it.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                        .map(String::as_str)
+                    it.next_if(|next| {
+                        matches!(next.as_str(), "true" | "false") || (nullable && *next == "null")
+                    })
+                    .map(String::as_str)
                 });
-                if value == Some("null") && matches!(key, "production" | "optional") {
+                if nullable && value == Some("null") {
                     cli.insert(key.into(), "null".into());
                     continue;
                 }

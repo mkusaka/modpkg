@@ -4,20 +4,17 @@ pub fn cmp(a: &str, op: &str, b: &str) -> Result<bool, Error> {
     cmp_with(a, op, b, Options::default())
 }
 pub fn cmp_with(a: &str, op: &str, b: &str, o: Options) -> Result<bool, Error> {
-    if op == "===" {
-        return Ok(a == b);
-    }
-    if op == "!==" {
-        return Ok(a != b);
-    }
-    let order = SemVer::parse_with(a, o)?.cmp(&SemVer::parse_with(b, o)?);
+    // Dispatch before parsing operands so an unknown operator wins.
+    let order = || crate::compare_with(a, b, o);
     Ok(match op {
-        "" | "=" | "==" => order.is_eq(),
-        "!=" => !order.is_eq(),
-        ">" => order.is_gt(),
-        ">=" => order.is_ge(),
-        "<" => order.is_lt(),
-        "<=" => order.is_le(),
+        "===" => a == b,
+        "!==" => a != b,
+        "" | "=" | "==" => order()?.is_eq(),
+        "!=" => !order()?.is_eq(),
+        ">" => order()?.is_gt(),
+        ">=" => order()?.is_ge(),
+        "<" => order()?.is_lt(),
+        "<=" => order()?.is_le(),
         _ => return Err(Error::InvalidOperator),
     })
 }
@@ -34,10 +31,14 @@ pub fn compare_build(a: &str, b: &str) -> Result<Ordering, Error> {
 pub fn rcompare(a: &str, b: &str) -> Result<Ordering, Error> {
     compare(b, a)
 }
-fn sorted<'a>(list: &[&'a str], reverse: bool) -> Result<Vec<&'a str>, Error> {
+fn sorted<'a>(list: &[&'a str], reverse: bool, options: Options) -> Result<Vec<&'a str>, Error> {
+    // Array.sort never calls the comparator for a singleton.
+    if list.len() < 2 {
+        return Ok(list.to_vec());
+    }
     let mut pairs = list
         .iter()
-        .map(|&s| SemVer::parse(s).map(|v| (v, s)))
+        .map(|&s| SemVer::parse_with(s, options).map(|v| (v, s)))
         .collect::<Result<Vec<_>, _>>()?;
     pairs.sort_by(|a, b| {
         if reverse {
@@ -49,10 +50,16 @@ fn sorted<'a>(list: &[&'a str], reverse: bool) -> Result<Vec<&'a str>, Error> {
     Ok(pairs.into_iter().map(|(_, s)| s).collect())
 }
 pub fn sort<'a>(list: &[&'a str]) -> Result<Vec<&'a str>, Error> {
-    sorted(list, false)
+    sort_with(list, Options::default())
+}
+pub fn sort_with<'a>(list: &[&'a str], options: Options) -> Result<Vec<&'a str>, Error> {
+    sorted(list, false, options)
 }
 pub fn rsort<'a>(list: &[&'a str]) -> Result<Vec<&'a str>, Error> {
-    sorted(list, true)
+    rsort_with(list, Options::default())
+}
+pub fn rsort_with<'a>(list: &[&'a str], options: Options) -> Result<Vec<&'a str>, Error> {
+    sorted(list, true, options)
 }
 pub fn eq(a: &str, b: &str) -> Result<bool, Error> {
     cmp(a, "=", b)
@@ -71,4 +78,32 @@ pub fn lt(a: &str, b: &str) -> Result<bool, Error> {
 }
 pub fn lte(a: &str, b: &str) -> Result<bool, Error> {
     cmp(a, "<=", b)
+}
+
+// npm/node-semver 10745038 test/functions/{sort,rsort}.js, "sorting".
+// Keep the input spelling and compare build fields in both directions.
+#[test]
+fn sort_options_and_singletons() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let list = ["1.2.3+1", "01.02.03+0", "1.2.3", "5.9.6", "0.1.2"];
+    let mut expected = ["0.1.2", "1.2.3", "01.02.03+0", "1.2.3+1", "5.9.6"];
+    assert!(sort(&list).is_err());
+    assert_eq!(sort_with(&list, loose).unwrap(), expected);
+    expected.reverse();
+    assert_eq!(rsort_with(&list, loose).unwrap(), expected);
+    assert_eq!(sort(&["bad"]).unwrap(), ["bad"]);
+    assert_eq!(rsort(&["bad"]).unwrap(), ["bad"]);
+}
+
+// npm/node-semver 10745038 test/functions/cmp.js, "invalid cmp usage".
+#[test]
+fn invalid_operator_precedes_operand_errors() {
+    for (a, b) in [("1.2.3", "4.5.6"), ("bad", "bad")] {
+        assert!(matches!(cmp(a, "a frog", b), Err(Error::InvalidOperator)));
+    }
+    assert!(cmp("bad", "===", "bad").unwrap());
+    assert!(cmp("bad", "==", "bad").is_err());
 }

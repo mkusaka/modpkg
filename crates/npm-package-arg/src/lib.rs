@@ -401,7 +401,11 @@ fn from_file_with(
     })?);
     let source = res.raw_spec.strip_prefix("file:").unwrap_or(&res.raw_spec);
     let trimmed = source.trim_start_matches('/');
-    let source = if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))
+    // npm only rewrites one to three URL slashes before a relative segment.
+    // Four or more keep a rooted POSIX path, including a literal /~/ directory.
+    let source = if cfg!(unix) && source.starts_with("////") {
+        source
+    } else if matches!(trimmed.split('/').next(), Some("." | ".." | "~"))
         || (cfg!(windows) && trimmed.as_bytes().get(1) == Some(&b':'))
     {
         trimmed
@@ -488,6 +492,25 @@ pub fn to_purl(spec: &PackageSpec, registry: Option<&str>) -> Result<String, Err
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Extend npm/npm-package-arg e63b9418 test/basic.js, file:/../path/to/foo
+    // and file:////path/to/foo, across the relative URL compatibility boundary.
+    #[cfg(unix)]
+    #[test]
+    fn four_slashes_keep_dot_and_tilde_paths_rooted() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:///../pkg", "/test/a/pkg", "file:../pkg"),
+            ("file:////../pkg", "/pkg", "file:/pkg"),
+            ("file:////./pkg", "/pkg", "file:/pkg"),
+            ("file:////~/pkg", "/~/pkg", "file:/~/pkg"),
+            ("file://///../pkg", "/pkg", "file:/pkg"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
 
     // Extend npm/npm-package-arg e63b9418 test/basic.js:395-401.
     #[test]

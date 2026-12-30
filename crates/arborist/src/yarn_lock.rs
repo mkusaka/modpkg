@@ -263,28 +263,27 @@ impl YarnLock {
                 continue;
             }
             let mut fields = Map::new();
-            for key in [
-                "version",
-                "integrity",
-                "resolved",
-                "dependencies",
-                "optionalDependencies",
-            ] {
-                if let Some(value) = node.package.get(key).filter(|v| !v.is_null()) {
-                    fields.insert(key.into(), value.clone());
+            for key in ["version", "integrity"] {
+                if let Some(value) = node.package[key].as_str().filter(|s| !s.is_empty()) {
+                    fields.insert(key.into(), value.into());
                 }
             }
+            for key in ["dependencies", "optionalDependencies"] {
+                if node.package[key].is_object() {
+                    fields.insert(key.into(), node.package[key].clone());
+                }
+            }
+            // Serialized local resolutions in this inventory are already
+            // relative to the lock root, including those of nested nodes.
             if let Some(target) = &node.target {
                 fields.insert("resolved".into(), format!("file:{target}").into());
-            } else if let Some(file) = fields
-                .get("resolved")
-                .and_then(Value::as_str)
-                .and_then(|s| s.strip_prefix("file:"))
-                .map(std::path::Path::new)
-                .filter(|p| p.is_absolute())
-            {
-                let relative = crate::relpath::relpath(root, file);
-                fields.insert("resolved".into(), format!("file:{relative}").into());
+            } else if let Some(resolved) = crate::consistent_resolve::consistent_resolve(
+                node.package.get("resolved"),
+                root,
+                Some(root),
+                true,
+            ) {
+                fields.insert("resolved".into(), resolved.into());
             }
             lock.add(specs, fields);
         }

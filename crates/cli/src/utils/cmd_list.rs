@@ -219,7 +219,12 @@ pub(crate) fn registry_fetch_key(arg: &str) -> bool {
 pub(crate) fn exec_config_value(flag: &str) -> bool {
     matches!(
         flag,
-        "--tag" | "--scope" | "--user-agent" | "--audit-level" | "--install-strategy"
+        "--tag"
+            | "--scope"
+            | "--user-agent"
+            | "--node-gyp"
+            | "--audit-level"
+            | "--install-strategy"
     )
 }
 
@@ -1855,16 +1860,18 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 expand_prefix(&mut args[end..]);
             }
             modpkg_config::normalize_cli_flag(&mut args[end])?;
-            if install {
+            if install || command == "init" {
                 normalize_lockfile_choice(&mut args[end..]);
             }
-            if (run || install || matches!(family, Some("ls" | "ll" | "exec")))
+            if (run || install || matches!(family, Some("ls" | "ll" | "exec" | "init")))
                 && let Some(level) = log_shorthand(&args[end])
             {
                 args[end] = format!("--loglevel={level}");
             }
-            if run || install || command == "exec" {
+            if run || install || matches!(command.as_str(), "exec" | "init") {
                 bind_negated_shell(args, end);
+            }
+            if run || install || command == "exec" {
                 // For Number options nopt converts a missing operand to
                 // Number(true), but an explicit empty string to Number("").
                 // Never consume a child separator or an option-shaped value.
@@ -1906,6 +1913,14 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
             }
             bind_workspace_switch(args, end);
             if command == "exec" {
+                if matches!(
+                    args[end].as_str(),
+                    "--yes" | "--no-yes" | "-y" | "--no" | "-n"
+                ) && args.get(end + 1).is_some_and(|value| value == "null")
+                {
+                    args[end] = "--yes=null".into();
+                    args.remove(end + 1);
+                }
                 if nullable_install_boolean(&args[end])
                     && args.get(end + 1).is_some_and(|value| value == "null")
                 {
@@ -2810,9 +2825,9 @@ fn leading_log_levels_do_not_become_command_names() {
 
 #[cfg(test)]
 #[test]
-fn install_commands_expand_log_levels_before_the_separator() {
+fn init_and_install_commands_expand_log_levels_before_the_separator() {
     // npm/cli 7acc3775 workspaces/config/lib/{definitions/index,index}.js.
-    for command in ["install", "ci", "update"] {
+    for command in ["install", "ci", "update", "init"] {
         for (arg, level) in [
             ("-d", "info"),
             ("--d", "info"),
@@ -2825,6 +2840,8 @@ fn install_commands_expand_log_levels_before_the_separator() {
             let option = format!("--loglevel={level}");
             assert_eq!(args, [command, &option, "--", arg]);
         }
+    }
+    for command in ["install", "ci", "update"] {
         let mut invalid = Vec::from([command, "-dd"].map(String::from));
         let error = normalize(&mut invalid).unwrap_err();
         assert!(error.contains("EUNKNOWNCONFIG"));

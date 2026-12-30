@@ -131,3 +131,27 @@ fn nested() {
         include_str!("fixtures/yarn/nested.txt"),
     );
 }
+
+// npm/cli 7acc3775 lib/yarn-lock.js entryDataFromNode and
+// test/consistent-resolve.js hosted git cases, through YarnLock.fromTree.
+#[test]
+fn tree_normalizes_hosted_git_and_omits_empty_metadata() {
+    let lock = Shrinkwrap::from_json(serde_json::json!({
+        "lockfileVersion":3,
+        "packages":{
+            "":{"name":"project","dependencies":{"foo":"github:a/b"}},
+            "node_modules/foo":{
+                "version":"1.0.0","resolved":"github:a/b#main","integrity":""
+            }
+        }
+    }))
+    .unwrap();
+    let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+    let yarn = YarnLock::from_tree(&tree);
+    let entry = yarn.get("foo@github:a/b").unwrap();
+    assert_eq!(
+        entry.fields["resolved"],
+        "git+ssh://git@github.com/a/b.git#main"
+    );
+    assert!(!entry.fields.contains_key("integrity"));
+}

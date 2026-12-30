@@ -100,10 +100,7 @@ fn create(
     let args = initializer_args(dir, args)?;
     let mut opts = modpkg_run_script::RunOptions::new(dir, "npx");
     opts.env = super::script_env::script_env(cfg, root, "init");
-    opts.script_shell = cfg
-        .get("script-shell")
-        .filter(|s| !s.is_empty())
-        .map(Into::into);
+    opts.script_shell = cfg.script_shell().map(Into::into);
     if cfg.source("init-private") != Some(modpkg_config::Source::Default)
         && let Some(value @ ("true" | "false")) = cfg.get("init-private")
     {
@@ -195,9 +192,15 @@ pub fn init(
             // nopt binds only literal booleans, then applies --no-*.
             // Any other positional word belongs to the initializer.
             let operand = value.or_else(|| {
-                iter.next_if(|next| matches!(next.as_str(), "true" | "false"))
-                    .map(String::as_str)
+                iter.next_if(|next| {
+                    matches!(next.as_str(), "true" | "false") || (key == "yes" && *next == "null")
+                })
+                .map(String::as_str)
             });
+            if key == "yes" && operand == Some("null") {
+                values.insert(key.into(), "null".into());
+                continue;
+            }
             let negative = flag.starts_with("--no-") || matches!(flag, "--no" | "-n");
             let enabled = match operand {
                 None | Some("true") => !negative,
@@ -208,6 +211,9 @@ pub fn init(
             continue;
         }
         match flag {
+            "--no-lockfile-version" if value.is_none() => {
+                values.insert("lockfile-version".into(), "null".into());
+            }
             "-s" | "--silent" => {
                 values.insert("loglevel".into(), "silent".into());
             }

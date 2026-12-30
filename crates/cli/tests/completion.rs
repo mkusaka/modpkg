@@ -132,6 +132,15 @@ fn installed_names_with_explicit_global_prefix() {
     };
     assert_eq!(complete(&[]), "@scope/tool -g\nproject\n");
     assert_eq!(complete(&["--global"]), "@scope/tool\n");
+    // npm/cli 7acc3775 test/lib/utils/installed-shallow.js, global set/unset.
+    // nopt consumes a separate boolean before counting remaining operands.
+    for flag in ["--global", "-g"] {
+        assert_eq!(complete(&[flag, "false", "project"]), complete(&[]));
+        assert_eq!(complete(&[flag, "true", "project"]), "@scope/tool\n");
+    }
+    assert_eq!(complete(&["--no-global", "false"]), "@scope/tool\n");
+    assert_eq!(complete(&["--no-global=false"]), "@scope/tool\n");
+    assert_eq!(complete(&["--no-global", "true"]), complete(&[]));
     assert_eq!(complete(&["project", "other"]), "");
 }
 
@@ -156,19 +165,29 @@ fn uninstall_completion_uses_the_user_prefix_without_a_global_flag() {
     let path = prefix.to_string_lossy().replace('\\', "/");
     fs::write(&user, format!("prefix={path}\n")).unwrap();
     fs::write(project.join(".npmrc"), format!("prefix={path}/ignored\n")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
-        .current_dir(&project)
-        .args(["completion", "--", "mod", "uninstall", ""])
-        .env("COMP_CWORD", "2")
-        .env_remove("PREFIX")
-        .env_remove("NPM_CONFIG_PREFIX")
-        .env_remove("npm_config_prefix")
-        .env_remove("NPM_CONFIG_USERCONFIG")
-        .env("npm_config_userconfig", user)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout.as_slice(), b"@scope/y -g\nbar\nfoo\nx -g\n");
+    let complete = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(&project)
+            .args(["completion", "--", "mod"])
+            .args(args)
+            .arg("")
+            .env("COMP_CWORD", (args.len() + 1).to_string())
+            .env_remove("PREFIX")
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env_remove("npm_config_prefix")
+            .env_remove("NPM_CONFIG_USERCONFIG")
+            .env("npm_config_userconfig", &user)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let combined = "@scope/y -g\nbar\nfoo\nx -g\n";
+    assert_eq!(complete(&["uninstall"]), combined);
+    // installed-shallow.js "global set, include globals and not locals".
+    assert_eq!(complete(&["-g", "uninstall"]), "@scope/y\nx\n");
+    assert_eq!(complete(&["--global", "true", "rm"]), "@scope/y\nx\n");
+    assert_eq!(complete(&["-g", "rm", "--no-global"]), combined);
 }
 
 // npm/cli 7acc3775 test/lib/commands/update.js "completion" and
@@ -296,5 +315,36 @@ fn config_completes_additional_get_and_delete_keys_in_definition_order() {
         assert!(result.status.success(), "{result:?}");
         assert_eq!(String::from_utf8(result.stdout).unwrap(), output, "{line}");
         assert_eq!(fs::read_to_string(&file).unwrap(), "tag=custom\n");
+    }
+}
+
+// npm/cli 7acc3775 install.js "completion to folder - has a match",
+// through completion.js wrap and its option terminator handling.
+#[test]
+fn shell_filters_install_folders_after_path_normalization() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = tmp.path().join("vendor/arborist");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("package.json"), "{}").unwrap();
+    for (line, expected) in [
+        ("mod install foo vendor/ar", "vendor/arborist\n"),
+        ("mod install foo -- vendor/ar", "vendor/arborist\n"),
+        ("mod i -- --offline vendor/ar", "vendor/arborist\n"),
+        ("mod install ./vendor/ar", ""),
+        ("mod install -- ./vendor/ar", ""),
+        ("mod run -- install vendor/ar", ""),
+    ] {
+        let words: Vec<_> = line.split_whitespace().collect();
+        let output = Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(tmp.path())
+            .args(["completion", "--"])
+            .args(&words)
+            .env("COMP_LINE", line)
+            .env("COMP_POINT", line.len().to_string())
+            .env("COMP_CWORD", (words.len() - 1).to_string())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{line}: {output:?}");
+        assert_eq!(output.stdout, expected.as_bytes(), "{line}");
     }
 }

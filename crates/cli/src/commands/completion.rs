@@ -92,13 +92,25 @@ pub fn completion(args: &[String]) -> Result<(), String> {
     let Some(previous) = words.get(..index) else {
         return Ok(());
     };
-    if previous.iter().any(|s| s == "--") {
-        return Ok(());
-    }
     let previous = previous.iter().map(|s| unescape(s)).collect::<Vec<_>>();
     let word = words.get(index).map(String::as_str).unwrap_or_default();
     let partial = partial_word(word);
     let prefix = partial.as_str();
+    let shell = env::var_os("COMP_LINE").is_some() && env::var_os("COMP_POINT").is_some();
+    if let Some(stop) = previous.iter().position(|s| s == "--") {
+        // npm still calls the install provider after the option terminator.
+        // Later operands must not select a different command or option.
+        let command = static_words(&previous[..stop]);
+        if shell
+            && command.as_ref().and_then(|v| v.get(1)).map(String::as_str) == Some("install")
+            && let Some(folder) = install_folder(prefix)
+            && folder.starts_with(prefix)
+            && safe_candidate(&folder)
+        {
+            println!("{folder}");
+        }
+        return Ok(());
+    }
     let positionals = static_words(&previous);
     if positionals.is_some()
         && env::var_os("COMP_LINE").is_some()
@@ -325,8 +337,10 @@ pub fn completion(args: &[String]) -> Result<(), String> {
     } else if index >= 2 && previous[1] == "install" {
         // npm accepts multiple packages. Only the current word selects a folder.
         if let Some(package) = install_folder(prefix) {
-            // Node's path.join drops a leading "./".
-            filter = "";
+            // npm's shell wrapper filters the provider's normalized path.
+            if !shell {
+                filter = "";
+            }
             candidates.insert(package);
         }
     } else if index >= 2 && installed::complete(previous, prefix)? {
