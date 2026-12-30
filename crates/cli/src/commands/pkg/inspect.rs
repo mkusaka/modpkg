@@ -71,7 +71,8 @@ fn format_value(
             }
             return style(inspect_string(text), color, 32);
         }
-        Value::Bool(_) | Value::Number(_) => return style(value.to_string(), color, 33),
+        Value::Bool(_) => return style(value.to_string(), color, 33),
+        Value::Number(n) => return style(super::number_text(n), color, 33),
         Value::Null => return style("null".into(), color, 1),
         _ => return value.to_string(),
     };

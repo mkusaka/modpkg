@@ -106,7 +106,7 @@ fn selected<'a>(
 // immediate fsChild. It does not recurse through another filesystem top.
 // Decide visibility per tree: adding a workspace can change the physical
 // parent of an existing workspace without changing its dependency paths.
-fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) -> bool) -> bool {
+pub(super) fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) -> bool) -> bool {
     let mut current = node;
     while let Some(parent) = current.in_node_modules() {
         if parent.is_empty() {
@@ -144,6 +144,17 @@ fn visible_child(tree: &Tree, node: &Node, blocked: impl Fn(&Node) -> bool) -> b
 }
 
 fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Result<bool, Error> {
+    changed_with_metadata(actual, ideal, a, b, dir, &a.package)
+}
+
+pub(super) fn changed_with_metadata(
+    actual: &Tree,
+    ideal: &Tree,
+    a: &Node,
+    b: &Node,
+    dir: &Path,
+    metadata: &serde_json::Value,
+) -> Result<bool, Error> {
     // The project root is a traversal container, never an install action.
     if a.location.is_empty() && b.location.is_empty() {
         return Ok(false);
@@ -152,7 +163,7 @@ fn changed(actual: &Tree, ideal: &Tree, a: &Node, b: &Node, dir: &Path) -> Resul
     let new = ideal.link(&b.location).map_or(b, |link| link.target());
     if old.version() != new.version()
         || a.target != b.target
-        || super::patch_integrity(&a.package) != super::patch_integrity(&b.package)
+        || super::patch_integrity(metadata) != super::patch_integrity(&b.package)
         || b.package["patchRemoved"] == true
         || (b.target.is_none() && !super::same_diff_source(a, b))
     {
@@ -313,11 +324,28 @@ impl FilteredDiff {
             let new = desired.filter(|node| !node.inert() && !omitted(node));
             let bucket = match (old, new) {
                 (None, None) => continue,
-                (Some(node), None)
-                    if desired.is_none()
+                (Some(node), next)
+                    if (desired.is_none() || next.is_some())
                         && retained_bundle(actual, ideal, node, dir, &blocked)? =>
                 {
-                    &mut result.unchanged
+                    // diffNode moves the actual child before comparing
+                    // slots. It replaces even an existing ideal child.
+                    // A moved child no longer bundled by its new parent
+                    // becomes an addition if no sibling can require it.
+                    let unbundled = node
+                        .in_node_modules()
+                        .and_then(|parent| ideal.inventory.get(parent))
+                        .is_some_and(|parent| {
+                            let loc = &parent.location;
+                            !parent.bundles(&node.name)
+                                && node.edges_in.iter().all(|(from, _)| from == loc)
+                                && !ideal.in_dependency_bundle(parent)
+                        });
+                    if unbundled {
+                        &mut result.added
+                    } else {
+                        &mut result.unchanged
+                    }
                 }
                 (Some(_), None) => &mut result.removed,
                 (None, Some(node)) if ideal.in_dependency_bundle(node) => &mut result.unchanged,
@@ -559,7 +587,11 @@ mod inert_tests {
             }))
             .unwrap();
             let mut tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
-            tree.inventory.nodes.get_mut(parent).unwrap().failed_optional = inert;
+            tree.inventory
+                .nodes
+                .get_mut(parent)
+                .unwrap()
+                .failed_optional = inert;
             tree
         };
         for old in [false, true] {

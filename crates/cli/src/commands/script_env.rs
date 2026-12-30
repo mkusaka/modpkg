@@ -176,9 +176,19 @@ impl<'a> TypedOptions<'a> {
 }
 
 pub(super) fn report_invalid(invalid_types: Vec<(&str, Option<&str>, String)>) {
+    report_invalid_with_switches(invalid_types, &[]);
+}
+
+pub(super) fn report_invalid_with_switches(
+    invalid_types: Vec<(&str, Option<&str>, String)>,
+    switches: &[&str],
+) {
     for (key, value, reason) in invalid_types {
-        let display =
-            value.map_or_else(|| "true".into(), |v| super::config::invalid_display(key, v));
+        let display = match value {
+            None => "true".into(),
+            Some(v @ ("true" | "false")) if switches.contains(&key) => v.into(),
+            Some(v) => super::config::invalid_display(key, v),
+        };
         eprintln!("mod warn invalid config {key}={display} set in command line options");
         eprintln!("mod warn invalid config Must be {reason}");
     }

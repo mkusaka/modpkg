@@ -96,6 +96,13 @@ impl super::Shrinkwrap {
                     if meta["link"] == true {
                         continue;
                     }
+                    // loadVirtual runs #assignBundles only for an original
+                    // pre-v2 header. The synthetic v1 header above is just
+                    // for parsing the old table, not evidence of bundling.
+                    if header.is_some_and(|v| v >= 2) {
+                        let fields = meta.as_object_mut().unwrap();
+                        fields.shift_remove("bundleDependencies");
+                    }
                     project_legacy_entry(root, name, dep, meta);
                     pending.push((location, dep));
                 }
@@ -304,6 +311,13 @@ pub(super) fn hydrate_links(
                 spec
             };
         }
+        // A manifest refresh supplies declarations, not the historical
+        // dependency flags that loadVirtual copies to each alias.
+        for flag in ["dev", "optional"] {
+            if record[flag] == true {
+                meta[flag] = true.into();
+            }
+        }
         *record = meta;
     }
     Ok(())
@@ -327,7 +341,8 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         let deps = deps
             .as_object()
             .ok_or_else(|| Error::new("EINVALIDLOCK", "Invalid legacy dependencies"))?;
-        for (name, dep) in deps {
+        let mut bundle_roots = Vec::new();
+        for (name, dep) in crate::node::declaration_entries(deps) {
             let loc = child_location(&parent, name);
             let mut meta = dep
                 .as_object()
@@ -436,8 +451,16 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                         return Err(Error::new("EINVALIDLOCATION", source));
                     }
                     packages.insert(loc, json!({"resolved":target, "link":true}));
-                    if !target.is_empty() {
+                    // #metaFromLock creates the physical record once.
+                    // A second alias must not replace the first requires
+                    // map or erase its dev/optional relationship.
+                    if !target.is_empty() && !packages.contains_key(&target) {
                         let mut member = crate::Node::new(&target, json!({}))?.package;
+                        for flag in ["dev", "optional"] {
+                            if dep[flag] == true {
+                                member[flag] = true.into();
+                            }
+                        }
                         if let Some(requires) = dep.get("requires") {
                             member["requires"] = requires.clone();
                         }
@@ -466,8 +489,28 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
                     meta.insert("version".into(), version.into());
                 }
             }
+            // load-virtual.js #assignBundles visits children in package
+            // order, not requires order. A nested dev-only request does
+            // not create an outgoing edge on an installed dependency.
+            if !parent.is_empty()
+                && packages[&parent]["inBundle"] != true
+                && meta.get("inBundle").is_some_and(|flag| flag == true)
+                && entry["requires"].get(name).is_some()
+            {
+                let optional = dep["optional"] == true && entry["optional"] != true;
+                if optional
+                    || dep["dev"] != true
+                    || entry["dev"] == true
+                    || directory_targets.contains(&parent)
+                {
+                    bundle_roots.push(name);
+                }
+            }
             packages.insert(loc.clone(), Value::Object(meta));
             pending.push((loc, dep));
+        }
+        if !bundle_roots.is_empty() {
+            packages[&parent]["bundleDependencies"] = json!(bundle_roots);
         }
     }
     let mut archive_children: HashMap<String, Vec<(String, String)>> = HashMap::new();
@@ -483,23 +526,6 @@ pub(super) fn migrate(data: &Value) -> Result<Map<String, Value>, Error> {
         let Some(fields) = requires.as_object() else {
             continue;
         };
-        // load-virtual.js #assignBundles: legacy locks mark individual
-        // members, including hoisted descendants. Only direct members
-        // explicitly required by a non-bundled parent are bundle roots.
-        if !loc.is_empty() && packages[&loc]["inBundle"] != true {
-            let bundled: Vec<_> = fields
-                .keys()
-                .filter(|name| {
-                    packages
-                        .get(&child_location(&loc, name))
-                        .is_some_and(|child| child["inBundle"] == true)
-                })
-                .cloned()
-                .collect();
-            if !bundled.is_empty() {
-                packages[&loc]["bundleDependencies"] = json!(bundled);
-            }
-        }
         for (name, spec) in fields {
             let mut parent = loc.as_str();
             let dep = loop {
@@ -918,6 +944,82 @@ impl Tree {
 mod tests {
     use super::archive_version;
 
+    // npm/cli 7acc3775 lib/arborist/load-virtual.js #assignBundles.
+    // npm 11.21.3 walks the legacy children and checks parent.edgesOut.
+    #[test]
+    fn legacy_bundle_roots_follow_child_order_and_exclude_dev_only_edges() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+
+        for dev in [false, true] {
+            let lock = Shrinkwrap::from_json(json!({
+                "lockfileVersion":1,
+                "dependencies":{"host":{
+                    "version":"1.0.0",
+                    "requires":{"alpha":"1","beta":"1","gamma":"1","10":"1","2":"1"},
+                    "dependencies":{
+                        "beta":{"version":"1.0.0","bundled":true},
+                        "gamma":{"version":"1.0.0","bundled":true,"optional":true},
+                        "alpha":{"version":"1.0.0","bundled":true,"dev":dev},
+                        "10":{"version":"1.0.0","bundled":true},
+                        "2":{"version":"1.0.0","bundled":true},
+                        "extra":{"version":"1.0.0","bundled":true}
+                    }
+                }}
+            }))
+            .unwrap();
+            let host = &lock.packages["node_modules/host"];
+            let expected = if dev {
+                json!(["2", "10", "beta", "gamma"])
+            } else {
+                json!(["2", "10", "beta", "gamma", "alpha"])
+            };
+            assert_eq!(host["bundleDependencies"], expected);
+            assert_eq!(host["optionalDependencies"]["gamma"], "1");
+            assert_eq!(host["devDependencies"]["alpha"].is_string(), dev);
+        }
+    }
+
+    // npm/cli 7acc3775 lib/shrinkwrap.js #metaFromLock and
+    // lib/arborist/load-virtual.js #loadLink. Multiple v1 aliases share
+    // the first target's flags before and after manifest hydration.
+    #[test]
+    fn legacy_directory_aliases_keep_the_first_target_flags_and_requests() {
+        use crate::{Arborist, Shrinkwrap};
+        use serde_json::json;
+        use std::fs;
+
+        for flag in ["dev", "optional"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let pkg = json!({"name":"root","dependencies":{"foo":"file:lib","bar":"file:lib"}});
+            let lock = json!({
+                "lockfileVersion":1,"requires":true,"dependencies":{
+                    "foo":{"version":"file:lib",(flag):true,"requires":{"dep":"1"}},
+                    "bar":{"version":"file:lib","requires":{"other":"1"}},
+                    "dep":{"version":"1.0.0",(flag):true}
+                }
+            });
+            let parsed = Shrinkwrap::from_json(lock.clone()).unwrap();
+            assert_eq!(parsed.packages["lib"][flag], true);
+            assert_eq!(parsed.packages["lib"]["dependencies"], json!({"dep":"1"}));
+            fs::create_dir(root.join("lib")).unwrap();
+            fs::write(root.join("package.json"), pkg.to_string()).unwrap();
+            fs::write(root.join("package-lock.json"), lock.to_string()).unwrap();
+            fs::write(
+                root.join("lib/package.json"),
+                r#"{"name":"lib","version":"1.0.0","dependencies":{"dep":"1"}}"#,
+            )
+            .unwrap();
+            let tree = Arborist::new(root).load_virtual().unwrap();
+            let flags = tree.virtual_flags().unwrap();
+            for loc in ["lib", "node_modules/foo", "node_modules/bar"] {
+                assert_eq!(flags[loc].dev, flag == "dev");
+                assert_eq!(flags[loc].optional, flag == "optional");
+            }
+        }
+    }
+
     #[test]
     fn legacy_equal_depth_requests_compare_the_final_package_path() {
         use crate::{Arborist, Shrinkwrap};
@@ -1122,6 +1224,35 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read_to_string(path).unwrap(), input.to_string());
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-virtual.js #assignBundles
+    // checks the original header even when only a legacy table exists.
+    #[test]
+    fn inspection_only_infers_bundle_roots_for_original_legacy_headers() {
+        use crate::Shrinkwrap;
+        use serde_json::json;
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("package-lock.json");
+        for version in 1..=4 {
+            let input = json!({
+                "lockfileVersion":version,"requires":true,
+                "dependencies":{"host":{
+                    "version":"1.0.0","requires":{"child":"1"},
+                    "dependencies":{"child":{"version":"1.0.0","bundled":true}}
+                }}
+            });
+            fs::write(&path, input.to_string()).unwrap();
+            let lock = Shrinkwrap::load_for_inspection(tmp.path()).unwrap();
+            let host = &lock.packages["node_modules/host"];
+            let child = &lock.packages["node_modules/host/node_modules/child"];
+            assert_eq!(host["dependencies"]["child"], "1");
+            assert_eq!(host["bundleDependencies"].is_array(), version == 1);
+            assert_eq!(child["inBundle"], true);
+            assert_eq!(fs::read_to_string(&path).unwrap(), input.to_string());
+        }
     }
 
     #[test]

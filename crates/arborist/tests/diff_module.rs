@@ -264,3 +264,40 @@ fn retain_bundles_after_boolean_and_object_normalization() {
         }
     }
 }
+
+// npm/cli 7acc3775 lib/diff.js diffNode, test/diff.js "diff two trees".
+// A moved bundle replaces the matching ideal slot before getAction runs.
+#[test]
+fn unchanged_bundler_transfers_children_before_their_slot_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = "node_modules/host";
+    let child = "node_modules/host/node_modules/child";
+    let tree = |version: &str, bundles: Value| {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":{"name":"project"},
+                (host):{
+                    "version":"1.0.0","dependencies":{"child":"*"},
+                    "bundleDependencies":bundles
+                },
+                (child):{"version":version}
+            }
+        }));
+        Arborist::load_from_shrinkwrap(lock.unwrap(), None).unwrap()
+    };
+    let actual = tree("1.0.0", json!(["child"]));
+    for (bundles, action) in [
+        (json!(["child"]), None),
+        (json!(["another"]), Some(DiffAction::Add)),
+        (json!([]), Some(DiffAction::Change)),
+    ] {
+        let ideal = tree("2.0.0", bundles);
+        let diff = FilteredDiff::calculate(&actual, &ideal, &[], dir.path()).unwrap();
+        let branch = diff.branches();
+        assert_eq!(branch.get(1).and_then(|item| item.action), action);
+        assert_eq!(diff.unchanged.iter().any(|p| p == child), action.is_none());
+        assert_eq!(actual.inventory.get(child).unwrap().version(), "1.0.0");
+        assert_eq!(ideal.inventory.get(child).unwrap().version(), "2.0.0");
+    }
+}

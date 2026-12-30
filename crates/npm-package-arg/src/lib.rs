@@ -339,9 +339,31 @@ fn relative_path(base: &Path, path: &Path, fold_case: bool) -> PathBuf {
     rel
 }
 
+// npm-package-arg fromFile decodes the standalone URL before resolving
+// the home shorthand. In a URL, ".." can cancel an empty segment. Path
+// components would collapse repeated separators before seeing the parent.
+#[cfg(unix)]
+fn home_url_path(source: &str) -> PathBuf {
+    let mut parts = Vec::new();
+    for part in source.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if matches!(source.rsplit('/').next(), Some("." | "..")) {
+        parts.push("");
+    }
+    parts.join("/").into()
+}
+
 // Preserve the home shorthand in the saved spec. Like URL resolution,
 // collapse dot segments within it and keep a final directory slash.
 // A parent outside the home subtree must not be silently re-rooted.
+#[cfg(not(unix))]
 fn home_save(path: &Path, source: &str) -> PathBuf {
     if !source
         .split(std::path::is_separator)
@@ -460,7 +482,7 @@ fn from_file_with(
         normalized = if source.starts_with("////") {
             normalize(path)
         } else {
-            normalize(Path::new(trimmed))
+            home_url_path(trimmed)
         };
         let ordinary = if path.starts_with("~") {
             Path::new(original)
@@ -476,7 +498,11 @@ fn from_file_with(
     let (fetch, save) = if let Ok(tail) = home_path.strip_prefix("~") {
         let home =
             std::env::home_dir().ok_or_else(|| error("EINVALIDFILE", "Missing home directory"))?;
-        (normalize(&home.join(tail)), home_save(home_path, source))
+        #[cfg(unix)]
+        let save = home_path.to_owned();
+        #[cfg(not(unix))]
+        let save = home_save(home_path, source);
+        (normalize(&home.join(tail)), save)
     } else {
         let resolved = normalize(&base.join(path));
         let save = if path.has_root() {
@@ -488,10 +514,17 @@ fn from_file_with(
         (resolved, save)
     };
     res.fetch_spec = Some(fetch.to_string_lossy().into_owned());
-    res.save_spec = Some(format!(
-        "file:{}",
-        save.to_string_lossy().replace('\\', "/")
-    ));
+    let save = save.to_string_lossy().replace('\\', "/");
+    // fromFile shortens exactly one slash after replacing backslashes.
+    // On POSIX the fetch path still contains the literal filename bytes.
+    // Keep native Windows UNC and verbatim drive paths unchanged.
+    #[cfg(unix)]
+    let save = if save.starts_with("//") {
+        &save[1..]
+    } else {
+        &save
+    };
+    res.save_spec = Some(format!("file:{save}"));
     Ok(())
 }
 
@@ -564,6 +597,45 @@ mod tests {
             let spec = npa(raw, base).unwrap();
             assert_eq!(spec.fetch_spec, plain.fetch_spec, "{raw}");
             assert_eq!(spec.save_spec, plain.save_spec, "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js fromFile: the save spec
+    // uses specUrl.pathname, while fetchSpec uses path.resolve.
+    #[cfg(unix)]
+    #[test]
+    fn home_urls_remove_dot_segments_before_collapsing_empty_segments() {
+        let base = Path::new("/test/a/b");
+        for (raw, fetch, save) in [
+            ("file:~/one//../two", "one/two", "file:~/one/two"),
+            ("file:~/one///../two", "one/two", "file:~/one//two"),
+            ("file:~/one//./two/", "one/two", "file:~/one//two/"),
+            ("file:~/one//..", "one", "file:~/one/"),
+            ("file:~/one//../..", "", "file:~/"),
+            ("file:~/one//../../pkg", "pkg", "file:~/pkg"),
+            ("file:~/one///.", "one", "file:~/one///"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            let plain = npa(&format!("file:~/{fetch}"), base).unwrap();
+            assert_eq!(spec.fetch_spec, plain.fetch_spec, "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
+        }
+    }
+
+    // npm/npm-package-arg e63b9418 lib/npa.js fromFile saveSpec cleanup.
+    #[cfg(unix)]
+    #[test]
+    fn literal_backslashes_change_only_the_saved_file_spec() {
+        let base = Path::new("/test");
+        for (raw, fetch, save) in [
+            (r"file:\\pkg.tgz", r"/test/\\pkg.tgz", "file:/pkg.tgz"),
+            (r"file:\\\pkg.tgz", r"/test/\\\pkg.tgz", "file://pkg.tgz"),
+            (r"file:/\pkg.tgz", r"/\pkg.tgz", "file:/pkg.tgz"),
+            (r"file:/\\pkg.tgz", r"/\\pkg.tgz", "file://pkg.tgz"),
+        ] {
+            let spec = npa(raw, base).unwrap();
+            assert_eq!(spec.fetch_spec.as_deref(), Some(fetch), "{raw}");
+            assert_eq!(spec.save_spec.as_deref(), Some(save), "{raw}");
         }
     }
 

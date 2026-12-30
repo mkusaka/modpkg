@@ -169,7 +169,7 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
         return;
     };
     let mut valid = Vec::new();
-    let mut deps = vec![];
+    let mut deps = Fields::new();
     for item in items {
         if let Some(name) = item.as_str().filter(|s| !s.is_empty()) {
             valid.push(item.clone());
@@ -177,15 +177,19 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
                 && !data
                     .get("dependencies")
                     .is_some_and(|d| d.get(name).is_some())
-                && !deps.contains(&name)
+                && !deps.contains_key(name)
             {
                 change!(changes, "Non-dependency in bundleDependencies: {name}");
-                deps.push(name);
+                deps.insert(name.to_owned(), "*".into());
             }
-        } else {
-            let display = item
-                .as_str()
-                .map_or_else(|| item.to_string(), str::to_owned);
+        } else if changes.is_some() {
+            // Template interpolation uses JavaScript string conversion,
+            // not a JSON dump of the invalid member and its fields.
+            let display = if item.is_null() {
+                "null".into()
+            } else {
+                super::field_label(item).unwrap_or_else(|_| "[object Object]".into())
+            };
             match key {
                 "files" => {
                     change!(changes, "Invalid filename in 'files' list: {display}");
@@ -199,17 +203,13 @@ fn list(data: &mut Fields, key: &str, mut changes: Option<&mut Vec<String>>) {
             }
         }
     }
-    if !deps.is_empty() {
-        let missing: Vec<_> = deps.into_iter().map(str::to_owned).collect();
-        if let Some(map) = data
+    if !deps.is_empty()
+        && let Some(map) = data
             .entry("dependencies")
             .or_insert_with(|| json!({}))
             .as_object_mut()
-        {
-            for name in missing {
-                map.insert(name, "*".into());
-            }
-        }
+    {
+        map.extend(deps);
     }
     data.insert(key.into(), Value::Array(valid));
 }
@@ -339,6 +339,35 @@ const TYPOS: &[(&str, &str)] = &[
     ("publicationConfig", "publishConfig"),
     ("script", "scripts"),
 ];
+
+// npm/package-json v8.0.0 test/normalize-data.js fixFilesField and
+// fixBundleDependenciesField. Keep duplicate valid entries but infer
+// each missing dependency only once, in its first occurrence order.
+#[test]
+fn list_diagnostics_use_javascript_string_conversion() {
+    let members = json!([{"field":1}, ["x", null, "y"], null, 1.0, "z", "a", "z"]);
+    let mut data = json!({"files":members,"bundleDependencies":members});
+    let fields = data.as_object_mut().unwrap();
+    let mut changes = Vec::new();
+    for (key, prefix) in [
+        ("files", "Invalid filename in 'files' list"),
+        ("bundleDependencies", "Invalid bundleDependencies member"),
+    ] {
+        changes.clear();
+        list(fields, key, Some(&mut changes));
+        assert_eq!(fields[key], json!(["z", "a", "z"]));
+        let mut expected = ["[object Object]", "x,,y", "null", "1"]
+            .into_iter()
+            .map(|text| format!("{prefix}: {text}"))
+            .collect::<Vec<_>>();
+        if key == "bundleDependencies" {
+            expected.push("Non-dependency in bundleDependencies: z".into());
+            expected.push("Non-dependency in bundleDependencies: a".into());
+        }
+        assert_eq!(changes, expected);
+    }
+    assert_eq!(fields["dependencies"].to_string(), r#"{"z":"*","a":"*"}"#);
+}
 
 // npm/package-json v8.0.0 test/normalize-data.js "summarizes readme"
 // and "splits string" with ECMAScript whitespace and CRLF inputs.

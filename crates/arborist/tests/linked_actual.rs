@@ -137,6 +137,35 @@ fn workspace_keeps_root_override_context() {
     assert_eq!(bar.raw_spec, "1.0.0");
 }
 
+// npm/cli 7acc3775 lib/arborist/load-actual.js #linkActualWorkspaces.
+// npm 11.21.3 loadActual({ installStrategy: 'linked' }) synthesizes
+// inner only when outer itself isn't a loaded physical top.
+#[test]
+fn linked_workspace_synthesis_only_indexes_root_fs_children() {
+    for nested in [false, true] {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let workspaces = if nested {
+            json!(["outer", "outer/inner", "sibling"])
+        } else {
+            json!(["outer/inner", "sibling"])
+        };
+        package(root, "", json!({"name":"root","workspaces":workspaces}));
+        package(root, "outer", json!({"name":"outer","version":"1.0.0"}));
+        package(root, "outer/inner", json!({"name":"inner","version":"1.0.0"}));
+        package(root, "sibling", json!({"name":"sibling","version":"1.0.0"}));
+        let mut tree = Arborist::new(root).load_actual().unwrap();
+        tree.synthesize_workspace_links().unwrap();
+        let edges = &tree.root().unwrap().edges_out;
+        assert_eq!(edges["inner"].to.is_none(), nested);
+        assert_eq!(edges["sibling"].to.as_deref(), Some("node_modules/sibling"));
+        if nested {
+            assert_eq!(edges["outer"].to.as_deref(), Some("node_modules/outer"));
+        }
+        assert!(tree.inventory.get("outer/inner").is_some());
+    }
+}
+
 #[cfg(unix)]
 mod store {
     use super::*;
@@ -309,6 +338,64 @@ mod store {
             tree.inventory.get(opt.to.as_ref().unwrap()).unwrap().name,
             "opt"
         );
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-actual.js #findMissingEdges.
+    // A direct child shadows the store sibling even for optional edges.
+    #[test]
+    fn store_sibling_is_loaded_only_without_a_direct_child() {
+        for name in ["leaf", "@scope/leaf"] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            package(root, "", json!({"name":"root","dependencies":{"dep":"1"}}));
+            link(root, "node_modules/dep", "dep");
+            let owner = location("dep");
+            package(
+                root,
+                &owner,
+                json!({"name":"dep","version":"1.0.0","optionalDependencies":{(name):"1"}}),
+            );
+            let sibling = format!("{}/{name}", owner.rsplit_once('/').unwrap().0);
+            package(root, &sibling, json!({"name":name,"version":"1.0.0"}));
+            let arb = Arborist::new(root);
+            let tree = arb.load_actual().unwrap();
+            assert!(tree.inventory.get(&sibling).is_some());
+            let local = format!("{owner}/node_modules/{name}");
+            package(root, &local, json!({"name":name,"version":"2.0.0"}));
+            let tree = arb.load_actual().unwrap();
+            let edge = &tree.inventory.get(&owner).unwrap().edges_out[name];
+            assert_eq!(edge.to.as_deref(), Some(local.as_str()));
+            assert!(tree.inventory.get(&sibling).is_none());
+        }
+    }
+
+    // npm/cli 7acc3775 lib/arborist/load-actual.js #findMissingEdges
+    // inserts a dummy parent for the store slot before resolving edges.
+    #[test]
+    fn structural_store_parent_precedes_a_hoisted_provider() {
+        for slot in ["node_modules/.store/@scope/dep@1", "node_modules/.pnpm/dep@1"] {
+            let tmp = tempdir().unwrap();
+            let root = tmp.path();
+            let owner = format!("{slot}/node_modules/dep");
+            let child = format!("{slot}/node_modules/leaf");
+            package(root, "", json!({"name":"root","dependencies":{"dep":"1"}}));
+            package(
+                root,
+                &owner,
+                json!({"name":"dep","version":"1.0.0","dependencies":{"leaf":"1"}}),
+            );
+            package(root, &child, json!({"name":"leaf","version":"1.0.0"}));
+            package(
+                root,
+                "node_modules/leaf",
+                json!({"name":"leaf","version":"2.0.0"}),
+            );
+            symlink(root.join(&owner), root.join("node_modules/dep")).unwrap();
+            let tree = Arborist::new(root).load_actual().unwrap();
+            let edge = &tree.inventory.get(&owner).unwrap().edges_out["leaf"];
+            assert_eq!(edge.to.as_deref(), Some(child.as_str()));
+            assert!(tree.edge_valid(edge));
+        }
     }
 
     #[test]

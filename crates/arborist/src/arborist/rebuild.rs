@@ -311,12 +311,7 @@ impl Task {
         });
         if let (Some(report), Some(id)) = (capture.as_mut(), &identity) {
             report.run_log.push(serde_json::json!([
-                "info",
-                "run",
-                id,
-                event,
-                location,
-                command
+                "info", "run", id, event, location, command
             ]));
         }
         let result = run_script_pkg(&opts, &self.manifest).map_err(io_error)?;

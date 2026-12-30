@@ -336,16 +336,15 @@ fn update_completion_lists_installed_packages() {
 }
 
 fn registry(root: &Path, name: &str) {
-    seed_registry(root, name, None);
+    seed_registry(root, name, json!({}));
 }
-fn seed_registry(root: &Path, name: &str, engines: Option<serde_json::Value>) {
+fn seed_registry(root: &Path, name: &str, fields: serde_json::Value) {
     let mut packument = json!({"name":name,"dist-tags":{"latest":"1.1.0"},"versions":{}});
     for version in ["1.0.0", "1.1.0"] {
         let src = root.join("src").join(name).join(version);
-        let mut pkg = json!({"name":name,"version":version});
-        if let Some(required) = &engines {
-            pkg["engines"] = required.clone();
-        }
+        let mut pkg = fields.clone();
+        pkg["name"] = json!(name);
+        pkg["version"] = json!(version);
         if name == "canvas" {
             pkg["scripts"] = json!({"postinstall":"node hook.js"});
         }
@@ -602,6 +601,36 @@ fn local_engine_precedence() {
     check("warn EBADDEVENGINES", "EBADENGINE");
 }
 
+// npm/cli 7acc3775 lib/npm.js and lib/base-cmd.js checkDevEngines
+// run before command-specific validation, unlike ordinary engines.
+#[test]
+fn developer_engines_precede_edit_errors_and_warn_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let runtime = json!({"name":"node","version":"0.0.1"});
+    let mut app = json!({"name":"app","devEngines":{"runtime":runtime}});
+    manifest(root, app.clone());
+    for (args, absent) in [
+        (&["uninstall"][..], "Must provide a package name"),
+        (&["update", "foo@1", "--depth=1"], "EUPDATEARGS"),
+        (&["install", "--allow-scripts=foo"], "EALLOWSCRIPTS"),
+    ] {
+        let out = run(root, args, false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADDEVENGINES"), "{stderr}");
+        assert!(!stderr.contains(absent), "{stderr}");
+        assert!(!stderr.contains("See RFC0019."), "{stderr}");
+    }
+    assert!(!root.join("package-lock.json").exists());
+    assert!(!root.join("node_modules").exists());
+    app["devEngines"]["runtime"]["onFail"] = json!("warn");
+    manifest(root, app);
+    let out = run(root, &["install", "--ignore-scripts"], true);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let intro = "The developer of this package has specified";
+    assert_eq!(stderr.matches(intro).count(), 1, "{stderr}");
+}
+
 // npm/cli 7acc3775 workspaces/arborist/lib/arborist/build-ideal-tree.js
 // checkEngineAndPlatform: force bypasses Node, never the npm version.
 #[test]
@@ -652,7 +681,7 @@ fn dependency_engine_checks_use_the_launching_runtime() {
         let root = tmp.path();
         let app = json!({"name":"app","dependencies":{"alpha":"1.1.0"}});
         manifest(root, app);
-        seed_registry(root, "alpha", Some(json!({"node":"22.1.0"})));
+        seed_registry(root, "alpha", json!({"engines":{"node":"22.1.0"}}));
         let out = Command::new(env!("CARGO_BIN_EXE_mod"))
             .current_dir(root)
             .env("HOME", root)
@@ -744,6 +773,64 @@ fn global_directory_ignores_dev_engines() {
     }
 }
 
+// npm/cli 7acc3775 build-ideal-tree.js #checkEngineAndPlatform includes
+// transitive packages before reify.js returns early for a dry run.
+#[test]
+fn global_engine_checks_cover_previews_and_warn_once() {
+    for (name, dry, strict) in [
+        ("alpha", true, true),
+        ("beta", true, false),
+        ("beta", false, false),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let modules = global_modules(&prefix);
+        fs::create_dir_all(&modules).unwrap();
+        seed_registry(root, "beta", json!({"engines":{"npm":"0.0.1"}}));
+        seed_registry(root, "alpha", json!({"dependencies":{"beta":"1.1.0"}}));
+        let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap(), name];
+        if dry {
+            args.push("--dry-run");
+        }
+        if strict {
+            args.push("--engine-strict");
+        }
+        let out = run(root, &args, !strict);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADENGINE"), "{stderr}");
+        let warnings = stderr.matches("warn EBADENGINE").count();
+        assert_eq!(warnings, usize::from(!strict), "{stderr}");
+        assert_eq!(modules.join(name).exists(), !dry);
+        assert!(!modules.join("alpha").exists());
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js
+// "npm i -g npm engines check failure" precedes all Arborist mutations.
+#[test]
+fn global_npm_preflight_rejects_before_other_requests_are_installed() {
+    for spec in ["npm", "npm@1.0.0"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let prefix = root.join("global");
+        let alpha = json!({"name":"alpha","version":"1.0.0"});
+        manifest(&root.join("alpha"), alpha.clone());
+        seed_registry(root, "npm", json!({"engines":{"node":"~1"}}));
+        let args = ["install", "-g", "--prefix", prefix.to_str().unwrap()];
+        for other in ["./alpha", "./missing.tgz"] {
+            let mut request = args.to_vec();
+            request.extend([other, spec]);
+            let out = run(root, &request, false);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("EBADENGINE"), "{stderr}");
+            assert!(!global_modules(&prefix).join("alpha").exists());
+            assert!(!global_modules(&prefix).join("npm").exists());
+        }
+        assert_eq!(read(root, "alpha/package.json"), alpha);
+    }
+}
+
 // npm/cli 7acc3775 test/lib/commands/install.js
 // "npm i -g npm engines check failure forced override" and lib/commands/install.js.
 #[test]
@@ -759,7 +846,7 @@ fn global_npm_engine_check() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let prefix = root.join("global");
-        seed_registry(root, "npm", Some(engines));
+        seed_registry(root, "npm", json!({"engines":engines}));
         let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap(), "npm"];
         if force {
             args.push("--force");
@@ -1064,5 +1151,71 @@ fn edit_errors_separate_codes_and_prefix_each_terminal_line() {
             assert_eq!(lines.next().unwrap(), format!("mod error {line}"));
         }
         assert_eq!(fs::read(&lock).unwrap(), before);
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/install.js allow-git and allow-remote,
+// plus node_modules/pacote/lib/fetcher.js canUse for local root requests.
+#[test]
+fn global_source_errors_precede_publication_and_hide_private_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let alpha = json!({"name":"alpha","version":"1.0.0"});
+    manifest(&root.join("alpha"), alpha);
+    for (kind, source) in [
+        ("file", "./unavailable.tgz"),
+        ("directory", "./unavailable"),
+        ("git", "github:example/demo"),
+        ("remote", "https://example.invalid/archive.tgz?hidden=value"),
+    ] {
+        let flag = format!("--allow-{kind}=none");
+        let code = format!("EALLOW{}", kind.to_uppercase());
+        let message = format!(r#"Fetching packages of type "{kind}" have been disabled"#);
+        for batch in [false, true] {
+            let mut args = vec!["install", "-g", "--prefix", prefix.to_str().unwrap()];
+            args.push(&flag);
+            if batch {
+                let local = kind != "directory";
+                args.push(if local { "./alpha" } else { "alpha" });
+            }
+            args.push(source);
+            let out = run(root, &args, false);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(&code), "{stderr}");
+            assert!(stderr.contains(&message), "{stderr}");
+            assert!(!stderr.contains("hidden=value"), "{stderr}");
+            assert!(!global_modules(&prefix).join("alpha").exists());
+        }
+    }
+}
+
+// npm/cli 7acc3775 test/lib/commands/uninstall.js "no args global" with
+// a present manifest. build-ideal-tree.js passes its name to npa(name).
+#[test]
+fn global_uninstall_distinguishes_missing_and_invalid_inferred_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let prefix = root.join("global");
+    let installed = global_modules(&prefix).join("app");
+    manifest(&installed, json!({"name":"app","version":"1.0.0"}));
+    let undefined = "Cannot read properties of undefined (reading 'indexOf')";
+    let null_error = "Cannot read properties of null (reading 'name')";
+    for (pkg, summary) in [
+        (json!({}), undefined),
+        (json!({"name":null}), null_error),
+        (json!({"name":42}), "arg.indexOf is not a function"),
+    ] {
+        manifest(&prefix, pkg);
+        let mut args = vec!["rm", "-g", "--prefix", prefix.to_str().unwrap(), "--json"];
+        let out = run(root, &args, false);
+        let body: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["error"]["summary"], summary);
+        assert!(body["error"].get("code").is_none());
+        args.push("--package-lock-only");
+        let lock = run(root, &args, false);
+        let stderr = String::from_utf8_lossy(&lock.stderr);
+        assert!(stderr.contains("ESHRINKWRAPGLOBAL"), "{stderr}");
+        assert!(installed.join("package.json").exists());
     }
 }

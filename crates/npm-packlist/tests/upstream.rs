@@ -45,6 +45,34 @@ fn strict_documents_override_default_ignores_only_at_the_root() {
     assert_eq!(files, ["package.json", "COPYING.txt.orig", "README.orig"]);
 }
 
+// npm/npm-packlist v11.3.0 lib/index.js defaults and ignore-walk
+// nocase rules. An explicit top-level files entry can still opt in.
+#[test]
+fn ignore_file_defaults_match_case_variants_at_every_depth() {
+    for files in [None, Some("nested"), Some(".GITIGNORE")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pkg = serde_json::json!({});
+        if let Some(path) = files {
+            pkg["files"] = serde_json::json!([path]);
+        }
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                ".GITIGNORE":"",
+                ".NpmIgnore":"",
+                "nested":{".GitIgnore":"",".NPMIGNORE":"","a.txt":""}
+            }),
+        );
+        let paths = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        if files == Some(".GITIGNORE") {
+            assert_eq!(paths, [".GITIGNORE", "package.json"]);
+        } else {
+            assert_eq!(paths, ["package.json", "nested/a.txt"]);
+        }
+    }
+}
+
 // npm/npm-packlist v11.3.0 lib/index.js defaults: ".*.swp"
 // requires two distinct dots, even when the star matches no characters.
 #[test]
@@ -84,6 +112,32 @@ fn ignore_file_matches_and_negations_ignore_case() {
         fs::write(tmp.path().join(name), rules).unwrap();
         let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
         assert_eq!(files, ["package.json", "nested/Public.Log"]);
+    }
+}
+
+// npm/cli 7acc3775 npm-packlist/node_modules/ignore-walk/lib/index.js
+// uses JavaScript whitespace before Minimatch compilation.
+#[test]
+fn ignore_patterns_strip_a_bom_but_not_next_line() {
+    for name in [".npmignore", ".gitignore"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let pkg = serde_json::json!({});
+        materialize(
+            tmp.path(),
+            &serde_json::json!({
+                "package.json":"{}",
+                "a.txt":"","b.txt":"","c.txt":"","d.txt":"","e.txt":""
+            }),
+        );
+        let rules = "\u{feff}a.txt\n\u{feff}  b.txt \u{feff}\n\u{85}c.txt\n*.tmp\n\u{feff}#d.txt\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        assert_eq!(files, ["package.json", "c.txt", "d.txt", "e.txt"]);
+
+        let rules = "*.txt\n\u{feff}!a.txt\n\u{feff} !b.txt \u{feff}\n\u{85}!c.txt\n";
+        fs::write(tmp.path().join(name), rules).unwrap();
+        let files = modpkg_npm_packlist::packlist(tmp.path(), &pkg).unwrap();
+        assert_eq!(files, ["package.json", "a.txt", "b.txt"]);
     }
 }
 
@@ -141,6 +195,56 @@ fn ignore_fixtures() {
 fn package_files() {
     fixtures(|t| t.starts_with("package-json"));
 }
+// npm/npm-packlist v11.3.0 test/workspace.js and PackWalker
+// additionalDefaults. The package files list can opt a member back in.
+#[test]
+fn workspace_defaults_ignore_case_without_an_ignore_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let members = [root.join("packages/WIDGET")];
+    for explicit in [false, true] {
+        let mut pkg = serde_json::json!({});
+        if explicit {
+            pkg["files"] = serde_json::json!(["packages/widget"]);
+        }
+        materialize(
+            &root,
+            &serde_json::json!({
+                "package.json":pkg.to_string(),
+                "packages":{"widget":{"a.txt":""},"other":{"b.txt":""}}
+            }),
+        );
+        let report = packlist_report(&root, &pkg, None, Some(&root), &members).unwrap();
+        let expected = if explicit {
+            "packages/widget/a.txt"
+        } else {
+            "packages/other/b.txt"
+        };
+        assert_eq!(report.files, ["package.json", expected]);
+    }
+}
+
+// npm/npm-packlist v11.3.0 test/workspace.js "packing a workspace
+// root does not include children", extended to ignore-walk matchBase.
+#[test]
+fn single_component_workspace_rules_match_nested_basenames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    materialize(
+        &root,
+        &serde_json::json!({
+            "package.json":"{}",
+            "widget":{"c.txt":""},
+            "packages":{"widget":{"a.txt":""},"other":{"b.txt":"","widget":""}},
+            "deep":{"packages":{"other":{"d.txt":""}}}
+        }),
+    );
+    let pkg = serde_json::json!({});
+    let members = [root.join("widget"), root.join("packages/other")];
+    let report = packlist_report(&root, &pkg, None, Some(&root), &members).unwrap();
+    assert_eq!(report.files, ["package.json", "deep/packages/other/d.txt"]);
+}
+
 #[test]
 fn workspace_ignores() {
     fixtures(|t| t.starts_with("workspace."));

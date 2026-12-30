@@ -70,22 +70,71 @@ pub fn rsort_with<'a>(list: &[&'a str], options: Options) -> Result<Vec<&'a str>
     sorted(list, true, options)
 }
 pub fn eq(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "=", b)
+    eq_with(a, b, Options::default())
+}
+pub fn eq_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    cmp_with(a, "=", b, options)
 }
 pub fn neq(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "!=", b)
+    neq_with(a, b, Options::default())
+}
+pub fn neq_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    cmp_with(a, "!=", b, options)
 }
 pub fn gt(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, ">", b)
+    gt_with(a, b, Options::default())
+}
+pub fn gt_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    cmp_with(a, ">", b, options)
 }
 pub fn gte(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, ">=", b)
+    gte_with(a, b, Options::default())
+}
+pub fn gte_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    cmp_with(a, ">=", b, options)
 }
 pub fn lt(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "<", b)
+    lt_with(a, b, Options::default())
+}
+pub fn lt_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    cmp_with(a, "<", b, options)
 }
 pub fn lte(a: &str, b: &str) -> Result<bool, Error> {
-    cmp(a, "<=", b)
+    lte_with(a, b, Options::default())
+}
+pub fn lte_with(a: &str, b: &str, options: Options) -> Result<bool, Error> {
+    cmp_with(a, "<=", b, options)
+}
+
+// npm/node-semver 10745038 test/functions/{eq,neq,gt,gte,lt,lte}.js,
+// "comparison tests" and "equality tests" with the loose fixtures.
+#[test]
+fn named_predicates_respect_loose_options() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let check = |a: &str, b: &str, order: Ordering| {
+        assert_eq!(eq_with(a, b, loose), Ok(order.is_eq()));
+        assert_eq!(neq_with(a, b, loose), Ok(!order.is_eq()));
+        assert_eq!(gt_with(a, b, loose), Ok(order.is_gt()));
+        assert_eq!(gte_with(a, b, loose), Ok(order.is_ge()));
+        assert_eq!(lt_with(a, b, loose), Ok(order.is_lt()));
+        assert_eq!(lte_with(a, b, loose), Ok(order.is_le()));
+    };
+    for (a, b) in [
+        ("1.2.3", "=1.2.3"),
+        ("1.2.3-0", "v 1.2.3-0"),
+        ("1.2.3-beta+build", " = 1.2.3-beta+otherbuild"),
+    ] {
+        assert!(eq(a, b).is_err());
+        check(a, b, Ordering::Equal);
+        check(b, a, Ordering::Equal);
+    }
+    for (a, b) in [("v0.0.0", "0.0.0-foo"), ("=1.2.3", "1.2.3-0")] {
+        check(a, b, Ordering::Greater);
+        check(b, a, Ordering::Less);
+    }
 }
 
 // npm/node-semver 10745038 test/functions/{sort,rsort}.js, "sorting".

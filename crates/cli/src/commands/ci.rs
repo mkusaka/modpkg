@@ -425,6 +425,23 @@ pub(super) fn clean_options(args: &[String]) -> &[String] {
 
 pub(super) const GLOBAL_ERROR: &str = "ECIGLOBAL: `mod ci` does not work for global packages";
 
+fn ci_config_checks(cfg: &modpkg_config::Config) -> Result<(), String> {
+    // npm checks the CLI source, even for negated or explicit false values,
+    // in a fixed order. An option's operand is not a separate patch flag.
+    for flag in ["allow-unused-patches", "ignore-patch-failures"] {
+        if cfg.source(flag) == Some(modpkg_config::Source::Cli) {
+            return Err(format!(
+                "ECIPATCHFLAG: The --{flag} flag is not allowed with `mod ci`."
+            ));
+        }
+    }
+    // CI.exec resolves the project policy before constructing Arborist,
+    // even for an absent prefix or when --ignore-scripts is in effect.
+    crate::utils::resolve_allow_scripts::check_project(cfg)?;
+    lockfile_version(cfg)?;
+    Ok(())
+}
+
 pub(super) fn ci_with_config(
     args: &[String],
     script_command: &str,
@@ -469,19 +486,14 @@ pub(super) fn ci_with_config(
     if cfg.get("global") == Some("true") || cfg.get("location") == Some("global") {
         return Err(GLOBAL_ERROR.into());
     }
-    // npm checks the CLI source, even for negated or explicit false values,
-    // in a fixed order. An option's operand is not a separate patch flag.
-    for flag in ["allow-unused-patches", "ignore-patch-failures"] {
-        if cfg.source(flag) == Some(modpkg_config::Source::Cli) {
-            return Err(format!(
-                "ECIPATCHFLAG: The --{flag} flag is not allowed with `mod ci`."
-            ));
+    if let Err(error) = ci_config_checks(&cfg) {
+        // npm.js checks devEngines before CI.exec. Read the owner here only
+        // on failure, otherwise reuse the normal reify_selected check.
+        if missing.is_none() {
+            super::run_script::engines::check_developer(Path::new("."), &cfg)?;
         }
+        return Err(error);
     }
-    // CI.exec resolves the project policy before constructing Arborist,
-    // even for an absent prefix or when --ignore-scripts is in effect.
-    crate::utils::resolve_allow_scripts::check_project(&cfg)?;
-    lockfile_version(&cfg)?;
     if missing.is_some() {
         return Err(missing_lock_error());
     }
@@ -914,7 +926,16 @@ pub(super) fn reify_selected(
         }
     };
     if command == "ci" {
-        super::run_script::engines::check(&root, cfg, true, false)?;
+        // CI.exec calls loadVirtual before buildIdealTree checks ordinary
+        // engines. Only probe the lock early if a diagnostic would mask
+        // a virtual-tree failure. devEngines still runs before CI.exec.
+        super::run_script::engines::check_with_precedence(&root, cfg, true, false, || {
+            let client = Arborist::new(".");
+            client
+                .load_virtual_for_install()
+                .map(drop)
+                .map_err(|e| crate::utils::validate_lockfile::explain(&client, e, cfg))
+        })?;
         crate::utils::validate_lockfile::extension_state(&root, false)?;
     }
     let cache = modpkg_pacote::extracted::ExtractionCache::default();
@@ -1529,7 +1550,10 @@ pub fn options(
     run_root_scripts: bool,
 ) -> modpkg_arborist::ReifyOptions<'_> {
     let host = modpkg_npm_install_checks::Environment::current();
-    let platform = |key| cfg.get(key).filter(|v| !matches!(*v, "" | "null" | "false"));
+    let platform = |key| {
+        cfg.get(key)
+            .filter(|v| !matches!(*v, "" | "null" | "false"))
+    };
     let os = platform("os").unwrap_or(host.os);
     let omitted = cfg.omitted_dependencies();
     modpkg_arborist::ReifyOptions {

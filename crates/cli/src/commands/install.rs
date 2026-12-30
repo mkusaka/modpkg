@@ -23,11 +23,30 @@ fn public_tarball(url: &str) -> bool {
             .is_some_and(|version| modpkg_node_semver::valid(version).as_deref() == Some(version))
 }
 
+// pacote checks allowed source kinds before opening a root request.
+pub(super) fn check_root_source(
+    cfg: &modpkg_config::Config,
+    spec: &PackageSpec,
+) -> Result<(), String> {
+    let blocked = match spec.kind {
+        Kind::Directory => cfg.get("allow-directory") == Some("none"),
+        Kind::File => cfg.get("allow-file") == Some("none"),
+        Kind::Remote => !matches!(cfg.get("allow-remote"), Some("all" | "root")),
+        Kind::Git => !matches!(cfg.get("allow-git"), Some("all" | "root")),
+        _ => false,
+    };
+    if blocked {
+        return Err(blocked_source(spec, false).to_string());
+    }
+    Ok(())
+}
+
 fn blocked_source(spec: &PackageSpec, non_root: bool) -> Error {
-    let (code, source) = if spec.kind == Kind::Git {
-        ("EALLOWGIT", "git")
-    } else {
-        ("EALLOWREMOTE", "remote")
+    let (code, source) = match spec.kind {
+        Kind::Git => ("EALLOWGIT", "git"),
+        Kind::File => ("EALLOWFILE", "file"),
+        Kind::Directory => ("EALLOWDIRECTORY", "directory"),
+        _ => ("EALLOWREMOTE", "remote"),
     };
     let qualifier = if non_root { " non-root" } else { "" };
     let mut message =
@@ -531,6 +550,23 @@ pub(super) fn install_with_config(
     if cmd != "init" {
         super::script_env::report_legacy(&cfg, &flags);
     }
+    // npm.js checks devEngines before command-specific errors. Keep the
+    // manifest (including any read error) for normal processing below.
+    // Never read the caller's package for a missing explicit prefix.
+    let loaded = if missing.is_none() {
+        let root = fs::canonicalize(".").map_err(|e| e.to_string())?;
+        let package = super::pkg::load_manifest(&root, false);
+        // Workspace init already checked the owner before writing members.
+        if cmd != "init"
+            && let Ok(pkg) = &package
+            && pkg.content.get("devEngines").is_some()
+        {
+            super::run_script::engines::check(&pkg.content, &cfg, true, false)?;
+        }
+        Some((root, package))
+    } else {
+        None
+    };
     // npm loads and validates configuration before uninstall checks its
     // arguments, but a missing operand must still precede any project edit.
     if cmd == "uninstall" && specs.is_empty() {
@@ -581,7 +617,10 @@ pub(super) fn install_with_config(
         fs::create_dir_all(prefix).map_err(|e| e.to_string())?;
         crate::utils::cmd_list::change_directory(prefix).map_err(|e| e.to_string())?;
     }
-    let project = fs::canonicalize(".").map_err(|e| e.to_string())?;
+    let (project, package) = match loaded {
+        Some((root, package)) => (root, Some(package)),
+        None => (fs::canonicalize(".").map_err(|e| e.to_string())?, None),
+    };
     // Arborist can start from an empty root when package.json is
     // missing. A bare install with enabled owner hooks still needs it.
     let fresh = (cmd == "update"
@@ -594,9 +633,13 @@ pub(super) fn install_with_config(
     let mut project_manifest = if fresh {
         serde_json::json!({})
     } else {
-        super::pkg::load_manifest(&project, false)?.content
+        package
+            .unwrap_or_else(|| super::pkg::load_manifest(&project, false))?
+            .content
     };
-    super::run_script::engines::check(&project_manifest, &cfg, true, false)?;
+    if missing.is_some() || project_manifest.get("devEngines").is_none() {
+        super::run_script::engines::check(&project_manifest, &cfg, true, false)?;
+    }
     if let Some(configured) = selection.configured_targets(args, &cfg)? {
         let owner = configured
             .workspace_prefix

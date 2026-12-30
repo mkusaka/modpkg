@@ -44,10 +44,11 @@ pub(super) fn normalize_bin(
 ) -> Result<(), String> {
     if let Some(root) = root
         && !present(&data["bin"])
-        && let Some(dir) = data["directories"]["bin"]
-            .as_str()
-            .filter(|s| !s.is_empty())
+        && present(&data["directories"]["bin"])
     {
+        let dir = data["directories"]["bin"]
+            .as_str()
+            .ok_or("ref.replace is not a function")?;
         let mut prefix = crate::prepare::relative(dir);
         if !prefix.is_empty() && dir.ends_with(['/', '\\', ':']) {
             prefix.push('/');
@@ -85,6 +86,27 @@ pub(super) fn normalize_bin(
             }
         }
         data["bin"] = result.into();
+    } else if let Some(invalid) = data["bin"]
+        .as_array()
+        .and_then(|paths| paths.iter().find(|path| !path.is_string()))
+    {
+        // normalize.js reduces the entire array with path.basename before
+        // assigning the result. Unlike object entries, a bad element aborts
+        // the conversion and leaves the original array in the manifest.
+        if let Some(log) = changes {
+            log.push(r#""bin" was converted to an object"#.into());
+        }
+        let received = match invalid {
+            Value::Null => "null".to_owned(),
+            Value::Bool(b) => format!("type boolean ({b})"),
+            Value::Number(_) => format!("type number ({})", field_label(invalid)?),
+            Value::Array(_) => "an instance of Array".to_owned(),
+            Value::Object(_) => "an instance of Object".to_owned(),
+            Value::String(_) => unreachable!(),
+        };
+        return Err(format!(
+            r#"The "path" argument must be of type string. Received {received}"#
+        ));
     } else if data.get("bin").is_some() {
         normalize_bin_field(data, changes);
     }

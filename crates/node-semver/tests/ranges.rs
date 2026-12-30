@@ -292,20 +292,40 @@ fn min_and_max_satisfying() {
     assert_eq!(max_satisfying(&[], bad), None);
 }
 
+// npm/node-semver 10745038 test/ranges/outside.js "outside with bad hilo throws".
 #[test]
 fn outside_invalid_direction() {
-    assert!(
-        outside(
-            "1.2.3",
-            ">1.5.0",
-            "blerg",
-            Options {
-                loose: true,
-                ..Options::default()
-            }
-        )
-        .is_err()
-    );
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let err = outside("1.2.3", ">1.5.0", "blerg", loose).unwrap_err();
+    assert_eq!(err, Error::InvalidDirection);
+    assert_eq!(err.to_string(), r#"Must provide a hilo val of "<" or ">""#);
+
+    // The version and range are constructed before checking the direction.
+    let strict = Options::default();
+    let version = outside("invalid", "bad", "=", strict);
+    assert_eq!(version, Err(Error::InvalidVersion));
+    let range = outside("1.2.3", "bad", "=", strict);
+    assert_eq!(range, Err(Error::InvalidComparator("bad".into())));
+}
+
+// npm/node-semver 10745038 ranges/outside.js final strict comparisons.
+// An early answer must not reparse a loose operand unnecessarily.
+#[test]
+fn outside_reparses_only_the_compared_edge() {
+    let loose = Options {
+        loose: true,
+        ..Options::default()
+    };
+    let big = "1.2.3-09007199254740991";
+    assert_eq!(gtr_with(big, "1.2.3", loose), Err(Error::InvalidVersion));
+    assert_eq!(ltr_with(big, "1.2.3", loose), Err(Error::InvalidVersion));
+    assert_eq!(gtr_with("1.2.4", big, loose), Err(Error::InvalidVersion));
+    assert_eq!(gtr_with(big, ">=1.2.3", loose), Ok(false));
+    assert_eq!(gtr_with(big, "<1.0.0", loose), Ok(true));
+    assert_eq!(gtr_with(big, big, loose), Ok(false));
 }
 
 // Additional differential cases verified against the pinned node-semver.

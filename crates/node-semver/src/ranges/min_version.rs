@@ -10,30 +10,60 @@ pub fn min_version_with(s: &str, o: crate::Options) -> Result<Option<SemVer>, Er
             return Ok(Some(v));
         }
     }
-    let min = r
-        .set
-        .iter()
-        .filter_map(|set| {
-            set.iter()
-                .filter_map(|c| {
-                    let mut v = c.semver.clone()?;
-                    // Upstream clones comparator.semver.version, without build metadata.
-                    v.build.clear();
-                    match c.operator {
-                        ">" => {
-                            if v.prerelease.is_empty() {
-                                v.patch += 1;
-                            } else {
-                                v.prerelease.push("0".into());
-                            }
-                        }
-                        "<" | "<=" => return None,
-                        _ => {}
-                    }
-                    Some(v)
-                })
-                .max()
-        })
-        .min();
+    let mut min = None;
+    for set in &r.set {
+        let mut lower = None;
+        for c in set.iter() {
+            let Some(bound) = &c.semver else {
+                continue;
+            };
+            // npm constructs a strict SemVer from comparator.semver.version
+            // before checking the operator, including for upper bounds.
+            let mut v = SemVer::from_version(bound, Default::default())?.into_owned();
+            v.build.clear();
+            match c.operator {
+                ">" if v.prerelease.is_empty() => v.patch += 1,
+                ">" => v.prerelease.push("0".into()),
+                "<" | "<=" => continue,
+                _ => {}
+            }
+            if lower.as_ref().is_none_or(|current| v > *current) {
+                lower = Some(v);
+            }
+        }
+        if let Some(v) = lower
+            && min.as_ref().is_none_or(|current| v < *current)
+        {
+            min = Some(v);
+        }
+    }
     Ok(min.filter(|v| r.test(v)))
+}
+
+// npm/node-semver 10745038 test/ranges/min-version.js "minimum version
+// in range tests", extended to the strict clone of a loose comparator.
+#[test]
+fn loose_minimum_reparses_the_normalized_bound() {
+    let options = crate::Options {
+        loose: true,
+        include_prerelease: true,
+    };
+    for (range, expected) in [
+        (">=01.02.03+abc", "1.2.3"),
+        (">1.2.3-01", "1.2.3-1.0"),
+        ("<2 || >4", "0.0.0"),
+    ] {
+        let version = min_version_with(range, options).unwrap().unwrap();
+        assert_eq!(version.to_string(), expected);
+        assert_eq!(version.options, crate::Options::default());
+        assert!(version.build.is_empty());
+    }
+    // Numbers at MAX_SAFE_INTEGER retain their leading zero as strings
+    // in loose mode. That spelling remains invalid under strict parsing.
+    for range in [
+        ">1.2.3-09007199254740991",
+        "<2.0.0-09007199254740991 >=1.2.3",
+    ] {
+        assert!(min_version_with(range, options).is_err());
+    }
 }

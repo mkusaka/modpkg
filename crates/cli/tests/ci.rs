@@ -148,6 +148,41 @@ fn ci_rejects_cli_script_policy_before_a_missing_lock() {
     assert!(!root.join("absent").exists());
 }
 
+// npm/cli 7acc3775 lib/npm.js checks devEngines before CI.exec, while
+// lib/commands/ci.js loads the virtual tree before checking engines.
+#[test]
+fn ci_distinguishes_developer_and_install_engine_precedence() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    fs::remove_file(root.join("package-lock.json")).unwrap();
+    fs::write(
+        &manifest,
+        r#"{"name":"demo","devEngines":{"runtime":{"name":"node","version":"0.0.1"}}}"#,
+    )
+    .unwrap();
+    for args in [
+        &["--ignore-patch-failures"][..],
+        &["--allow-scripts=native"],
+        &[],
+    ] {
+        failure(root, args, "EBADDEVENGINES");
+    }
+    failure(
+        root,
+        &["--prefix", "absent", "--ignore-patch-failures"],
+        "ECIPATCHFLAG",
+    );
+    fs::write(&manifest, r#"{"name":"demo","engines":{"node":"0.0.1"}}"#).unwrap();
+    failure(
+        root,
+        &["--engine-strict"],
+        "The `mod ci` command can only install with an existing",
+    );
+    assert!(!root.join("absent").exists());
+    assert!(!root.join("package-lock.json").exists());
+}
+
 // npm/cli 7acc3775 test/lib/commands/ci.js "reifies, but doesn't remove
 // node_modules because --dry-run". Config path operands use the caller's cwd
 // (workspaces/config/lib/parse-field.js), even with a different --prefix.
@@ -3830,4 +3865,26 @@ fn native_lifecycle_uses_node_version_only_for_executed_hooks() {
             "{out:?}"
         );
     }
+}
+
+// npm/cli 7acc3775 lib/commands/ci.js loads the virtual inventory
+// before Arborist can warn or fail for incompatible owner engines.
+#[test]
+fn invalid_shrinkwrap_precedes_both_engine_warnings_and_errors() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let path = root.join("npm-shrinkwrap.json");
+    let bytes = fs::read(root.join("package.json")).unwrap();
+    let mut app: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    app["engines"] = json!({"node":"0.0.1"});
+    fs::write(root.join("package.json"), app.to_string()).unwrap();
+    fs::write(&path, "{").unwrap();
+    for args in [&[][..], &["--engine-strict"]] {
+        let stderr = failure(root, args, "package-lock.json with lockfileVersion >= 1");
+        assert!(stderr.contains("EUSAGE"), "{stderr}");
+        assert!(!stderr.contains("EBADENGINE"), "{stderr}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+    }
+    fs::remove_file(path).unwrap();
+    failure(root, &["--engine-strict"], "EBADENGINE");
 }

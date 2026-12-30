@@ -169,7 +169,7 @@ impl<'a> DirFetcher<'a> {
             run(
                 &self.root,
                 &self.package,
-                opts.script_shell,
+                opts.script_shell.filter(|shell| !shell.is_empty()),
                 opts.foreground_scripts,
             )?;
         }

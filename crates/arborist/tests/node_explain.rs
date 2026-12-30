@@ -195,7 +195,9 @@ fn explain_link_to_an_installed_package_with_and_without_a_requested_edge() {
     assert_eq!(link["dependents"][0]["name"], "alias");
 
     let edge = &tree.root().unwrap().edges_out["foo"];
-    let via = explain.explain_via("node_modules/foo", &explain, edge).unwrap();
+    let via = explain
+        .explain_via("node_modules/foo", &explain, edge)
+        .unwrap();
     assert_eq!(via["linksIn"][0]["dependents"][0]["name"], "foo");
 }
 

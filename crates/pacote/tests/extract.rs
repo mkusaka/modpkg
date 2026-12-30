@@ -25,7 +25,11 @@ fn archive(entries: &[(&str, EntryType, u32, &[u8])]) -> Vec<u8> {
 // npm/cli 7acc3775 node-tar pax.js parseKVLine and parse.js META.
 #[test]
 fn empty_old_pax_linkpath_keeps_the_regular_file() {
-    for (record, empty) in [("13 linkpath=\n", true), ("19 linkpath=target\n", false)] {
+    for (record, empty) in [
+        ("12 linkpath\n", true),
+        ("13 linkpath=\n", true),
+        ("19 linkpath=target\n", false),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let bytes = archive(&[
             ("pax", EntryType::new(b'X'), 0o644, record.as_bytes()),
@@ -50,7 +54,7 @@ fn empty_old_pax_linkpath_keeps_the_regular_file() {
 fn empty_extended_paths_skip_files_until_the_next_name() {
     use EntryType::Regular;
     let pax = EntryType::new(b'X');
-    for record in ["8 path=\n", "9 path=\0\n"] {
+    for record in ["7 path\n", "8 path=\n", "9 path=\0\n"] {
         let dir = tempfile::tempdir().unwrap();
         let bytes = archive(&[
             ("package/keep", Regular, 0o644, b"keep"),
@@ -89,6 +93,49 @@ fn unnamed_files_do_not_hide_named_members() {
         assert_eq!(fs::read(root.path().join("a")).unwrap(), b"first");
         assert_eq!(fs::read(root.path().join("b")).unwrap(), b"last");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+    }
+}
+
+// npm/cli 7acc3775 node-tar types.js normalFsTypes and parse.js EX.
+// Only a valid non-meta header consumes pending extended fields.
+#[test]
+fn vendor_headers_consume_but_do_not_apply_pending_pax_fields() {
+    use EntryType::Regular;
+    for flag in b"AIMVqD07gNX" {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive(&[
+            ("package/keep", Regular, 0o644, b"keep"),
+            ("pax", EntryType::new(b'X'), 0o644, b"8 path=\n"),
+            ("package/meta", EntryType::new(*flag), 0o644, b""),
+            ("package/next", Regular, 0o644, b"next"),
+        ]);
+        extract(&bytes, dir.path()).unwrap();
+        let next = dir.path().join("next");
+        assert_eq!(next.exists(), b"AIMVq".contains(flag), "{flag}");
+        assert!(!dir.path().join("meta").exists());
+    }
+}
+
+// npm/cli 7acc3775 node-tar header.js exForFields excludes metadata.
+// A nameless vendor header fails the path check without consuming EX.
+#[test]
+fn pending_path_survives_unnamed_metadata_and_size_skips_vendor_headers() {
+    use EntryType::Regular;
+    let pax = EntryType::new(b'X');
+    for flag in b"NXgAq" {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = archive(&[
+            ("pax", pax, 0o644, b"22 path=package/other\n"),
+            ("", EntryType::new(*flag), 0o644, b""),
+            ("package/first", Regular, 0o644, b"first"),
+            ("pax", pax, 0o644, b"10 size=4\n"),
+            ("package/vendor", EntryType::new(b'A'), 0o644, b""),
+            ("package/last", Regular, 0o644, b"last!"),
+        ]);
+        extract(&bytes, dir.path()).unwrap();
+        assert_eq!(fs::read(dir.path().join("other")).unwrap(), b"first");
+        assert_eq!(fs::read(dir.path().join("last")).unwrap(), b"last!");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }
 
@@ -799,6 +846,34 @@ fn file_extraction_requires_an_archive_manifest_on_every_platform() {
         br#"{"name":"demo"}"#,
     )]);
     modpkg_pacote::file::extract(&valid, root.path()).unwrap();
+}
+
+// npm/pacote v22.0.1 test/file.js "make bins executable".
+// lib/file.js reads the complete bin list before applying executable bits.
+#[test]
+fn malformed_bin_array_fails_before_marking_any_script_executable() {
+    use EntryType::Regular;
+    let root = tempfile::tempdir().unwrap();
+    let bytes = archive(&[
+        (
+            "package/package.json",
+            Regular,
+            0o644,
+            br#"{"name":"demo","bin":["tool",null]}"#,
+        ),
+        ("package/tool", Regular, 0o644, b"contents"),
+    ]);
+    let error = modpkg_pacote::file::extract(&bytes, root.path()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        r#"The "path" argument must be of type string. Received null"#
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = fs::metadata(root.path().join("tool")).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o111, 0);
+    }
 }
 
 // npm/cli 7acc3775 node-tar header.js decNumber and pacote/lib/fetcher.js

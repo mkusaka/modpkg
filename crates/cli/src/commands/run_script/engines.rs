@@ -29,11 +29,33 @@ pub(crate) fn node_runtime_at(node: &std::path::Path) -> Option<String> {
         .and_then(|s| modpkg_node_semver::clean(s.trim()))
 }
 
+// npm/cli lib/base-cmd.js ignores manifest read failures in checkDevEngines.
+// Commands that need a manifest handle those errors during their own load.
+pub(crate) fn check_developer(root: &std::path::Path, cfg: &Config) -> Result<(), String> {
+    if cfg.get("global") != Some("true")
+        && cfg.get("location") != Some("global")
+        && let Ok(pkg) = modpkg_package_json::PackageJson::load(root)
+    {
+        super::dev_engines::check(&pkg.content, cfg)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn check(
     pkg: &Value,
     cfg: &Config,
     project: bool,
     updating_npm: bool,
+) -> Result<(), String> {
+    check_with_precedence(pkg, cfg, project, updating_npm, || Ok(()))
+}
+
+pub(crate) fn check_with_precedence(
+    pkg: &Value,
+    cfg: &Config,
+    project: bool,
+    updating_npm: bool,
+    before_diagnostic: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let force = cfg.get("force") == Some("true");
     let quiet = matches!(cfg.get("loglevel"), Some("silent" | "error"));
@@ -60,6 +82,7 @@ pub(crate) fn check(
         Some(super::super::script_env::NPM_VERSION)
     };
     if let Err(error) = modpkg_npm_install_checks::check_engine(pkg, npm, node, skip_node) {
+        before_diagnostic()?;
         let name = pkg["name"].as_str().unwrap_or("package");
         let message = format!("{error} for {name}, required {}", error.required);
         let reject = if updating_npm {

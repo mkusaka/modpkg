@@ -332,7 +332,7 @@ fn dedupe_query_walks_both_filesystem_parents_without_removing_a_workspace() {
             (inner):{"name":"inner","version":"1.0.0"}
         });
         if linked {
-            packages[""]["workspaces"] = json!([outer,inner]);
+            packages[""]["workspaces"] = json!([outer, inner]);
             packages["node_modules/outer"] = json!({"link":true,"resolved":outer});
             packages["node_modules/inner"] = json!({"link":true,"resolved":inner});
         }

@@ -137,7 +137,10 @@ fn add_ignore_file(builder: &mut GitignoreBuilder, path: &Path) -> io::Result<()
     // independently of the glob expansion used by package.json files[].
     builder.case_insensitive(true).map_err(io::Error::other)?;
     for raw in std::fs::read_to_string(path)?.lines() {
-        let line = raw.trim();
+        // ignore-walk trims each rule with String.trim before checking
+        // comments and negations. A BOM can also precede a later rule.
+        let space = |c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace());
+        let line = raw.trim_matches(space);
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -238,6 +241,9 @@ pub fn packlist_report(
             .strip_prefix(&prefix)
             .map_err(|_| io::Error::other("workspace outside project"))?;
         if rel.as_os_str().is_empty() {
+            // Workspace defaults use ignore-walk's nocase matching even
+            // when no on-disk ignore file has configured the builder.
+            builder.case_insensitive(true).map_err(io::Error::other)?;
             for ws in workspaces {
                 if let Ok(child) = ws.strip_prefix(&prefix)
                     && !child.as_os_str().is_empty()
@@ -245,8 +251,11 @@ pub fn packlist_report(
                     let text = child
                         .to_string_lossy()
                         .replace(std::path::MAIN_SEPARATOR, "/");
+                    // A bare workspace name is a matchBase rule. A
+                    // multi-component name matches only from the root.
+                    let anchor = if text.contains('/') { "/" } else { "**/" };
                     builder
-                        .add_line(None, &format!("/{text}/"))
+                        .add_line(None, &format!("{anchor}{text}"))
                         .map_err(io::Error::other)?;
                 }
             }
@@ -397,10 +406,11 @@ fn walk(
         if !folded.is_empty() && folded.contains(&key.to_lowercase()) {
             continue;
         }
-        let ignore_file = matches!(
-            entry.file_name().to_str(),
-            Some(".npmignore" | ".gitignore")
-        );
+        // npm-packlist injects these basenames as nocase default rules.
+        // Keep the file lookup itself platform-specific in ignore_path.
+        let ignore_file = entry.file_name().to_str().is_some_and(|name| {
+            name.eq_ignore_ascii_case(".npmignore") || name.eq_ignore_ascii_case(".gitignore")
+        });
         // The root files list can explicitly include an ignore file. Nested
         // ignores are applied in their own directories after the files list.
         let mut ignore_file_allowed = whitelist.is_some() && entry.depth() == 1;

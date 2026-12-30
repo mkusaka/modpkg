@@ -13,41 +13,82 @@ impl Arborist {
         lock: Shrinkwrap,
         manifest: Option<Value>,
     ) -> Result<Tree, Error> {
-        // Only the live project can authorize workspace reads. Never join
-        // an untrusted lock location or resolved value to the project path.
-        let Some(pkg) = manifest
-            .as_ref()
-            .filter(|pkg| pkg.get("workspaces").is_some())
-        else {
-            return self.read_virtual(lock, manifest);
+        // Only the live project can authorize these reads. Never join a
+        // lock location or resolved value to the project path.
+        let Some(pkg) = manifest.as_ref() else {
+            return self.read_virtual(lock, None);
         };
-        let members = modpkg_map_workspaces::map_workspaces(pkg, &self.path, &[])
-            .map_err(|e| Error::new(e.code, e.message))?;
+        let members = if pkg.get("workspaces").is_some() {
+            modpkg_map_workspaces::map_workspaces(pkg, &self.path, &[])
+                .map_err(|e| Error::new(e.code, e.message))?
+        } else {
+            Default::default()
+        };
         let mut tree = self.read_virtual(lock, manifest)?;
-        let targets: HashSet<_> = tree
-            .inventory
-            .iter()
-            .filter_map(|(_, node)| node.target.as_deref())
-            .collect();
         let mut updates = IndexMap::new();
-        for path in members.values() {
-            let loc = path
-                .strip_prefix(&self.path)
-                .map_err(|_| Error::new("EINVALIDLOCATION", "workspace outside project"))?
-                .to_string_lossy()
-                .replace('\\', "/");
-            if loc.is_empty()
-                || !targets.contains(loc.as_str())
-                || path.join("package.json").is_symlink()
-            {
-                continue;
+        if !members.is_empty() {
+            let targets: HashSet<_> = tree
+                .inventory
+                .iter()
+                .filter_map(|(_, node)| node.target.as_deref())
+                .collect();
+            for path in members.values() {
+                let loc = path
+                    .strip_prefix(&self.path)
+                    .map_err(|_| Error::new("EINVALIDLOCATION", "workspace outside project"))?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if loc.is_empty()
+                    || !targets.contains(loc.as_str())
+                    || path.join("package.json").is_symlink()
+                {
+                    continue;
+                }
+                let mut pkg =
+                    PackageJson::load(path).map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+                pkg.normalize()
+                    .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
+                let node = Node::for_install(&loc, pkg.content, self.legacy_peer_deps)?;
+                updates.insert(loc, node);
             }
-            let mut pkg =
-                PackageJson::load(path).map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
-            pkg.normalize()
-                .map_err(|e| Error::new("EINVALIDPACKAGEDATA", e))?;
-            let node = Node::new(&loc, pkg.content)?;
-            updates.insert(loc, node);
+        }
+        // Direct file: links can change independently of the lock too.
+        // Require the exact target declared by the project, and use the
+        // same project-local directory checks as an ordinary file install.
+        if let Some(root) = tree.root() {
+            use crate::arborist::local::directory_request;
+            use crate::EdgeType::{Dev, Optional, Prod};
+            for edge in root.edges_out.values() {
+                if !matches!(edge.kind, Prod | Dev | Optional) || edge.spec != edge.raw_spec {
+                    continue;
+                }
+                let Some(loc) = directory_request("", &edge.raw_spec) else {
+                    continue;
+                };
+                let target = edge
+                    .to
+                    .as_deref()
+                    .and_then(|path| tree.inventory.get(path))
+                    .and_then(|node| node.target.as_ref());
+                if target != Some(&loc) || updates.contains_key(&loc) {
+                    continue;
+                }
+                let Ok((_, path)) = self.local_path(&edge.raw_spec) else {
+                    continue;
+                };
+                let file = path.join("package.json");
+                if !file.symlink_metadata().is_ok_and(|entry| entry.is_file()) {
+                    continue;
+                }
+                let Ok(mut pkg) = PackageJson::load(&path) else {
+                    continue;
+                };
+                if pkg.normalize().is_err() {
+                    continue;
+                }
+                let node = Node::for_install(&loc, pkg.content, self.legacy_peer_deps)?;
+                updates.insert(loc, node);
+            }
         }
         if updates.is_empty() {
             return Ok(tree);
@@ -62,5 +103,90 @@ impl Arborist {
         }
         tree.reload_edges()?;
         Ok(tree)
+    }
+}
+
+// npm/cli 7acc3775 lib/arborist/load-virtual.js #resolveLinks reads
+// the target after constructing the link. A lock alone grants no access.
+#[cfg(test)]
+#[test]
+fn inspection_refreshes_only_declared_in_project_link_targets() {
+    use serde_json::json;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = tmp.path().join("owner");
+    fs::create_dir(&owner).unwrap();
+    let live = json!({"name":"owner","version":"2.0.0","dependencies":{"fresh":"1"}});
+    fs::write(owner.join("package.json"), live.to_string()).unwrap();
+    let project = json!({"name":"root","dependencies":{"owner":"file:owner"}});
+    for (manifest, refresh) in [
+        (None, false),
+        (Some(json!({"dependencies":{"owner":"file:different"}})), false),
+        (Some(project.clone()), true),
+        (Some(json!({"name":"root","workspaces":["owner"]})), true),
+    ] {
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":project,
+                "owner":{"name":"owner","version":"1.0.0","dependencies":{"old":"1"}},
+                "node_modules/owner":{"link":true,"resolved":"owner"},
+                "node_modules/fresh":{"version":"1.0.0"},
+                "node_modules/old":{"version":"1.0.0"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(lock, manifest)
+            .unwrap();
+        let link = tree.inventory.get("node_modules/owner").unwrap();
+        assert_eq!(link.package["version"], "1.0.0");
+        let target = tree.inventory.get("owner").unwrap();
+        let (version, dep) = if refresh {
+            ("2.0.0", "fresh")
+        } else {
+            ("1.0.0", "old")
+        };
+        assert_eq!(link.version.as_deref(), Some(version));
+        assert_eq!(target.version(), version);
+        assert!(tree.edge_valid(&target.edges_out[dep]));
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn inspection_does_not_follow_redirected_file_declarations() {
+    use serde_json::json;
+    use std::{fs, os::unix::fs::symlink};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let project = json!({"name":"root","dependencies":{"owner":"file:owner"}});
+    let actual = tmp.path().join("redirect");
+    fs::create_dir(&actual).unwrap();
+    let manifest = actual.join("package.json");
+    fs::write(&manifest, r#"{"name":"owner","version":"2.0.0"}"#).unwrap();
+    let dir = tmp.path().join("owner");
+    symlink(&actual, &dir).unwrap();
+    for redirect_file in [false, true] {
+        if redirect_file {
+            fs::remove_file(&dir).unwrap();
+            fs::create_dir(&dir).unwrap();
+            symlink(&manifest, dir.join("package.json")).unwrap();
+        }
+        let lock = Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,
+            "packages":{
+                "":project,
+                "owner":{"name":"owner","version":"1.0.0"},
+                "node_modules/owner":{"link":true,"resolved":"owner"}
+            }
+        }))
+        .unwrap();
+        let tree = Arborist::new(tmp.path())
+            .load_inspection_tree(lock, Some(project.clone()))
+            .unwrap();
+        let owner = tree.inventory.get("owner").unwrap();
+        assert_eq!(owner.version(), "1.0.0");
     }
 }

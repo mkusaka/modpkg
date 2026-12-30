@@ -29,6 +29,15 @@ impl Tree {
             if parent.is_empty() || self.inventory.get(parent).is_some() {
                 return Some(parent);
             }
+            // load-actual.js #findMissingEdges uses a dummy parent for
+            // store siblings. Keep that step before the hoisted fallback.
+            if node.store_slot() == Some(parent)
+                || parent
+                    .strip_prefix("node_modules/.pnpm/")
+                    .is_some_and(|slot| !slot.is_empty() && !slot.contains('/'))
+            {
+                return Some(parent);
+            }
         }
         // The lock may omit the parent entirely. A sibling at that
         // missing location is not a child of any node we can resolve.

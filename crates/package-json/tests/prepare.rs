@@ -169,6 +169,64 @@ fn man() {
     );
 }
 
+// npm/package-json v8.0.0 lib/normalize.js expands directories through
+// secureAndUnixifyPath only for a truthy field with no explicit declaration.
+#[test]
+fn directory_expansion_requires_a_string_only_when_selected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (key, step) in [("man", "mans"), ("bin", "binDir")] {
+        for value in [json!(true), json!(1.2), json!([]), json!({})] {
+            let mut input = json!({"directories":{(key):value}});
+            let run = || PackageJson::prepare_with_steps(root, root, Some(&[step]), |_, _| {});
+            write(root, "package.json", &input.to_string());
+            let error = run().unwrap_err();
+            assert_eq!(error, "ref.replace is not a function");
+
+            input[key] = json!([]);
+            write(root, "package.json", &input.to_string());
+            assert!(run().unwrap().content.get(key).is_none());
+        }
+        for value in [Value::Null, json!(false), json!(0), json!("")] {
+            let input = json!({"directories":{(key):value}});
+            assert!(prepare(root, input).get(key).is_none());
+        }
+    }
+}
+
+// npm/package-json v8.0.0 test/prepare.js "directories.man with man",
+// extended to path.join's trailing separator and empty string behavior.
+#[test]
+fn explicit_man_pages_keep_normalized_string_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let input = json!({"man":["./man/","a:","b\\","/",".","","foo.1",null,{}]});
+    let result = prepare(root, input);
+    assert_eq!(
+        result["man"],
+        json!(["man/", "a/", "b/", "", "", "", "foo.1"])
+    );
+    assert_eq!(prepare(root, json!({"man":"/"}))["man"], json!([""]));
+    assert!(prepare(root, json!({"man":""})).get("man").is_none());
+}
+
+// npm/package-json v8.0.0 lib/normalize.js mans uses the package cwd
+// for a literal "." and does not glob when the directory option is empty.
+#[test]
+fn manual_pages_can_be_discovered_from_the_current_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "manual/demo.1", "page");
+    write(root, ".hidden/skip.1", "hidden");
+    write(root, "demo.11", "wrong suffix");
+    for path in [".", "./", "././"] {
+        let result = prepare(root, json!({"directories":{"man":path}}));
+        assert_eq!(result["man"], json!(["manual/demo.1"]));
+    }
+    let result = prepare(root, json!({"directories":{"man":""}}));
+    assert!(result.get("man").is_none());
+}
+
 #[test]
 fn bundles_and_overrides() {
     let dir = tempfile::tempdir().unwrap();
@@ -283,6 +341,27 @@ fn readme() {
         prepare(root, json!({"readme":"existing"}))["readme"],
         "existing"
     );
+}
+
+// npm/package-json v8.0.0 test/prepare.js "HEAD with valid packed ref"
+// and "HEAD with unparseable packed ref" after trimming a loose ref.
+#[test]
+fn empty_loose_refs_fall_back_to_lowercase_packed_revisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, ".git/HEAD", "ref: refs/heads/main\n");
+    let lower = "a".repeat(40);
+    let upper = "A".repeat(40);
+    for loose in ["", "  \n", "ref:  \n"] {
+        write(root, ".git/refs/heads/main", loose);
+        let packed = format!("{upper} refs/heads/main\n{lower} refs/heads/main\n");
+        write(root, ".git/packed-refs", &packed);
+        assert_eq!(prepare(root, json!({}))["gitHead"], lower);
+        write(root, ".git/packed-refs", &format!("{upper} refs/heads/main"));
+        assert!(prepare(root, json!({})).get("gitHead").is_none());
+    }
+    write(root, ".git/refs/heads/main", "abc\n");
+    assert_eq!(prepare(root, json!({}))["gitHead"], "abc");
 }
 
 #[test]

@@ -113,6 +113,7 @@ fn install_tree(
     if link_project.is_some() {
         super::link::registry_name(&arg)?;
     }
+    super::install::check_root_source(cfg, &arg)?;
     // npm aliases use the requested name for the slot and the registry
     // name for the installed package. A different alias target is not a
     // recognized installation of the requested package.
@@ -120,9 +121,6 @@ fn install_tree(
     let mut versionless = false;
     let (name, request, file) = match arg.kind {
         Kind::Directory => {
-            if cfg.get("allow-directory") == Some("none") {
-                return Err("EALLOWDIRECTORY".into());
-            }
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
             let package = super::pkg::load_manifest(source, false)?;
             super::run_script::engines::check(&package.content, cfg, false, false)?;
@@ -158,9 +156,6 @@ fn install_tree(
             return Ok((name, false));
         }
         Kind::File => {
-            if cfg.get("allow-file") == Some("none") {
-                return Err("EALLOWFILE".into());
-            }
             let (source, bytes) = Arborist::resolve_global_archive(Path::new("."), &arg.raw_spec)
                 .map_err(|e| {
                 // Arborist wraps this local tar error in EFETCH. Keep the
@@ -296,15 +291,16 @@ fn install_tree(
             extract,
         )
         .map_err(|e| e.to_string())?;
-    if let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}")) {
-        // npm/cli lib/commands/install.js matches the user's explicit
-        // registry request, not a tarball name or a global update.
-        let updating_npm = matches!(refresh, Refresh::None)
-            && report.is_some()
-            && (spec == "npm" || spec.starts_with("npm@"));
-        super::run_script::engines::check(&pkg.package, cfg, false, updating_npm)?;
-    }
     let options = super::ci::options(cfg, false);
+    // A preview skips reification, including its transitive engine checks.
+    // For real installs leave warnings to reify so each is printed once.
+    if dry {
+        ideal.inert(options).map_err(|e| e.to_string())?;
+    } else if (cfg.get("engine-strict") == Some("true") || !matches!(refresh, Refresh::None))
+        && let Some(pkg) = ideal.inventory.get(&format!("node_modules/{name}"))
+    {
+        super::run_script::engines::check(&pkg.package, cfg, false, false)?;
+    }
     if matches!(refresh, Refresh::Standalone) {
         let Some(old) = previous.as_ref() else {
             return Ok((name, false));
@@ -1617,6 +1613,28 @@ fn scan_installed_names(
     Ok(names)
 }
 
+// npm/cli lib/commands/install.js checks the first explicit npm request
+// before Arborist can publish an earlier, otherwise valid package.
+fn preflight_npm(cfg: &Config, specs: &[&String]) -> Result<(), String> {
+    let Some(spec) = specs
+        .iter()
+        .find(|s| s.as_str() == "npm" || s.starts_with("npm@"))
+    else {
+        return Ok(());
+    };
+    let arg = npa(spec, Path::new(".")).map_err(|e| e.to_string())?;
+    if !matches!(arg.kind, Kind::Tag | Kind::Range | Kind::Version) {
+        return Ok(());
+    }
+    let request = if spec.as_str() == "npm" {
+        cfg.get("tag").unwrap_or("latest")
+    } else {
+        arg.raw_spec.as_str()
+    };
+    let package = modpkg_pacote::registry::manifest(cfg, "npm", request)?;
+    super::run_script::engines::check(&package, cfg, false, true)
+}
+
 // npm/cli build-ideal-tree.js #add resolves local manifests before reify
 // publishes any request. Recheck at installation instead of retaining all
 // archive payloads or trusting that a local source has not changed.
@@ -1626,11 +1644,9 @@ fn preflight_local(
     arg: &PackageSpec,
     engine_error: &mut Option<String>,
 ) -> Result<(), String> {
+    super::install::check_root_source(cfg, arg)?;
     let manifest = match arg.kind {
         Kind::Directory => {
-            if cfg.get("allow-directory") == Some("none") {
-                return Err("EALLOWDIRECTORY".into());
-            }
             let source = Path::new(arg.fetch_spec.as_deref().ok_or("Missing directory")?);
             let pkg = super::pkg::load_manifest(source, false)?;
             let modules = base.join("node_modules");
@@ -1639,9 +1655,6 @@ fn preflight_local(
             pkg.content
         }
         Kind::File => {
-            if cfg.get("allow-file") == Some("none") {
-                return Err("EALLOWFILE".into());
-            }
             let pkg = modpkg_pacote::file::global_manifest(Path::new("."), &arg.raw_spec)?;
             super::link::check(pkg["name"].as_str().ok_or("Missing package name")?)?;
             pkg
@@ -1811,12 +1824,28 @@ pub(super) fn run_with_config(
             return Err(super::help::usage_error("uninstall", ""));
         }
         let pkg = PackageJson::load(&root)?;
-        inferred = pkg.content["name"]
-            .as_str()
-            .ok_or_else(|| super::help::usage_error("uninstall", ""))?
-            .to_owned();
-        specs.push(&inferred);
-        local = Some(root);
+        // Uninstall infers a raw operand, which Arborist passes to npa
+        // only after rejecting a global lockfile-only request.
+        if !lock_only {
+            use serde_json::Value;
+            inferred = match pkg.content.get("name") {
+                Some(Value::String(name)) => name.clone(),
+                None => {
+                    let message = "Cannot read properties of undefined (reading 'indexOf')";
+                    return Err(message.into());
+                }
+                Some(Value::Null) => {
+                    return Err("Cannot read properties of null (reading 'name')".into());
+                }
+                Some(Value::Bool(_) | Value::Number(_)) => {
+                    return Err("arg.indexOf is not a function".into());
+                }
+                // Never reinterpret a structured field as a package request.
+                _ => return Err(super::help::usage_error("uninstall", "")),
+            };
+            specs.push(&inferred);
+            local = Some(root);
+        }
     }
     if lock_only {
         return Err("ESHRINKWRAPGLOBAL: cannot generate lockfile for global packages".into());
@@ -1906,6 +1935,7 @@ pub(super) fn run_with_config(
     } else {
         let dry = cfg.get("dry-run") == Some("true");
         let mut engine_error = None;
+        preflight_npm(&cfg, &specs)?;
         for spec in install_requests(specs, &cfg, &base)? {
             if let Err(error) = install_tree(
                 &cfg,

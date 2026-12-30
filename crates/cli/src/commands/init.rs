@@ -204,6 +204,7 @@ pub fn init(
     let mut values = BTreeMap::new();
     let mut workspaces = vec![];
     let mut cli_order = Vec::new();
+    let mut negated_types = Vec::new();
     let mut save_flag = None;
     let mut typed = super::script_env::TypedOptions::default();
 
@@ -232,6 +233,27 @@ pub fn init(
         };
         if !key.is_empty() && !cli_order.iter().any(|name| name == key) {
             cli_order.push(key.to_owned());
+        }
+        // nopt passes booleans to URL and Semver validators for --no-*.
+        // The last value wins, including a later valid positive option.
+        if matches!(
+            key,
+            "init-version" | "init.version" | "init-author-url" | "init.author.url"
+        ) {
+            negated_types.retain(|name| *name != key);
+            if flag.starts_with("--no-") {
+                let operand = value.or_else(|| {
+                    iter.next_if(|arg| matches!(arg.as_str(), "true" | "false"))
+                        .map(String::as_str)
+                });
+                let raw = match operand {
+                    Some("false") => "true",
+                    _ => "false",
+                };
+                typed.record(key, Some(raw));
+                negated_types.push(key);
+                continue;
+            }
         }
         if matches!(
             key,
@@ -483,6 +505,7 @@ pub fn init(
     if workspace_mode && global {
         return Err("Workspaces not supported for global packages".into());
     }
+    super::run_script::engines::check_developer(project, &cfg)?;
     let workspaces = workspaces
         .into_iter()
         .map(|raw| workspace_path(project, raw))
@@ -490,7 +513,7 @@ pub fn init(
     let include_root = cfg.get("include-workspace-root") == Some("true");
     let quiet = matches!(cfg.get("loglevel"), Some("silent" | "error"));
     if !quiet {
-        super::script_env::report_invalid(invalid);
+        super::script_env::report_invalid_with_switches(invalid, &negated_types);
     }
     let yes = cfg.get("yes") == Some("true") || cfg.get("force") == Some("true");
     let update = !workspaces.is_empty()

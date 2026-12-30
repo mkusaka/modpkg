@@ -15,6 +15,34 @@ fn normalize(data: Value) -> Value {
     pkg.content
 }
 
+// @npmcli/package-json v8.0.0 lib/normalize.js bin array reduction.
+// A bad path fails before assignment. Object values are handled separately.
+#[test]
+fn bin_arrays_require_string_paths_before_assigning_converted_keys() {
+    for (item, received) in [
+        (Value::Null, "null"),
+        (json!(false), "type boolean (false)"),
+        (json!(1.5), "type number (1.5)"),
+        (json!([]), "an instance of Array"),
+        (json!({}), "an instance of Object"),
+    ] {
+        let input = json!({"bin":["bin/first",item,"bin/last"]});
+        let mut pkg = fixture(input.clone());
+        let mut changes = Vec::new();
+        let error = pkg
+            .normalize_steps(&["bin"], Some(&mut changes))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            format!(r#"The "path" argument must be of type string. Received {received}"#)
+        );
+        assert_eq!(pkg.content, input);
+        assert_eq!(changes, [r#""bin" was converted to an object"#]);
+    }
+    let pkg = normalize(json!({"bin":{"bad":false,"ok":"./bin/good"}}));
+    assert_eq!(pkg["bin"], json!({"ok":"bin/good"}));
+}
+
 #[test]
 fn cleanup_bundle_dependencies() {
     for (input, expected) in [

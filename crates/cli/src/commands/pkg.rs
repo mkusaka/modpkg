@@ -3,6 +3,7 @@ mod inspect;
 
 use super::workspaces::{Selection, select_implicit};
 use crate::utils::queryable;
+use modpkg_cli::display::pretty_json;
 use modpkg_package_json::PackageJson;
 use serde_json::Value;
 use std::io::IsTerminal;
@@ -162,6 +163,13 @@ fn edit(
     Ok(())
 }
 
+// pkg.js first round-trips through JSON. Inspect and workspace string
+// interpolation both see JS numbers, including for integer literals.
+fn number_text(number: &serde_json::Number) -> String {
+    let value = number.as_f64().expect("JSON number");
+    ryu_js::Buffer::new().format_finite(value).to_owned()
+}
+
 fn workspace_value(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -177,6 +185,7 @@ fn workspace_value(value: &Value) -> String {
             .collect::<Vec<_>>()
             .join(","),
         Value::Object(_) => "[object Object]".into(),
+        Value::Number(number) => number_text(number),
         _ => value.to_string(),
     }
 }
@@ -245,7 +254,7 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
                 aggregate.push((name, result));
             } else {
                 normalize_projection(&mut result);
-                println!("{result:#}");
+                println!("{}", pretty_json(&result).map_err(|e| e.to_string())?);
                 return Ok(());
             }
             continue;
@@ -274,7 +283,7 @@ pub fn get(args: &[String], json: bool) -> Result<(), String> {
     if json {
         let mut aggregate = modpkg_cli::display::keyed_json(aggregate);
         normalize_projection(&mut aggregate);
-        println!("{aggregate:#}")
+        println!("{}", pretty_json(&aggregate).map_err(|e| e.to_string())?);
     }
     Ok(())
 }

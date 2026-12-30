@@ -108,21 +108,26 @@ fn head(root: &Path, boundary: &Path) -> Option<String> {
         {
             return None;
         }
-        if let Some(value) = read(&git, reference).filter(|s| !s.is_empty()) {
-            return revision(value.trim_start_matches("ref: "));
+        if let Some(value) = read(&git, reference) {
+            let target = value.strip_prefix("ref: ").unwrap_or(&value);
+            let target = target.trim_matches(crate::normalize::js_space);
+            // An empty loose ref still permits a packed-refs lookup.
+            if !target.is_empty() {
+                return revision(target);
+            }
         }
         return read(&git, "packed-refs")?.lines().find_map(|line| {
             let (sha, key) = line.split_once(' ')?;
             (key.trim() == reference
                 && sha.len() == 40
-                && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+                && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
             .then(|| sha.into())
         });
     }
     None
 }
 
-fn manual_pages(root: &Path, data: &mut Value) {
+fn manual_pages(root: &Path, data: &mut Value) -> Result<(), String> {
     let mut pages = Vec::new();
     if let Some(value) = data.get("man").filter(|v| crate::normalize::present(v)) {
         for name in value
@@ -131,14 +136,22 @@ fn manual_pages(root: &Path, data: &mut Value) {
             .iter()
             .filter_map(Value::as_str)
         {
-            let path = relative(name);
-            if !path.is_empty() {
-                pages.push(path);
+            // normalizePackageMan keeps each string, even a reference
+            // normalized to the empty string by secureAndUnixifyPath.
+            let mut path = relative(name);
+            if !path.is_empty() && name.ends_with(['/', '\\', ':']) {
+                path.push('/');
             }
+            pages.push(path);
         }
-    } else if let Some(raw) = data["directories"]["man"].as_str() {
+    } else if crate::normalize::present(&data["directories"]["man"]) {
+        let raw = data["directories"]["man"]
+            .as_str()
+            .ok_or("ref.replace is not a function")?;
         let dir = relative(raw);
-        if !dir.is_empty()
+        // A literal current directory is an explicit request to scan the
+        // package root. Keep rejecting paths rebased to empty by traversal.
+        if (!dir.is_empty() || Path::new(raw) == Path::new("."))
             && let Some(path) = local(root, Path::new(&dir)).filter(|p| p.is_dir())
         {
             for file in WalkDir::new(path)
@@ -167,6 +180,7 @@ fn manual_pages(root: &Path, data: &mut Value) {
     } else {
         data["man"] = json!(pages);
     }
+    Ok(())
 }
 
 fn fill_types(root: &Path, data: &mut Value) -> Result<(), String> {
@@ -396,7 +410,7 @@ impl PackageJson {
         }
         let data = &mut pkg.content;
         if enabled("mans") {
-            manual_pages(&root, data);
+            manual_pages(&root, data)?;
         }
         if enabled("binDir") || enabled("bin") || enabled("binRefs") {
             // Only binDir enables directory expansion. binRefs also

@@ -223,6 +223,8 @@ pub(crate) fn exec_config_value(flag: &str) -> bool {
             flag,
             "--tag"
                 | "--allow-directory"
+                | "--allow-file"
+                | "--allow-remote"
                 | "--depth"
                 | "--scope"
                 | "--user-agent"
@@ -400,7 +402,7 @@ pub(crate) fn exec_missing_choice(arg: &str, tail: &[String]) -> bool {
 
 // nopt scalar String options do not consume the next switch as data.
 fn bare_script_string(arg: &str, next: Option<&String>) -> bool {
-    matches!(arg, "--tag" | "--scope" | "--user-agent")
+    matches!(arg, "--tag" | "--scope" | "--user-agent" | "--save-prefix")
         && next.is_none_or(|value| value.starts_with('-') && value != "-")
 }
 
@@ -452,6 +454,11 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
         }
         if let Some((flag, width)) = exec_null_dependency(tail.as_slice()) {
             args.push(flag.into());
+            let _ = tail.nth(width - 1);
+            continue;
+        }
+        if let Some((flag, width)) = negated_script_string(tail.as_slice(), false) {
+            args.push(flag);
             let _ = tail.nth(width - 1);
             continue;
         }
@@ -546,6 +553,7 @@ fn collect_exec_options(args: &mut Vec<String>, start: usize) -> Result<usize, S
             || dependency_choice(key)
             || reset_install_choice(arg)
             || exec_config_value(key)
+            || key == "--save-prefix"
             || (matches!(arg.as_str(), "--package" | "--call" | "-c" | "--loglevel")
                 && width == 2
                 && !tail.as_slice()[1].starts_with('-'))
@@ -759,7 +767,6 @@ fn diff_operand(arg: &str) -> bool {
 fn takes_value(arg: &str) -> bool {
     exec_takes_value(arg)
         || init_operand(arg)
-        || matches!(arg, "--allow-file" | "--allow-remote")
         || install_operand(arg)
         || diff_operand(arg)
         || matches!(
@@ -1372,6 +1379,45 @@ fn normalize_lockfile_choice(args: &mut [String]) {
     }
 }
 
+// nopt parses --no-* as a boolean first, then validates these options
+// as plain strings. Keep false distinct from an empty or nullable value.
+fn negated_script_string(args: &[String], init: bool) -> Option<(String, usize)> {
+    let raw = args.first()?.strip_prefix("--no-")?;
+    let (key, inline) = raw.split_once('=').map_or((raw, None), |(k, v)| (k, Some(v)));
+    let template = init
+        && matches!(
+            key,
+            "init-author-name"
+                | "init-author-email"
+                | "init-license"
+                | "init-type"
+                | "init.author.name"
+                | "init.author.email"
+                | "init.license"
+        );
+    if !template && !matches!(key, "scope" | "tag" | "user-agent" | "save-prefix") {
+        return None;
+    }
+    let next = args.get(1).map(String::as_str);
+    let (value, separate) = match (inline, next) {
+        (None, Some("false")) => ("true", true),
+        (None, Some("true")) => ("false", true),
+        (None | Some("true"), _) => ("false", false),
+        (Some("false"), _) => ("true", false),
+        _ => return None,
+    };
+    Some((format!("--{key}={value}"), 1 + usize::from(separate)))
+}
+
+fn bind_negated_script_string(args: &mut Vec<String>, index: usize, init: bool) {
+    if let Some((flag, width)) = negated_script_string(&args[index..], init) {
+        args[index] = flag;
+        if width == 2 {
+            args.remove(index + 1);
+        }
+    }
+}
+
 fn bind_negated_shell(args: &mut Vec<String>, index: usize) {
     if args[index] != "--no-script-shell" {
         return;
@@ -1425,7 +1471,6 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     let mut usage_only = None;
     let mut leading_install = None;
     let mut leading_source = None;
-    let mut exec_source = true;
     let mut leading_exec = None;
     let mut leading_read = None;
     let mut leading_script_config = None;
@@ -1452,6 +1497,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     while i < args.len() {
         expand_group(args, i);
         expand_prefix(&mut args[i..]);
+        bind_negated_script_string(args, i, true);
         modpkg_config::normalize_cli_flag(&mut args[i])?;
         normalize_lockfile_choice(&mut args[i..]);
         if args[i] == "--no-script-shell" {
@@ -1646,11 +1692,20 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 leading_location.get_or_insert(i);
                 i += 2;
             }
+            "--no-init-version" | "--no-init.version" | "--no-init-author-url"
+            | "--no-init.author.url" => {
+                i += 1;
+                if args
+                    .get(i)
+                    .is_some_and(|v| matches!(v.as_str(), "true" | "false"))
+                {
+                    i += 1;
+                }
+            }
             s if init_operand(s) => i += 2,
             "--allow-directory" | "--allow-file" | "--allow-git" | "--allow-remote"
             | "--allow-scripts" => {
                 leading_source.get_or_insert(i);
-                exec_source &= !matches!(a.as_str(), "--allow-file" | "--allow-remote");
                 i += 2;
             }
             "--viewer" => {
@@ -1882,8 +1937,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
     }
     if let Some(index) = leading_source
         && !install
-        && family != Some("init")
-        && !(family == Some("exec") && exec_source)
+        && !matches!(family, Some("init" | "exec"))
     {
         usage_only = Some(usage_only.map_or(index, |first| first.min(index)));
     }
@@ -2005,6 +2059,7 @@ pub fn normalize(args: &mut Vec<String>) -> Result<Option<String>, String> {
                 args[end] = format!("--loglevel={level}");
             }
             if run || install || matches!(command.as_str(), "exec" | "init") {
+                bind_negated_script_string(args, end, command == "init");
                 bind_negated_shell(args, end);
             }
             if run || install || command == "exec" {

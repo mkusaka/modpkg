@@ -22,6 +22,74 @@ fn check_hit(log: &Value, spec: &str) {
     assert!(elapsed.parse::<u128>().is_ok());
 }
 
+// pacote v22.0.1 test/fetcher.js "extract" cached and uncached cases,
+// extended to the preferOnline branch in lib/fetcher.js tarballStream.
+#[test]
+fn only_pinned_streams_without_prefer_online_consult_the_digest_cache() {
+    use modpkg_pacote::fetcher::tarball_stream_with_preference;
+    for prefer_online in [false, true] {
+        for pin in ["", SRI] {
+            let mut logs = Vec::new();
+            let result = tarball_stream_with_preference(
+                "sample",
+                pin,
+                prefer_online,
+                || Ok("cache"),
+                || Ok("source"),
+                || panic!("successful reads need no cleanup"),
+                |log| logs.push(log),
+            )
+            .unwrap();
+            if !prefer_online && !pin.is_empty() {
+                assert_eq!(result, "cache");
+                assert_eq!(logs.len(), 1);
+                check_hit(&logs[0], "sample");
+            } else {
+                assert_eq!(result, "source");
+                assert!(logs.is_empty());
+            }
+        }
+    }
+}
+
+// pacote v22.0.1 lib/fetcher.js fromResolved retries a missing stream
+// once even without a pin. There is no cache-hit or cache-miss message.
+#[test]
+fn unpinned_source_retry_logs_only_the_source_failure() {
+    let mut logs = Vec::new();
+    let mut reads = 0;
+    let mut cleanups = 0;
+    let result = tarball_stream(
+        "sample",
+        "",
+        || panic!("no digest to look up"),
+        || {
+            reads += 1;
+            if reads == 1 {
+                Err(TarballError::Io(ErrorKind::NotFound.into()))
+            } else {
+                Ok("source")
+            }
+        },
+        || {
+            cleanups += 1;
+            Ok(())
+        },
+        |log| logs.push(log),
+    )
+    .unwrap();
+    assert_eq!(result, "source");
+    assert_eq!((reads, cleanups), (2, 1));
+    assert_eq!(
+        logs,
+        [json!([
+            "warn",
+            "tarball",
+            "tarball data for sample (null) seems to be corrupted. Trying again."
+        ])]
+    );
+}
+
 #[test]
 fn refresh_corrupt_stream() {
     for spec in [

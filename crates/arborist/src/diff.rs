@@ -64,52 +64,45 @@ impl Arborist {
         tree: &Tree,
         incremental: bool,
     ) -> Result<bool, crate::Error> {
-        let selected = |loc: &str| {
-            !self.outside_selection(loc)
-                && (loc.starts_with("node_modules/") || loc.contains("/node_modules/"))
+        let selected = |owner: &Tree, node: &crate::Node| {
+            !self.outside_selection(&node.location)
+                && filtered::visible_child(owner, node, |parent| {
+                    self.outside_selection(&parent.location)
+                })
         };
         let actual = incremental
             .then(|| self.load_actual_for_diff())
             .transpose()?;
         if actual.as_ref().is_some_and(|old| {
-            old.inventory
-                .iter()
-                .any(|(loc, _)| selected(loc) && tree.inventory.get(loc).is_none())
+            old.inventory.iter().any(|(loc, node)| {
+                selected(old, node)
+                    && tree.inventory.get(loc).is_none_or(|next| !selected(tree, next))
+            })
         }) {
             return Ok(true);
         }
         for (loc, node) in tree.inventory.iter() {
-            if !selected(loc) || tree.is_archive_member(node) {
+            if !selected(tree, node) || tree.is_archive_member(node) {
                 continue;
             }
-            let Some(old) = actual.as_ref().and_then(|old| old.inventory.get(loc)) else {
+            let Some(actual) = actual.as_ref() else {
                 return Ok(true);
             };
-            if old.version != node.version
-                || old.target != node.target
-                || old.package_name() != node.package_name()
-            {
+            let Some(old) = actual.inventory.get(loc) else {
+                return Ok(true);
+            };
+            if !selected(actual, old) {
                 return Ok(true);
             }
-            let cached = actual
+            // Patch state lives in the installation cache. All other
+            // decisions, including missing bin shims, follow Diff.getAction.
+            let metadata = actual
+                .original
                 .as_ref()
-                .and_then(|tree| tree.original.as_ref())
-                .and_then(|lock| lock.packages.get(loc));
-            if node.package["patchRemoved"] == true
-                || patch_integrity(cached.unwrap_or(&old.package)) != patch_integrity(&node.package)
-            {
+                .and_then(|lock| lock.packages.get(loc))
+                .unwrap_or(&old.package);
+            if filtered::changed_with_metadata(actual, tree, old, node, &self.path, metadata)? {
                 return Ok(true);
-            }
-            if !same_diff_source(old, node) {
-                return Ok(true);
-            }
-            let names = bins(&node.package);
-            if !names.is_empty() {
-                let dir = bin_target(&self.path.join(loc), false)
-                    .map_err(|e| crate::Error::new("EIO", e.to_string()))?;
-                if names.iter().any(|(name, _)| !dir.join(name).exists()) {
-                    return Ok(true);
-                }
             }
         }
         Ok(false)
@@ -650,6 +643,75 @@ fn ordinary_permissions(meta: fs::Metadata) -> fs::Permissions {
     }
     #[cfg(not(unix))]
     meta.permissions()
+}
+
+// npm/cli 7acc3775 lib/diff.js getAction and test/arborist/reify.js
+// "runs dependencies script if tree changes". A name alone is not an
+// action. Missing platform-specific bin paths are.
+#[cfg(test)]
+#[test]
+fn dependency_lifecycle_uses_the_same_slot_actions_as_diff() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    let slot = "node_modules/slot";
+    let package = tmp.path().join(slot);
+    fs::create_dir_all(&package).unwrap();
+    fs::write(tmp.path().join("package.json"), r#"{"name":"root"}"#).unwrap();
+    let old = json!({"name":"before","version":"1.0.0"});
+    fs::write(package.join("package.json"), old.to_string()).unwrap();
+    let changed = |pkg: &Value| {
+        let lock = crate::Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":{"":{"name":"root"},(slot):pkg}
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        arb.dependencies_changed(&tree, true).unwrap()
+    };
+    let mut next = json!({"name":"after","version":"1.0.0"});
+    assert!(!changed(&next));
+    assert!(changed(&json!({"name":"after","version":"2.0.0"})));
+    next["bin"] = json!({"exec":"cli.js"});
+    assert!(changed(&next));
+    let bin = tmp.path().join("node_modules/.bin");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("exec"), "").unwrap();
+    #[cfg(windows)]
+    for name in ["exec.cmd", "exec.ps1"] {
+        assert!(changed(&next));
+        fs::write(bin.join(name), "").unwrap();
+    }
+    assert!(!changed(&next));
+    next["patchRemoved"] = true.into();
+    assert!(changed(&next));
+}
+
+// npm/cli 7acc3775 lib/diff.js allChildren flattens one fsChildren
+// level. A deeper physical top cannot trigger the dependencies script.
+#[cfg(test)]
+#[test]
+fn dependency_lifecycle_only_sees_direct_physical_children() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let arb = Arborist::new(tmp.path());
+    for nested in [false, true] {
+        let mut packages = json!({
+            "":{"name":"root"},
+            "outer/inner":{"name":"inner","dependencies":{"leaf":"1"}},
+            "outer/inner/node_modules/leaf":{"version":"1.0.0"}
+        });
+        if nested {
+            packages["outer"] = json!({"name":"outer"});
+        }
+        let lock = crate::Shrinkwrap::from_json(json!({
+            "lockfileVersion":3,"packages":packages
+        }))
+        .unwrap();
+        let tree = Arborist::load_from_shrinkwrap(lock, None).unwrap();
+        assert_eq!(arb.dependencies_changed(&tree, false).unwrap(), !nested);
+    }
 }
 
 #[cfg(test)]

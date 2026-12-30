@@ -1837,7 +1837,7 @@ console.log(JSON.stringify([e.npm_config_call,e.npm_config_package,e.npm_config_
 #[test]
 fn bare_exec_strings_do_not_swallow_other_flags_or_the_separator() {
     let tmp = fixture();
-    for flag in ["--scope", "--tag", "--user-agent"] {
+    for flag in ["--scope", "--tag", "--user-agent", "--save-prefix"] {
         for args in [
             &["--silent", flag, "--offline", "tool", "--", "arg"][..],
             &["--silent", "tool", flag, "--offline", "--", "arg"],
@@ -2124,4 +2124,97 @@ fn call_with_args_uses_effective_error_output_settings() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(out.stdout.is_empty(), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("mod error code EUSAGE"));
+}
+
+// npm/cli 7acc3775 lib/npm.js execCommandClass checks developer engines
+// before lib/commands/exec.js validates the call or runs a child.
+#[test]
+fn developer_engines_gate_exec_calls_before_any_child() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = r#"{"name":"app","devEngines":{"runtime":{"name":"node","version":"0.0.1"}}}"#;
+    fs::write(root.join("package.json"), app).unwrap();
+    let call = "--call=echo done > ran";
+    let direct = &["--offline", call][..];
+    for args in [direct, &["--offline", call, "--", "tool"]] {
+        let out = run(root, args);
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADDEVENGINES"), "{stderr}");
+        assert!(!root.join("ran").exists());
+    }
+    let out = run(root, &["--offline", "--force", call]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let intro = "The developer of this package has specified";
+    assert_eq!(stderr.matches(intro).count(), 1, "{stderr}");
+    assert_eq!(fs::read_to_string(root.join("ran")).unwrap().trim(), "done");
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js consumes known
+// options after the exec name until the first explicit separator.
+#[test]
+fn exec_string_switches_after_the_tool_stop_at_the_separator() {
+    let tmp = fixture();
+    for flags in [
+        &["--no-tag", "--no-scope", "false"][..],
+        &["--no-user-agent=true", "--no-save-prefix=false"],
+        &["--save-prefix", "~"],
+    ] {
+        let mut args = vec!["--offline", "tool", "before"];
+        args.extend_from_slice(flags);
+        args.extend(["--", "--no-tag", "child"]);
+        let out = run(tmp.path(), &args);
+        assert_eq!(out.status.code(), Some(7), "{args:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "app npx\nbefore\n--no-tag\nchild\n");
+    }
+}
+
+// npm/cli 7acc3775 workspaces/libnpmexec/lib/index.js getManifest and
+// node_modules/pacote/lib/fetcher.js canUse reject blocked top-level specs.
+#[test]
+fn exec_checks_archive_policies_before_cache_resolution_or_calls() {
+    let tmp = fixture();
+    let root = tmp.path();
+    let file = "./missing.tgz";
+    let remote = "https://example.invalid/private.tgz?hidden=value";
+    for (kind, spec) in [
+        ("file", file),
+        ("remote", remote),
+        ("git", "github:example/demo"),
+    ] {
+        let flag = format!("--allow-{kind}");
+        let code = format!("EALLOW{}", kind.to_uppercase());
+        for args in [
+            &[flag.as_str(), "none", "exec", "--offline", spec][..],
+            &["exec", "--offline", spec, &flag, "none"],
+            &[
+                "exec",
+                "--offline",
+                &flag,
+                "none",
+                "--package",
+                spec,
+                "-c",
+                "echo ran > ran",
+            ],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+                .current_dir(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{args:?} {out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(&code), "{stderr}");
+            assert!(!stderr.contains("hidden=value"), "{stderr}");
+            assert!(!root.join("ran").exists());
+        }
+    }
+    let out = run(root, &["--offline", remote]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("EALLOWREMOTE"));
+    let out = run(root, &["--offline", "tool", "--", "--allow-file=none"]);
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--allow-file=none"));
 }

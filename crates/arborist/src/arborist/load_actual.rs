@@ -59,8 +59,10 @@ fn json_error(data: &[u8], error: serde_json::Error) -> Error {
 struct ManifestScratch {
     path: PathBuf,
     data: Vec<u8>,
+    legacy_peer_deps: bool,
 }
 
+#[cfg(test)]
 fn load_fs_node(location: &str, dir: &Path, target: Option<&str>) -> Result<Node, Error> {
     load_with_scratch(location, dir, target, &mut ManifestScratch::default())
 }
@@ -74,7 +76,8 @@ fn load_with_scratch(
     use crate::node::ManifestName;
     use std::io::Read;
 
-    let ManifestScratch { path, data } = scratch;
+    let legacy = scratch.legacy_peer_deps;
+    let ManifestScratch { path, data, .. } = scratch;
     path.clear();
     path.push(dir);
     path.push("package.json");
@@ -103,7 +106,8 @@ fn load_with_scratch(
             Some(_) => ManifestName::Declared,
         };
         let unnamed = target.is_some() && pkg["name"].as_str().is_none_or(str::is_empty);
-        let mut node = Node::with_target(location, pkg, target.map(str::to_owned))?;
+        let target = target.map(str::to_owned);
+        let mut node = Node::with_target_mode(location, pkg, target, legacy)?;
         node.manifest_name = name;
         if location.is_empty() && name == ManifestName::Absent {
             node.package.as_object_mut().unwrap().shift_remove("name");
@@ -116,7 +120,8 @@ fn load_with_scratch(
             Ok(node)
         }
         Err(error) => {
-            let mut node = Node::with_target(location, json!({}), target.map(str::to_owned))?;
+            let target = target.map(str::to_owned);
+            let mut node = Node::with_target_mode(location, json!({}), target, legacy)?;
             if location.is_empty() {
                 node.package.as_object_mut().unwrap().shift_remove("name");
             }
@@ -523,7 +528,10 @@ impl Arborist {
         let mut transformed = HashMap::new();
         let mut seen = HashSet::new();
         let mut queue = vec![root.to_owned()];
-        let mut scratch = ManifestScratch::default();
+        let mut scratch = ManifestScratch {
+            legacy_peer_deps: self.legacy_peer_deps,
+            ..Default::default()
+        };
         while let Some(path) = queue.pop() {
             let location = relative(root, &path)?;
             let actual = match resolve_directory(&path) {
@@ -566,7 +574,7 @@ impl Arborist {
                         continue;
                     }
                 }
-                let node = links.external_link(root, &location, &actual)?;
+                let node = links.external_link(root, &location, &actual, &mut scratch)?;
                 inventory.add(node);
                 continue;
             }
@@ -616,7 +624,7 @@ impl Arborist {
                 if node.in_node_modules().is_some() && node.errors.is_empty() {
                     if let Some(change) = worker.apply(&node.package, false)? {
                         transformed.insert(target.clone(), change.applied);
-                        node = Node::new(&target, change.pkg)?;
+                        node = Node::for_install(&target, change.pkg, self.legacy_peer_deps)?;
                     }
                 }
             }
@@ -637,7 +645,7 @@ impl Arborist {
                 })?;
                 if let Some(meta) = node.package.get("packageExtensionsApplied") {
                     applied.insert(target.clone(), meta.clone());
-                    node = Node::new(&target, node.package)?;
+                    node = Node::for_install(&target, node.package, self.legacy_peer_deps)?;
                 }
             }
             if target.is_empty() && !node.package["workspaces"].is_null() {
@@ -655,13 +663,18 @@ impl Arborist {
                 node.in_node_modules()
                     .filter(|slot| slot.starts_with("node_modules/.pnpm/"))
             });
+            let mut siblings = None;
             if let Some(slot) = slot.filter(|_| !node.edges_out.is_empty()) {
+                let start = queue.len();
                 let dir = root.join(slot).join("node_modules");
                 for entry in module_children(root, &dir, false)? {
                     let key = relative(&dir, &entry)?;
                     if node.edges_out.contains_key(&key) {
                         queue.push(entry);
                     }
+                }
+                if queue.len() > start {
+                    siblings = Some((start, dir));
                 }
             }
             inventory.add(node);
@@ -720,6 +733,21 @@ impl Arborist {
             };
             let boundary = shared.as_deref().unwrap_or(root);
             let mut packages = module_children(boundary, &modules, files)?;
+            // #findMissingEdges skips a direct installed child even if its
+            // version is incompatible. Filter only this owner's siblings:
+            // another consumer may still need the same store entry.
+            if let Some((start, dir)) = siblings.filter(|_| !packages.is_empty()) {
+                let direct: HashSet<_> = packages
+                    .iter()
+                    .filter_map(|path| path.strip_prefix(&modules).ok())
+                    .collect();
+                let mut pending = queue.split_off(start);
+                pending.retain(|path| {
+                    path.strip_prefix(&dir)
+                        .is_ok_and(|name| !direct.contains(name))
+                });
+                queue.append(&mut pending);
+            }
             if target.is_empty() {
                 // Direct entries are known from validated directory reads.
                 // Never reserve from manifest estimates or count link targets.
@@ -831,11 +859,21 @@ impl Tree {
             else {
                 continue;
             };
+            // #linkActualWorkspaces indexes root.fsChildren, not every
+            // physical top in the inventory. A workspace inside another
+            // loaded workspace belongs to that outer package instead.
+            if self
+                .fs_parent_of(&target.location)
+                .is_none_or(|parent| !parent.location.is_empty())
+            {
+                continue;
+            }
             let path = format!("node_modules/{}", edge.name);
-            links.push(Node::with_target(
+            links.push(Node::with_target_mode(
                 &path,
                 target.package.clone(),
                 Some(target.location.clone()),
+                self.legacy_peer_deps,
             )?);
         }
         if !links.is_empty() {
@@ -851,6 +889,41 @@ impl Tree {
 #[cfg(test)]
 mod manifest_reads {
     use super::*;
+
+    // npm/cli 7acc3775 lib/arborist/load-actual.js passes legacyPeerDeps
+    // into Node before _loadDeps reads peer declarations.
+    #[test]
+    fn legacy_scan_does_not_discard_manifests_with_ignored_peer_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot = "node_modules/owner";
+        let owner = tmp.path().join(slot);
+        fs::create_dir_all(&owner).unwrap();
+        let root = json!({"name":"project","dependencies":{"owner":"1"},
+            "peerDependencies":{"ignored":null}});
+        let pkg = json!({
+            "name":"owner","version":"1.0.0","peerDependencies":{"ignored":31},
+            "peerDependenciesMeta":{"ignored":{"optional":true}}
+        });
+        fs::write(tmp.path().join("package.json"), root.to_string()).unwrap();
+        fs::write(owner.join("package.json"), pkg.to_string()).unwrap();
+        let arb = Arborist::new(tmp.path()).with_legacy_peer_deps(true);
+        for tree in [arb.load_actual().unwrap(), arb.load_actual_force().unwrap()] {
+            for loc in ["", slot] {
+                let node = tree.inventory.get(loc).unwrap();
+                assert!(node.errors.is_empty());
+                assert!(node.package["peerDependencies"].get("ignored").is_some());
+                assert!(!node.edges_out.contains_key("ignored"));
+            }
+            let edge = &tree.root().unwrap().edges_out["owner"];
+            assert_eq!(edge.to.as_deref(), Some(slot));
+            assert!(tree.edge_valid(edge));
+        }
+        let invalid = json!({"name":"owner","dependencies":{"bad":31}});
+        fs::write(owner.join("package.json"), invalid.to_string()).unwrap();
+        let tree = arb.load_actual_force().unwrap();
+        let invalid = tree.inventory.get(slot).unwrap();
+        assert_eq!(invalid.errors[0].code, "EINVALIDSPEC");
+    }
 
     #[test]
     fn lock_reuse_compares_every_byte_and_reconstructs_the_current_stream() {

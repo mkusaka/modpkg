@@ -75,7 +75,7 @@ pub struct Node {
     pub(crate) requested_optional_peer: bool,
     pub(crate) failed_optional: bool,
     workspace_map_set: bool,
-    legacy_peer_deps: bool,
+    pub(crate) legacy_peer_deps: bool,
     pub(crate) override_context: Option<crate::override_set::Context>,
     /// The manifest on disk (not the abbreviated lock entry) has no name.
     pub(crate) unnamed_local: bool,

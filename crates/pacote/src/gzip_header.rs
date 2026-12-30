@@ -179,20 +179,27 @@ fn zero_run_error(mut source: impl Read, count: usize) -> io::Result<&'static st
 fn deflate<R: BufRead>(mut source: R) -> io::Result<Member<R>> {
     let mut prefix = io::Cursor::new([0; 11]);
     prefix.set_position(11);
-    let first = *source.fill_buf()?.first().ok_or(ErrorKind::UnexpectedEof)?;
-    match (first >> 1) & 3 {
-        0 => {
-            // A stored block aligns to the next byte before LEN and NLEN.
-            // Replay the header even when it spans several input buffers.
-            let bytes = &mut prefix.get_mut()[6..];
-            source.read_exact(bytes)?;
-            let len = u16::from_le_bytes([bytes[1], bytes[2]]);
-            let nlen = u16::from_le_bytes([bytes[3], bytes[4]]);
-            if len != !nlen {
-                return Err(invalid("invalid stored block lengths"));
-            }
-            prefix.set_position(6);
+    // RFC 1951 section 3.2.4. Empty non-final stored blocks leave the
+    // stream byte-aligned with no history. Consume them iteratively so the
+    // first data block still receives the same diagnostics after a flush.
+    let first = loop {
+        let first = *source.fill_buf()?.first().ok_or(ErrorKind::UnexpectedEof)?;
+        if first & 6 != 0 {
+            break first;
         }
+        let bytes = &mut prefix.get_mut()[6..];
+        source.read_exact(bytes)?;
+        let len = u16::from_le_bytes([bytes[1], bytes[2]]);
+        let nlen = u16::from_le_bytes([bytes[3], bytes[4]]);
+        if len != !nlen {
+            return Err(invalid("invalid stored block lengths"));
+        }
+        if len != 0 || first & 1 != 0 {
+            prefix.set_position(6);
+            break first;
+        }
+    };
+    match (first >> 1) & 3 {
         // Fixed symbols 256..=279 begin with 00000..=00101, and
         // 280..=287 begin with 11000. Leave literal bytes on the fast path.
         1 if matches!(first.reverse_bits() & 31, 0..=5 | 24) => {
@@ -378,6 +385,65 @@ mod tests {
         data[10] = 7;
         let err = ArchiveDecoder::new(&data[..]).err().unwrap();
         assert_eq!(err.to_string(), "invalid block type");
+    }
+
+    // npm/cli 7acc3775 node-tar parse.js via Node 24.24.0 gunzip.
+    #[test]
+    fn empty_stored_flushes_keep_first_block_diagnostics() {
+        let valid = stream(b"after");
+        for capacity in [1, 4, 64] {
+            for pad in [0, 8, 248] {
+                let mut data = PLAIN.to_vec();
+                for _ in 0..31 {
+                    data.extend([pad, 0, 0, 255, 255]);
+                }
+                let read = |bytes: &[u8]| -> io::Result<Vec<u8>> {
+                    let reader = BufReader::with_capacity(capacity, bytes);
+                    let mut decoded = Vec::new();
+                    ArchiveDecoder::new(reader)?.read_to_end(&mut decoded)?;
+                    Ok(decoded)
+                };
+                let err = read(&data).unwrap_err();
+                assert_eq!(archive_error_code(&err), "Z_BUF_ERROR");
+                let start = data.len();
+                for (block, message) in [
+                    (&[7][..], "invalid block type"),
+                    (&[1, 0, 0, 1, 0], "invalid stored block lengths"),
+                    (&[27, 3], "invalid literal/length code"),
+                    (&[27, 5], "invalid distance too far back"),
+                    (&[253, 0, 0], "too many length or distance symbols"),
+                ] {
+                    data.extend_from_slice(block);
+                    let err = read(&data).unwrap_err();
+                    assert_eq!(archive_error_code(&err), "Z_DATA_ERROR");
+                    assert_eq!(err.to_string(), message);
+                    data.truncate(start);
+                }
+                data.extend_from_slice(&valid[PLAIN.len()..]);
+                assert_eq!(read(&data).unwrap(), b"after");
+            }
+        }
+    }
+
+    // RFC 1951 sections 3.2.4-6. A nonempty stored block supplies
+    // history to a subsequent fixed length/distance pair, even after a
+    // flush. Node gunzip expands the final distance-one copy to three As.
+    #[test]
+    fn stored_history_survives_an_empty_flush() {
+        let mut data = PLAIN.to_vec();
+        data.extend([0, 0, 0, 255, 255]);
+        data.extend([0, 1, 0, 254, 255, b'A']);
+        data.extend([0, 0, 0, 255, 255]);
+        data.extend([3, 2, 0]);
+        let valid = stream(b"AAAA");
+        data.extend_from_slice(&valid[valid.len() - 8..]);
+        for capacity in [1, 5, 64] {
+            let reader = BufReader::with_capacity(capacity, data.as_slice());
+            let mut decoder = ArchiveDecoder::new(reader).unwrap();
+            let mut output = Vec::new();
+            decoder.read_to_end(&mut output).unwrap();
+            assert_eq!(output, b"AAAA");
+        }
     }
 
     // Node 24.24.0 deps/zlib/inflate.c, LEN state.

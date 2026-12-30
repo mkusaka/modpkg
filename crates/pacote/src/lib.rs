@@ -533,9 +533,9 @@ fn old_pax_records(bytes: &[u8], pending: &mut OldPax) -> io::Result<()> {
             continue;
         }
         let fields = chars.as_str();
-        let Some((key, value)) = fields.split_once('=') else {
-            continue;
-        };
+        // node-tar pax.js splits and joins the remaining fields. A bare
+        // key has an empty value, including path and size overrides.
+        let (key, value) = fields.split_once('=').unwrap_or((fields, ""));
         let value = value.split('\0').next().unwrap_or_default();
         match key {
             "path" => pending.path = Some(value.to_owned()),
@@ -689,6 +689,9 @@ fn visit_entries(
         let reserved = matches!(flag, b'K' | b'L' | b'N' | b'S' | b'X' | b'g' | b'x');
         let ordinary = matches!(flag, 0 | b'0'..=b'7');
         let vendor = !ordinary && !reserved;
+        // node-tar types.js normalFsTypes includes GNU dump directories
+        // but excludes other vendor records and intermediary metadata.
+        let normal_fs = ordinary || flag == b'D';
         // node-tar parse.js warns about an empty path and continues. Drain
         // the declared body rather than looking for headers inside the data.
         let empty_name = entry.header().as_bytes()[0] == 0 && entry.path_bytes().is_empty();
@@ -697,7 +700,7 @@ fn visit_entries(
             // directories and legacy metadata. Keep sparse records and
             // oversized metadata subject to their normal rejection paths.
             let meta = matches!(flag, b'N' | b'X' | b'g') && size <= 1024 * 1024;
-            let unnamed = pending.path.is_none() && pending.size.is_none();
+            let unnamed = !normal_fs || pending.path.is_none();
             if unnamed && (ordinary || vendor || meta) {
                 charge_member(&mut remaining, size)?;
                 drain_filtered(entry, size)?;
@@ -755,7 +758,7 @@ fn visit_entries(
         }
         // tar-rs has already delimited the physical body. Accept a repeated
         // size only when it agrees, before any bytes reach the destination.
-        if pending.size.is_some_and(|size| size != entry.size()) {
+        if normal_fs && pending.size.is_some_and(|size| size != entry.size()) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "conflicting old PAX size",
@@ -763,7 +766,7 @@ fn visit_entries(
         }
         // node-tar rejects an explicitly empty extended path before
         // clearing EX. Drain each physical body until metadata replaces it.
-        if pending.path.as_deref() == Some("") && (ordinary || vendor) {
+        if normal_fs && pending.path.as_deref() == Some("") {
             charge_member(&mut remaining, size)?;
             drain_filtered(entry, size)?;
             continue;
@@ -774,7 +777,7 @@ fn visit_entries(
             None
         } else {
             pending.size = None;
-            pending.path.take()
+            pending.path.take().filter(|_| normal_fs)
         };
         // Pacote filters links, devices and pipes regardless of their size.
         // Drain any body under the same byte limit as files, without ever
@@ -1464,6 +1467,8 @@ mod tests {
         assert_eq!(pending.path.as_deref(), Some("a=é.txt"));
         old_pax_records(b"10 size=1\n10 size=9\n", &mut pending).unwrap();
         assert_eq!(pending.size, Some(9));
+        old_pax_records(b"7 size\n", &mut pending).unwrap();
+        assert_eq!(pending.size, Some(0));
         assert!(old_pax_records(b"11 size=-1\n", &mut pending).is_err());
     }
 

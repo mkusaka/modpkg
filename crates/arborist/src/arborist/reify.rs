@@ -82,22 +82,36 @@ fn same_field(locked: &Value, manifest: &Value, key: &str) -> bool {
     required(locked).is_some_and(|deps| Some(deps) == required(manifest))
 }
 
-// npm --save-peer on an existing optional peer writes optional:false to
-// the lock but preserves the manifest metadata. A subsequent ci follows
-// the manifest. Other metadata changes must still fail validation.
+// npm --save-peer can write optional:false to the lock while preserving
+// optional:true in the manifest. Also allow adding/removing an optional
+// peer declaration. Compare every other piece of metadata verbatim.
 fn saved_optional_peer(locked: &Value, manifest: &Value) -> bool {
-    let Some(mut meta) = locked["peerDependenciesMeta"].as_object().cloned() else {
-        return false;
+    let mut meta = match locked.get("peerDependenciesMeta") {
+        None => serde_json::Map::new(),
+        Some(Value::Object(map)) => map.clone(),
+        _ => return false,
     };
-    for (name, entry) in &mut meta {
-        if entry["optional"] == false
-            && manifest["peerDependenciesMeta"][name]["optional"] == true
-            && manifest["peerDependencies"][name].is_string()
-        {
-            entry["optional"] = true.into();
+    meta.retain(|name, entry| {
+        !(locked["peerDependencies"][name].is_string()
+            && manifest["peerDependencies"].get(name).is_none()
+            && entry["optional"] == true
+            && entry.as_object().is_some_and(|m| m.len() == 1))
+    });
+    let Some(next) = manifest["peerDependenciesMeta"].as_object() else {
+        return manifest.get("peerDependenciesMeta").is_none() && meta.is_empty();
+    };
+    for (name, entry) in next {
+        if entry["optional"] != true || !manifest["peerDependencies"][name].is_string() {
+            continue;
+        }
+        let old = meta
+            .entry(name.clone())
+            .or_insert_with(|| serde_json::json!({}));
+        if old.is_object() && old.get("optional").is_none_or(|v| v == false) {
+            old["optional"] = true.into();
         }
     }
-    Value::Object(meta) == manifest["peerDependenciesMeta"]
+    &meta == next
 }
 
 pub(super) fn valid_part(part: &str) -> bool {
@@ -473,7 +487,12 @@ impl Arborist {
         self.validate_graph(&previous, true)?;
         let flags = previous.calc_dep_flags(Flags::default());
         let empty = serde_json::Map::new();
-        for key in ["dependencies", "devDependencies"] {
+        for key in ["dependencies", "devDependencies", "peerDependencies"] {
+            if key == "peerDependencies"
+                && (self.legacy_peer_deps || same_field(&lock.packages[""], pkg, key))
+            {
+                continue;
+            }
             let old = match lock.packages[""].get(key) {
                 None => &empty,
                 Some(Value::Object(map)) => map,
@@ -501,6 +520,16 @@ impl Arborist {
                 .filter(|(name, spec)| old.get(*name) != Some(*spec))
             {
                 let Some(node) = previous.inventory.get(&format!("node_modules/{name}")) else {
+                    // A missing optional peer needs neither a fetch nor a
+                    // lock entry. Never extend this to local or git requests.
+                    if key == "peerDependencies"
+                        && pkg["peerDependenciesMeta"][name]["optional"] == true
+                        && spec
+                            .as_str()
+                            .is_some_and(|s| modpkg_node_semver::Range::parse(s).is_ok())
+                    {
+                        continue;
+                    }
                     return Ok(false);
                 };
                 if flags[node.location.as_str()].extraneous
@@ -537,16 +566,13 @@ impl Arborist {
             .ok_or_else(|| Error::new("EUSAGE", "Lockfile has no root"))?;
         let edited = !same_field(root, &pkg, "dependencies")
             || !same_field(root, &pkg, "devDependencies")
-            || !self.legacy_peer_deps && !same_field(root, &pkg, "peerDependenciesMeta");
-        for key in [
-            "workspaces",
-            "optionalDependencies",
-            "peerDependencies",
-            "peerDependenciesMeta",
-        ] {
-            // npm ci compares the resolved inventory. Legacy mode creates
-            // no peer edges, so peer-only edits cannot change that inventory.
-            if self.legacy_peer_deps && matches!(key, "peerDependencies" | "peerDependenciesMeta") {
+            || !self.legacy_peer_deps
+                && (!same_field(root, &pkg, "peerDependencies")
+                    || !same_field(root, &pkg, "peerDependenciesMeta"));
+        for key in ["workspaces", "optionalDependencies", "peerDependenciesMeta"] {
+            // Legacy mode creates no peer edges. Ordinary peer range edits
+            // must pass the same registry checks as production requests.
+            if self.legacy_peer_deps && key == "peerDependenciesMeta" {
                 continue;
             }
             if !(same_field(root, &pkg, key)
@@ -747,6 +773,13 @@ impl Arborist {
                     // ci links the workspace on disk but reports the locked
                     // version. An incremental install still checks for drift.
                     if frozen && field == "version" && workspaces.contains(location) {
+                        continue;
+                    }
+                    if frozen
+                        && self.legacy_peer_deps
+                        && node.is_top()
+                        && matches!(field, "peerDependencies" | "peerDependenciesMeta")
+                    {
                         continue;
                     }
                     if !same_field(meta, &node.package, field) {
@@ -2021,11 +2054,26 @@ impl Arborist {
             let Some(target) = tree.inventory.nodes[&task.location].target.as_deref() else {
                 continue;
             };
-            if !declared.contains(target) {
+            let Some(meta) = hidden["packages"]
+                .get_mut(target)
+                .and_then(Value::as_object_mut)
+            else {
                 continue;
-            }
-            if let Some(meta) = hidden["packages"][target].as_object_mut() {
+            };
+            if declared.contains(target) {
                 Shrinkwrap::refresh_hidden_workspace(meta, &task.manifest);
+            }
+            // Legacy ci links the live manifest without loading peer edges.
+            // Cache its current declarations, retaining the public lock.
+            if mode == InstallMode::Frozen && self.legacy_peer_deps {
+                for key in ["peerDependencies", "peerDependenciesMeta"] {
+                    let field = &task.manifest[key];
+                    if field.as_object().is_some_and(|map| !map.is_empty()) {
+                        meta.insert(key.to_owned(), field.clone());
+                    } else {
+                        meta.shift_remove(key);
+                    }
+                }
             }
         }
         // npm constructs the isolated proxy graph before pruning omitted

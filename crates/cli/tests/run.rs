@@ -2258,3 +2258,41 @@ fn nullable_audit_level_resets_inherited_choice_without_warnings() {
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), r#"[""]"#);
     }
 }
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js boolean lookahead
+// followed by String validation in workspaces/config/lib/definitions.
+#[test]
+fn negated_lifecycle_strings_override_project_values_and_keep_child_args() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","scripts":{"probe":"node probe.cjs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "tag=next\nscope=org\nuser-agent=project\nsave-prefix=~\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("probe.cjs"),
+        r#"const e = process.env
+console.log(JSON.stringify([e.npm_config_tag, e.npm_config_scope,
+    e.npm_config_user_agent, e.npm_config_save_prefix, ...process.argv.slice(2)]))"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["--no-tag", "run", "--silent", "probe"])
+        .args(["--no-scope", "false"])
+        .args(["--no-user-agent=true", "--no-save-prefix=false"])
+        .args(["--", "--no-tag", "child"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        r#"["false","true","false","true","--no-tag","child"]"#
+    );
+}

@@ -492,6 +492,33 @@ fn only_prepare_runs_unless_ignored() {
     );
 }
 
+// npm/pacote v22.0.1 test/dir.js "with prepare script with scriptshell
+// configuration": scriptShell || undefined preserves nonempty strings.
+#[test]
+fn prepare_defaults_only_an_empty_shell() {
+    let tmp = package(r#"{"name":"demo","scripts":{"prepare":"noop"}}"#);
+    for shell in [None, Some(""), Some(" "), Some("sh")] {
+        for foreground in [false, true] {
+            let calls = Cell::new(0);
+            let run = |_: &Path, _: &Value, selected: Option<&str>, inherit: bool| {
+                calls.set(calls.get() + 1);
+                assert_eq!(selected, if shell == Some("") { None } else { shell });
+                assert_eq!(inherit, foreground);
+                Ok(())
+            };
+            let options = Options {
+                prepare: Some(&run),
+                script_shell: shell,
+                foreground_scripts: foreground,
+                ..opts()
+            };
+            let fetcher = DirFetcher::open(tmp.path(), "file:demo", options).unwrap();
+            fetcher.tarball().unwrap();
+            assert_eq!(calls.get(), 1);
+        }
+    }
+}
+
 #[test]
 fn prepares_before_packing() {
     // The runner executes only our own synthetic local script. The fixture

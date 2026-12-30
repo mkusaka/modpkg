@@ -2325,3 +2325,99 @@ fn init_rejects_tarball_with_one_json_summary_and_npx_guidance() {
     );
     assert!(!root.join("package.json").exists());
 }
+
+// npm/cli 7acc3775 lib/npm.js execCommandClass checks the local prefix
+// before lib/commands/init.js creates a template or workspace directory.
+#[test]
+fn init_checks_owner_developer_engines_before_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let owner = r#"{"name":"root","devEngines":{"runtime":{"name":"node","version":"0.0.1"}}}"#;
+    let manifest = root.join("package.json");
+    fs::write(&manifest, owner).unwrap();
+    let invoke = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mod"))
+            .current_dir(root)
+            .env("HOME", root)
+            .env("USERPROFILE", root)
+            .args(["init", "-y", "--offline", "--ignore-scripts", "--no-audit"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    for args in [
+        &[][..],
+        &["-w", "member"],
+        &["-w", "member", "--no-workspaces-update"],
+    ] {
+        let out = invoke(args);
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("EBADDEVENGINES"), "{stderr}");
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), owner);
+        assert!(!root.join("member").exists());
+        assert!(!root.join("package-lock.json").exists());
+    }
+    let out = invoke(&["-w", "member", "--force"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let intro = "The developer of this package has specified";
+    assert_eq!(stderr.matches(intro).count(), 1, "{stderr}");
+    assert!(root.join("member/package.json").is_file());
+}
+
+// npm/cli 7acc3775 node_modules/nopt/lib/nopt-lib.js and the plain
+// String definitions in workspaces/config/lib/definitions/definitions.js.
+#[test]
+fn negated_init_text_options_are_saved_as_strings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join(".npmrc"),
+        "init-author-name=Owner\ninit-author-email=owner@example.org\ninit-license=MIT\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["init", "-y", "--offline", "--no-init-author-name"])
+        .args(["--no-init-author-email", "--no-init-license=true"])
+        .args(["--no-init-type", "false", "--no-init-private"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let bytes = fs::read(root.join("package.json")).unwrap();
+    let pkg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(pkg["author"], "false <false>");
+    assert_eq!(pkg["license"], "false");
+    assert_eq!(pkg["type"], "true");
+    assert_eq!(pkg["private"], false);
+}
+
+// npm/cli 7acc3775 workspaces/config/lib/index.js invalidHandler
+// distinguishes a negated option from the literal string "false".
+#[test]
+fn invalid_negated_init_values_warn_and_preserve_lower_layers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        root.join(".npmrc"),
+        "init-version=3.2.1\ninit-author-name=Owner\ninit-author-url=https://example.org\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mod"))
+        .current_dir(root)
+        .args(["--no-init-version", "init", "-y", "--offline"])
+        .args(["--no-init-author-url", "false"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for expected in ["init-version=false set in", "init-author-url=true set in"] {
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+    let bytes = fs::read(root.join("package.json")).unwrap();
+    let pkg: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(pkg["version"], "3.2.1");
+    assert_eq!(pkg["author"], "Owner (https://example.org/)");
+}

@@ -247,7 +247,7 @@ impl Arborist {
         )
     }
 
-    fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
+    pub(super) fn local_path(&self, spec: &str) -> Result<(String, PathBuf), Error> {
         let raw = spec.strip_prefix("file:").unwrap_or(spec);
         let invalid = || Error::new("EINVALIDLOCATION", spec);
         if raw.is_empty() || raw.contains(['\\', ':', '\0']) || raw.starts_with('/') {

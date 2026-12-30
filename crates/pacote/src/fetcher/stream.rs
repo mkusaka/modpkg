@@ -102,7 +102,7 @@ impl TarballError {
     }
 }
 
-/// Handle a resolved, integrity-pinned stream. A cache lookup precedes
+/// Handle a resolved stream. With an integrity pin a cache lookup precedes
 /// stream consumption, so pacote's HTTP log records the lookup even when
 /// the stream later fails. Each handler must validate its own input before
 /// returning success. No callback or diagnostic changes source permissions.
@@ -110,38 +110,61 @@ pub fn tarball_stream<T>(
     spec: &str,
     integrity: &str,
     cached: impl FnOnce() -> Result<T, TarballError>,
+    source: impl FnMut() -> Result<T, TarballError>,
+    cleanup: impl FnMut() -> io::Result<()>,
+    log: impl FnMut(Value),
+) -> io::Result<T> {
+    tarball_stream_with_preference(spec, integrity, false, cached, source, cleanup, log)
+}
+
+/// A resolved source with preferOnline or no integrity pin starts at
+/// fromResolved without calling the digest cache or logging a miss.
+/// The source callback remains responsible for offline and origin policy.
+pub fn tarball_stream_with_preference<T>(
+    spec: &str,
+    integrity: &str,
+    prefer_online: bool,
+    cached: impl FnOnce() -> Result<T, TarballError>,
     mut source: impl FnMut() -> Result<T, TarballError>,
     mut cleanup: impl FnMut() -> io::Result<()>,
     mut log: impl FnMut(Value),
 ) -> io::Result<T> {
-    let start = Instant::now();
-    let result = cached();
-    let elapsed = start.elapsed().as_millis();
-    log(json!([
-        "http",
-        "cache",
-        format!("{spec} {elapsed}ms (cache hit)")
-    ]));
-    let error = match result {
-        Ok(value) => return Ok(value),
-        Err(error) => error,
-    };
-    let (_, corrupt) = error.retry(&mut log)?;
-    let id = format!("{spec} ({integrity})");
-    if corrupt {
-        let message = format!("cached data for {id} seems to be corrupted. Refreshing cache.");
-        log(json!(["warn", "tarball", message]));
-        // A rejected cache cleanup reaches fromResolved just like a
-        // failed cache read. Cleanup inside the source retry stays terminal.
-        if let Err(error) = cleanup()
-            && !cache_miss(&error)
-        {
-            return Err(error);
+    if !prefer_online && !integrity.is_empty() {
+        let start = Instant::now();
+        let result = cached();
+        let elapsed = start.elapsed().as_millis();
+        log(json!([
+            "http",
+            "cache",
+            format!("{spec} {elapsed}ms (cache hit)")
+        ]));
+        let error = match result {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let (_, corrupt) = error.retry(&mut log)?;
+        if corrupt {
+            let id = format!("{spec} ({integrity})");
+            let message = format!("cached data for {id} seems to be corrupted. Refreshing cache.");
+            log(json!(["warn", "tarball", message]));
+            // A rejected cache cleanup reaches fromResolved just like a
+            // failed cache read. Cleanup inside the source retry stays terminal.
+            if let Err(error) = cleanup()
+                && !cache_miss(&error)
+            {
+                return Err(error);
+            }
         }
+        let message = format!("no local data for {spec}. Extracting by manifest.");
+        log(json!(["silly", "tarball", message]));
     }
-    let message = format!("no local data for {spec}. Extracting by manifest.");
-    log(json!(["silly", "tarball", message]));
 
+    let pin = if integrity.is_empty() {
+        "null"
+    } else {
+        integrity
+    };
+    let id = format!("{spec} ({pin})");
     let mut retried = false;
     loop {
         let error = match source() {

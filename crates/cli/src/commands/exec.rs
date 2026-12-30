@@ -285,10 +285,11 @@ pub fn exec(
     let cfg = typed.load(prefix, &mut cli, &selection)?;
     exit.json = cfg.get("json") == Some("true");
     exit.silent = cfg.get("loglevel") == Some("silent");
+    crate::base_cmd::warn_force(&cfg);
+    super::run_script::engines::check_developer(prefix, &cfg)?;
     if call.is_some() && !rest.is_empty() {
         return Err(super::help::usage_error("exec", ""));
     }
-    crate::base_cmd::warn_force(&cfg);
     super::script_env::report_legacy(&cfg, args);
     let mut env = super::script_env::script_env_for_selection(
         &cfg,
@@ -332,14 +333,12 @@ pub fn exec(
         } else {
             (packages.as_slice(), packages.len())
         };
-        // A self bin is project introspection, not a directory dependency.
-        if cfg.get("allow-directory") == Some("none")
-            && specs.iter().take(count).any(|raw| {
-                modpkg_npm_package_arg::npa(raw, &path)
-                    .is_ok_and(|spec| spec.kind == modpkg_npm_package_arg::Kind::Directory)
-            })
-        {
-            return Err("EALLOWDIRECTORY: directory package execution disabled".into());
+        // libnpmexec getManifest marks explicit packages as root requests.
+        // Check policy before probing caches or running a companion --call.
+        for raw in specs.iter().take(count) {
+            if let Ok(spec) = modpkg_npm_package_arg::npa(raw, &path) {
+                super::install::check_root_source(&cfg, &spec)?;
+            }
         }
         let local_specs = if yes.is_some() || cfg.offline() {
             pin_local_specs(specs, count, |raw| {
